@@ -8,5 +8,45 @@
         "timeout": 15
       }
     ]
+  },
+  "viscount37-perm-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/viscount37_perm_guard.js",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "write_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/root_clutter_guard.js",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node ./hooks/signoff_integrity_guard.js",
+            "timeout": 10
+          }
+        ]
+      },
+      {
+        "matcher": "edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/signoff_integrity_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }

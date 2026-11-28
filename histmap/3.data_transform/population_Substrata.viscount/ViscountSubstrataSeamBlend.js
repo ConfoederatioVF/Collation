@@ -1,8 +1,6 @@
-//Import modules
-let fs = global.fs || require("fs");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
   /**
    * Isotropic 8-neighbour Euclidean chamfer belt builder and 2D harmonic multiplicative log-ratio seam
    * feathering engine for Operation Viscount inverse (`z-index`) inter-project borders.

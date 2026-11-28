@@ -195,6 +195,9 @@
       }
 
       if (/^City and County of the City of London$/i.test(s)) return "City of London";
+      s = s.replace(/^(?:canton|commune|municipalit[eé]|gouvernement\s+r[eé]gional|communaut[eé]\s+de\s+communes|arrondissement)\s+(?:d'|de\s+la\s+|de\s+l'|du\s+|des\s+|de\s+)/i, "").trim();
+      s = s.replace(/\s+County$/i, "").trim();
+      s = s.replace(/^qathet\s+[A-Z]$/i, "qathet").trim();
       s = s.replace(/^(?:City|Town|Village|Borough|Municipality|Region)\s+of\s+(?!London\b|Rocks\b|the Dalles\b|Refuge\b)/i, "").trim();
       s = s.replace(/^(?:Kingdom|Empire|Sultanate|Principality|Duchy|Republic|Khanate|Emirate|Caliphate|Confederacy|Protectorate|Viceroyalty)\s+of\s+/i, "").trim();
       s = s.replace(/\s+(?:Sultanate|Kingdom|Irrigation Core)$/i, "").trim();
@@ -202,6 +205,63 @@
       s = s.replace(/\s*\[(?:stad|agglom\.?|city|urban area|metro)\]\s*$/i, "").trim();
       s = s.replace(/\s*\((?:CDP|CCD|MSA|UA|OG|LGA|UCL|SUA|CSD|CMA|balance|urban area|agglomeration|municipality|commune|district|greater city|metro|city)\)\s*$/i, "").trim();
       s = s.replace(/\s+(?:Central Business District|Metropolitan Borough|District Municipality|Metropolitan Municipality|Local Municipality|Municipal Corporation|Census Town|Nagar Panchayat|Cantonment Board|Urban Area|Unincorporated|CDP|CCD)$/i, "").trim();
+      s = s.replace(/\s+(?:\d{4}\/\d+|\d+\.\d+|MMA\d+|OO\d+|UCA)$/i, "").trim();
+
+      //Return statement
+      return s;
+    },
+
+    /**
+     * Strips modern infrastructure/excavation survey prefixes & suffixes from prehistoric sites to recover clean locality names.
+     * @alias stadester_name_normaliser.cleanPrehistoricModernSurveyName
+     *
+     * @param {string} arg0_name
+     *
+     * @returns {string}
+     */
+    cleanPrehistoricModernSurveyName (arg0_name) {
+      //Convert from parameters
+      let raw = String(arg0_name || "").trim();
+
+      //Guard clauses
+      if (!raw) return "";
+
+      //Function body
+      let s = raw
+        .replace(/\s*\([^)]*$/, "")
+        .replace(/\s+\b[A-Z]\d{3}\b/g, "")
+        .replace(/\s*\((?:AK|WS)\s*\d+\)?/gi, "")
+        .replace(/^(?:Rural Municipality of|The Village of)\s+/i, "")
+        .replace(/^\d+(?:[-–]\d+)?\s+(?=[A-Z])/i, "")
+        .replace(/^(?:RAF|HMS|Marne Barracks|Langeled Receiving Facilities)\s+/i, "")
+        .replace(/^.*?\bwatermain\s+pipeline\s+(?:[A-Z][a-z]+\s+and\s+)?/i, "")
+        .replace(/^(?:New\s+School\s+Site|Bell\s+Language\s+School|School\s+Close(?:\s*\([^)]*\))?)\s+/i, "")
+        .replace(/^(?:Manor\s+Farm|Hall\s+Farm|Airfield\s+Farm|Eton\s+Rowing\s+Lake|Saltwood\s+Tunnel|Rectory\s+Farm|Grange\s+Farm|Home\s+Farm|North\s+Park\s+Farm)\s+/i, "")
+        .replace(/\s+(?:Catterick\s+Richmondshire|North\s+Kesteven|Richmondshire|North\s+Elmham|Bassetlaw|Cambridge|Wakefield|Sheffield|Barnsley|Cullompton|Easington)$/i, function (arg0_m) {
+          let m = arg0_m.trim();
+          if (/^(?:Catterick\s+Richmondshire)$/i.test(m)) return " Catterick";
+          if (/^(?:North\s+Elmham)$/i.test(m)) return " North Elmham";
+          return "";
+        })
+        .replace(/\s+(?:Airport|Golf\s+Course|Bypass(?:\s+Area\s+[A-Z0-9]+|\s+site\s+\d+)?|Primary\s+School|Language\s+School|Receiving\s+Facilities|Barracks|Manor\s+Farm|Hall\s+Farm|Rowing\s+Lake|Tunnel|Wind\s+Farm|Halls\s+of\s+Residence|Reservoir|Gravel\s+Pit|Sewage\s+Works|Docks|Provinciebaan|Toll\s+site\s+\d+)$/i, "")
+        .replace(/\s{2,}/g, " ")
+        .trim();
+
+      if (/[A-Za-z]/.test(s) && /[\u0406\u0456\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0410\u0415\u041E\u0420\u0421\u0425]/.test(s)) {
+        let homo = {
+          "\u0406": "I", "\u0456": "i", "\u0430": "a", "\u0435": "e", "\u043E": "o",
+          "\u0440": "p", "\u0441": "c", "\u0443": "y", "\u0445": "x",
+          "\u0410": "A", "\u0415": "E", "\u041E": "O", "\u0420": "P", "\u0421": "C", "\u0425": "X"
+        };
+        s = s.replace(/[\u0406\u0456\u0430\u0435\u043E\u0440\u0441\u0443\u0445\u0410\u0415\u041E\u0420\u0421\u0425]/g, function (arg0_ch) {
+          return homo[arg0_ch] || arg0_ch;
+        });
+      }
+
+      if (/^St\s+Athans$/i.test(s)) s = "St Athan";
+      if (/^Swinethorpe\b/i.test(s)) s = "Swinethorpe";
+      if (/^Spong\s+Hill\s+North\s+Elmham$/i.test(s)) s = "North Elmham";
+      if (/^Kilton\s+Thorpe\s+Lane$/i.test(s)) s = "Kilton Thorpe";
 
       //Return statement
       return s;
@@ -265,6 +325,34 @@
 
       //Return statement
       return s;
+    },
+
+    /**
+     * Decodes HTML entities (`&apos;`, `&amp;`, `&quot;`) before any semicolon splitting.
+     * @alias stadester_name_normaliser.decodeHtmlEntities
+     *
+     * @param {string} arg0_name
+     *
+     * @returns {string}
+     */
+    decodeHtmlEntities (arg0_name) {
+      //Convert from parameters
+      let s = String(arg0_name || "").trim();
+
+      //Guard clauses
+      if (!s) return "";
+
+      //Function body
+      s = s
+        .replace(/&apos;?/gi, "'")
+        .replace(/&#39;?/g, "'")
+        .replace(/&amp;?/gi, "&")
+        .replace(/&quot;?/gi, "\"")
+        .replace(/&lt;?/gi, "")
+        .replace(/&gt;?/gi, "");
+
+      //Return statement
+      return s.trim();
     },
 
     /**
@@ -402,6 +490,26 @@
     isNonHabitationFeature (arg0_name) {
       //Return statement
       return this.isJunkOrSurveyCode(arg0_name);
+    },
+
+    /**
+     * Returns true when a label is an opaque, locationless archaeological survey/excavation identifier.
+     * Preserves clearly named archaeological sites (e.g. `Caltonac`, `Los Teteles de Ocotitla`, `Oyameles South`).
+     * @alias stadester_name_normaliser.isOpaqueArchIdentifier
+     *
+     * @param {string} arg0_name
+     *
+     * @returns {boolean}
+     */
+    isOpaqueArchIdentifier (arg0_name) {
+      //Convert from parameters
+      let s = String(arg0_name || "").trim();
+
+      //Guard clauses
+      if (!s) return true;
+
+      //Return statement
+      return /^(?:12L1-4|Area\s+[A-Z0-9]{1,3}|Site\s+[A-Z0-9]{1,3}|FA\d{4,}|WR-\d+|\d{2,3}-\d{2}(?:-\d{2})?(?:-[A-Z])?|M\.V\.\s*\d+|ML-\d+|IF-\d+|SJ-\d+-\d+|KS-\d+|MR\s*\d+|3\s*b|4\s*Arm|PV\s*\d+\s+\S+|PVC\s+\S+|Midden\s+[IVX0-9]+|Cairn\s+Cluster)$/i.test(s);
     },
 
     /**
@@ -582,6 +690,7 @@
       let working = raw;
 
       //Function body
+      working = this.decodeHtmlEntities(working);
       if (working.includes(",") && !/,\s*(?:Al|El|As|Ash|Ar|Az|Ad|An|At|Le|La|Les|L'|Los|Las|Il|Lo|De|Den|Het|Der|Die|Das|The)$/i.test(working)) {
         let parts = working.split(",").map(function (arg0_p) { return arg0_p.trim(); }).filter(Boolean);
         if (parts.length >= 2 && parts[0].length >= 2) {
@@ -601,6 +710,7 @@
       working = this.decodeHaceksAndQuotes(working, country);
       working = this.cleanStatisticalWrapper(working, country);
       working = this.toLocaleTitleCase(working);
+      working = this.normaliseLeadingCasing(working);
 
       let c_low = this.normaliseCountryName(country);
       let w_low = working.toLowerCase();
@@ -648,6 +758,32 @@
 
       //Return statement
       return COUNTRY_ALIASES[c] || c;
+    },
+
+    /**
+     * Capitalises leading lowercase particles/articles (`al-`, `el-`, `les `, `the `) and strips leading slashes.
+     * @alias stadester_name_normaliser.normaliseLeadingCasing
+     *
+     * @param {string} arg0_name
+     *
+     * @returns {string}
+     */
+    normaliseLeadingCasing (arg0_name) {
+      //Convert from parameters
+      let s = String(arg0_name || "").trim();
+
+      //Guard clauses
+      if (!s) return "";
+
+      //Function body
+      if (/^\/hei-\/khomas$/i.test(s)) return "Hei-Khomas";
+      s = s.replace(/^\/+/, "").trim();
+      s = s.replace(/^([a-z])([a-z'-]*)/, function (arg0_m, arg1_c, arg2_rest) {
+        return arg1_c.toLocaleUpperCase("en-GB") + arg2_rest;
+      });
+
+      //Return statement
+      return s;
     },
 
     /**

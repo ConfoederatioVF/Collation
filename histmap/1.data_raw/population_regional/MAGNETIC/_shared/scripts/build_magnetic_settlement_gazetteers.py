@@ -226,14 +226,14 @@ SCHOLARLY_ARCH_ANCHORS = [
   {"name": "Schela Cladovei", "lat": 44.626, "lon": 22.607, "pop": {-8000: 120, -6000: 245}, "src": "Scholarly_European_Prehistory_Benchmarks"},
   {"name": "Vlasac", "lat": 44.544, "lon": 22.043, "pop": {-8000: 130, -6000: 225}, "src": "Scholarly_European_Prehistory_Benchmarks"},
   {"name": "Cabeço da Amoreira", "lat": 39.094, "lon": -8.672, "pop": {-6000: 215}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Verrebroeck", "lat": 51.258, "lon": 4.187, "pop": {-8000: 155, -6000: 205}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Friesack", "lat": 52.739, "lon": 12.581, "pop": {-8000: 145, -6000: 185}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Star Carr", "lat": 54.214, "lon": -0.422, "pop": {-8000: 160}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Tågerup", "lat": 55.847, "lon": 12.922, "pop": {-6000: 178}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Skateholm", "lat": 55.383, "lon": 13.483, "pop": {-6000: 172}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Vedbæk (Bøgebakken)", "lat": 55.851, "lon": 12.567, "pop": {-6000: 162}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Zvejnieki", "lat": 57.767, "lon": 25.233, "pop": {-6000: 152, -4000: 210}, "src": "Scholarly_European_Prehistory_Benchmarks"},
-  {"name": "Grotta dell'Uzzo", "lat": 38.117, "lon": 12.785, "pop": {-8000: 118, -6000: 192}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Verrebroeck", "lat": 51.258, "lon": 4.187, "pop": {-8000: 46, -6000: 58}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Friesack", "lat": 52.739, "lon": 12.581, "pop": {-8000: 44, -6000: 55}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Star Carr", "lat": 54.214, "lon": -0.422, "pop": {-8000: 48}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Tågerup", "lat": 55.847, "lon": 12.922, "pop": {-6000: 52}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Skateholm", "lat": 55.383, "lon": 13.483, "pop": {-6000: 50}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Vedbæk (Bøgebakken)", "lat": 55.851, "lon": 12.567, "pop": {-6000: 48}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Zvejnieki", "lat": 57.767, "lon": 25.233, "pop": {-6000: 45, -4000: 140}, "src": "Scholarly_European_Prehistory_Benchmarks"},
+  {"name": "Grotta dell'Uzzo", "lat": 38.117, "lon": 12.785, "pop": {-8000: 38, -6000: 46}, "src": "Scholarly_European_Prehistory_Benchmarks"},
   {"name": "El Mirón", "lat": 43.247, "lon": -3.450, "pop": {-10000: 128, -8000: 148, -6000: 168}, "src": "Scholarly_European_Prehistory_Benchmarks"},
   {"name": "La Madeleine", "lat": 44.967, "lon": 1.036, "pop": {-10000: 142, -8000: 112}, "src": "Scholarly_European_Prehistory_Benchmarks"},
   {"name": "Mount Sandel", "lat": 55.118, "lon": -6.663, "pop": {-8000: 124}, "src": "Scholarly_European_Prehistory_Benchmarks"},
@@ -554,6 +554,11 @@ def build_name_sanitizer():
       return None
     if re.match(r"^(?:sector|secteur|bezirk|arrondissement)\s+\d+", nm, re.I):
       return None
+    if is_arch:
+      if re.match(r"^\d+(?:[-–]\d+)?\s+[A-Z]", nm):
+        return None
+      if re.search(r"\b(?:Rowing Lake|Tunnel|Wind Farm|Halls of Residence|Rectory Farm|Fields Farm|End Farm|House Farm|Home Farm|Manor Farm|Farm|Reservoir|Pipeline|Gravel Pit|Golf Course|Business Park|Industrial Estate|Barracks|Airport|Bypass|Hotel)\b", nm, re.I):
+        return None
     if any(ch in nm for ch in ("\ufffd", "http", "www.", "{", "}", "[", "]", "?", "*", "Ã", "â€", "È")):
       return None
     if nm.isdigit() or re.match(r"^[0-9\W]+$", nm):
@@ -736,6 +741,9 @@ def load_primary_corpora(clean_name, sov_polys):
       est_pop = max(650, min(950000, est_pop))
       y0 = int(p["start_date"]) if p.get("start_date") is not None else -300
       y1 = int(p["end_date"]) if p.get("end_date") is not None else 550
+      tpq = get_province_roman_tpq(ctry, lat)
+      if tpq is not None:
+        y0 = max(y0, tpq)
       # Rome explicit benchmark (Hanson 2016 + Lo Cascio / Morley)
       if norm_stem(nm) == "roma":
         est_pop = 920000
@@ -1448,6 +1456,9 @@ def load_primary_corpora(clean_name, sov_polys):
       est_p = max(240, int(round(tier_b * has_mod * lat_f * disp)))
       y0 = -600 if "iron-age" in dtype else -300
       y1 = 600 if "late-roman" in dtype else 500
+      tpq = get_province_roman_tpq(ctry, lat)
+      if tpq is not None and "iron-age" not in dtype:
+        y0 = max(y0, tpq)
       ancient_cities.append({
         "name": nm, "lat": lat, "lon": lon, "country": ctry,
         "min_yr": y0, "max_yr": y1, "base_pop": est_p,
@@ -1920,19 +1931,38 @@ def interpolate_pop_to_domain(pop_dict, d0, d1, grid_years):
   return out
 
 
+def get_province_roman_tpq(country, lat):
+  """Returns SC-30 Roman province terminus post quem year for Europe, or None."""
+  c = str(country or "")
+  if c in ("United Kingdom", "UK", "Isle of Man"):
+    return 72 if lat >= 53.5 else 43
+  if c in ("Belgium", "Netherlands", "Luxembourg"):
+    return -58
+  if c == "France":
+    return -58 if lat >= 44.5 else -121
+  if c in ("Germany", "Austria", "Switzerland", "Slovenia"):
+    return -15
+  if c == "Italy" and lat >= 44.0:
+    return -181
+  if c in ("Spain", "Portugal"):
+    return -123
+  if c in ("Bulgaria", "Serbia"):
+    return 45
+  if c == "Romania":
+    return 106
+  return None
+
+
 def trajectory_from_peak(peak_pop, min_yr, max_yr, grid_yrs, peak_yr_target):
-  """Generates a historically plausible rise-peak-decline trajectory across `grid_yrs` (never flat!)."""
+  """Generates a historically plausible rise-peak-decline trajectory strictly inside [min_yr, max_yr]."""
   out = {}
   for gy in grid_yrs:
-    if gy < min_yr - 250 or gy > max_yr + 250:
+    if gy < min_yr or gy > max_yr:
       continue
     # Smooth bell/asymmetric growth around historical peak year
     dt = abs(gy - peak_yr_target)
-    decay = max(0.42, math.exp(-0.5 * (dt / 550.0) ** 2))
+    decay = max(0.15, math.exp(-0.5 * (dt / 320.0) ** 2))
     out[str(gy)] = max(35, int(round(peak_pop * decay)))
-  if not out:
-    mid_y = grid_yrs[len(grid_yrs) // 2]
-    out[str(mid_y)] = max(35, int(round(peak_pop * 0.78)))
   return out
 
 
@@ -2064,8 +2094,11 @@ def build_chapter_gazetteer(ch, pools, sov_polys):
             continue
         rid = sample_region_id(ea["lat"], ea["lon"], mask_arr, rgb_to_reg, exact_only=is_barb)
         if rid:
-          pop = trajectory_from_peak(ea["pop_est"], d0, d1, grid_yrs, ea["yr"])
-          wave_records[2].append({**ea, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
+          tpq_ea = get_province_roman_tpq(ea["country"], ea["lat"])
+          min_ea = max(ea["yr"] - 80, tpq_ea if tpq_ea is not None else ea["yr"] - 80)
+          pop = trajectory_from_peak(ea["pop_est"], min_ea, min(d1, ea["yr"] + 150), grid_yrs, ea["yr"])
+          if pop:
+            wave_records[2].append({**ea, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
     for b in pools["buringh"]:
       if min(b["pop"].keys()) <= d1 + 200:
         rid = sample_region_id(b["lat"], b["lon"], mask_arr, rgb_to_reg, exact_only=is_barb)
@@ -2239,7 +2272,7 @@ def build_chapter_gazetteer(ch, pools, sov_polys):
             continue
           rg = GROWTH_CURVE.get(gy, 0.20)
           val = int(round(anchor_p * (rg / max(0.08, anchor_r))))
-          val = max(65, min(cap_hist, val))
+          val = max(15, min(cap_hist, val))
           pop[str(gy)] = val
         if pop:
           w_target = 2 if rec.get("attested_archival") else 3

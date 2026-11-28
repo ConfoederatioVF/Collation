@@ -1,11 +1,14 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let { ViscountKrigingGPU } = global.ViscountKrigingGPU ? global : require("./ViscountKrigingGPU.js");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountKrigingGPU && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountKrigingGPU.js"));
   /**
    * Empirical Matheron (1962) Variogram Fitter, Per-Horizon Paciorek-Schervish Kernel Builder,
    * Non-Negative Dual Kriging Solver and GeoPNG Diagnostics Exporter for Operation Viscount.

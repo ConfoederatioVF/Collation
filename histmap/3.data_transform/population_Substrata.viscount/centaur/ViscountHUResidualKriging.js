@@ -1,21 +1,21 @@
-//Import modules
-let fs = global.fs || require("fs");
-let JSON5 = global.JSON5 || require("json5");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let ccf_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountCountyCensusFrontier.js"))) ? path.join(__dirname, "ViscountCountyCensusFrontier.js") : path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur/ViscountCountyCensusFrontier.js");
-let cdd_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountCentaurDasymetricDetail.js"))) ? path.join(__dirname, "ViscountCentaurDasymetricDetail.js") : path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur/ViscountCentaurDasymetricDetail.js");
-let drs_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountDasymetricResidualSolver.js"))) ? path.resolve(__dirname, "../ViscountDasymetricResidualSolver.js") : path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountDasymetricResidualSolver.js");
-let hlp_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountHUResidualHelpers.js"))) ? path.join(__dirname, "ViscountHUResidualHelpers.js") : path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js");
-let um_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountUrbanMask.js"))) ? path.resolve(__dirname, "../ViscountUrbanMask.js") : path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountUrbanMask.js");
-let ViscountCentaurDasymetricDetail = global.ViscountCentaurDasymetricDetail || require(cdd_p).ViscountCentaurDasymetricDetail;
-let ViscountCountyCensusFrontier = global.ViscountCountyCensusFrontier || require(ccf_p).ViscountCountyCensusFrontier;
-let ViscountDasymetricResidualSolver = global.ViscountDasymetricResidualSolver || require(drs_p).ViscountDasymetricResidualSolver;
-let ViscountHUResidualHelpers = global.ViscountHUResidualHelpers || require(hlp_p).ViscountHUResidualHelpers;
-let ViscountUrbanMask = global.ViscountUrbanMask || require(um_p).ViscountUrbanMask;
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let JSON5 = global.JSON5 || require("json5");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let centaur_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountHUResidualHelpers.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountUrbanMask.js"))) ?
+    path.resolve(__dirname, "..") :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountCentaurDasymetricDetail && typeof require !== "undefined") require(path.join(centaur_dir, "ViscountCentaurDasymetricDetail.js"));
+  if (!global.ViscountCountyCensusFrontier && typeof require !== "undefined") require(path.join(centaur_dir, "ViscountCountyCensusFrontier.js"));
+  if (!global.ViscountDasymetricResidualSolver && typeof require !== "undefined") require(path.join(viscount_dir, "ViscountDasymetricResidualSolver.js"));
+  if (!global.ViscountHUResidualHelpers && typeof require !== "undefined") require(path.join(centaur_dir, "ViscountHUResidualHelpers.js"));
+  if (!global.ViscountUrbanMask && typeof require !== "undefined") require(path.join(viscount_dir, "ViscountUrbanMask.js"));
   /**
    * Per-Hydrological-Unit (HU) Declarative Residual Kriging, Cross-Border HYDE De-Cliffing,
    * Documented-Settlement & Dendrochronology Kernel Composer, and Census-to-Satellite Transition Engine

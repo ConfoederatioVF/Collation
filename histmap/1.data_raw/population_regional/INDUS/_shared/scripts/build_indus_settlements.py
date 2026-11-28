@@ -1893,7 +1893,7 @@ def main():
         mid_macro = max(0.25, interp_macro_pop(mid_y))
         for y in ov_bmarks:
           ep_rel = max(0.45, min(1.45, interp_macro_pop(y) / mid_macro))
-          val = max(180, int(round(base_pk * ep_rel * det_coord_factor(it["name"], it["lat"], it["lon"], 0.06))))
+          val = max(25, int(round(base_pk * ep_rel * det_coord_factor(it["name"], it["lat"], it["lon"], 0.06))))
           p_dict[str(y)] = val
         selected.append({
           "name": it["name"], "lat": it["lat"], "lon": it["lon"], "country": it["country"],
@@ -1941,7 +1941,7 @@ def main():
             cap_p = 95000 if y >= 1757 else (65000 if y >= 1526 else (42000 if y >= 1206 else (28000 if y >= 750 else (18000 if y >= -500 else 4500))))
             scale_y = macro_urban_scale_ratio(y)
             est = int(round(p1901 * scale_y * cf))
-            est = max(180, min(cap_p, est))
+            est = max(25, min(cap_p, est))
             p_dict[str(y)] = est
           if not p_dict:
             continue

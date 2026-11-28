@@ -1,17 +1,18 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let hlp_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountHUResidualHelpers.js"))) ?
-  path.join(__dirname, "ViscountHUResidualHelpers.js") :
-  path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js");
-let um_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountUrbanMask.js"))) ?
-  path.resolve(__dirname, "../ViscountUrbanMask.js") :
-  path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountUrbanMask.js");
-let ViscountHUResidualHelpers = global.ViscountHUResidualHelpers || require(hlp_p).ViscountHUResidualHelpers;
-let ViscountUrbanMask = global.ViscountUrbanMask || require(um_p).ViscountUrbanMask;
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let centaur_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountHUResidualHelpers.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountUrbanMask.js"))) ?
+    path.resolve(__dirname, "..") :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountHUResidualHelpers && typeof require !== "undefined")
+    require(path.join(centaur_dir, "ViscountHUResidualHelpers.js"));
+  if (!global.ViscountUrbanMask && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountUrbanMask.js"));
   /**
    * CENTAUR-II Pycnophylactic (Mass-Conserving) 5-Arcminute Dasymetric Detail & High-Frequency-Preserving
    * Cross-Border HYDE De-Cliffer. Enforces strict macro-regional & per-HU mass invariance so dasymetric

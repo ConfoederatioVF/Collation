@@ -279,8 +279,8 @@
       for (let i = 0; i < config_files.length; i++) {
         let cfg_spec = config_files[i];
         let candidates = [
-          `./common/stadester/${cfg_spec.file}`,
-          (typeof __dirname !== "undefined") ? path.resolve(__dirname, `../../../../common/stadester/${cfg_spec.file}`) : null
+          (typeof __dirname !== "undefined") ? path.resolve(__dirname, cfg_spec.file) : null,
+          `./histmap/2.data_cleaning/population_Stadester/config/${cfg_spec.file}`
         ];
         for (let x = 0; x < candidates.length; x++) {
           let candidate_path = candidates[x];

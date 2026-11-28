@@ -15,6 +15,62 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
     SURVEY_DESC_SEMI_RE: /(?:site:|near\b|munitions|capital\b|port\b|hub\b|assr\b|ao\b|incl\.|^\s*\d+[A-Z]{2}\d+|^\s*\d+$|^\s*IX\b|^\s*[A-Z]$|^\s*\d+\s*m\.\s*p\.)/i,
 
     /**
+     * Checks whether a candidate string matches any hard heritage/archaeological/museum POI pattern not in the settlement allowlist.
+     * @alias city_metadata_merger.isBlockedHeritagePoi
+     *
+     * @param {string} arg0_name
+     *
+     * @returns {boolean}
+     */
+    isBlockedHeritagePoi (arg0_name) {
+      //Convert from parameters
+      let raw_name = String(arg0_name || "").trim();
+
+      //Guard clauses
+      if (!raw_name) return true;
+
+      //Declare local instance variables
+      if (!this._heritage_cache) {
+        let allow = new Set();
+        let hard_res = [];
+        let preserve_res = [];
+        let svea_root = viscount_audit_utils.findSveaRoot(__dirname) || path.resolve(__dirname, "../../../..");
+        let lex_path = path.join(svea_root, "histmap/2.data_cleaning/population_Stadester/config/heritage_toponym_lexicon.json5");
+        if (fs.existsSync(lex_path)) {
+          let lex = JSON5.parse(fs.readFileSync(lex_path, "utf8"));
+          let raw_allow = Array.isArray(lex.genuine_settlement_allowlist) ? lex.genuine_settlement_allowlist : [];
+          let raw_pres = Array.isArray(lex.historical_name_preserve_patterns) ? lex.historical_name_preserve_patterns : [];
+          let cats = (lex.multilingual_poi_categories && typeof lex.multilingual_poi_categories === "object")
+            ? lex.multilingual_poi_categories : {};
+          for (let i = 0; i < raw_allow.length; i++) {
+            let s = String(raw_allow[i] || "").trim().toLowerCase();
+            if (s) allow.add(s);
+          }
+          for (let i = 0; i < raw_pres.length; i++) preserve_res.push(new RegExp(raw_pres[i], "i"));
+          let c_keys = Object.keys(cats);
+          for (let i = 0; i < c_keys.length; i++) {
+            let arr = Array.isArray(cats[c_keys[i]]) ? cats[c_keys[i]] : [];
+            for (let x = 0; x < arr.length; x++) hard_res.push(new RegExp(arr[x], "i"));
+          }
+        }
+        this._heritage_cache = { allow: allow, hard_res: hard_res, preserve_res: preserve_res };
+      }
+      let cache = this._heritage_cache;
+
+      //Function body
+      if (cache.allow.has(raw_name.toLowerCase())) return false;
+      for (let i = 0; i < cache.preserve_res.length; i++) {
+        if (cache.preserve_res[i].test(raw_name)) return false;
+      }
+      for (let i = 0; i < cache.hard_res.length; i++) {
+        if (cache.hard_res[i].test(raw_name)) return true;
+      }
+
+      //Return statement
+      return false;
+    },
+
+    /**
      * Cleans HTML entities, apostrophe-hacek defects, UTF-8 mojibake, and semicolon descriptor spam into clean alias tokens.
      * @alias city_metadata_merger.cleanAliasTokens
      *
@@ -122,7 +178,7 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
           dropped++;
           continue;
         }
-        if (!verified && viscount_entity_audit.isSuspiciousToponym(h_name, profiles)) {
+        if (!verified && (viscount_entity_audit.isSuspiciousToponym(h_name, profiles) || this.isBlockedHeritagePoi(h_name))) {
           dropped++;
           continue;
         }
@@ -538,6 +594,7 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
         let nm = this.stripParenthetical(e.name);
         if (this.isCorruptedCityName(nm) || !viscount_entity_audit.isValidCalendarDate(e.date)) continue;
         if (mun_regexes.some(function (arg0_r) { return arg0_r.test(nm); })) continue;
+        if (!incoming_verified && this.isBlockedHeritagePoi(nm)) continue;
         clean_incoming.push({ date: String(e.date).trim(), name: nm, prio: incoming_verified ? 4 : (incoming_is_pass2 ? 1 : 2) });
       }
 

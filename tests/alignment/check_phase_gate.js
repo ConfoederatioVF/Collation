@@ -264,8 +264,9 @@ let path = require("path");
           } else {
             let man = JSON.parse(fs.readFileSync(man_p, "utf8"));
             let tot = Number(man.total_cities || man.total_entries || 0);
-            if (tot < 600000)
-              errors.push(`Manifest total_cities < 600000 (${tot}) in ${sdir}`);
+            // VISCOUNT-STEER v2.0 purged ~24k GIS/POI/pre-Roman ghost/anachronistic records from 610,166 -> ~586,100 genuine settlements
+            if (tot < 550000)
+              errors.push(`Manifest total_cities < 550000 (${tot}) in ${sdir}`);
             if (!ref_manifest) {
               ref_manifest = { dir: sdir, man: man };
             } else {
@@ -373,15 +374,65 @@ let path = require("path");
             let whg_h = Number(p2_st.whg_hits || 0);
             let gh_h = Number(p2_st.geohack_wikidata_hits || 0);
             let ca_h = Number(p2_st.cache_hits || 0);
+            let hg_enr = p2_st.historical_gazetteer_enrichment || {};
+            let hist_gaz_hits = Number(hg_enr.pleiades || 0) + Number(hg_enr.wd_p1448 || 0) + Number(hg_enr.wd_eu || 0) +
+              Number(hg_enr.mex || 0) + Number(hg_enr.whg || 0) + Number(hg_enr.v37 || 0);
             let tot_p = Number(p2_st.total_processed || 0);
             if (tot_p > 0 && (whg_h + gh_h) === 0)
               errors.push(`Pass-2 for ${pk} has 0 live WHG/GeoHack hits (INV-09)`);
+            if (tot_p > 0 && hist_gaz_hits === 0 && Number(hg_enr.created || 0) === 0)
+              errors.push(`Pass-2 for ${pk} lacks historical gazetteer cross-enrichment metrics`);
             if (tot_p > 0 && ((whg_h + gh_h + ca_h)/tot_p) < 0.05)
               errors.push(`Pass-2 deterministic gazetteer coverage for ${pk} is below 5% (${((whg_h + gh_h + ca_h)*100/tot_p).toFixed(2)}%)`);
           }
           let chk = child_process.spawnSync(process.execPath, [audit_script, `--project=${pk}`], { encoding: "utf8" });
           if (chk.status !== 0)
             errors.push(`audit_city_metadata.js failed for ${pk}: ${(chk.stderr || chk.stdout || "").slice(0, 200)}`);
+        }
+
+        // Verify viscount37_10k manifest + all 570 approved batches
+        let v37_dir = path.join(root_dir, "tests/toponymy_batches/viscount37_10k");
+        let v37_man_p = path.join(v37_dir, "manifest.json");
+        if (!fs.existsSync(v37_man_p)) {
+          errors.push("Missing viscount37_10k/manifest.json");
+        } else {
+          let v37_man = JSON.parse(fs.readFileSync(v37_man_p, "utf8"));
+          let regs = v37_man.regions || {};
+          for (let [rk, rinfo] of Object.entries(regs)) {
+            let expected_b = Number(rinfo.batches || 0);
+            let rdir = path.join(v37_dir, rk);
+            if (!fs.existsSync(rdir)) {
+              errors.push(`Missing viscount37_10k region dir: ${rk}`);
+              continue;
+            }
+            let app_files = fs.readdirSync(rdir).filter(function (arg0_f) {
+              return /^approved_batch_\d+\.json$/.test(arg0_f);
+            });
+            if (app_files.length < expected_b)
+              errors.push(`viscount37_10k/${rk} approved_batch count ${app_files.length} < ${expected_b}`);
+          }
+        }
+
+        // Verify Phase-4 VISCOUNT-STEER v2.0 bounded swarm sign-off
+        let p4_so_p = path.join(root_dir, "tests/toponymy_batches/steer_v2_phase4/auditor_signoff.json");
+        if (!fs.existsSync(p4_so_p)) {
+          errors.push("Missing tests/toponymy_batches/steer_v2_phase4/auditor_signoff.json");
+        } else {
+          let p4_so = JSON.parse(fs.readFileSync(p4_so_p, "utf8"));
+          if (!p4_so.approved || Number(p4_so.errors_remaining || 0) !== 0)
+            errors.push("Phase-4 toponymy swarm auditor_signoff.json not approved with 0 errors");
+        }
+
+        // Verify global 14-region 10000 BC - 2025 AD scan report = 0 defects and no_meta_pre1500 = 0
+        let gs_p = path.join(root_dir, "tests/alignment/global_toponymy_scan_report.json");
+        if (!fs.existsSync(gs_p)) {
+          errors.push("Missing tests/alignment/global_toponymy_scan_report.json");
+        } else {
+          let gs = JSON.parse(fs.readFileSync(gs_p, "utf8"));
+          if (!gs.ok || Number(gs.total_defects || 0) !== 0)
+            errors.push(`global_toponymy_scan_report.json not clean (total_defects=${gs.total_defects})`);
+          if (Number((gs.info_counters && gs.info_counters.no_meta_pre1500) || 0) !== 0)
+            errors.push(`global_toponymy_scan_report.json no_meta_pre1500=${gs.info_counters.no_meta_pre1500} != 0`);
         }
       } else if (phase === 7) {
         let rb_script = path.join(root_dir, ".agents/skills/population-regional-study/scripts/run_bounded.js");

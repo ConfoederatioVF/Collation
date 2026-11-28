@@ -1,12 +1,16 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let { ViscountRuralSuitability } = global.ViscountRuralSuitability ? global : require("./ViscountRuralSuitability.js");
-let { ViscountTerrainSuitability } = global.ViscountTerrainSuitability ? global : require("./ViscountTerrainSuitability.js");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountRuralSuitability && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountRuralSuitability.js"));
+  if (!global.ViscountTerrainSuitability && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountTerrainSuitability.js"));
   /**
    * 5-arcminute (`4320x2160`) Biophysical Covariate Loader, Fluvial/Coastal Proximity Distance Engine,
    * Palaeoglacial Envelope Generator, Urban-Masked HYDE Rural De-Cliffer and Non-Negative Least Squares (NNLS)

@@ -34,6 +34,66 @@ PLEIADES_PLACES_PATH = os.path.join(POP_REG_DIR, "MAGNETIC", "_shared", "settlem
 PLEIADES_NAMES_PATH = os.path.join(GIS_CACHE_DIR, "pleiades_names_latest.csv.gz")
 WD_EU_PATH = os.path.join(POP_REG_DIR, "MAGNETIC", "_shared", "settlement_sources", "wikidata_europe_attestations.json")
 MEX_AHL_PATH = os.path.join(POP_REG_DIR, "JAGUAR", "_shared", "settlement_sources", "parsed", "mexico_ahl_historical_names.json")
+HERITAGE_LEXICON_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "population_Stadester", "config", "heritage_toponym_lexicon.json5")
+_HERITAGE_CACHE = None
+
+
+def load_heritage_lexicon_filters():
+  global _HERITAGE_CACHE
+  if _HERITAGE_CACHE is not None:
+    return _HERITAGE_CACHE
+  allow = set()
+  preserve = []
+  hard_res = []
+  if os.path.exists(HERITAGE_LEXICON_PATH):
+    try:
+      with open(HERITAGE_LEXICON_PATH, "r", encoding="utf-8") as fh:
+        raw_txt = fh.read()
+      try:
+        import json5 as _j5
+        lex = _j5.loads(raw_txt)
+      except Exception:
+        cleaned = re.sub(r"(?m)^\s*//.*$", "", raw_txt)
+        cleaned = re.sub(r"([,{\[]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:", r'\1"\2":', cleaned)
+        cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
+        lex = json.loads(cleaned)
+      for s in lex.get("genuine_settlement_allowlist", []):
+        if s:
+          allow.add(str(s).strip().lower())
+      for p in lex.get("historical_name_preserve_patterns", []):
+        try:
+          preserve.append(re.compile(p, re.IGNORECASE))
+        except Exception:
+          pass
+      cats = lex.get("multilingual_poi_categories", {}) or {}
+      for arr in cats.values():
+        if not isinstance(arr, list):
+          continue
+        for pat in arr:
+          try:
+            hard_res.append(re.compile(pat, re.IGNORECASE))
+          except Exception:
+            pass
+    except Exception:
+      pass
+  _HERITAGE_CACHE = (allow, preserve, hard_res)
+  return _HERITAGE_CACHE
+
+
+def is_hard_heritage_poi(arg0_name):
+  nm = str(arg0_name or "").strip()
+  if not nm:
+    return True
+  allow, preserve, hard_res = load_heritage_lexicon_filters()
+  if nm.lower() in allow:
+    return False
+  for rx in preserve:
+    if rx.search(nm):
+      return False
+  for rx in hard_res:
+    if rx.search(nm):
+      return True
+  return False
 
 USER_AGENT = "SVEA-Viscount-Pass2-Toponymy/3.0 (https://confoederatio.org; deterministic-seeder)"
 NON_LATIN_RE = re.compile(r"[\u0370-\u03FF\u0400-\u04FF\u0530-\u058F\u0590-\u05FF\u0600-\u06FF\u0900-\u097F\u0E00-\u0E7F\u10A0-\u10FF\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF]")
@@ -191,6 +251,7 @@ def fetch_wikidata_p1448():
   while offset < max_rows:
     q = (
       "SELECT ?item ?coord ?name ?start WHERE { "
+      "?item wdt:P31/wdt:P279* wd:Q486972 . "
       "?item p:P1448 ?st . ?st ps:P1448 ?name . ?st pq:P580 ?start . ?item wdt:P625 ?coord . "
       f"}} LIMIT {limit} OFFSET {offset}"
     )
@@ -260,13 +321,15 @@ def seed_wikidata_p1448(arg0_grid, arg1_cache):
     lat = r["lat"]
     lng = r["lng"]
     r_stem = r["stem"]
+    if is_hard_heritage_poi(r.get("name", "")):
+      continue
     for item in iter_nearby(arg0_grid, lat, lng):
       d_km = haversine_km(lat, lng, item["lat"], item["lng"])
       if d_km > 6.0:
         continue
       i_stem = item["stem"]
-      stem_ok = bool(r_stem and i_stem and (r_stem == i_stem or r_stem in i_stem or i_stem in r_stem))
-      if not (stem_ok or d_km <= 0.35):
+      stem_ok = bool(r_stem and i_stem and r_stem == i_stem)
+      if not stem_ok:
         continue
       ckey = item["ckey"]
       ent = arg1_cache.get(ckey)
@@ -404,7 +467,7 @@ def seed_local_historical(arg0_grid, arg1_cache):
         yr = int(rec.get("y"))
       except Exception:
         continue
-      if not nm or not is_valid_year(yr):
+      if not nm or not is_valid_year(yr) or is_hard_heritage_poi(nm):
         continue
       st = normalise_stem(nm)
       if not st:

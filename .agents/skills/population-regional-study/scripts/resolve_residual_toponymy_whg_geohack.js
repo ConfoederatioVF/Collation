@@ -1,6 +1,7 @@
 //Import modules
 let fs = require("fs");
 let https = require("https");
+let JSON5 = require("json5");
 let path = require("path");
 let { viscount_audit_utils } = require("./viscount_audit_utils");
 let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit");
@@ -98,6 +99,62 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
 
       //Return statement
       return s;
+    },
+
+    /**
+     * Checks whether a candidate string matches any hard heritage/archaeological/museum POI pattern not in the settlement allowlist.
+     * @alias residual_toponymy_resolver.isBlockedHeritagePoi
+     *
+     * @param {string} arg0_name
+     *
+     * @returns {boolean}
+     */
+    isBlockedHeritagePoi (arg0_name) {
+      //Convert from parameters
+      let raw_name = String(arg0_name || "").trim();
+
+      //Guard clauses
+      if (!raw_name) return true;
+
+      //Declare local instance variables
+      if (!this._heritage_cache) {
+        let allow = new Set();
+        let hard_res = [];
+        let preserve_res = [];
+        let svea_root = viscount_audit_utils.findSveaRoot(__dirname) || path.resolve(__dirname, "../../../..");
+        let lex_path = path.join(svea_root, "histmap/2.data_cleaning/population_Stadester/config/heritage_toponym_lexicon.json5");
+        if (fs.existsSync(lex_path)) {
+          let lex = JSON5.parse(fs.readFileSync(lex_path, "utf8"));
+          let raw_allow = Array.isArray(lex.genuine_settlement_allowlist) ? lex.genuine_settlement_allowlist : [];
+          let raw_pres = Array.isArray(lex.historical_name_preserve_patterns) ? lex.historical_name_preserve_patterns : [];
+          let cats = (lex.multilingual_poi_categories && typeof lex.multilingual_poi_categories === "object")
+            ? lex.multilingual_poi_categories : {};
+          for (let i = 0; i < raw_allow.length; i++) {
+            let s = String(raw_allow[i] || "").trim().toLowerCase();
+            if (s) allow.add(s);
+          }
+          for (let i = 0; i < raw_pres.length; i++) preserve_res.push(new RegExp(raw_pres[i], "i"));
+          let c_keys = Object.keys(cats);
+          for (let i = 0; i < c_keys.length; i++) {
+            let arr = Array.isArray(cats[c_keys[i]]) ? cats[c_keys[i]] : [];
+            for (let x = 0; x < arr.length; x++) hard_res.push(new RegExp(arr[x], "i"));
+          }
+        }
+        this._heritage_cache = { allow: allow, hard_res: hard_res, preserve_res: preserve_res };
+      }
+      let cache = this._heritage_cache;
+
+      //Function body
+      if (cache.allow.has(raw_name.toLowerCase())) return false;
+      for (let i = 0; i < cache.preserve_res.length; i++) {
+        if (cache.preserve_res[i].test(raw_name)) return false;
+      }
+      for (let i = 0; i < cache.hard_res.length; i++) {
+        if (cache.hard_res[i].test(raw_name)) return true;
+      }
+
+      //Return statement
+      return false;
     },
 
     /**
@@ -614,7 +671,7 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
           for (let k_i = 0; k_i < sorted_keys.length; k_i++) {
             let dk = sorted_keys[k_i];
             let nv = that.cleanToLatin(resolved_names[dk]);
-            if (!nv || nv.toLowerCase() === prev_low) continue;
+            if (!nv || nv.toLowerCase() === prev_low || that.isBlockedHeritagePoi(nv)) continue;
             clean_names[dk] = nv;
             prev_low = nv.toLowerCase();
           }

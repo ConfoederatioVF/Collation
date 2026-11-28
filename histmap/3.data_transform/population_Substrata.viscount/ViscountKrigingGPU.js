@@ -1,24 +1,27 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { VISCOUNT_OPENCL_KERNELS } = global.VISCOUNT_OPENCL_KERNELS ? global : require("./ViscountKrigingGPUKernels.js");
-
-if (!global.GeoPNG || !global.GeoPNG.gpu) {
-  let gpu_candidates = [
-    path.resolve(__dirname, "../../../UF/js/geospatiale/files/png/png_gpu_framework.js"),
-    path.resolve(process.cwd(), "UF/js/geospatiale/files/png/png_gpu_framework.js")
-  ];
-
-  for (let i = 0; i < gpu_candidates.length; i++) {
-    if (fs.existsSync(gpu_candidates[i])) {
-      try { require(gpu_candidates[i]); } catch (e) {}
-      break;
-    }
-  }
-}
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.VISCOUNT_OPENCL_KERNELS && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountKrigingGPUKernels.js"));
+
+  if (!global.GeoPNG || !global.GeoPNG.gpu) {
+    let gpu_candidates = [
+      ...(typeof __dirname !== "undefined" ? [path.resolve(__dirname, "../../../UF/js/geospatiale/files/png/png_gpu_framework.js")] : []),
+      path.resolve(process.cwd(), "UF/js/geospatiale/files/png/png_gpu_framework.js")
+    ];
+
+    for (let i = 0; i < gpu_candidates.length; i++) {
+      if (fs.existsSync(gpu_candidates[i])) {
+        try { require(gpu_candidates[i]); } catch (e) {}
+        break;
+      }
+    }
+  }
   let _asF32 = function (arg0_arr) {
     if (!arg0_arr) return null;
     if (arg0_arr instanceof Float32Array) return arg0_arr;

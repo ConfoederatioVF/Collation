@@ -1,11 +1,9 @@
-//Import modules
-let fs = global.fs || require("fs");
-let JSON5 = global.JSON5 || require("json5");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let JSON5 = global.JSON5 || require("json5");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
   /**
    * Extracts and aggregates documented Stadestér settlement time-series and 5-arcminute (`4320x2160`)
    * habitation pixel indices directly from regional Operation Viscount `*_gazetteers.json5` manifests
@@ -416,5 +414,6 @@ let { PNG } = global.pngjs || require("pngjs");
 if (typeof module !== "undefined" && module.exports)
   module.exports = { ViscountSettlementAnchors: global.ViscountSettlementAnchors };
 
-if (require.main === module)
+if (typeof require !== "undefined" && typeof module !== "undefined" && require.main === module &&
+    typeof module.filename === "string" && /ViscountSettlementAnchors\.js$/i.test(module.filename))
   global.ViscountSettlementAnchors.buildAllRegionalAnchors(process.cwd());

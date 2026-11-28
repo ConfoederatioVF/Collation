@@ -711,7 +711,7 @@ def load_historical_arch_pool(polys, papua_prep):
       if not nm or len(nm) < 3 or len(nm) > 45:
         continue
       if any(k in nl or k in desc for k in ("gua", "leang", "liang", "prasejarah", "megalit")):
-        sy, ey, pk = -8000, -500, 450
+        sy, ey, pk = -8000, -500, int(18 + (abs(hash(nm)) % 28))
       elif any(k in nl or k in desc for k in ("candi", "sriwijaya", "mataram", "majapahit", "singasari", "kediri")):
         sy, ey, pk = 650, 1520, 2400
       else:
@@ -803,7 +803,7 @@ def load_historical_arch_pool(polys, papua_prep):
         continue
       desc = (str(r.get("desc") or "") + " " + raw_n).lower()
       if any(k in desc for k in ("paleolith", "palaeolith", "pleistocene", "hoabinh", "cave", "gua ", "liang", "leang", "rock shelter")):
-        sy, ey, pk = -9000, -1000, 380
+        sy, ey, pk = -9000, -1000, int(16 + (abs(hash(nm)) % 28))
       elif any(k in desc for k in ("neolith", "shell midden", "austronesian", "lapita")):
         sy, ey, pk = -3500, -500, 620
       elif any(k in desc for k in ("bronze", "iron", "dong son", "sa huynh", "megalith", "jar burial", "ban chiang")):

@@ -166,5 +166,16 @@ let path = require("path");
   assert.ok(!mock_frontier["Gross Legitten-Germany"] && mock_frontier["Turgenevo-Russia"], "other_names cross-frontier match MUST merge into Turgenevo");
   assert.strictEqual(mock_frontier["Turgenevo-Russia"].population[1910], 420, "Turgenevo MUST retain pre-1945 population");
 
+  //8. Modern-survey prehistoric name cleaning (SC-30)
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("RAF St Athans"), "St Athan");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Langeled Receiving Facilities Easington"), "Easington");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Marne Barracks Catterick Richmondshire"), "Catterick");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Wishaw Hall Farm (M6 Toll site 19"), "Wishaw");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Sumburgh Airport"), "Sumburgh");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Vialіkіja Matykaly"), "Vialikija Matykaly");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Tell Gelsenah A061"), "Tell Gelsenah");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("Rural Municipality of Armstrong"), "Armstrong");
+  assert.strictEqual(norm.cleanPrehistoricModernSurveyName("2 Peremoha Mediaeval Hillfort"), "Peremoha Mediaeval Hillfort");
+
   console.log("[test_uud_invariants] PASS: All INV-01, INV-02, INV-13, INV-14 assertions succeeded.");
 }

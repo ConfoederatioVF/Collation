@@ -1,11 +1,14 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let { ViscountUrbanMask } = global.ViscountUrbanMask ? global : require("./ViscountUrbanMask.js");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountUrbanMask && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountUrbanMask.js"));
   /**
    * Region-agnostic biophysical suitability, urban-masked HYDE 3.5 rural habitation and constrained WLS
    * Non-Negative Least Squares (NNLS) residual kriging covariate utilities ported from POLARIS

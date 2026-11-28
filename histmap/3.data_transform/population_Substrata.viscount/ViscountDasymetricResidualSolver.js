@@ -1,10 +1,13 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { ViscountKrigingGPU } = global.ViscountKrigingGPU ? global : require("./ViscountKrigingGPU.js");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountKrigingGPU && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountKrigingGPU.js"));
   /**
    * Terrain-Barrier-Aware Tightened Signed Residual Matérn (`nu = 3/2`) Solver & Multi-Period Evaluator
    * for Operation Viscount Dasymetric Residual Kriging across all macro-regions.
@@ -454,9 +457,9 @@ let { ViscountKrigingGPU } = global.ViscountKrigingGPU ? global : require("./Vis
 
       //Declare local instance variables
       let { ViscountBiophysicalCovariates } = global.ViscountBiophysicalCovariates ?
-        global : require(path.join(__dirname, "ViscountBiophysicalCovariates.js"));
+        global : require(path.join(viscount_dir, "ViscountBiophysicalCovariates.js"));
       let { ViscountHUResidualKriging } = global.ViscountHUResidualKriging ?
-        global : require(path.join(__dirname, "centaur/ViscountHUResidualKriging.js"));
+        global : require(path.join(viscount_dir, "centaur/ViscountHUResidualKriging.js"));
       let hab_cache = new Map();
       let n_periods = config.periods.length;
       let obs_bundle = {
@@ -544,11 +547,11 @@ let { ViscountKrigingGPU } = global.ViscountKrigingGPU ? global : require("./Vis
 
       //Declare local instance variables
       let { ViscountCentaurDasymetricDetail } = global.ViscountCentaurDasymetricDetail ?
-        global : require(path.join(__dirname, "centaur/ViscountCentaurDasymetricDetail.js"));
+        global : require(path.join(viscount_dir, "centaur/ViscountCentaurDasymetricDetail.js"));
       let { ViscountHUResidualHelpers } = global.ViscountHUResidualHelpers ?
-        global : require(path.join(__dirname, "centaur/ViscountHUResidualHelpers.js"));
+        global : require(path.join(viscount_dir, "centaur/ViscountHUResidualHelpers.js"));
       let { ViscountHUResidualKriging } = global.ViscountHUResidualKriging ?
-        global : require(path.join(__dirname, "centaur/ViscountHUResidualKriging.js"));
+        global : require(path.join(viscount_dir, "centaur/ViscountHUResidualKriging.js"));
       let bio_covs = surface.bio_covs;
       let bundle = surface.kriging_bundle;
       let cdd_cfg = (surface.hu_ctx && surface.hu_ctx.centaur_dasymetric_detail && surface.hu_ctx.centaur_dasymetric_detail.enabled) ?

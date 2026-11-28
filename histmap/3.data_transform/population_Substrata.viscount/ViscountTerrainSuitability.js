@@ -1,10 +1,13 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { ViscountUrbanMask } = global.ViscountUrbanMask ? global : require("./ViscountUrbanMask.js");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountUrbanMask && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountUrbanMask.js"));
   /**
    * 5-arcminute (`4320x2160`) Topographic Elevation/Slope/TRI Step-Band Suitability,
    * Terrain-Gated Crisp Fluvial & Coastal Corridors, and Strict Union Habitability Mask

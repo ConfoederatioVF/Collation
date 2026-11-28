@@ -1,15 +1,15 @@
-//Import modules
-let fs = global.fs || require("fs");
-let JSON5 = global.JSON5 || require("json5");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let seam_mod_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountSubstrataSeamBlend.js"))) ?
-  path.join(__dirname, "ViscountSubstrataSeamBlend.js") :
-  path.join(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountSubstrataSeamBlend.js");
-let ViscountSubstrataSeamBlend = global.ViscountSubstrataSeamBlend || require(seam_mod_p).ViscountSubstrataSeamBlend;
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let JSON5 = global.JSON5 || require("json5");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountSubstrataSeamBlend && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountSubstrataSeamBlend.js"));
   /**
    * Generalised Operation Viscount regional substrata loader, hierarchical dasymetric calibrator
    * and inverse (`z-index`) borderland mosaic engine (`z_priority = order`: `14` down to `1`).
@@ -660,7 +660,7 @@ let ViscountSubstrataSeamBlend = global.ViscountSubstrataSeamBlend || require(se
       //Declare local instance variables
       let height = 2160;
       let root_dir = (options.project_root) ? options.project_root : ((fs.existsSync("./histmap/1.data_raw")) ?
-        path.resolve(".") : path.resolve(__dirname, "../../.."));
+        path.resolve(".") : ((typeof __dirname !== "undefined") ? path.resolve(__dirname, "../../..") : path.resolve(".")));
       let manifest_abs = path.resolve(root_dir, proj_cfg.areal_masks_manifest || "");
       let width = 4320;
 

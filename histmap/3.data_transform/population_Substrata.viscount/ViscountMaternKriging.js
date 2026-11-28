@@ -1,15 +1,21 @@
-//Import modules
-let fs = global.fs || require("fs");
-let JSON5 = global.JSON5 || require("json5");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let { ViscountBiophysicalCovariates } = global.ViscountBiophysicalCovariates ? global : require("./ViscountBiophysicalCovariates.js");
-let { ViscountKrigingGPU } = global.ViscountKrigingGPU ? global : require("./ViscountKrigingGPU.js");
-let { ViscountMaternVariogram } = global.ViscountMaternVariogram ? global : require("./ViscountMaternVariogram.js");
-let { ViscountRuralSuitability } = global.ViscountRuralSuitability ? global : require("./ViscountRuralSuitability.js");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let JSON5 = global.JSON5 || require("json5");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountUrbanMask.js"))) ?
+    __dirname :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountBiophysicalCovariates && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountBiophysicalCovariates.js"));
+  if (!global.ViscountKrigingGPU && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountKrigingGPU.js"));
+  if (!global.ViscountMaternVariogram && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountMaternVariogram.js"));
+  if (!global.ViscountRuralSuitability && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountRuralSuitability.js"));
   /**
    * Config-driven Non-Stationary Empirical Paciorek-Schervish Matérn (nu = 3/2) Log-Linear Residual Kriging
    * engine generalised from `POLARIS/_shared/sites_IA_RAS/krige_sites_ia_ras.js` for all 14 Operation Viscount regions.
@@ -43,7 +49,7 @@ let { ViscountRuralSuitability } = global.ViscountRuralSuitability ? global : re
 
       //Declare local instance variables
       let config = null;
-      let config_dir = __dirname;
+      let config_dir = (typeof __dirname !== "undefined") ? __dirname : process.cwd();
       let earth_radius_km = 6371;
       let grid_h = 2160;
       let grid_w = 4320;
@@ -52,7 +58,7 @@ let { ViscountRuralSuitability } = global.ViscountRuralSuitability ? global : re
       let obs_list = [];
       let period_totals = {};
       let root_dir = (options.project_root) ? options.project_root : ((fs.existsSync("./histmap/1.data_raw")) ?
-        path.resolve(".") : path.resolve(__dirname, "../../.."));
+        path.resolve(".") : ((typeof __dirname !== "undefined") ? path.resolve(__dirname, "../../..") : path.resolve(".")));
 
       //Function body
       if (global.GeoPNG && typeof GeoPNG.applyBackgroundProcessPriority === "function") GeoPNG.applyBackgroundProcessPriority();

@@ -1,10 +1,8 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
   /**
    * Two-regime Historical County Areal Census (`1700–1870`) & Native-American/Pioneer Bleeding Frontier Engine
    * (`CENTAUR-II`). Restricts enumerated US/Canadian counties (`county_id > 0`) from prehistoric kriging while

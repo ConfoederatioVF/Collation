@@ -1,22 +1,18 @@
-//Import modules
-let fs = global.fs || require("fs");
-let path = global.path || require("path");
-let { PNG } = global.pngjs || require("pngjs");
-let drs_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountDasymetricResidualSolver.js"))) ?
-  path.resolve(__dirname, "../ViscountDasymetricResidualSolver.js") :
-  path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountDasymetricResidualSolver.js");
-let um_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountUrbanMask.js"))) ?
-  path.resolve(__dirname, "../ViscountUrbanMask.js") :
-  path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountUrbanMask.js");
-let vk_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountKrigingGPU.js"))) ?
-  path.resolve(__dirname, "../ViscountKrigingGPU.js") :
-  path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountKrigingGPU.js");
-let ViscountDasymetricResidualSolver = global.ViscountDasymetricResidualSolver || require(drs_p).ViscountDasymetricResidualSolver;
-let ViscountKrigingGPU = global.ViscountKrigingGPU || require(vk_p).ViscountKrigingGPU;
-let ViscountUrbanMask = global.ViscountUrbanMask || require(um_p).ViscountUrbanMask;
-
 //Initialise functions
 {
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+  let viscount_dir = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../ViscountUrbanMask.js"))) ?
+    path.resolve(__dirname, "..") :
+    path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
+
+  if (!global.ViscountDasymetricResidualSolver && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountDasymetricResidualSolver.js"));
+  if (!global.ViscountKrigingGPU && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountKrigingGPU.js"));
+  if (!global.ViscountUrbanMask && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountUrbanMask.js"));
   /**
    * Low-level Gaussian de-cliffing, sparse Matérn residual covariance, series interpolation,
    * modern Census/GHSL rural compositing and C1 WLS diagnostics helpers for `ViscountHUResidualKriging`.
