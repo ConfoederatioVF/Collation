@@ -1328,7 +1328,12 @@ def build_prehistoric_and_ancient_settlements(chapter_stem, domain, country_filt
 
     for row in json.load(open(os.path.join(RAW_ARCH, "wd_japan_kofun_castles.json"), encoding="utf-8")):
       lbl = str(row.get("itemLabel") or "").strip()
-      if not lbl or lbl.startswith("Q") or ("kofun" not in lbl.lower() and "site" not in lbl.lower() and "ruin" not in lbl.lower()):
+      ll = lbl.lower()
+      if not lbl or lbl.startswith("Q"):
+        continue
+      if any(bad in ll for bad in ("kofun", "kokufu", "kokufuato", "stone circle", "kiln", "gold mine", "tomb", "mound", "temple", "shrine", "castle", "haiji", "teien", "kannon", "jinya", "jokan", "jōkan", "shoen", "shōen", "kogoishi", "kōgoishi", "yakata", "clan residence", "fortified manor", "museum", "park", "-ji", "-jō", "-dera", "陣屋", "館跡", "廃寺", "庭園")):
+        continue
+      if "site" not in ll and "ruin" not in ll:
         continue
       m = re.search(r"Point\(([-\d.]+)\s+([-\d.]+)\)", str(row.get("coord") or ""))
       if not m:
@@ -1822,16 +1827,17 @@ def main():
         sdict[key] = rec_h
         used_pts.append((la, lo))
 
-      # Second pass: ingest ALL Japanese castles (1,678 jokamachi/yamajiro/jinya) & major historic temples from wd_japan_kofun_castles.json!
+      # Second pass: ingest genuine Japanese castle towns (excluding temples, shrines, ruins, kofun, kokufu, mines, kilns, stone circles) from wd_japan_kofun_castles.json
       for row in json.load(open(os.path.join(RAW_ARCH, "wd_japan_kofun_castles.json"), encoding="utf-8")):
         lbl = str(row.get("itemLabel") or "").strip()
         jl = str(row.get("jaLabel") or "").strip()
         if not lbl or lbl.startswith("Q"):
           continue
         ll = lbl.lower()
-        is_castle = ("castle" in ll or "城" in jl or "館" in jl or "陣屋" in jl)
-        is_temple = ("temple" in ll or "shrine" in ll or "寺" in jl)
-        if not (is_castle or is_temple):
+        if any(bad in ll for bad in ("temple", "shrine", "kofun", "kokufu", "kokufuato", "stone circle", "kiln", "gold mine", "ruin", "tomb", "haiji", "teien", "kannon", "jinya", "jokan", "jōkan", "shoen", "shōen", "kogoishi", "kōgoishi", "yakata", "clan residence", "fortified manor", "museum", "park", "-ji", "-jō", "-dera", "陣屋", "館跡", "廃寺", "庭園")):
+          continue
+        is_castle = ("castle" in ll or "城" in jl)
+        if not is_castle:
           continue
         cm = re.search(r"Point\(([-\d.]+)\s+([-\d.]+)\)", str(row.get("coord") or ""))
         if not cm:
@@ -1840,19 +1846,19 @@ def main():
         rid, ok = lookup_fn(la, lo)
         if not ok or not rid or rid == "ezo_hokkaido":
           continue
-        if any(haversine_km(la, lo, ula, ulo) < 3.0 for ula, ulo in used_pts):
+        if any(haversine_km(la, lo, ula, ulo) < 5.0 for ula, ulo in used_pts):
           continue
-        disp_nm = re.sub(r"\s+(?:Castle|Ruins?)$", "", lbl, flags=re.I).strip() if is_castle else lbl
-        if len(disp_nm) < 3:
-          disp_nm = lbl
+        disp_nm = re.sub(r"\s+(?:Castle|Ruins?)$", "", lbl, flags=re.I).strip()
+        if len(disp_nm) < 3 or any(bad in disp_nm.lower() for bad in ("castle", "ruin", "kofun", "kokufu", "temple", "shrine", "kiln", "mine", "stone circle", "haiji", "teien", "kannon", "jinya", "jokan", "jōkan", "shoen", "shōen", "kogoishi", "kōgoishi", "yakata", "clan residence", "fortified manor", "museum", "park", "-ji", "-jō", "-dera")):
+          continue
         key = f"{disp_nm}-Japan"
         if key in sdict:
           continue
         pdict = {}
         for yr in target_yrs:
-          if is_castle and not is_edo and yr < 1150:
+          if not is_edo and yr < 1150:
             continue
-          pdict[str(yr)] = 1800 if (is_castle and is_edo) else (1200 if is_castle else 900)
+          pdict[str(yr)] = 1800 if is_edo else 1200
         if not pdict:
           continue
         sdict[key] = {

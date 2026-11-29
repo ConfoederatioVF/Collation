@@ -76,8 +76,7 @@ CURATED_HISTORICAL_NAMES = {
     {"date": "1583.1.1", "name": "Kanazawa"},
   ],
   ("shizuoka", "Japan"): [
-    {"date": "700.1.1", "name": "Suruga Kokufu"},
-    {"date": "1585.1.1", "name": "Sunpu"},
+    {"date": "700.1.1", "name": "Sunpu"},
     {"date": "1869.6.1", "name": "Shizuoka"},
   ],
   ("fukui", "Japan"): [

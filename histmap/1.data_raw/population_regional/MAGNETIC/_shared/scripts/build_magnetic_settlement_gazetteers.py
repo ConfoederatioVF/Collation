@@ -557,7 +557,9 @@ def build_name_sanitizer():
     if is_arch:
       if re.match(r"^\d+(?:[-–]\d+)?\s+[A-Z]", nm):
         return None
-      if re.search(r"\b(?:Rowing Lake|Tunnel|Wind Farm|Halls of Residence|Rectory Farm|Fields Farm|End Farm|House Farm|Home Farm|Manor Farm|Farm|Reservoir|Pipeline|Gravel Pit|Golf Course|Business Park|Industrial Estate|Barracks|Airport|Bypass|Hotel)\b", nm, re.I):
+      if re.search(r"\b(?:Rowing Lake|Tunnel|Wind Farm|Halls of Residence|Rectory Farm|Fields Farm|End Farm|House Farm|Home Farm|Manor Farm|Farm|Reservoir|Pipeline|Gravel Pit|Golf Course|Business Park|Industrial Estate|Barracks|Airport|Bypass|Hotel|Teichos|Limen|City[- ]Gate|City[- ]Wall)\b", nm, re.I):
+        return None
+      if re.match(r"^(?:Castro (?:da|de|do|dos|das)|Monte (?:do|dos|da|das) Cast|Monte Murado|Cerco de |Teso de |Pico de los |Sra\. da |Vilamar-Os Castros|Murallas? de |Muralhas? de |Arco Romano|Gate at \d+|Hippades Gate|House of |Domus |Palace of |Farmstead |Settlement at |Site of )", nm, re.I):
         return None
     if any(ch in nm for ch in ("\ufffd", "http", "www.", "{", "}", "[", "]", "?", "*", "Ã", "â€", "È")):
       return None
@@ -1383,10 +1385,13 @@ def load_primary_corpora(clean_name, sov_polys):
   with gzip.open(os.path.join(SDIR, "pleiades_places_latest.csv.gz"), "rt", encoding="utf-8") as fh:
     for r in csv.DictReader(fh):
       ft = (r.get("featureTypes") or "").lower()
-      # Strictly genuine settlements ONLY (reject fort, villa, river, mountain, island, temple, tomb, bridge!)
-      if not any(k in ft for k in ("settlement", "city", "polis", "oppidum", "colonia", "municipium", "town", "port", "station", "archaeological-site")):
+      # Strictly genuine settlements ONLY via exact token match (avoid substring bugs like "city" matching "city-gate"/"city-wall" or "town" matching "townhouse")
+      ft_tokens = {t.strip() for t in ft.split(",") if t.strip()}
+      sett_tokens = {"settlement", "settlement-modern", "city", "polis", "oppidum", "colonia", "municipium", "town", "village", "civitas", "urbs", "vicus", "pagus", "deme", "tell", "oasis"}
+      bad_tokens = {"city-gate", "city-wall", "townhouse", "wall", "wall-2", "gate", "arch", "port", "harbor", "harbour", "station", "fort", "fort-2", "villa", "tomb", "cemetery", "sanctuary", "temple", "temple-2", "church", "abbey", "monastery", "bath", "bridge", "aqueduct", "road", "river", "mountain", "cape", "island", "mine", "mine-2", "quarry", "kiln", "monument", "cave", "findspot", "theatre", "amphitheatre", "circus", "stadium", "architecturalcomplex", "numbered feature", "unlocated", "region", "people", "label", "water-open", "estuary", "archaeological-site"}
+      if not (ft_tokens & sett_tokens):
         continue
-      if any(bad in ft for bad in ("tomb", "cemetery", "sanctuary", "temple", "bath", "bridge", "aqueduct", "road", "river", "mountain", "cape", "island", "fort", "villa", "unlocated", "region", "people", "label")):
+      if (ft_tokens & bad_tokens) and not (ft_tokens & {"settlement", "settlement-modern", "city", "polis", "colonia", "municipium", "civitas", "town", "village"}):
         continue
       try:
         lat, lon = float(r["reprLat"]), float(r["reprLong"])
@@ -1419,8 +1424,8 @@ def load_primary_corpora(clean_name, sov_polys):
         "source": "Pleiades_Ancient_World_Gazetteer", "is_crowd": False,
       })
 
-  # Strictly settlement-filtered DARE Roman Empire (city/civitas/oppidum/town/settlement/port/mansio station; ZERO rivers/capes/forts/villas!)
-  dare_allowed = {"city", "civitas", "iron-age oppidum", "late-roman oppidum", "town", "settlement", "port", "station"}
+  # Strictly settlement-filtered DARE Roman Empire (city/civitas/oppidum/town/settlement; ZERO rivers/capes/forts/villas/ports/stations!)
+  dare_allowed = {"city", "civitas", "iron-age oppidum", "late-roman oppidum", "town", "settlement"}
   dare_p = os.path.join(ARAW, "dare_roman_empire.json")
   if os.path.isfile(dare_p):
     dare = json.load(open(dare_p, encoding="utf-8", errors="replace"))

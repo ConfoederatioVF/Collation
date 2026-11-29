@@ -650,12 +650,13 @@ def load_chgis_towns_and_stations():
 def load_relicsatlas_by_era():
   """Loads RelicsAtlas National Key Cultural Relics (5,060) filtered to genuine walled cities, historic towns, ancient ruins & settlement-anchored heritage by dynasty."""
   ra = json.load(open(os.path.join(RAW_ARCH, "cn_relicsatlas_heritage_sites.json"), encoding="utf-8"))
-  sett_kw = ("故城", "古城", "城址", "遗址", "古镇", "古村", "卫城", "所城", "堡", "都城", "王城", "宫城", "皇城", "关", "寨", "驿", "窑", "盐井", "会馆", "书院", "村落", "民居", "土楼", "碉楼", "古城墙")
-  # Reject strictly modern revolutionary/non-settlement isolated objects (burials, individual stone tablets, modern memorials)
+  sett_kw = ("故城", "古城", "城址", "遗址", "古镇", "古村", "卫城", "所城", "堡", "都城", "王城", "宫城", "皇城", "关", "寨", "驿", "村落", "土楼", "碉楼")
+  # Reject strictly modern revolutionary/non-settlement isolated objects (burials, individual stone tablets, modern memorials, kilns, mines, aqueducts, temples)
   reject_kw = (
     "旧石器", "革命", "烈士", "故居", "旧址", "红军", "抗日", "纪念", "起义",
     "皇陵", "陵", "墓", "碑", "造像", "岩画", "崖画", "灯塔", "办事处",
     "司令部", "指挥部", "讲习所", "石经", "铁塔", "木塔", "佛像", "千佛",
+    "窑", "矿", "冶", "炮台", "水渠", "渡槽", "惨案", "会议", "造纸", "兵工厂", "城墙", "门楼", "寺", "庙", "宫",
   )
   era_map = [
     ("preqin", ("新石器", "夏", "商", "周", "春秋", "战国", "青铜")),
@@ -895,6 +896,9 @@ def load_tw_boch_heritage():
       if not nm_zh:
         continue
       period_s = str(props.get("period") or "").strip()
+      # Reject non-settlement infrastructure/monuments (aqueducts, batteries, temples, shrines, tombs, gates, lighthouses, bridges)
+      if any(bad in nm_zh for bad in ("水圳", "渡槽", "水渠", "門樓", "砲台", "炮台", "廟", "寺", "宮", "祠", "燈塔", "橋", "墓", "碑", "書院")):
+        continue
       # Skip purely Japanese-era / post-war buildings for pre-1800 chapters unless archaeological
       is_arch = fn in ("tw_heritage_a_11.js", "tw_heritage_a_12.js") or ("遺址" in nm_zh)
       if not is_arch and any(k in period_s for k in ("日治", "民國", "戰後")):
@@ -1268,7 +1272,7 @@ def load_wikidata_and_osm_jade():
       nm = clean_name(lbl)
       if not nm or len(nm) < 3 or len(nm) > 26:
         continue
-      if any(rk in nm.lower() for rk in ("tomb", "mausoleum", "grave", "stele", "statue", "buddha", "pagoda", "museum", "school", "university", "station", "bridge", "church", "cathedral", "former residence", "headquarters", "memorial", "khirigsuur", "kurgan", "burial", "cemetery", "petroglyph", "deer stone", "gol mod", "tsatsyn ereg", "tavan tolgoi", "tsaram", "ulaan uushig", "noyon uul", "burkhan tolgoi")):
+      if any(rk in nm.lower() for rk in ("tomb", "mausoleum", "grave", "stele", "statue", "buddha", "pagoda", "museum", "school", "university", "station", "bridge", "church", "cathedral", "former residence", "headquarters", "memorial", "khirigsuur", "kurgan", "burial", "cemetery", "petroglyph", "deer stone", "gol mod", "tsatsyn ereg", "tavan tolgoi", "tsaram", "ulaan uushig", "noyon uul", "burkhan tolgoi", "temple", "shrine", "palace", "kiln", "mine", "relics", "aqueduct", "battery", "armory", "armoury", "paper mill", "massacre", "conference", "gate tower", "site of", "grotto", "wall", "circuit", "fortress", "castle", "monastery", "hexian man")):
         continue
       inc_s = (r.get("inception") or {}).get("value", "")
       ym = yr_re.match(inc_s)

@@ -375,11 +375,24 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
       let hits = (geo_res && geo_res.query && Array.isArray(geo_res.query.geosearch)) ? geo_res.query.geosearch : [];
       if (hits.length === 0) return { hit: false, names: timeline };
 
+      let BLOCKED_WIKIDATA_P31_QIDS = new Set([
+        "Q839954", "Q23413", "Q57821", "Q82117", "Q16748868", "Q44539", "Q16970",
+        "Q44613", "Q16560", "Q381885", "Q39614", "Q474", "Q4989906", "Q179049",
+        "Q473972", "Q4022", "Q8502", "Q283202", "Q44782", "Q109607", "Q751876",
+        "Q12280", "Q820477", "Q3914", "Q3918", "Q33506", "Q928830", "Q55488", "Q210272"
+      ]);
+      let SETTLEMENT_WIKIDATA_P31_QIDS = new Set([
+        "Q486972", "Q515", "Q3957", "Q532", "Q15284", "Q2074737", "Q484170",
+        "Q747074", "Q262166", "Q1549591"
+      ]);
+
       let matched_title = "";
       for (let i = 0; i < hits.length; i++) {
-        let h_stem = viscount_entity_audit.normaliseEntityStem(hits[i].title || "");
+        let cand_title = String(hits[i].title || "");
+        if (!cand_title || this.isBlockedHeritagePoi(cand_title)) continue;
+        let h_stem = viscount_entity_audit.normaliseEntityStem(cand_title);
         if (target_stem && h_stem && (h_stem === target_stem || h_stem.includes(target_stem) || target_stem.includes(h_stem))) {
-          matched_title = hits[i].title;
+          matched_title = cand_title;
           break;
         }
       }
@@ -395,6 +408,14 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
         let wd_url = `https://www.wikidata.org/w/api.php?action=wbgetentities&ids=${encodeURIComponent(qid)}&props=labels|claims&format=json`;
         let wd_res = await this.fetchJson(wd_url, 8000);
         let ent = (wd_res && wd_res.entities && wd_res.entities[qid]) ? wd_res.entities[qid] : null;
+        if (ent && ent.claims && Array.isArray(ent.claims.P31)) {
+          let p31_ids = ent.claims.P31.map(function (arg0_c) {
+            return arg0_c && arg0_c.mainsnak && arg0_c.mainsnak.datavalue && arg0_c.mainsnak.datavalue.value && arg0_c.mainsnak.datavalue.value.id;
+          }).filter(Boolean);
+          let has_blocked_p31 = p31_ids.some(function (arg0_id) { return BLOCKED_WIKIDATA_P31_QIDS.has(arg0_id); });
+          let has_sett_p31 = p31_ids.some(function (arg0_id) { return SETTLEMENT_WIKIDATA_P31_QIDS.has(arg0_id); });
+          if (has_blocked_p31 && !has_sett_p31) return { hit: false, names: {} };
+        }
         if (ent && ent.claims && Array.isArray(ent.claims.P1448)) {
           let p1448 = ent.claims.P1448;
           for (let i = 0; i < p1448.length; i++) {
@@ -413,12 +434,12 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
             let auth_langs = this.inferAuthorityLanguagesAtCoord(lng, lat, yr, states_index);
             if (val.language && !auth_langs.includes(val.language) && val.language !== "en") continue;
             let clean_nm = this.cleanToLatin(val.text);
-            if (clean_nm) timeline[`${yr}.${mo}.${dy}`] = clean_nm;
+            if (clean_nm && !this.isBlockedHeritagePoi(clean_nm)) timeline[`${yr}.${mo}.${dy}`] = clean_nm;
           }
         }
         if (Object.keys(timeline).length === 0 && ent && ent.labels && ent.labels.en && ent.labels.en.value) {
           let en_clean = this.cleanToLatin(ent.labels.en.value);
-          if (en_clean) {
+          if (en_clean && !this.isBlockedHeritagePoi(en_clean)) {
             let ey = Number.isFinite(Number(item.earliest_year)) ? Number(item.earliest_year) : 1900;
             if (ey === 0) ey = -1;
             timeline[`${ey}.1.1`] = en_clean;
@@ -428,7 +449,7 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
 
       if (Object.keys(timeline).length === 0) {
         let title_clean = this.cleanToLatin(matched_title);
-        if (title_clean) {
+        if (title_clean && !this.isBlockedHeritagePoi(title_clean)) {
           let ey = Number.isFinite(Number(item.earliest_year)) ? Number(item.earliest_year) : 1900;
           if (ey === 0) ey = -1;
           timeline[`${ey}.1.1`] = title_clean;

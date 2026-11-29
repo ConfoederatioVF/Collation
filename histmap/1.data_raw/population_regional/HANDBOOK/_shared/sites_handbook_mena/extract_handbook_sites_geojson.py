@@ -554,6 +554,8 @@ def ingest_all_repositories():
       source_stats["published_excavations_atlas"] += 1
 
   # --- REPO 2: Pleiades Ancient World Gazetteer (30,185 sites) ---
+  pl_sett_tokens = {"settlement", "settlement-modern", "city", "urban", "polis", "oppidum", "colonia", "municipium", "town", "village", "civitas", "urbs", "vicus", "pagus", "deme", "tell", "oasis"}
+  pl_bad_tokens = {"city-gate", "city-wall", "townhouse", "wall", "wall-2", "gate", "arch", "port", "harbor", "harbour", "station", "fort", "fort-2", "villa", "tomb", "cemetery", "sanctuary", "temple", "temple-2", "church", "abbey", "monastery", "bath", "bridge", "aqueduct", "road", "river", "mountain", "cape", "bay", "gulf", "strait", "island", "island-group", "mine", "mine-2", "quarry", "kiln", "monument", "cave", "findspot", "theatre", "amphitheatre", "circus", "stadium", "architecturalcomplex", "numbered feature", "unlocated", "region", "people", "label", "water-open", "estuary", "archaeological-site"}
   pl_p = os.path.join(RAW_DIR, "pleiades_handbook.json")
   if os.path.exists(pl_p):
     for row in json.load(open(pl_p, "r", encoding="utf-8")):
@@ -561,7 +563,10 @@ def ingest_all_repositories():
       if not (LAT_MIN <= la <= LAT_MAX and LON_MIN <= lo <= LON_MAX):
         continue
       ft = (row.get("featureTypes") or "").lower()
-      if any(skip in ft for skip in ("water-open", "region", "mountain", "river", "cape", "bay", "gulf", "strait", "island-group")):
+      ft_tokens = {t.strip() for t in ft.split(",") if t.strip()}
+      if not (ft_tokens & pl_sett_tokens):
+        continue
+      if (ft_tokens & pl_bad_tokens) and not (ft_tokens & {"settlement", "settlement-modern", "city", "polis", "colonia", "municipium", "civitas", "town", "village", "tell", "oasis"}):
         continue
       try:
         sy = int(float(row["minDate"])) if row.get("minDate") not in (None, "") else -500
@@ -571,7 +576,7 @@ def ingest_all_repositories():
       pw = assign_periods_by_span(sy, ey)
       if not pw:
         continue
-      is_s = any(k in ft for k in ("settlement", "city", "urban", "port", "fort", "villa", "station", "oasis", "village"))
+      is_s = bool(ft_tokens & pl_sett_tokens)
       wt = 2.0 if is_s else 1.2
       records.append((la, lo, wt, pw, "pleiades_ancient_gazetteer", is_s, 0))
       source_stats["pleiades_ancient_gazetteer"] += 1

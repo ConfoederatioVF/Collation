@@ -3,8 +3,8 @@
 let fs = require("node:fs");
 let path = require("node:path");
 
-const HOOKS_DIR = "f:\\Active Projects\\Project 1509 - SVEA\\histmap\\1.data_raw\\landuse_Hollinger\\tests\\.stop_hooks";
-const TERMINAL_REASONS = new Set([
+let HOOKS_DIR = "f:\\Active Projects\\Project 1509 - SVEA\\histmap\\1.data_raw\\landuse_Hollinger\\tests\\.stop_hooks";
+let TERMINAL_REASONS = new Set([
   "USER_CANCELED",
   "ERROR",
   "MAX_INVOCATIONS",
@@ -59,6 +59,40 @@ async function main () {
     let indicator = lock.indicator || files[i].replace(/\.lock\.json$/, "");
     let state = lock.state || "WORKING";
     let round = lock.round || 0;
+    let workflow = lock.workflow || "legacy";
+
+    if (workflow === "four_pass") {
+      let findings = Array.isArray(lock.findings) ? lock.findings.slice(0, 5).join("; ") : "";
+      if (lock.formaliser_id && lock.formaliser_id === conv_id && state === "PASS_1_FORMALISE") {
+        process.stdout.write(JSON.stringify({
+          decision: "continue",
+          reason: `4-PASS STOP HOOK (PASS_1_FORMALISE) for '${indicator}' (round=${round}). Write spec.json + methodology.md with PDF/vision notes & HYDE 3.2-3.5 chronology, then run SteeringController.js --advance-pass1 ${indicator}.${findings ? " Rollback findings: " + findings : ""}`,
+        }));
+        return;
+      }
+      if (lock.extractor_id && lock.extractor_id === conv_id && state === "PASS_2_EXTRACT") {
+        process.stdout.write(JSON.stringify({
+          decision: "continue",
+          reason: `4-PASS STOP HOOK (PASS_2_EXTRACT) for '${indicator}' (round=${round}). Complete Node.js scraping/extraction and advance via SteeringController.js --advance-pass2 ${indicator}.`,
+        }));
+        return;
+      }
+      if (lock.worker_id && lock.worker_id === conv_id && state === "PASS_3_TRANSFORM") {
+        process.stdout.write(JSON.stringify({
+          decision: "continue",
+          reason: `4-PASS STOP HOOK (PASS_3_TRANSFORM) for '${indicator}' (round=${round}). Generate all 219 GeoPNGs and exports/${lock.nc_filename || indicator + ".nc"}, then advance via SteeringController.js --advance-pass3 ${indicator}.`,
+        }));
+        return;
+      }
+      if (lock.auditor_id && lock.auditor_id === conv_id && state === "PASS_4_AUDIT") {
+        process.stdout.write(JSON.stringify({
+          decision: "continue",
+          reason: `4-PASS STOP HOOK (PASS_4_AUDIT) for '${indicator}' (round=${round}). Complete quantitative overlap/coastal audit + visual spot-check inspection, then run SteeringController.js --evaluate-audit ${indicator}.`,
+        }));
+        return;
+      }
+      continue;
+    }
 
     if (lock.worker_id && lock.worker_id === conv_id) {
       if (state === "AWAITING_AUDIT") {
