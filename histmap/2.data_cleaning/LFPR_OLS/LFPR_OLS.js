@@ -33,8 +33,21 @@ global.LFPR_OLS = class {
 		
 		//Declare local instance variables
 		let covariates_obj = this.covariates_obj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let max_target_yr = 2025;
+		if (typeof LFPR_Olivetti !== "undefined" && fs.existsSync(LFPR_Olivetti.intermediate_rasters_folder)) {
+			let ol_files = fs.readdirSync(LFPR_Olivetti.intermediate_rasters_folder);
+			for (let f_i = 0; f_i < ol_files.length; f_i++) {
+				let m = ol_files[f_i].match(/^lfpr_[mf]_(-?\d+)\.png$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (yr > max_target_yr) max_target_yr = yr;
+				}
+			}
+		}
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1890, max: max_target_yr }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1890 && y <= max_target_yr);
+		if (years.length === 0) return;
 		
 		if (!fs.existsSync(this.intermediate_ols_models)) fs.mkdirSync(this.intermediate_ols_models, { recursive: true });
 		
@@ -98,8 +111,10 @@ global.LFPR_OLS = class {
 		
 		//Declare local instance variables
 		let covariates_obj = this.covariates_obj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		if (!fs.existsSync(this.intermediate_ols_rasters)) fs.mkdirSync(this.intermediate_ols_rasters, { recursive: true });
 		
@@ -160,8 +175,10 @@ global.LFPR_OLS = class {
 		//Declare local instance variables
 		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		let sf = age_sex.sf();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		// 1. Fetch Empirical Bounds and Stats from Olivetti Data
 		let parsed_olivetti = global.LFPR_Olivetti.A_getOlivettiLocalObject();
@@ -303,10 +320,10 @@ global.LFPR_OLS = class {
 			// Reconstruct the male baseline to avoid extrapolating the 19th-century industrial peak backwards
 			if (local_year < 1750) {
 				male_baseline = agrarian_male_baseline;
-			} else if (local_year >= 1750 && local_year < 1850) {
-				let progress = (local_year - 1750) / 100;
-				let empirical_1850 = get_empirical_stat("m", 1850, "mean");
-				male_baseline = agrarian_male_baseline + progress * (empirical_1850 - agrarian_male_baseline);
+			} else if (local_year >= 1750 && local_year < 1890) {
+				let progress = (local_year - 1750) / 140;
+				let empirical_1890 = get_empirical_stat("m", 1890, "mean");
+				male_baseline = agrarian_male_baseline + progress * (empirical_1890 - agrarian_male_baseline);
 			} else {
 				male_baseline = empirical_m;
 			}
@@ -320,12 +337,12 @@ global.LFPR_OLS = class {
 				if (local_year < 1750) {
 					// 1. Agrarian Era: Female LFPR tracks male LFPR via the historical trailing ratio
 					return agrarian_male_baseline * historical_trailing_ratio;
-				} else if (local_year >= 1750 && local_year < 1850) {
-					// 2. Industrial Transition: Smooth interpolation down to the empirical trough
+				} else if (local_year >= 1750 && local_year < 1890) {
+					// 2. Industrial Transition: Smooth interpolation down to the empirical start year (1890)
 					let agrarian_baseline_f = agrarian_male_baseline * historical_trailing_ratio;
-					let progress = (local_year - 1750) / 100;
-					let empirical_1850_f = get_empirical_stat("f", 1850, "mean");
-					return agrarian_baseline_f + progress * (empirical_1850_f - agrarian_baseline_f);
+					let progress = (local_year - 1750) / 140;
+					let empirical_1890_f = get_empirical_stat("f", 1890, "mean");
+					return agrarian_baseline_f + progress * (empirical_1890_f - agrarian_baseline_f);
 				} else {
 					// 3. Modern Era: Trust the empirical dataset to capture the trough and subsequent rise
 					return empirical_f;
@@ -441,8 +458,10 @@ global.LFPR_OLS = class {
 		let items = [];
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sf = age_sex.sf();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return [];
 
 		if (!fs.existsSync(this.output_lfpr_rates)) fs.mkdirSync(this.output_lfpr_rates, { recursive: true });
 
@@ -471,11 +490,20 @@ global.LFPR_OLS = class {
 				let sex = item.sex;
 				let year = item.year;
 				let normalised_path = `${this.intermediate_normalised_rasters}normalised_lfpr_${sex}_${year}.png`;
-				let target_path = `${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${year}.png`;
 				let output_path = `${this.output_lfpr_rates}lfpr_${sex}_${year}.png`;
 
 				let normalised_raster = GeoPNG.loadNumberRasterImage(normalised_path, { format: "float32" });
-				let target_raster = fs.existsSync(target_path) ? GeoPNG.loadNumberRasterImage(target_path, { format: "float32" }) : null;
+				let target_raster = null;
+				if (year >= 1890 && typeof LFPR_Olivetti !== "undefined") {
+					let target_res = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
+						landuse_HYDE.resolveFallbackRasterPath(year, (yr) => `${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${yr}.png`, {
+							fallback_year: 2025,
+							max_empirical_year: 2025,
+							min_year: 1890
+						}) :
+						(fs.existsSync(`${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${year}.png`) ? { path: `${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${year}.png` } : null);
+					if (target_res && target_res.path) target_raster = GeoPNG.loadNumberRasterImage(target_res.path, { format: "float32" });
+				}
 
 				let popc_path = `${sf.input_popc_folder}population_${year}.png`;
 				if (!fs.existsSync(popc_path) && typeof population_Stadester !== "undefined")
@@ -560,8 +588,10 @@ global.LFPR_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sexes = this.sexes;
 		let working_cohorts = this.working_cohorts;
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return [];
 
 		if (!fs.existsSync(this.output_active_labourforce)) fs.mkdirSync(this.output_active_labourforce, { recursive: true });
 

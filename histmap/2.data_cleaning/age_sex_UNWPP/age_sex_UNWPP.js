@@ -15,13 +15,13 @@ global.age_sex_UNWPP = class {
 		let male_csv = File.loadCSVAsArray(this.input_male_csv, { delimiter: ";" });
 		
 		//Helper function to parse UNWPP strings and multiply by 1000
-		const parseUNNumber = function (val) {
+		let parseUNNumber = function (val) {
 			if (!val) return 0;
 			return Number(val.toString().replace(/\s/g, '')) * 1000;
 		};
 		
 		//Helper function to aggregate 1-year columns into flat WorldPop cohorts (f_00, f_01, etc.)
-		const processRowToCohorts = function (row, prefix) {
+		let processRowToCohorts = function (row, prefix) {
 			let cohorts = {};
 			
 			cohorts[`${prefix}00`] = parseUNNumber(row["0"]);
@@ -192,9 +192,19 @@ global.age_sex_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		//UNWPP historical boundary 1950-2023
-		let unwpp_years = (options.years) ?
-			options.years.filter((y) => y >= 1950 && y <= 2023) : this.unwpp_years;
+		//UNWPP historical boundary 1950-2023 (+ 1950 anchor when HMD [1751, 1949] overlaps)
+		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 1949 }, options).length > 0 : true;
+		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+				...options,
+				force_anchors: needs_hmd_base,
+				include_anchors: needs_hmd_base ? [1950] : []
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : this.unwpp_years);
+		if (unwpp_years.length === 0) {
+			console.log("[age_sex_UNWPP] Step A: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			return;
+		}
 		
 		//Pre-index pixel indices per ISO code
 		let geocode_pixel_indices = {};
@@ -223,30 +233,24 @@ global.age_sex_UNWPP = class {
 			all_cohort_keys.push(`m_${age_groups[i]}`);
 		}
 
-		//Identify base WorldPop rasters with integrity verification
+		//Identify base WorldPop rasters with integrity verification across 2015..2025
 		let cohort_base_rasters = {};
+		let anchor_search_years = [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025];
 		for (let c = 0; c < all_cohort_keys.length; c++) {
 			let c_key = all_cohort_keys[c];
-			let match_2015 = all_worldpop_files.find((f) => {
-				let b = path.basename(f);
-				return (b.includes(`${c_key}_2015_`) || b.includes(`global_${c_key}_2015`));
-			});
+			let chosen_file = null;
 
-			let chosen_file = match_2015;
-			if (match_2015 && fs.existsSync(match_2015)) {
-				let sz = fs.statSync(match_2015).size;
-				if (sz < 1000000) chosen_file = null; //Corrupted file guard
-			}
-
-			//Fallback to 2016 if 2015 file is missing or corrupted
-			if (!chosen_file) {
-				let match_2016 = all_worldpop_files.find((f) => {
+			for (let a = 0; a < anchor_search_years.length; a++) {
+				let cand_yr = anchor_search_years[a];
+				let match_file = all_worldpop_files.find((f) => {
 					let b = path.basename(f);
-					return (b.includes(`${c_key}_2016_`) || b.includes(`global_${c_key}_2016`));
+					return (b.includes(`${c_key}_${cand_yr}_`) || b.includes(`global_${c_key}_${cand_yr}`));
 				});
-				if (match_2016) {
-					chosen_file = match_2016;
-					console.warn(`[WARN] Using 2016 fallback base raster for cohort ${c_key} due to missing/corrupted 2015.`);
+				if (match_file && fs.existsSync(match_file) && fs.statSync(match_file).size >= 1000000) {
+					chosen_file = match_file;
+					if (cand_yr !== 2015)
+						console.warn(`[WARN] Using ${cand_yr} fallback base raster for cohort ${c_key} due to missing/corrupted 2015.`);
+					break;
 				}
 			}
 
@@ -322,15 +326,26 @@ global.age_sex_UNWPP = class {
 	static async B_clampToStadester (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		//Establish temporal bounds (1950 - 2023 + 1950 if HMD overlaps)
+		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 1949 }, options).length > 0 : true;
+		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+				...options,
+				force_anchors: needs_hmd_base,
+				include_anchors: needs_hmd_base ? [1950] : []
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : this.unwpp_years);
+		if (unwpp_years.length === 0) {
+			console.log("[age_sex_UNWPP] Step B: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			return;
+		}
 
 		//Declare local instance variables
 		let unwpp_data = this.unwpp_data || await this.A_getUNWPPGroups();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
-		
-		//Establish temporal bounds (1950 - 2023)
-		let unwpp_years = (options.years) ?
-			options.years.filter((y) => y >= 1950 && y <= 2023) : this.unwpp_years;
 		
 		//Generate standard WorldPop 1/5-year cohort keys programmatically
 		let age_groups = ["00", "01"];
@@ -345,6 +360,16 @@ global.age_sex_UNWPP = class {
 		//Iterate over temporal bounds
 		for (let y = 0; y < unwpp_years.length; y++) {
 			let local_year = unwpp_years[y];
+			if (!overwrite) {
+				let all_exist = true;
+				for (let c = 0; c < all_cohorts.length; c++) {
+					if (!fs.existsSync(`${this.output_clamped_to_stadester}global_${all_cohorts[c]}_${local_year}.png`)) {
+						all_exist = false;
+						break;
+					}
+				}
+				if (all_exist) continue;
+			}
 			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
 			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
 				pop_path = `${population_Velkscala.input_popc_folder}population_${local_year}.png`;

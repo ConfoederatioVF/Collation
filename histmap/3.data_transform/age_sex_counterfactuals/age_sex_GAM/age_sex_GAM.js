@@ -188,16 +188,13 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let cohorts = this.getCohorts();
     let copy_tasks = [];
-    let nwm_years = (global.config?.defines?.NWM?.years) ?
-      config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-    let train_years = ((options.years) ? options.years : nwm_years).filter((y) => y >= 1750 && y <= 2025);
-    let wp_files = [];
+    let train_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears({ min: 1751, max: 2025 }, options) :
+      ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2025);
+    if (train_years.length === 0) return;
 
     if (!fs.existsSync(this.standardised_targets_folder))
       fs.mkdirSync(this.standardised_targets_folder, { recursive: true });
-
-    if (typeof age_sex_WorldPop !== "undefined" && fs.existsSync(age_sex_WorldPop.output_rasters))
-      wp_files = fs.readdirSync(age_sex_WorldPop.output_rasters);
 
     //Function body
     for (let y = 0; y < train_years.length; y++) {
@@ -210,16 +207,16 @@ global.age_sex_GAM = class {
         if (!overwrite && fs.existsSync(out_path)) continue;
 
         let src_path = null;
-        if (year < 1950) {
+        if (year >= 1751 && year < 1950) {
           src_path = `${age_sex_HMD.output_clamped_to_stadester}global_${cohort}_${year}.png`;
         } else if (year >= 1950 && year < 2015) {
           src_path = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
-        } else if (year >= 2015) {
-          let regex = new RegExp(`^.*${cohort}_${year}.*\\.png$`);
-          let wp_match = wp_files.find(f => regex.test(f));
-          if (wp_match) {
-            src_path = `${age_sex_WorldPop.output_rasters}${wp_match}`;
-          } else {
+        } else if (year >= 2015 && year <= 2025) {
+          let wp_resolved = (typeof age_sex_WorldPop !== "undefined" && typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") ?
+            age_sex_WorldPop.resolveWorldPopRasterPath(cohort, year, { allow_past_fallback: false }) : null;
+          if (wp_resolved) {
+            src_path = wp_resolved.path;
+          } else if (year <= 2023) {
             let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
             if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
           }
@@ -266,7 +263,6 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let basis_obj = this.getDemographicBasis();
     let model_file = `${this.intermediate_gam_model_folder}anchored_gam_model.json`;
-    let train_years = [1750, 1800, 1850, 1900, 1950, 1970, 1990, 2010, 2020];
 
     if (!fs.existsSync(this.intermediate_gam_model_folder))
       fs.mkdirSync(this.intermediate_gam_model_folder, { recursive: true });
@@ -611,8 +607,10 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let check_cohort = this.getCohorts()[0];
     let model_file = `${this.intermediate_gam_model_folder}anchored_gam_model.json`;
-    let years = (options.years) ?
-      options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+    let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears(null, options) :
+      ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+    if (years.length === 0) return [];
 
     if (!fs.existsSync(this.intermediate_gam_rasters))
       fs.mkdirSync(this.intermediate_gam_rasters, { recursive: true });
@@ -683,8 +681,10 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let cohorts = this.getCohorts();
     let num_cohorts = cohorts.length;
-    let years = (options.years) ?
-      options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+    let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears(null, options) :
+      ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+    if (years.length === 0) return [];
 
     if (!fs.existsSync(this.intermediate_clamped_rasters))
       fs.mkdirSync(this.intermediate_clamped_rasters, { recursive: true });
@@ -816,15 +816,13 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let cohorts = this.getCohorts();
     let copy_tasks = [];
-    let wp_files = [];
-    let years = (options.years) ?
-      options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+    let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears(null, options) :
+      ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+    if (years.length === 0) return [];
 
     if (!fs.existsSync(this.output_rasters))
       fs.mkdirSync(this.output_rasters, { recursive: true });
-
-    if (typeof age_sex_WorldPop !== "undefined" && fs.existsSync(age_sex_WorldPop.output_rasters))
-      wp_files = fs.readdirSync(age_sex_WorldPop.output_rasters);
 
     for (let y = 0; y < years.length; y++) {
       let year = years[y];
@@ -845,18 +843,16 @@ global.age_sex_GAM = class {
           }
         }
 
-        //2. WorldPop actuals for 2015+
-        if (year >= 2015) {
-          let regex = new RegExp(`^.*${cohort}_${year}.*\\.png$`);
-          let wp_match = wp_files.find(f => regex.test(f));
-
-          if (wp_match) {
-            src_path = `${age_sex_WorldPop.output_rasters}${wp_match}`;
-          } else {
-            if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
-              let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
-              if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
-            }
+        //2. WorldPop actuals for 2015+ (exact valid year wins; 2026+ falls back to 2025)
+        if (year >= 2015 && typeof age_sex_WorldPop !== "undefined") {
+          let wp_res = (typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") ?
+            age_sex_WorldPop.resolveWorldPopRasterPath(cohort, year) :
+            null;
+          if (wp_res) {
+            src_path = wp_res.path;
+          } else if (year <= 2023 && typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
+            let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
+            if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
           }
         }
 

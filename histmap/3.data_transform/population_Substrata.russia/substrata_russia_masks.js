@@ -483,7 +483,7 @@
     //Detect foreign land pixels (`pixel_domain === 0`) where Russian outlier masks spilled across the border
     let is_rus_outlier_spill = new Uint8Array(n_pixels);
     let outlier_dir = path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_outliers");
-    let rus_outlier_files = ["russia_-10000_0.png", "stpetersburgrussia_-10000_0.png", "siberia_-10000_1800.png"];
+    let rus_outlier_files = ["russia_-10000_0.png", "stpetersburgrussia_-10000_0.png", "siberia_-10000_0.png"];
     for (let i = 0; i < rus_outlier_files.length; i++) {
       let o_path = path.join(outlier_dir, rus_outlier_files[i]);
       if (!fs.existsSync(o_path)) continue;
@@ -653,8 +653,9 @@
       foreign_anchor_idx: foreign_anchor_idx,
       foreign_spillover_pairs: foreign_spillover_pairs,
       height: height,
-      hyde_years: (global.config?.defines?.NWM?.years) ?
-        config.defines.NWM.years.slice().sort((a, b) => a - b) : (manifest_obj.hyde_years || []),
+      hyde_years: (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears() :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : (manifest_obj.hyde_years || [])),
       macro_entry: macro_entry,
       manifest: manifest_obj,
       n_pixels: n_pixels,

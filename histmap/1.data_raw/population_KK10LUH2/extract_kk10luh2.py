@@ -72,7 +72,7 @@ def extract_kk10(base_dir, land_mask=None, force=False):
     ds = None
     
     nwm_years = load_nwm_years(base_dir)
-    hyde_years_kk10 = [y for y in nwm_years if -6000 <= y <= 1850]
+    hyde_years_kk10 = [y for y in nwm_years if -6051 <= y <= 1850]
     
     rendered_count = 0
     for y in hyde_years_kk10:
@@ -173,7 +173,9 @@ def extract_luh2_parallel(base_dir, land_mask=None, force=False):
     }
     
     nwm_years = load_nwm_years(base_dir)
-    hyde_years_luh2 = [y for y in nwm_years if 900 <= y <= 2018]
+    with nc.Dataset(luh2_nc_path, "r") as luh2_ds:
+        luh2_max = 850 + len(luh2_ds.variables["time"]) - 1
+    hyde_years_luh2 = [y for y in nwm_years if 850 <= y <= luh2_max]
     
     tasks = [
         (luh2_nc_path, nc_var, folder_name, luh2_dir, hyde_years_luh2, land_mask, force)

@@ -33,14 +33,16 @@
       //Declare local instance variables.
       let bnd_max = Number(ccf_cfg.boundary_maturity_max) || 0.85;
       let bnd_min = Number(ccf_cfg.boundary_maturity_min) || 0.15;
+      let start_yr = Number(ccf_cfg.start_year) || 1700;
       let end_yr = Number(ccf_cfg.end_year) || 1870;
+      if (year < start_yr || year > end_yr) return null;
       let final_yr = Number(ccf_cfg.final_boundary_reference_year) || end_yr;
       let giant_area_thr = Number(ccf_cfg.giant_frontier_area_km2) || 15000;
       let giant_dens_thr = Number(ccf_cfg.giant_frontier_density_km2) || 2.2;
       let n_valid = mask_data.valid_cell_count;
       let proj_root = mask_data.project_root || ".";
       let rasters_rel = ccf_cfg.rasters_folder || "histmap/1.data_raw/population_regional/CENTAUR/_shared/census_counties/rasters";
-      let snap_yr = Math.max(Number(ccf_cfg.start_year) || 1700, Math.min(end_yr, Math.round(year/10)*10));
+      let snap_yr = Math.max(start_yr, Math.min(end_yr, Math.round(year/10)*10));
       let valid_indices = mask_data.valid_indices;
 
       //Guard clauses
@@ -728,12 +730,14 @@
       let ccf_cfg = (arg2_ccf_cfg) ? arg2_ccf_cfg : {};
 
       //Declare local instance variables.
+      let start_yr = Number(ccf_cfg.start_year) || 1700;
       let end_yr = Number(ccf_cfg.end_year) || 1870;
+      if (year < start_yr || year > end_yr) return null;
       let meta_path;
       let n_valid = context.n_valid;
       let png_path;
       let rasters_rel = ccf_cfg.rasters_folder || "histmap/1.data_raw/population_regional/CENTAUR/_shared/census_counties/rasters";
-      let snap_yr = Math.max(Number(ccf_cfg.start_year) || 1700, Math.min(end_yr, Math.round(year/10)*10));
+      let snap_yr = Math.max(start_yr, Math.min(end_yr, Math.round(year/10)*10));
       let valid_indices = context.valid_indices;
 
       //Guard clauses

@@ -105,10 +105,17 @@
       let hab_cache = arg5_hab_cache;
 
       //Declare local instance variables
-      let nwm_years = (global.config?.defines?.NWM?.years) ?
-        config.defines.NWM.years.slice().sort((a, b) => a - b) : [0, 900, 1500];
-      let hyde_years = (config.kriging_config && config.kriging_config.all_hyde_years) ?
-        config.kriging_config.all_hyde_years : nwm_years;
+      let raw_nwm_years = (global.config?.defines?.NWM?.years) ?
+        global.config.defines.NWM.years :
+        ((global.landuse_HYDE && typeof landuse_HYDE._ensureNWMDefines === "function") ? landuse_HYDE._ensureNWMDefines() : []);
+      let nwm_years = (raw_nwm_years.length > 0) ?
+        raw_nwm_years.slice().sort((a, b) => a - b) : [0, 900, 1500];
+      let cfg_hyde = (config.kriging_config && Array.isArray(config.kriging_config.all_hyde_years) && config.kriging_config.all_hyde_years.length > 0) ?
+        config.kriging_config.all_hyde_years : null;
+      let hyde_years = (cfg_hyde) ?
+        nwm_years.filter((y) => y >= Math.min(...cfg_hyde) && y <= Math.max(...cfg_hyde)) :
+        nwm_years;
+      if (hyde_years.length === 0 && cfg_hyde) hyde_years = cfg_hyde;
       let matched = [];
       let n_valid = mask_data.valid_cell_count;
       let out = new Float32Array(n_valid);

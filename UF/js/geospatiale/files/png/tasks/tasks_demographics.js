@@ -249,16 +249,29 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
 
         let has_targets = false;
         let target_rasters = {};
-        if (target_folder && fs.existsSync(target_folder)) {
-          let all_exist = true;
-          for (let i = 0; i < olivetti_categories.length; i++) {
-            let tp = `${target_folder}${olivetti_categories[i]}_${sex}_${year}.png`;
-            if (!fs.existsSync(tp)) { all_exist = false; break; }
-          }
-          if (all_exist) {
+        if (year >= 1890 && target_folder && fs.existsSync(target_folder)) {
+          let resolve_target_yr = () => {
+            if (task.target_years_by_sex && task.target_years_by_sex[sex] !== undefined) {
+              return task.target_years_by_sex[sex];
+            }
+            let check_all = (yr) => {
+              for (let i = 0; i < olivetti_categories.length; i++)
+                if (!fs.existsSync(`${target_folder}${olivetti_categories[i]}_${sex}_${yr}.png`)) return false;
+              return true;
+            };
+            if (check_all(year)) return year;
+            if (year > 2025 && check_all(2025)) return 2025;
+            if (year > 2025) {
+              for (let yr = 2024; yr >= 1890; yr--)
+                if (check_all(yr)) return yr;
+            }
+            return null;
+          };
+          let resolved_target_yr = resolve_target_yr();
+          if (resolved_target_yr !== null) {
             has_targets = true;
             for (let i = 0; i < olivetti_categories.length; i++) {
-              let tp = `${target_folder}${olivetti_categories[i]}_${sex}_${year}.png`;
+              let tp = `${target_folder}${olivetti_categories[i]}_${sex}_${resolved_target_yr}.png`;
               target_rasters[olivetti_categories[i]] = GeoPNG.loadNumberRasterImage(tp, { format: "float32" });
             }
           }
@@ -370,7 +383,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
             }
           } else {
             let b_key = cid_to_bairoch_key[cid] || null;
-            if (year >= 1750 && b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
+            if (year >= 1750 && year <= 1913 && b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
               target = professions_Bairoch.applyBairochTarget(b_key, struct_target, year, sex);
             } else {
               target = struct_target;

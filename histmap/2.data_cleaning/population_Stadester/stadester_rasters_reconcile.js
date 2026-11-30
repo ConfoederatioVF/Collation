@@ -1143,6 +1143,11 @@
       base_file_path = path.join(`${h2}/population_Stadester/stadester_base_rasters/`, `stadester_base_${year}.png`);
     }
 
+    if (!options.substrata_raster && !fs.existsSync(substrata_file_path)) {
+      console.warn(`[population_Stadester] Missing substrata raster for ${year} (${substrata_file_path}); skipping reconciliation to preserve existing urban/rural rasters.`);
+      return { pop_file_path: pop_file_path, rural_file_path: rural_file_path, urban_file_path: urban_file_path };
+    }
+
     //GHS-POP / WorldPop modern era (1975-2025): preserve substrata total verbatim without Stadestér radial blob distortion
     if (year >= 1975 && options.preserve_ghsl_total !== false) {
       //Fast zero-alloc native C++20 direct BE-RGBA path (~7 ms vs ~120 ms JS Float64Array)

@@ -90,10 +90,8 @@
      * @returns {Array<number>}
      */
     static get all_urban_years () {
-      let post_1ad = this.resolved_hyde_years.filter(y => y > 0);
-      
       //Return statement
-      return [...this.antiquity_years, ...post_1ad];
+      return this.resolved_hyde_years;
     }
     
     /**
@@ -185,7 +183,7 @@
         fs.writeFileSync(this.file_flattened_stadester, JSON.stringify(stadester_obj));
       }
       
-      stadester_obj = population_Stadester_uud.fixStadesterErrors(stadester_obj);
+      stadester_obj = population_Stadester_uud.fixStadesterErrors(stadester_obj, options);
       stadester_obj = population_Stadester_uud.integrateGHSLIntoStadester(stadester_obj, {
         raw_folder: this.raw_folder,
         ...options
@@ -257,7 +255,7 @@
       if (!stadester_obj && StadesterPartitionIO.hasDataset(this.file_stadester_final))
         stadester_obj = StadesterPartitionIO.readPartitionedStadester(this.file_stadester_final);
       
-      stadester_obj = population_Stadester_density.cacheRadialBuffers(stadester_obj);
+      stadester_obj = population_Stadester_density.cacheRadialBuffers(stadester_obj, options);
       if (typeof population_Stadester_ghs_pop !== "undefined" && typeof population_Stadester_ghs_pop.cleanTransientMetadata === "function")
         population_Stadester_ghs_pop.cleanTransientMetadata(stadester_obj);
       if (typeof population_Stadester_rasters !== "undefined" && typeof population_Stadester_rasters.detectOutOfMaskSettlements === "function") {
@@ -750,8 +748,9 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = this.resolved_hyde_years;
-      let years = options.years || hyde_years;
+      let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) : (options.years || this.resolved_hyde_years);
+      if (years.length === 0) return [];
       
       this.ensureDirectories();
       
@@ -775,8 +774,9 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = this.resolved_hyde_years;
-      let years = options.years || hyde_years;
+      let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) : (options.years || this.resolved_hyde_years);
+      if (years.length === 0) return [];
       
       this.ensureDirectories();
       
@@ -800,8 +800,9 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = this.resolved_hyde_years;
-      let years = options.years || hyde_years;
+      let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) : (options.years || this.resolved_hyde_years);
+      if (years.length === 0) return [];
       
       this.ensureDirectories();
       

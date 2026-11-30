@@ -16,9 +16,10 @@ global.migration_OLS = class {
 	static async A_generateTargetRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = (options.years || nwm_years).filter(y => y >= 1950);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, options) :
+			((options.years || landuse_HYDE.sorted_hyde_years).filter(y => y >= 1950 && y <= 2023));
+		if (years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -41,7 +42,7 @@ global.migration_OLS = class {
 				let unwpp_b_path = (unwpp_b_folder) ? path.join(unwpp_b_folder, `births_${year}.png`) : null;
 				let unwpp_fd_path = (unwpp_fd_folder) ? path.join(unwpp_fd_folder, `female_deaths_${year}.png`) : null;
 				let unwpp_md_path = (unwpp_md_folder) ? path.join(unwpp_md_folder, `male_deaths_${year}.png`) : null;
-				let has_unwpp = unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path);
+				let has_unwpp = (year >= 1950 && year <= 2023 && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
 
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
 				let popc_path = `${age_sex.sf().input_popc_folder}population_${year}.png`;
@@ -114,8 +115,10 @@ global.migration_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		
 		let covariates_obj = this.covariates_obj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1950 && y <= 2023);
+		if (years.length === 0) return;
 		
 		let target_years = years.filter((year) => {
 			let target_path = `${this.intermediate_target}migration_target_${year}.png`;
@@ -155,8 +158,10 @@ global.migration_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		
 		let covariates_obj = this.covariates_obj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		let unified_model_path = `${this.intermediate_ols}geomean_OLS_migration.json`;
 		
 		let target_years = years.filter((year) => {
@@ -187,8 +192,10 @@ global.migration_OLS = class {
 	static async D_normaliseOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		
 		await GeoPNG.processTimeseriesParallel({
@@ -330,8 +337,10 @@ global.migration_OLS = class {
 	static async E_deriveFinalRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -360,7 +369,7 @@ global.migration_OLS = class {
 				let unwpp_b_path = (unwpp_b_folder) ? path.join(unwpp_b_folder, `births_${year}.png`) : null;
 				let unwpp_fd_path = (unwpp_fd_folder) ? path.join(unwpp_fd_folder, `female_deaths_${year}.png`) : null;
 				let unwpp_md_path = (unwpp_md_folder) ? path.join(unwpp_md_folder, `male_deaths_${year}.png`) : null;
-				let has_unwpp = unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path);
+				let has_unwpp = (year >= 1950 && year <= 2023 && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
 
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
 				if (!fs.existsSync(delta_path) && years.length > 1 && year === years[0])

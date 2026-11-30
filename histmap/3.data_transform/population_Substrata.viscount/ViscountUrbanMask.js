@@ -449,6 +449,41 @@
       if (cache && cache.has(cache_key)) return cache.get(cache_key);
 
       //Function body
+      let loadBracketedFloat32Raster = (dir_path, file_regex, target_yr, use_hyde_label) => {
+        if (!dir_path || !fs.existsSync(dir_path)) return null;
+        let dir_cache_key = `__avail_${dir_path}_${use_hyde_label ? "lbl" : "num"}`;
+        let entries = (cache && cache.has(dir_cache_key)) ? cache.get(dir_cache_key) : null;
+        if (!entries) {
+          entries = [];
+          let files = fs.readdirSync(dir_path);
+          for (let i = 0; i < files.length; i++) {
+            let m = files[i].match(file_regex);
+            if (!m) continue;
+            let yr_val = use_hyde_label ? ((m[2] === "BC") ? -parseInt(m[1]) : parseInt(m[1])) : parseInt(m[1]);
+            entries.push({ path: path.join(dir_path, files[i]), year: yr_val });
+          }
+          entries.sort((a, b) => a.year - b.year);
+          if (cache) cache.set(dir_cache_key, entries);
+        }
+        if (entries.length === 0) return null;
+        if (target_yr <= entries[0].year) return this.readGlobalFloat32Raster(entries[0].path, total_pixels);
+        if (target_yr >= entries[entries.length - 1].year) return this.readGlobalFloat32Raster(entries[entries.length - 1].path, total_pixels);
+
+        let left = entries[0], right = entries[entries.length - 1];
+        for (let i = 0; i < entries.length; i++) {
+          if (entries[i].year === target_yr) return this.readGlobalFloat32Raster(entries[i].path, total_pixels);
+          if (entries[i].year < target_yr) left = entries[i];
+          if (entries[i].year > target_yr) { right = entries[i]; break; }
+        }
+        let g0 = this.readGlobalFloat32Raster(left.path, total_pixels);
+        let g1 = this.readGlobalFloat32Raster(right.path, total_pixels);
+        if (left.year === right.year) return g0;
+        let t = (target_yr - left.year)/(right.year - left.year);
+        let interp = new Float32Array(total_pixels);
+        for (let i = 0; i < total_pixels; i++) interp[i] = g0[i] + t*(g1[i] - g0[i]);
+        return interp;
+      };
+
       popc_path = path.resolve(
         root,
         cov_paths.hyde_popc_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters_scaled_to_global",
@@ -460,14 +495,27 @@
           cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters",
           `popc_${year_label}.png`
         );
-      if (!fs.existsSync(popc_path)) return out_arr;
+      if (fs.existsSync(popc_path)) {
+        popc_grid = this.readGlobalFloat32Raster(popc_path, total_pixels);
+      } else {
+        popc_grid = loadBracketedFloat32Raster(
+          path.resolve(root, cov_paths.hyde_popc_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters_scaled_to_global"),
+          /^popc_(-?\d+)\.png$/,
+          year,
+          false
+        ) || loadBracketedFloat32Raster(
+          path.resolve(root, cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters"),
+          /^popc_(\d+)(BC|AD)\.png$/,
+          year,
+          true
+        );
+      }
+      if (!popc_grid) return out_arr;
 
       if (!land_area_grid) {
         land_area_grid = new Float32Array(total_pixels);
         for (let i = 0; i < n_valid; i++) land_area_grid[valid_indices[i]] = 1.0;
       }
-
-      popc_grid = this.readGlobalFloat32Raster(popc_path, total_pixels);
       modern_urban_mask = this.getModernUrbanMask(mask_data, config, cache);
       year_urban_mask = new Uint8Array(modern_urban_mask);
 
@@ -483,9 +531,20 @@
           `urbc_${year_label}.png`
         );
 
-      if (fs.existsSync(urbc_path)) {
-        let urbc_grid = this.readGlobalFloat32Raster(urbc_path, total_pixels);
-
+      let urbc_grid = fs.existsSync(urbc_path) ?
+        this.readGlobalFloat32Raster(urbc_path, total_pixels) :
+        (loadBracketedFloat32Raster(
+          path.resolve(root, cov_paths.hyde_mcevedy_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters_mcevedy"),
+          /^urbc_(-?\d+)\.png$/,
+          year,
+          false
+        ) || loadBracketedFloat32Raster(
+          path.resolve(root, cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters"),
+          /^urbc_(\d+)(BC|AD)\.png$/,
+          year,
+          true
+        ));
+      if (urbc_grid) {
         for (let i = 0; i < total_pixels; i++)
           if (urbc_grid[i] > 0) year_urban_mask[i] = 1;
       }
@@ -555,7 +614,16 @@
         cov_paths.kk10_fallback_folder || "histmap/2.data_cleaning/population_KK10LUH2/rasters_KK10LUH2_2._global_scaling",
         `popc_${year}.png`
       );
-      if (fs.existsSync(kk10_path)) kk10_grid = this.readGlobalFloat32Raster(kk10_path, total_pixels);
+      if (fs.existsSync(kk10_path)) {
+        kk10_grid = this.readGlobalFloat32Raster(kk10_path, total_pixels);
+      } else {
+        kk10_grid = loadBracketedFloat32Raster(
+          path.resolve(root, cov_paths.kk10_fallback_folder || "histmap/2.data_cleaning/population_KK10LUH2/rasters_KK10LUH2_2._global_scaling"),
+          /^popc_(-?\d+)\.png$/,
+          year,
+          false
+        );
+      }
 
       let sub_iso_path = path.resolve(
         root,

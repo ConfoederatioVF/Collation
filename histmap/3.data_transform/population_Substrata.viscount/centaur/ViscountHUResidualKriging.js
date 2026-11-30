@@ -722,10 +722,18 @@
       let hab_mask = bio_covs.hab_mask;
       let horizons_cfg = (cfg.kriging_config && Array.isArray(cfg.kriging_config.chronological_horizons)) ? cfg.kriging_config.chronological_horizons : [];
       let hu_ctx = bundle._hu_ctx || this.A_buildHUAdmixtureAndSettlementContext(bundle.mask_data, bio_covs, cfg);
-      let nwm_years = (global.config?.defines?.NWM?.years) ?
-        config.defines.NWM.years.slice().sort((a, b) => a - b) : [];
-      let hyde_years = (cfg.kriging_config && Array.isArray(cfg.kriging_config.all_hyde_years) && cfg.kriging_config.all_hyde_years.length > 0) ?
-        cfg.kriging_config.all_hyde_years : nwm_years;
+      let raw_nwm = (global.config?.defines?.NWM?.years) ?
+        global.config.defines.NWM.years.slice().sort((a, b) => a - b) :
+        ((typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE._ensureNWMDefines === "function") ? global.landuse_HYDE._ensureNWMDefines().slice().sort((a, b) => a - b) : []);
+      let cfg_hyde = (cfg.kriging_config && Array.isArray(cfg.kriging_config.all_hyde_years) && cfg.kriging_config.all_hyde_years.length > 0) ?
+        cfg.kriging_config.all_hyde_years : null;
+      let domain_bounds = Array.isArray(cfg.domain) && cfg.domain.length === 2 ? cfg.domain :
+        (cfg_hyde ? [Math.min(...cfg_hyde), Math.max(...cfg_hyde)] : [-10000, 2026]);
+      let base_years = (Array.isArray(options.years) && options.years.length > 0) ?
+        options.years.slice().sort((a, b) => a - b) :
+        ((raw_nwm.length > 0) ? raw_nwm : (cfg_hyde || []));
+      let hyde_years = base_years.filter((y) => y >= domain_bounds[0] && y <= domain_bounds[1]);
+      if (hyde_years.length === 0 && cfg_hyde) hyde_years = cfg_hyde;
       let is_samoa = options.is_polynesia ? new Uint8Array(bundle.mask_data.valid_cell_count) : null;
       let only_years = (options && Array.isArray(options.only_years) && options.only_years.length > 0) ? new Set(options.only_years) : null;
       let n_obs = bundle.obs_bundle.obs_count;

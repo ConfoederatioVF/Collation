@@ -68,12 +68,12 @@
     let year = Number(arg0_year);
     
     //Return statement
-    if (year < 0) {
-      return 1000;
-    } else if (year < 1700) {
+    if (year < 1700) {
       return 100;
-    } else {
+    } else if (year < 1950) {
       return 10;
+    } else {
+      return 1;
     }
   };
   
@@ -1086,8 +1086,8 @@
         local_city["found.yr"] = found_yr;
         local_city.foundation_year = found_yr;
       }
-      if (Number.isFinite(found_yr) && found_yr > 2026) {
-        found_yr = (found_yr >= 100000 && found_yr <= 202699) ? Math.floor(found_yr/100) : NaN;
+      if (Number.isFinite(found_yr) && found_yr > max_target_year) {
+        found_yr = (found_yr >= 100000 && found_yr <= max_target_year*100 + 99) ? Math.floor(found_yr/100) : NaN;
         if (Number.isFinite(found_yr)) {
           local_city["found.yr"] = found_yr;
           local_city.foundation_year = found_yr;

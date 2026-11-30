@@ -89,7 +89,11 @@
     static async A_compositeAntiquityRasters (arg0_options) {
       let options = (arg0_options) ? arg0_options : {};
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-      let target_years = (options.years) ? options.years.filter(y => y <= 0) : this.antiquity_years;
+      let target_years = landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options);
+      if (target_years.length === 0) {
+        console.log("[population_Velkscala] Step A: No overlapping antiquity years <= 0; skipping.");
+        return;
+      }
 
       this.ensureDirectories();
       let use_direct_viscount_composite = (options.use_gpu !== false && !options.exclude_viscount_antiquity && overwrite && typeof GeoPNG !== "undefined" && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
@@ -139,10 +143,13 @@
      */
     static async overlayViscountAntiquityDomains (arg0_target_years, arg1_options) {
       //Convert from parameters
-      let target_years = Array.isArray(arg0_target_years) ? arg0_target_years : this.antiquity_years;
       let options = (arg1_options) ? arg1_options : {};
+      let target_years = Array.isArray(arg0_target_years) ?
+        arg0_target_years.filter((y) => y <= 0) :
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options);
 
       //Guard clauses
+      if (target_years.length === 0) return null;
       if (typeof global.ViscountSubstrataPipeline === "undefined" && typeof require !== "undefined") {
         let viscount_dir = path.resolve(this.bf, "../../3.data_transform/population_Substrata.viscount");
 
@@ -599,8 +606,12 @@
     static async B_compositePost1ADRasters (arg0_options) {
       let options = (arg0_options) ? arg0_options : {};
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-      let target_years = (options.years) ? options.years.filter(y => y > 0) : this.post_1ad_years;
-      let max_year = (target_years.length > 0) ? target_years[target_years.length - 1] : 2026;
+      let target_years = landuse_HYDE.getOverlappingYears({ min: 1, max: Infinity }, options);
+      if (target_years.length === 0) {
+        console.log("[population_Velkscala] Step B: No overlapping post-1AD years > 0; skipping.");
+        return;
+      }
+      let max_year = target_years[target_years.length - 1];
 
       this.ensureDirectories();
       console.log(`[population_Velkscala] Step B: Compositing ${target_years.length} post-1AD timesteps from population_Stadester ...`);
@@ -638,7 +649,10 @@
       let options = (arg0_options) ? arg0_options : {};
 
       //Declare local instance variables
-      let anchor_years = (options.years) ? options.years.slice().sort((a, b) => a - b) : this.all_years;
+      let antiquity_years = (!options.do_not_recompute_antiquity) ?
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) : [];
+      let post_1ad_years = landuse_HYDE.getOverlappingYears({ min: 1, max: Infinity }, options);
+      let anchor_years = antiquity_years.concat(post_1ad_years);
       let geocode_img = null;
       let geocode_obj = null;
       let geocode_path = (typeof admin_modern !== "undefined" && admin_modern.input_geocodes_raster) ?
@@ -659,7 +673,7 @@
       if (fs.existsSync(this.file_stadester_national_populations)) {
         national_pops_obj = JSON.parse(fs.readFileSync(this.file_stadester_national_populations, "utf8"));
 
-        if (!options.do_not_recompute_antiquity && fs.existsSync(geocode_path) && typeof admin_modern !== "undefined" && typeof admin_modern.getISO3ColourcodesObject === "function") {
+        if (anchor_years.length > 0 && fs.existsSync(geocode_path) && typeof admin_modern !== "undefined" && typeof admin_modern.getISO3ColourcodesObject === "function") {
           geocode_obj = admin_modern.getISO3ColourcodesObject();
           geocode_img = GeoPNG.loadImage(geocode_path);
           let iso_list = [];
@@ -745,7 +759,10 @@
       }
 
       //Declare local instance variables
-      let anchor_years = (options.years) ? options.years.slice().sort((a, b) => a - b) : this.all_years;
+      let antiquity_years = (!options.do_not_recompute_antiquity) ?
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) : [];
+      let post_1ad_years = landuse_HYDE.getOverlappingYears({ min: 1, max: Infinity }, options);
+      let anchor_years = antiquity_years.concat(post_1ad_years);
       let geocode_path = (typeof admin_modern !== "undefined" && admin_modern.input_geocodes_raster) ?
         admin_modern.input_geocodes_raster : `${h1}/admin_modern/geocodes.png`;
       let legacy_ndi = path.join(this.bf, "velkscala_national_development_index.json");
@@ -761,7 +778,7 @@
       if (fs.existsSync(this.file_stadester_national_populations)) {
         let national_pops_obj = JSON.parse(fs.readFileSync(this.file_stadester_national_populations, "utf8"));
 
-        if (!options.do_not_recompute_antiquity && fs.existsSync(geocode_path) && typeof admin_modern !== "undefined" && typeof admin_modern.getISO3ColourcodesObject === "function") {
+        if (anchor_years.length > 0 && fs.existsSync(geocode_path) && typeof admin_modern !== "undefined" && typeof admin_modern.getISO3ColourcodesObject === "function") {
           let geocode_obj = admin_modern.getISO3ColourcodesObject();
           let geocode_raw = await GeoPNG.loadRawRGBAAsync(geocode_path);
           if (geocode_raw && geocode_raw.data) {
@@ -912,7 +929,7 @@
       let options = (arg0_options) ? arg0_options : {};
 
       //Declare local instance variables
-      let all_years = this.all_years;
+      let all_years = landuse_HYDE.getOverlappingYears(null, options);
       let missing_files = [];
       let report = {
         boundary_1ad_continuity: null,
@@ -921,6 +938,11 @@
         total_timesteps: all_years.length
       };
       let validate_sums = (options.validate_sums !== undefined) ? options.validate_sums : true;
+
+      if (all_years.length === 0) {
+        fs.writeFileSync(path.join(this.config_folder, "compositing_report.json"), JSON.stringify(report, null, 2));
+        return report;
+      }
 
       console.log(`[population_Velkscala] Step D: Validating completeness across ${all_years.length} timesteps ...`);
       for (let i = 0; i < all_years.length; i++) {
@@ -938,25 +960,26 @@
 
       //Check 1 AD boundary continuity and sample sums
       if (validate_sums && typeof GeoPNG !== "undefined") {
-        let sum_0 = this.getGlobalPopulationSum(0);
-        let sum_100 = this.getGlobalPopulationSum(100);
+        if (all_years.includes(0) && all_years.includes(100)) {
+          let sum_0 = this.getGlobalPopulationSum(0);
+          let sum_100 = this.getGlobalPopulationSum(100);
 
-        if (sum_0 !== null && sum_100 !== null && sum_0 > 0) {
-          let ratio = sum_100 / sum_0;
-          let is_continuous = (ratio >= 0.4 && ratio <= 2.5);
-          report.boundary_1ad_continuity = {
-            is_continuous: is_continuous,
-            ratio: Number(ratio.toFixed(4)),
-            sum_0_ad: sum_0,
-            sum_100_ad: sum_100
-          };
-          console.log(`[population_Velkscala] Step D: 1 AD Boundary check - 0 AD: ${sum_0.toLocaleString()}, 100 AD: ${sum_100.toLocaleString()} (Ratio: ${ratio.toFixed(4)}, Continuous: ${is_continuous})`);
+          if (sum_0 !== null && sum_100 !== null && sum_0 > 0) {
+            let ratio = sum_100 / sum_0;
+            let is_continuous = (ratio >= 0.4 && ratio <= 2.5);
+            report.boundary_1ad_continuity = {
+              is_continuous: is_continuous,
+              ratio: Number(ratio.toFixed(4)),
+              sum_0_ad: sum_0,
+              sum_100_ad: sum_100
+            };
+            console.log(`[population_Velkscala] Step D: 1 AD Boundary check - 0 AD: ${sum_0.toLocaleString()}, 100 AD: ${sum_100.toLocaleString()} (Ratio: ${ratio.toFixed(4)}, Continuous: ${is_continuous})`);
+          }
         }
 
         //Sample benchmark years across antiquity and post-1AD
-        let all_yrs = this.all_years;
-        let max_yr = (all_yrs.length > 0) ? all_yrs[all_yrs.length - 1] : 2026;
-        let benchmark_years = [-10000, -5000, -1000, 0, 100, 500, 1000, 1500, 1750, 1900, 1975, max_yr];
+        let max_yr = all_years[all_years.length - 1];
+        let benchmark_years = [-10000, -5000, -1000, 0, 100, 500, 1000, 1500, 1750, 1900, 1975, max_yr].filter((y, idx, arr) => all_years.includes(y) && arr.indexOf(y) === idx);
         for (let b = 0; b < benchmark_years.length; b++) {
           let b_yr = benchmark_years[b];
           let b_sum = this.getGlobalPopulationSum(b_yr);

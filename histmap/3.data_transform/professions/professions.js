@@ -33,9 +33,21 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		if (!fs.existsSync(this.standardised_targets_folder)) fs.mkdirSync(this.standardised_targets_folder, { recursive: true });
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = ((options.years) ? options.years : nwm_years).filter(y => y >= 1750 && y <= 2025);
+		let max_target_yr = 2025;
+		if (typeof professions_Olivetti !== "undefined" && fs.existsSync(professions_Olivetti.output_rasters)) {
+			let ol_files = fs.readdirSync(professions_Olivetti.output_rasters);
+			for (let f_i = 0; f_i < ol_files.length; f_i++) {
+				let m = ol_files[f_i].match(/_[mf]_(-?\d+)\.png$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (yr > max_target_yr) max_target_yr = yr;
+				}
+			}
+		}
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1890, max: max_target_yr }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= 1890 && y <= max_target_yr);
+		if (years.length === 0) return;
 		
 		for (let y = 0; y < years.length; y++) {
 			let year = years[y];
@@ -119,9 +131,21 @@ global.professions = class {
 		//Declare local instance variables
 		let cov_obj = this.covariates_obj();
 		let items = [];
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let train_years = ((options.years) ? options.years : nwm_years).filter(y => y >= 1750 && y <= 2025);
+		let max_train_yr = 2025;
+		if (fs.existsSync(this.standardised_targets_folder)) {
+			let st_files = fs.readdirSync(this.standardised_targets_folder);
+			for (let f_i = 0; f_i < st_files.length; f_i++) {
+				let m = st_files[f_i].match(/_[mf]_(-?\d+)\.png$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (yr > max_train_yr) max_train_yr = yr;
+				}
+			}
+		}
+		let train_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1890, max: max_train_yr }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= 1890 && y <= max_train_yr);
+		if (train_years.length === 0) return;
 		
 		if (!fs.existsSync(this.intermediate_logit_folder)) fs.mkdirSync(this.intermediate_logit_folder, { recursive: true });
 		
@@ -260,9 +284,21 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let train_years = ((options.years) ? options.years : nwm_years).filter(y => y >= 1750 && y <= 2025);
+		let max_merge_yr = 2025;
+		if (fs.existsSync(this.intermediate_logit_folder)) {
+			let lf_files = fs.readdirSync(this.intermediate_logit_folder);
+			for (let f_i = 0; f_i < lf_files.length; f_i++) {
+				let m = lf_files[f_i].match(/^ensemble_model_.+_[mf]_(-?\d+)\.json$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (yr > max_merge_yr) max_merge_yr = yr;
+				}
+			}
+		}
+		let train_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1890, max: max_merge_yr }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= 1890 && y <= max_merge_yr);
+		if (train_years.length === 0) return;
 		
 		for (let s = 0; s < this.sexes.length; s++) {
 			let sex = this.sexes[s];
@@ -325,8 +361,10 @@ global.professions = class {
 		//Declare local instance variables
 		let cov_obj = this.covariates_obj();
 		let items = [];
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		if (!fs.existsSync(this.intermediate_logit_rasters)) fs.mkdirSync(this.intermediate_logit_rasters, { recursive: true });
 		
@@ -365,6 +403,18 @@ global.professions = class {
 								let w = (entry.weight || 1) * kernel;
 								dynamic_models.push({ model: entry.model, weight: w, year: anchor_year });
 								total_w += w;
+							}
+
+							if (dynamic_models.length === 0 && unified_data.models.length > 0) {
+								for (let m = 0; m < unified_data.models.length; m++) {
+									let entry = unified_data.models[m];
+									let anchor_year = entry.year || 1950;
+									let dt = Math.abs(effective_year - anchor_year);
+									let kernel = Math.exp(-Math.pow(dt / 25, 2));
+									let w = (entry.weight || 1) * kernel;
+									dynamic_models.push({ model: entry.model, weight: w, year: anchor_year });
+									total_w += w;
+								}
 							}
 							
 							if (total_w > 0)
@@ -596,11 +646,29 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sexes = this.sexes;
 		let working_cohorts = this.working_cohorts;
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return [];
 
 		if (!fs.existsSync(output_percentages)) fs.mkdirSync(output_percentages, { recursive: true });
 		if (!fs.existsSync(output_aggregates)) fs.mkdirSync(output_aggregates, { recursive: true });
+
+		let resolve_olivetti_target_year = (local_folder, local_sex, local_year) => {
+			if (local_year < 1890 || !local_folder || !fs.existsSync(local_folder)) return null;
+			let check_all = (yr) => {
+				for (let i = 0; i < olivetti_categories.length; i++)
+					if (!fs.existsSync(`${local_folder}${olivetti_categories[i]}_${local_sex}_${yr}.png`)) return false;
+				return true;
+			};
+			if (check_all(local_year)) return local_year;
+			if (local_year > 2025 && check_all(2025)) return 2025;
+			if (local_year > 2025) {
+				for (let yr = 2024; yr >= 1890; yr--)
+					if (check_all(yr)) return yr;
+			}
+			return null;
+		};
 
 		let target_years = years.filter((year) => {
 			if (overwrite) return true;
@@ -640,6 +708,12 @@ global.professions = class {
 				sector_baselines: { f: this.getDynamicSectorBaselines(year, "f"), m: this.getDynamicSectorBaselines(year, "m") },
 				sexes: sexes,
 				target_folder: (typeof professions_Olivetti !== "undefined") ? professions_Olivetti.output_rasters : `${global.h1 || "./histmap/1.data_raw/"}professions_Olivetti/output_rasters/`,
+				target_years_by_sex: (() => {
+					let tf = (typeof professions_Olivetti !== "undefined") ? professions_Olivetti.output_rasters : `${global.h1 || "./histmap/1.data_raw/"}professions_Olivetti/output_rasters/`;
+					let map = {};
+					for (let s_i = 0; s_i < sexes.length; s_i++) map[sexes[s_i]] = resolve_olivetti_target_year(tf, sexes[s_i], year);
+					return map;
+				})(),
 				urb_path: (() => {
 					let p = (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_urbc_folder}population_urban_${year}.png` : `${global.h2 || "./histmap/2.data_cleaning/"}population_Velkscala/population_urban_rasters/population_urban_${year}.png`;
 					if (!fs.existsSync(p)) p = `${global.h2 || "./histmap/2.data_cleaning/"}population_Stadester/stadester_urban_rasters/stadester_urban_${year}.png`;
@@ -744,18 +818,12 @@ global.professions = class {
 					}
 
 					let has_targets = false, target_folder = (typeof professions_Olivetti !== "undefined") ? professions_Olivetti.output_rasters : `${global.h1 || "./histmap/1.data_raw/"}professions_Olivetti/output_rasters/`, target_rasters = {};
-					if (target_folder && fs.existsSync(target_folder)) {
-						let all_exist = true;
+					let resolved_target_year = resolve_olivetti_target_year(target_folder, sex, year);
+					if (resolved_target_year !== null && target_folder && fs.existsSync(target_folder)) {
+						has_targets = true;
 						for (let i = 0; i < olivetti_categories.length; i++) {
-							let tp = `${target_folder}${olivetti_categories[i]}_${sex}_${year}.png`;
-							if (!fs.existsSync(tp)) { all_exist = false; break; }
-						}
-						if (all_exist) {
-							has_targets = true;
-							for (let i = 0; i < olivetti_categories.length; i++) {
-								let tp = `${target_folder}${olivetti_categories[i]}_${sex}_${year}.png`;
-								target_rasters[olivetti_categories[i]] = GeoPNG.loadNumberRasterImage(tp, { format: "float32" });
-							}
+							let tp = `${target_folder}${olivetti_categories[i]}_${sex}_${resolved_target_year}.png`;
+							target_rasters[olivetti_categories[i]] = GeoPNG.loadNumberRasterImage(tp, { format: "float32" });
 						}
 					}
 
@@ -874,7 +942,7 @@ global.professions = class {
 							}
 						} else {
 							let b_key = cid_to_bairoch_key[cid] || null;
-							if (year >= 1750 && b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
+							if (year >= 1750 && year <= 1913 && b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
 								target = professions_Bairoch.applyBairochTarget(b_key, struct_target, year, sex);
 							} else {
 								target = struct_target;
@@ -1250,6 +1318,14 @@ global.professions = class {
 		}
 
 		//4. Pre-Neolithic to Neolithic Transition (-10000 to -3000 BC): Land use intensity scales farming vs foraging
+		if (year <= -10000) {
+			return {
+				agriculture: 0.01,
+				manufacturing: 0.01,
+				services: 0.01,
+				informal_labour: 0.97
+			};
+		}
 		let lambda_points = [
 			{ y: -10000, l: 0.00 }, { y: -8000, l: 0.02 }, { y: -6000, l: 0.10 },
 			{ y: -4000, l: 0.70 }, { y: -3000, l: 1.00 }

@@ -16,15 +16,26 @@ global.births_deaths_Kummu = class {
 	 *
 	 * @returns {Promise<void>}
 	 */
-	static async A_convertToPNGs () {
+	static async A_convertToPNGs (arg0_options) {
+		let options = (arg0_options) ? arg0_options : {};
+		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 2000, max: 2019 }, options) : this.years;
+		if (target_years.length === 0) {
+			console.log("[births_deaths_Kummu] Step A: No overlapping years in [2000, 2019]; skipping.");
+			return;
+		}
 		console.log(`- Converting births GeoTIFF to rasters ...`);
 		await GeoTIFF.convertToPNGs(this.input_births_raster, `${this.intermediate_births_folder}births`, {
+			...options,
 			format: "float32",
+			target_years: target_years,
 			years: this.years
 		});
 		console.log(`- Converting deaths GeoTIFF to rasters ...`);
 		await GeoTIFF.convertToPNGs(this.input_deaths_raster, `${this.intermediate_deaths_folder}deaths`, {
+			...options,
 			format: "float32",
+			target_years: target_years,
 			years: this.years
 		});
 		
@@ -37,8 +48,17 @@ global.births_deaths_Kummu = class {
 	 *
 	 * @returns {Promise<Object>} An object containing metadata tracking lineage for births and deaths.
 	 */
-	static async B_generateArealMasks () {
+	static async B_generateArealMasks (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
+		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 2000, max: 2019 }, options) : this.years;
+		if (target_years.length === 0) {
+			console.log("[births_deaths_Kummu] Step B: No overlapping years in [2000, 2019]; skipping.");
+			return null;
+		}
 		let births_input_prefix = `${this.intermediate_births_folder}births_`;
 		let births_output_prefix = `${this.intermediate_birthrate_folder}births`;
 		let deaths_input_prefix = `${this.intermediate_deaths_folder}deaths_`;
@@ -46,12 +66,12 @@ global.births_deaths_Kummu = class {
 		
 		console.log(`- Shattering subnational births rasters into areal masks ..`);
 		let births_metadata = await GeoPNG.shatter(births_input_prefix, births_output_prefix, {
-			years: this.years
+			years: target_years
 		});
 		
 		console.log(`- Shattering subnational deaths rasters into areal masks ..`);
 		let deaths_metadata = await GeoPNG.shatter(deaths_input_prefix, deaths_output_prefix, {
-			years: this.years
+			years: target_years
 		});
 		
 		//Return statement
@@ -67,12 +87,27 @@ global.births_deaths_Kummu = class {
 	 *
 	 * @returns {Promise<void>}
 	 */
-	static async C_generateOutputRasters () {
-		let years_list = this.years;
+	static async C_generateOutputRasters (arg0_options) {
+		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let years_list = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 2000, max: 2019 }, options) : this.years;
+		if (years_list.length === 0) {
+			console.log("[births_deaths_Kummu] Step C: No overlapping years in [2000, 2019]; skipping.");
+			return;
+		}
 		let scalar_val = this.scalar;
 		
 		for (let i = 0; i < years_list.length; i++) {
 			let current_year = years_list[i];
+			let birth_output_path = `${this.output_births_folder}births_${current_year}.png`;
+			let death_output_path = `${this.output_deaths_folder}deaths_${current_year}.png`;
+			if (!overwrite && fs.existsSync(birth_output_path) && fs.existsSync(death_output_path)) continue;
+
+			let local_births_path = `${this.intermediate_births_folder}births_${current_year}.png`;
+			let local_deaths_path = `${this.intermediate_deaths_folder}deaths_${current_year}.png`;
+			if (!fs.existsSync(local_births_path) || !fs.existsSync(local_deaths_path)) continue;
+
 			let local_stadester_path = `${population_Stadester.input_popc_folder}stadester_population_${current_year}.png`;
 			if (!fs.existsSync(local_stadester_path) && global.population_Velkscala?.input_popc_folder)
 				local_stadester_path = `${population_Velkscala.input_popc_folder}population_${current_year}.png`;
@@ -85,18 +120,12 @@ global.births_deaths_Kummu = class {
 				format: "float32"
 			});
 			
-			let local_births_path = `${this.intermediate_births_folder}births_${current_year}.png`;
-			let local_deaths_path = `${this.intermediate_deaths_folder}deaths_${current_year}.png`;
-			
 			let local_births_raster = GeoPNG.loadNumberRasterImage(local_births_path, {
 				format: "float32"
 			});
 			let local_deaths_raster = GeoPNG.loadNumberRasterImage(local_deaths_path, {
 				format: "float32"
 			});
-			
-			let birth_output_path = `${this.output_births_folder}births_${current_year}.png`;
-			let death_output_path = `${this.output_deaths_folder}deaths_${current_year}.png`;
 			
 			console.log(`- Generating absolute subnational output rasters for ${current_year} ..`);
 			
@@ -149,8 +178,8 @@ global.births_deaths_Kummu = class {
 		if (!options.exclude) options.exclude = [];
 		
 		//Execute steps sequentially unless skipped
-		if (!options.exclude.includes("A")) await this.A_convertToPNGs();
-		//[WIP] - Remove deadweight - if (!options.exclude.includes("B")) await this.B_generateArealMasks(); //This doesn't actually make sense, since these rasters are disaggregated
-		if (!options.exclude.includes("C")) await this.C_generateOutputRasters();
+		if (!options.exclude.includes("A")) await this.A_convertToPNGs(options);
+		//[WIP] - Remove deadweight - if (!options.exclude.includes("B")) await this.B_generateArealMasks(options); //This doesn't actually make sense, since these rasters are disaggregated
+		if (!options.exclude.includes("C")) await this.C_generateOutputRasters(options);
 	}
 };

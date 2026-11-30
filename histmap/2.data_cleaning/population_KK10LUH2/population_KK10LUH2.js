@@ -1,12 +1,12 @@
 global.population_KK10LUH2 = class {
 	static kk10_domain = [-6051, 1850];
-	static luh2_domain = [900, 2018];
+	static luh2_domain = [850, 2019];
 	static luh2_variables = ["c3ann", "c3nfx", "c3per", "c4ann", "c4per", "pasture", "urban"];
 	
 	static _cache_kk10_available_years;
 	static _cache_kk10_raster_cache = {};
 	static _cache_nelson_data_obj;
-	static input_kk10luh2_domain = [-6000, 2018];
+	static input_kk10luh2_domain = [-6051, 2019];
 	static input_luh2_folder = `${h1}/population_KK10LUH2/LUH2/`;
 	static input_kk10_folder = `${h1}/population_KK10LUH2/KK10/`;
 	static input_nelson_json = `${h2}/population_KK10LUH2/config/nelson_data.json5`;
@@ -115,23 +115,33 @@ global.population_KK10LUH2 = class {
 		return nelson_data_obj;
 	}
 	
-	static async A_averageLUH2Rasters () {
+	static async A_averageLUH2Rasters (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears({ min: this.luh2_domain[0], max: this.luh2_domain[1] }, options);
+		if (hyde_years.length === 0) return;
 		
-		//Iterate over all hyde_years in this.luh2_domain
-		for (let i = this.luh2_domain[0]; i <= this.luh2_domain[1]; i++)
-			if (hyde_years.includes(i)) try {
-				let luh2_images = {};
-				let luh2_stocks = this.luh2_variables;
+		//Iterate over all overlapping hyde_years in this.luh2_domain
+		for (let idx = 0; idx < hyde_years.length; idx++) try {
+			let i = hyde_years[idx];
+			let luh2_images = {};
+			let luh2_stocks = this.luh2_variables;
+			let missing_stock = false;
+			
+			for (let x = 0; x < luh2_stocks.length; x++) try {
+				let local_input_path = `${this.input_luh2_folder}${luh2_stocks[x]}/LUH2_${luh2_stocks[x]}_${i}.png`;
+				if (!fs.existsSync(local_input_path)) {
+					missing_stock = true;
+					break;
+				}
 				
-				for (let x = 0; x < luh2_stocks.length; x++) try {
-					let local_input_path = `${this.input_luh2_folder}${luh2_stocks[x]}/LUH2_${luh2_stocks[x]}_${i}.png`;
-					
-					luh2_images[luh2_stocks[x]] = GeoPNG.loadNumberRasterImage(local_input_path, { 
-						format: "float32" 
-					});
-				} catch (e) { console.error(e); }
+				luh2_images[luh2_stocks[x]] = GeoPNG.loadNumberRasterImage(local_input_path, { 
+					format: "float32" 
+				});
+			} catch (e) { console.error(e); missing_stock = true; break; }
+			if (missing_stock || !luh2_images[luh2_stocks[0]]) continue;
 				
 				console.log(`- Summing LUH2 land use rasters for ${i} ..`);
 				GeoPNG.saveNumberRasterImage({
@@ -167,11 +177,18 @@ global.population_KK10LUH2 = class {
 			} catch (e) { console.error(e); }
 	}
 	
-	static async B_generateKK10LUH2Rasters () {
+	static async B_generateKK10LUH2Rasters (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears({
+			min: Math.min(this.kk10_domain[0], this.luh2_domain[0]),
+			max: Math.max(this.kk10_domain[1], this.luh2_domain[1])
+		}, options);
+		if (hyde_years.length === 0) return;
 		
-		//Iterate over all hyde_years
+		//Iterate over all overlapping hyde_years
 		for (let i = 0; i < hyde_years.length; i++) try {
 			let in_luh2_domain = (hyde_years[i] >= this.luh2_domain[0] && hyde_years[i] <= this.luh2_domain[1]);
 			let in_kk10_domain = (hyde_years[i] >= this.kk10_domain[0] && hyde_years[i] <= this.kk10_domain[1]);
@@ -183,9 +200,9 @@ global.population_KK10LUH2 = class {
 				let kk10_file_path = `${this.input_kk10_folder}KK10_${hyde_years[i]}.png`;
 				
 				if (in_luh2_domain && in_kk10_domain) {
-					let luh2_image = GeoPNG.loadNumberRasterImage(luh2_file_path, { 
+					let luh2_image = fs.existsSync(luh2_file_path) ? GeoPNG.loadNumberRasterImage(luh2_file_path, { 
 						format: "float32" 
-					});
+					}) : null;
 					let kk10_image = this._loadKK10RasterForYear(hyde_years[i]);
 					
 					if (luh2_image && kk10_image) {
@@ -243,24 +260,25 @@ global.population_KK10LUH2 = class {
 		this._cache_kk10_raster_cache = {};
 	}
 	
-	static async B2_generateALCCAreaRasters () {
+	static async B2_generateALCCAreaRasters (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears({
+			min: this.input_kk10luh2_domain[0],
+			max: this.input_kk10luh2_domain[1]
+		}, options);
+		if (hyde_years.length === 0) return;
+
 		let land_area_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, {
 			format: "int32"
 		});
 		
-		//Iterate over all hyde_years
+		//Iterate over all overlapping hyde_years in KK10LUH2 domain
 		for (let i = 0; i < hyde_years.length; i++) try {
 			let input_file_path = `${this.intermediate_kk10_luh2_greyscale_rasters}KK10LUH2_${hyde_years[i]}.png`;
 			let output_file_path = `${this.intermediate_kk10_luh2_alcc_rasters}KK10LUH2_${hyde_years[i]}.png`;
-			
-			//Fallback handling for years outside KK10LUH2 domain
-			if (!fs.existsSync(input_file_path)) {
-				let fallback_year = (hyde_years[i] < this.input_kk10luh2_domain[0]) ?
-					this.input_kk10luh2_domain[0] : this.input_kk10luh2_domain[1];
-				input_file_path = `${this.intermediate_kk10_luh2_greyscale_rasters}KK10LUH2_${fallback_year}.png`;
-			}
 			
 			if (fs.existsSync(input_file_path)) {
 				let fraction_raster = GeoPNG.loadNumberRasterImage(input_file_path, {
@@ -304,8 +322,9 @@ global.population_KK10LUH2 = class {
 		if (!options.fallback_mode) options.fallback_mode = "kk10luh2_domain";
 		
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
-		let world_pop_obj = population_Global.A_getWorldPopulationObject();
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, options);
+		if (hyde_years.length === 0) return;
+		let world_pop_obj = population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
 		
 		//Iterate over all hyde_years and check if the corresponding raster file exists
 		for (let i = 0; i < hyde_years.length; i++) {
@@ -322,8 +341,12 @@ global.population_KK10LUH2 = class {
 					//Simply copy over the original HYDE raster otherwise
 					let hyde_file_path = `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${hyde_years[i]}.png`;
 					
-					console.log(`- Copying HYDE-McEvedy for GeoPNG for ${hyde_years[i]} ..`);
-					fs.copyFileSync(hyde_file_path, output_file_path);
+					if (fs.existsSync(hyde_file_path)) {
+						console.log(`- Copying HYDE-McEvedy for GeoPNG for ${hyde_years[i]} ..`);
+						fs.copyFileSync(hyde_file_path, output_file_path);
+					} else {
+						console.warn(`[population_KK10LUH2] Missing fallback HYDE raster for ${hyde_years[i]}: ${hyde_file_path}`);
+					}
 					continue;
 				}
 			
@@ -361,9 +384,13 @@ global.population_KK10LUH2 = class {
 		}
 	}
 	
-	static async D_scaleKK10LUH2RastersToHYDE () {
+	static async D_scaleKK10LUH2RastersToHYDE (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, options);
+		if (hyde_years.length === 0) return;
 		let nelson_obj = structuredClone(await this.A_getNelsonDataObject());
 		let nelson_png = GeoPNG.loadImage(this.input_nelson_raster);
 		
@@ -371,6 +398,14 @@ global.population_KK10LUH2 = class {
 		for (let i = 0; i < hyde_years.length; i++) {
 			let hyde_file_path = `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${hyde_years[i]}.png`;
 			let kk10_file_path = `${this.intermediate_kk10_luh2_rasters}KK10LUH2_${hyde_years[i]}.png`;
+			let reg_output_path = `${this.intermediate_kk10_luh2_regional_rasters}popc_${hyde_years[i]}.png`;
+
+			if (!fs.existsSync(kk10_file_path)) continue;
+			if (!fs.existsSync(hyde_file_path)) {
+				console.warn(`[population_KK10LUH2] Missing HYDE regional anchor for ${hyde_years[i]} (${hyde_file_path}); preserving unscaled KK10LUH2 raster.`);
+				fs.copyFileSync(kk10_file_path, reg_output_path);
+				continue;
+			}
 			let local_regions_obj = {};
 			
 			Object.iterate(nelson_obj.regions, (local_key, local_value) => {
@@ -424,7 +459,8 @@ global.population_KK10LUH2 = class {
 				
 				//Calculate scalars
 				Object.iterate(local_regions_obj, (local_key, local_value) => {
-					local_value.scalar = Math.returnSafeNumber(local_value.HYDE_population/local_value.KK10LUH2_population, 1);
+					local_value.scalar = (local_value.HYDE_population > 0 && local_value.KK10LUH2_population > 0) ?
+						Math.returnSafeNumber(local_value.HYDE_population/local_value.KK10LUH2_population, 1) : 1;
 				});
 				
 				GeoPNG.saveNumberRasterImage({
@@ -510,9 +546,16 @@ global.population_KK10LUH2 = class {
 		};
 	}
 	
-	static async E_scaleKK10LUH2RastersToOWID () {
+	static async E_scaleKK10LUH2RastersToOWID (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears({
+			min: this.input_owid_domain[0],
+			max: this.input_owid_domain[1]
+		}, options);
+		if (hyde_years.length === 0) return;
 		let owid_obj = structuredClone(await this.E_getOWIDDataObject());
 		let owid_png = GeoPNG.loadImage(this.input_owid_raster);
 		
@@ -602,7 +645,10 @@ global.population_KK10LUH2 = class {
 	}
 	
 	//[QUARANTINE] - Duplicated code
-	static async F_scaleKK10LUH2RastersToStatista () {
+	static async F_scaleKK10LUH2RastersToStatista (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Ensure population_Substrata_outlier_removal dependency is loaded
 		if (typeof population_Substrata_outlier_removal === "undefined") {
 			let substrata_path = (global.h3) ? path.join(global.h3, "population_Substrata.outlier_removal/population_Substrata_outlier_removal.js") : "";
@@ -614,7 +660,8 @@ global.population_KK10LUH2 = class {
 		}
 		
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears({ min: -10000, max: 1800 }, options);
+		if (hyde_years.length === 0) return;
 		let regions_mask = GeoPNG.loadImage(
 			population_Substrata_outlier_removal.statista_regions_raster,
 		);
@@ -757,10 +804,14 @@ global.population_KK10LUH2 = class {
 		}
 	}
 	
-	static async G_scaleKK10LUH2RastersToGlobal () {
+	static async G_scaleKK10LUH2RastersToGlobal (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.hyde_years;
-		let world_pop_obj = population_Global.A_getWorldPopulationObject();
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, options);
+		if (hyde_years.length === 0) return;
+		let world_pop_obj = population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
 		
 		//Iterate over all hyde_years
 		for (let i = 0; i < hyde_years.length; i++) {
@@ -815,22 +866,23 @@ global.population_KK10LUH2 = class {
 		}
 		
 		//1. Sum land use fractions from LUH2 climate model in float32
-		if (!options.exclude.includes("A")) await this.A_averageLUH2Rasters();
+		if (!options.exclude.includes("A")) await this.A_averageLUH2Rasters(options);
 		//2. Combine KK10 and LUH2 rasters in float32
-		if (!options.exclude.includes("B")) await this.B_generateKK10LUH2Rasters();
+		if (!options.exclude.includes("B")) await this.B_generateKK10LUH2Rasters(options);
 		//2b. Generate ALCC physical area rasters (km^2/cell) for Dataview
-		if (!options.exclude.includes("B2")) await this.B2_generateALCCAreaRasters();
+		if (!options.exclude.includes("B2")) await this.B2_generateALCCAreaRasters(options);
 		//3. Calibrate KK10LUH2 rasters to world population totals in float32
 		if (!options.exclude.includes("C")) await this.C_convertKK10LUH2RastersToRGBA({
+			...options,
 			fallback_mode: "kk10luh2_domain"
 		});
 		//4. Scale KK10LUH2 to regional totals from HYDE
-		if (!options.exclude.includes("D")) await this.D_scaleKK10LUH2RastersToHYDE();
+		if (!options.exclude.includes("D")) await this.D_scaleKK10LUH2RastersToHYDE(options);
 		//5. Scale KK10LUH2 to regional totals from OWID; Statista
-		if (!options.exclude.includes("E")) await this.E_scaleKK10LUH2RastersToOWID();
-		if (!options.exclude.includes("F")) await this.F_scaleKK10LUH2RastersToStatista();
+		if (!options.exclude.includes("E")) await this.E_scaleKK10LUH2RastersToOWID(options);
+		if (!options.exclude.includes("F")) await this.F_scaleKK10LUH2RastersToStatista(options);
 		
 		//6. Scale KK10LUH2 to global totals
-		if (!options.exclude.includes("G")) await this.G_scaleKK10LUH2RastersToGlobal();
+		if (!options.exclude.includes("G")) await this.G_scaleKK10LUH2RastersToGlobal(options);
 	}
 };

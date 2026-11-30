@@ -139,16 +139,20 @@ global.admin_modern = class {
 			let local_geocode = csv_array[i]["HMD Geocode"];
 			if (local_geocode.includes(".")) {
 				let split_geocode = local_geocode.split(".");
-				
-				let domain = split_geocode[1].split("-").map(Number);
-				if (domain.length === 2) {
-					if (domain[1] < domain[0]) {
-						local_domain = [domain[0], last_year];
+				let raw_parts = split_geocode[1].split("-");
+				let raw_start = Number(raw_parts[0]);
+				let raw_end = (raw_parts.length > 1) ? raw_parts[1].trim() : "";
+
+				if (raw_parts.length === 2) {
+					if (raw_end === "") {
+						if (last_year < raw_start) continue;
+						local_domain = [raw_start, last_year];
 					} else {
-						local_domain = [domain[0], domain[1]];
+						let end_num = Number(raw_end);
+						local_domain = (end_num < raw_start) ? [raw_start, last_year] : [raw_start, end_num];
 					}
-				} else if (domain.length === 1) {
-					local_domain = [domain[0], domain[0]];
+				} else if (raw_parts.length === 1) {
+					local_domain = [raw_start, raw_start];
 				}
 			}
 			

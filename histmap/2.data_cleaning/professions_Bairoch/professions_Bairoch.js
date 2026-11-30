@@ -152,10 +152,11 @@ global.professions_Bairoch = class {
    * 
    * @returns {number|null}
    */
-  static getBairochLevel (arg0_bairoch_key, arg1_year) {
+  static getBairochLevel (arg0_bairoch_key, arg1_year, arg2_options) {
     //Convert from parameters
     let bairoch_key = arg0_bairoch_key;
     let year = parseFloat(arg1_year);
+    let options = (arg2_options) ? arg2_options : {};
 
     //Declare local instance variables
     let table = this.getTableData();
@@ -166,15 +167,21 @@ global.professions_Bairoch = class {
     let row = table.data[bairoch_key];
     let vals = row.values;
     let years = table.years;
+    let max_year = (options.max_year !== undefined) ? options.max_year : 1913;
+    if (!Number.isFinite(year) || years.length === 0 || year < years[0] || year > max_year) return null;
 
-    if (year <= years[0]) return vals[0];
-    if (year >= years[years.length - 1]) return vals[vals.length - 1];
+    if (year === years[0]) return (vals[0] !== null && vals[0] !== undefined) ? vals[0] : null;
+    if (year > years[years.length - 1]) return null;
+    if (year === years[years.length - 1]) return (vals[vals.length - 1] !== null && vals[vals.length - 1] !== undefined) ? vals[vals.length - 1] : null;
 
     //Find bounding interval and interpolate with smoothstep spline
     for (let i = 0; i < years.length - 1; i++) {
       if (year >= years[i] && year <= years[i + 1]) {
-        let v0 = (vals[i] !== null) ? vals[i] : vals[i + 1];
-        let v1 = (vals[i + 1] !== null) ? vals[i + 1] : vals[i];
+        if (year === years[i]) return (vals[i] !== null && vals[i] !== undefined) ? vals[i] : null;
+        if (year === years[i + 1]) return (vals[i + 1] !== null && vals[i + 1] !== undefined) ? vals[i + 1] : null;
+        if (vals[i] === null || vals[i] === undefined || vals[i + 1] === null || vals[i + 1] === undefined) return null;
+        let v0 = vals[i];
+        let v1 = vals[i + 1];
         let t = (year - years[i]) / (years[i + 1] - years[i]);
         let s = t * t * (3 - 2 * t);
 

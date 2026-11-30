@@ -26,10 +26,16 @@
     
     //Declare local instance variables
     let cfg = global.population_Stadester_config;
-    let cutoff_year = (options.cutoff_year !== undefined) ?
+    let ghsl_min = (cfg && cfg.ghsl_min_year !== undefined) ? cfg.ghsl_min_year : 1975;
+    let ghsl_max = (cfg && cfg.ghsl_max_year !== undefined) ? cfg.ghsl_max_year : 2025;
+    let raw_cutoff = (options.cutoff_year !== undefined) ?
       options.cutoff_year : ((cfg && cfg.cutoff_year !== undefined) ? cfg.cutoff_year : 1975);
-    let end_year = (options.end_year !== undefined) ?
+    let raw_end = (options.end_year !== undefined) ?
       options.end_year : ((cfg && cfg.end_year !== undefined) ? cfg.end_year : 2026);
+    let cutoff_year = Math.max(ghsl_min, raw_cutoff);
+    let end_year = raw_end;
+    let active_restore_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears({ min: cutoff_year, max: end_year }, options) : [];
     let preserve_manual = (options.preserve_manual_entries !== undefined) ?
       options.preserve_manual_entries :
       ((cfg && cfg.preserve_manual_entries !== undefined) ? cfg.preserve_manual_entries : true);
@@ -37,6 +43,7 @@
     
     //Guard clauses
     if (city_entries.length === 0 && !stadester_obj) return 0;
+    if (end_year < cutoff_year || (typeof landuse_HYDE !== "undefined" && active_restore_years.length === 0)) return 0;
     
     //Function body: 1. Zero post-abandonment years on lapsed post-1975 POLARIS cities (e.g. Pripyat)
     if (stadester_obj && typeof stadester_obj === "object") {

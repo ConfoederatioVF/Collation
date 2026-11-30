@@ -2,6 +2,7 @@ global.wealth_income_WID = class {
 	static bf = `${h2}/wealth_income_WID/`;
 	static input_folder = `${h1}/wealth_income_WID/`;
 	static input_json = `${this.input_folder}json/`;
+	static reconciled_json = `${this.bf}reconciled_json/`;
 	static intermediate_discretionary_income = `${this.bf}discretionary_income/`;
 	static intermediate_disposable_income = `${this.bf}disposable_income/`;
 	static intermediate_net_income = `${this.bf}net_income/`;
@@ -10,6 +11,12 @@ global.wealth_income_WID = class {
 	static options = {
 		//Metadata
 		deflator: (174.6/326.031)*0.9004, //(CPI_$2000/CPI_$2025)*EUR_USD_2000
+		empirical_domains: {
+			discretionary_income: [1810, 2025],
+			disposable_income: [1810, 2025],
+			net_income: [1820, 2024],
+			net_wealth: [1800, 2025]
+		},
 		file_prefix: "WID_data_",
 		file_suffix: ".csv",
 		variables: ["disposable_income", "net_income", "discretionary_income", "net_wealth"],
@@ -101,7 +108,7 @@ global.wealth_income_WID = class {
 			for (let current_year in year_data) {
 				let data = year_data[current_year];
 				let year_sum = 0;
-				let valid_year = false;
+				let found_count = 0;
 				
 				for (let pref of prefix_array) {
 					if (data[pref]) {
@@ -113,12 +120,12 @@ global.wealth_income_WID = class {
 							
 							// Transform: (Base LCU / Base LCU per EUR) * Universal Deflator
 							year_sum += (raw_value / base_exchange_rate) * this.options.deflator;
-							valid_year = true;
+							found_count++;
 						}
 					}
 				}
 				
-				if (valid_year) flattened_year_map[current_year] = year_sum;
+				if (found_count === prefix_array.length && prefix_array.length > 0) flattened_year_map[current_year] = year_sum;
 			}
 			return_obj[current_iso] = flattened_year_map;
 		}
@@ -169,10 +176,13 @@ global.wealth_income_WID = class {
 			);
 		}
 		let geocodes_lines = fs.readFileSync(admin_modern.input_iso2_geocodes_csv, "utf8").trim().split("\n").slice(1);
-		let hyde_years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (hyde_years.length === 0) return;
 		let iso2_to_iso3 = {};
 		let national_populations = JSON.parse(fs.readFileSync(dev_index_file, "utf8"));
+		let pop_years_sorted = Object.keys(national_populations).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
 		let regional_csv = File.loadCSVAsJSON(admin_modern.input_regional_geocodes_csv, { delimiter: ";", mode: "vertical" });
 		let regions = {};
 		let sovereign_map = {
@@ -194,10 +204,11 @@ global.wealth_income_WID = class {
 			if (str) regions[r_key] = str.split(",").map(s => s.trim()).filter(Boolean);
 		}
 		
-		let gdp_ppp_extensive = GDP_PPP.getGDP_PPPObject({ years: hyde_years });
-		let world_gdp_ppp = GDP_PPP.getWorldGDP_PPPObject({ years: hyde_years });
+		let gdp_query_years = Array.from(new Set(hyde_years.concat(Array.getFilledDomain(1800, 2026))));
+		let gdp_ppp_extensive = GDP_PPP.getGDP_PPPObject({ allow_non_nwm_years: true, years: gdp_query_years });
+		let world_gdp_ppp = GDP_PPP.getWorldGDP_PPPObject({ allow_non_nwm_years: true, years: gdp_query_years });
 		let world_pop_obj = (typeof population_Global !== "undefined" && typeof population_Global.A_getWorldPopulationObject === "function") ?
-			population_Global.A_getWorldPopulationObject({ years: hyde_years }) : {};
+			population_Global.A_getWorldPopulationObject({ allow_non_nwm_years: true, years: gdp_query_years }) : {};
 		let getWorldGdpPc = (yr) => (world_gdp_ppp[yr] > 0 && world_pop_obj[yr] > 0) ? (world_gdp_ppp[yr]/world_pop_obj[yr]) : 0;
 		
 		let getPop = (iso2, yr) => {
@@ -205,7 +216,25 @@ global.wealth_income_WID = class {
 			if (!iso3) return 0;
 			if (Object.values(sovereign_map).includes(iso3))
 				if (sovereign_map[iso2] !== iso3) return 0;
-			return national_populations[yr]?.[iso3] || 0;
+			if (national_populations[yr]?.[iso3] > 0) return national_populations[yr][iso3];
+
+			let prev_y = null;
+			let next_y = null;
+			for (let i = 0; i < pop_years_sorted.length; i++) {
+				let py = pop_years_sorted[i];
+				if (national_populations[py]?.[iso3] > 0) {
+					if (py <= yr) prev_y = py;
+					if (py >= yr && next_y === null) next_y = py;
+				}
+			}
+			if (prev_y !== null && next_y !== null && prev_y !== next_y) {
+				let p0 = national_populations[prev_y][iso3];
+				let p1 = national_populations[next_y][iso3];
+				return p0 + ((yr - prev_y)/(next_y - prev_y))*(p1 - p0);
+			}
+			if (prev_y !== null) return national_populations[prev_y][iso3];
+			if (next_y !== null) return national_populations[next_y][iso3];
+			return 0;
 		};
 		
 		let getGdpPc = (iso2, yr) => {
@@ -215,10 +244,13 @@ global.wealth_income_WID = class {
 			if (p === 0) return 0;
 			return (gdp_ppp_extensive[iso3]?.[yr] || 0) / p;
 		};
+
+		if (!fs.existsSync(this.reconciled_json)) fs.mkdirSync(this.reconciled_json, { recursive: true });
 		
 		for (let i = 0; i < options.variables.length; i++) {
 			let var_name = options.variables[i];
 			let file_path = `${this.input_json}${var_name}.json`;
+			let output_reconciled_path = `${this.reconciled_json}${var_name}.json`;
 			if (!fs.existsSync(file_path)) continue;
 			
 			console.log(`Reconciling regional fallbacks for ${var_name}...`);
@@ -250,12 +282,12 @@ global.wealth_income_WID = class {
 					let val_latest = series[t_latest];
 					let gdp_pc_latest = getGdpPc(c, t_latest);
 					
-					if (val_latest > 0 && gdp_pc_latest > 0) {
+					if (val_latest !== undefined) {
 						for (let y = 0; y < hyde_years.length; y++) {
 							let yr = hyde_years[y];
-							if (yr > t_latest) {
+							if (yr > t_latest && series[yr] === undefined) {
 								let g_yr = getGdpPc(c, yr);
-								if (g_yr > 0) series[yr] = val_latest * (g_yr / gdp_pc_latest);
+								series[yr] = (gdp_pc_latest > 0 && g_yr > 0) ? (val_latest * (g_yr / gdp_pc_latest)) : val_latest;
 							}
 						}
 					}
@@ -267,13 +299,14 @@ global.wealth_income_WID = class {
 				}
 			}
 
-			//1b. Forward-extrapolate regional aggregate series (e.g. QE-MER, XL-MER, WO) past t_latest to 2026+
+			//1b. Forward-extrapolate & interior-spline regional aggregate series (e.g. QE-MER, XL-MER, WO)
 			let all_reg_keys = Object.keys(var_data).filter(k => !countries.includes(k));
 			for (let x = 0; x < all_reg_keys.length; x++) {
 				let r_series = var_data[all_reg_keys[x]];
 				if (!r_series || typeof r_series !== "object") continue;
 				let r_emp_years = Object.keys(r_series).map(Number).filter(n => !isNaN(n) && Number.isFinite(r_series[n])).sort((a, b) => a - b);
 				if (r_emp_years.length === 0) continue;
+				let r_earliest = r_emp_years[0];
 				let r_latest = r_emp_years[r_emp_years.length - 1];
 				let r_val_latest = r_series[r_latest];
 				let w_pc_latest = getWorldGdpPc(r_latest);
@@ -285,6 +318,8 @@ global.wealth_income_WID = class {
 						r_series[yr] = r_val_latest*ratio;
 					}
 				}
+				if (r_emp_years.length >= 2)
+					Object.cubicSplineInterpolation(r_series, { years: hyde_years.filter(yr => yr >= r_earliest && yr <= r_latest && r_series[yr] === undefined) });
 			}
 			
 			//2. Regional dasymetric reconciliation & residual re-balancing
@@ -341,8 +376,8 @@ global.wealth_income_WID = class {
 				}
 			}
 			
-			fs.writeFileSync(file_path, JSON.stringify(var_data, null, 2));
-			console.log(`Saved reconciled dataset to ${file_path}.`);
+			fs.writeFileSync(output_reconciled_path, JSON.stringify(var_data, null, 2));
+			console.log(`Saved reconciled dataset to ${output_reconciled_path}.`);
 		}
 	}
 	
@@ -365,19 +400,26 @@ global.wealth_income_WID = class {
 		if (!options.variables) options.variables = this.options.variables;
 		
 		//Declare local instance variables
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let all_hyde_years = nwm_years;
 		let iso2_obj = admin_modern.getWIDColourcodesObject();
 		let iso2_raster = GeoPNG.loadImage(admin_modern.input_iso2_geocodes_raster);
 		let target_variables = options.variables;
-		let years = (options.years) ? options.years : nwm_years;
+		let emp_domains = this.options.empirical_domains || {};
 		
 		//Create folders
 		for (let i = 0; i < target_variables.length; i++) {
 			let current_variable = target_variables[i];
+			let dom = emp_domains[current_variable] || [1800, 2025];
+			let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+				landuse_HYDE.getOverlappingYears({ min: dom[0], max: dom[1] }, options) :
+				((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= dom[0] && y <= dom[1]);
+			if (years.length === 0) {
+				console.log(`[wealth_income_WID] Step C (${current_variable}): No overlapping years in [${dom[0]}, ${dom[1]}]; skipping.`);
+				continue;
+			}
 			let local_folder_path = `${this.bf}${current_variable}/`;
-			let local_json_obj = JSON.parse(fs.readFileSync(`${this.input_json}${current_variable}.json`, "utf8"));
+			let raw_json_path = `${this.input_json}${current_variable}.json`;
+			if (!fs.existsSync(raw_json_path)) continue;
+			let local_json_obj = JSON.parse(fs.readFileSync(raw_json_path, "utf8"));
 			
 			if (!fs.existsSync(local_folder_path))
 				fs.mkdirSync(local_folder_path, { recursive: true });

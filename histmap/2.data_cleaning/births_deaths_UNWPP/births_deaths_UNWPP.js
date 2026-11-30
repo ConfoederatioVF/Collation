@@ -169,6 +169,19 @@ global.births_deaths_UNWPP = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
+		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options).length > 0 : true;
+		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+				...options,
+				force_anchors: needs_hmd_base,
+				include_anchors: needs_hmd_base ? [1950] : []
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years);
+		if (unwpp_years.length === 0) {
+			console.log("[births_deaths_UNWPP] Step B: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			return;
+		}
+
 		let groups = (this.births_data && this.deaths_data) ? { births: this.births_data, deaths: this.deaths_data } : await this.A_getUNWPPGroups();
 		let births_data = groups.births;
 		let deaths_data = groups.deaths;
@@ -176,11 +189,17 @@ global.births_deaths_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		let unwpp_years = (options.years) ?
-			options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years;
-		let kummu_years = births_deaths_Kummu.years;
-		let kummu_min_year = kummu_years[0];
-		let kummu_max_year = kummu_years[kummu_years.length - 1];
+		let available_kummu_years = [];
+		if (fs.existsSync(births_deaths_Kummu.output_births_folder)) {
+			let kf = fs.readdirSync(births_deaths_Kummu.output_births_folder);
+			for (let i = 0; i < kf.length; i++) {
+				let m = kf[i].match(/^births_(\d+)\.png$/);
+				if (m && fs.existsSync(`${births_deaths_Kummu.output_deaths_folder}deaths_${m[1]}.png`))
+					available_kummu_years.push(parseInt(m[1], 10));
+			}
+			available_kummu_years.sort((a, b) => a - b);
+		}
+		if (available_kummu_years.length === 0) available_kummu_years = births_deaths_Kummu.years;
 		
 		//Base raster cache (ordered iteration means each base is loaded once)
 		let base_births_macro_rates = {};
@@ -203,8 +222,16 @@ global.births_deaths_UNWPP = class {
 			
 			if (!overwrite && fs.existsSync(births_output_path) && fs.existsSync(female_deaths_output_path) && fs.existsSync(male_deaths_output_path)) continue;
 			
-			//Resolve the Kummu base year: the year itself if in range, else nearest boundary
-			let base_year = Math.min(Math.max(local_year, kummu_min_year), kummu_max_year);
+			//Resolve nearest available Kummu base year on disk
+			let base_year = available_kummu_years[0];
+			let best_dist = Math.abs(local_year - base_year);
+			for (let ky = 1; ky < available_kummu_years.length; ky++) {
+				let d = Math.abs(local_year - available_kummu_years[ky]);
+				if (d < best_dist) {
+					best_dist = d;
+					base_year = available_kummu_years[ky];
+				}
+			}
 			
 			//(Re)load base rasters and national sums only when the base year changes
 			if (base_year !== current_base_year) {
@@ -400,8 +427,18 @@ global.births_deaths_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		let unwpp_years = (options.years) ?
-			options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years;
+		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options).length > 0 : true;
+		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+				...options,
+				force_anchors: needs_hmd_base,
+				include_anchors: needs_hmd_base ? [1950] : []
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years);
+		if (unwpp_years.length === 0) {
+			console.log("[births_deaths_UNWPP] Step C: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			return;
+		}
 		
 		//Define the three raster series to clamp: [intermediate_path, output_path, UNWPP total accessor]
 		let raster_series = [

@@ -36,8 +36,8 @@
     static sf = () => population_Velkscala;
     
     //Model calibration bindings
-    static getGDPObject = () => GDP_nominal.getGDPObject();
-    static getWorldGDPObject = () => GDP_nominal.getWorldGDPObject();
+    static getGDPObject = (arg0_options) => GDP_nominal.getGDPObject(arg0_options);
+    static getWorldGDPObject = (arg0_options) => GDP_nominal.getWorldGDPObject(arg0_options);
     static sedac_class = () => GDP_nominal_SEDAC;
     
     /**

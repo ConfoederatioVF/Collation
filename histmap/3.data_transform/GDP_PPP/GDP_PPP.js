@@ -35,9 +35,10 @@ global.GDP_PPP = class {
 			this.input_delong_gdp_pc_csv :
 			path.join((typeof root_dir !== "undefined") ? root_dir : ".", "histmap/1.data_raw/GDP_PPP/delong_gdp_pc.csv");
 		let delong_series = {};
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = (options.years) ? options.years : nwm_years;
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (hyde_years.length === 0) return delong_series;
 		let raw_csv = File.loadCSVAsJSON(csv_path, { delimiter: ",", mode: "vertical" });
 		
 		for (let y in raw_csv) {
@@ -55,9 +56,11 @@ global.GDP_PPP = class {
 		let need_extrap = hyde_years.some((yr) => yr > max_anchor || yr < min_anchor);
 
 		if (need_extrap) {
-			let world_gdp_obj = (typeof this.getWorldGDP_PPPObject === "function") ? this.getWorldGDP_PPPObject(options) : {};
+			let extrap_years = Array.from(new Set(hyde_years.concat([max_anchor])));
+			let world_gdp_obj = (typeof this.getWorldGDP_PPPObject === "function") ?
+				this.getWorldGDP_PPPObject({ ...options, allow_non_nwm_years: true, years: extrap_years }) : {};
 			let world_pop_obj = (typeof population_Global !== "undefined" && typeof population_Global.A_getWorldPopulationObject === "function") ?
-				population_Global.A_getWorldPopulationObject({ years: hyde_years }) : {};
+				population_Global.A_getWorldPopulationObject({ allow_non_nwm_years: true, years: extrap_years }) : {};
 			let anchor_pc = (world_gdp_obj[max_anchor] > 0 && world_pop_obj[max_anchor] > 0) ?
 				(world_gdp_obj[max_anchor]/world_pop_obj[max_anchor]) : 0;
 
@@ -112,7 +115,7 @@ global.GDP_PPP = class {
 		let year = (arg0_year !== undefined) ? parseInt(arg0_year) : -10000;
 		
 		//Declare local instance variables
-		let b_obj = this.getDelongBaselineObject();
+		let b_obj = this.getDelongBaselineObject({ allow_non_nwm_years: true, years: [year, -10000] });
 		
 		//Return statement
 		return (b_obj[year] !== undefined) ? b_obj[year] : b_obj[-10000];
@@ -182,11 +185,12 @@ global.GDP_PPP = class {
 		});
 		let gdp_ppp_obj = {};
 		let gdp_pc_obj = {};
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = (options.years) ? options.years : nwm_years;
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (hyde_years.length === 0) return gdp_ppp_obj;
 		let raw_maddison_obj = {};
-		let world_gdp_obj = this.getWorldGDP_PPPObject({ years: hyde_years });
+		let world_gdp_obj = this.getWorldGDP_PPPObject({ ...options, years: hyde_years });
 		let world_avg_pc = {};
 		
 		for (let i = 0; i < hyde_years.length; i++) {
@@ -197,10 +201,10 @@ global.GDP_PPP = class {
 			}
 			world_avg_pc[y] = (p > 0 && world_gdp_obj[y] > 0) ? (world_gdp_obj[y]/p) : 0;
 		}
-		let delong_baseline_obj = this.getDelongBaselineObject({ years: hyde_years });
-		let delong_hg_base = delong_baseline_obj[-10000];
-		let delong_subsistence_obj = this.getDelongSubsistenceBaselineObject();
-		let delong_sub_base = delong_subsistence_obj[-10000];
+		let delong_baseline_obj = this.getDelongBaselineObject({ ...options, years: hyde_years });
+		let delong_hg_base = this.getDelongBaseline(-10000);
+		let delong_sub_base = this.getDelongSubsistenceBaseline(-10000);
+		let pop_years_sorted = Object.keys(national_populations).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
 		
 		//Destructure gdp_ppp_csv into raw_maddison_obj
 		Object.iterate(gdp_ppp_csv, (local_key, local_value) => {
@@ -227,11 +231,15 @@ global.GDP_PPP = class {
 		let getNationalPopulation = (code, year) => {
 			if (national_populations[year]?.[code] > 0) return national_populations[year][code];
 			let next_y = null;
+			let prev_prev_y = null;
 			let prev_y = null;
-			for (let i = 0; i < hyde_years.length; i++) {
-				let hy = hyde_years[i];
+			for (let i = 0; i < pop_years_sorted.length; i++) {
+				let hy = pop_years_sorted[i];
 				if (national_populations[hy]?.[code] > 0) {
-					if (hy <= year) prev_y = hy;
+					if (hy <= year) {
+						prev_prev_y = prev_y;
+						prev_y = hy;
+					}
 					if (hy >= year && next_y === null) next_y = hy;
 				}
 			}
@@ -241,7 +249,13 @@ global.GDP_PPP = class {
 				let fraction = (year - prev_y) / (next_y - prev_y);
 				return p0 + fraction * (p1 - p0);
 			}
-			if (prev_y !== null) return national_populations[prev_y][code];
+			if (prev_y !== null) {
+				if (year > prev_y && prev_prev_y !== null && prev_y > prev_prev_y && national_populations[prev_prev_y][code] > 0) {
+					let cagr = Math.min(0.05, Math.max(-0.05, Math.pow(national_populations[prev_y][code]/national_populations[prev_prev_y][code], 1/(prev_y - prev_prev_y)) - 1));
+					return national_populations[prev_y][code]*Math.pow(1 + cagr, year - prev_y);
+				}
+				return national_populations[prev_y][code];
+			}
 			if (next_y !== null) return national_populations[next_y][code];
 			return 0;
 		};
@@ -272,7 +286,7 @@ global.GDP_PPP = class {
 					if (dev_val !== undefined && Number.isFinite(dev_val)) {
 						pc_series[y] = Math.max(delong_hg_base, base_y*dev_val);
 					} else if (y === -10000 || y === hyde_years[0]) {
-						pc_series[y] = delong_hg_base;
+						pc_series[y] = (y === -10000) ? delong_hg_base : (delong_baseline_obj[y] || delong_hg_base);
 					}
 				}
 			}
@@ -328,9 +342,10 @@ global.GDP_PPP = class {
 
 		//Declare local instance variables
 		let gdp_ppp_obj = {};
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = (options.years) ? options.years : nwm_years;
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (hyde_years.length === 0) return gdp_ppp_obj;
 		let raw_gdp_ppp_obj = JSON5.parse(fs.readFileSync(this.input_gdp_ppp_world_json));
 		
 		//Iterate over raw_gdp_ppp_obj; populate raw figures
@@ -382,10 +397,12 @@ global.GDP_PPP = class {
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Declare local instance variables
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : landuse_HYDE.sorted_hyde_years;
+		if (hyde_years.length === 0) return [];
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocodes_raster_path = admin_modern.input_geocodes_raster;
-		let gdp_ppp_obj = this.getGDP_PPPObject();
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let gdp_ppp_obj = this.getGDP_PPPObject({ ...options, years: hyde_years });
 		let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_scaled_to_national) : this.intermediate_scaled_to_national;
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let target_years = [];
@@ -491,11 +508,13 @@ global.GDP_PPP = class {
 		let options = (arg2_options) ? arg2_options : {};
 		
 		//Declare local instance variables
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : landuse_HYDE.sorted_hyde_years;
 		let out_dir = (typeof path !== "undefined") ? path.resolve(output_folder) : output_folder;
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let target_years = [];
-		let world_gdp_ppp_obj = this.getWorldGDP_PPPObject();
+		if (hyde_years.length === 0) return [];
+		let world_gdp_ppp_obj = this.getWorldGDP_PPPObject({ ...options, years: hyde_years });
 		
 		if (!fs.existsSync(out_dir)) fs.mkdirSync(out_dir, { recursive: true });
 		

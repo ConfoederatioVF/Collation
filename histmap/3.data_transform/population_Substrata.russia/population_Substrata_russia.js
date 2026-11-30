@@ -352,7 +352,7 @@
       }
 
       //2. Priority 1 Macro-Mask (`migration_period`) residual calibration on genuinely uncovered macro-zones (skipping narrow inter-mask gap slivers < 22%)
-      if (context.macro_entry) {
+      if (context.macro_entry && year >= context.macro_entry.domain[0] && year <= context.macro_entry.domain[1]) {
         let m_entry = context.macro_entry;
         let m_year = Math.max(m_entry.domain[0], Math.min(m_entry.domain[1], year));
         for (let x = 0; x < m_entry.zones.length; x++) {
@@ -648,8 +648,10 @@
         context.root_dir,
         "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_3.scaled_to_global"
       );
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : context.hyde_years));
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
+        ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : context.hyde_years)).slice().sort((a, b) => a - b));
+      if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
       let regions_folder = path.join(
         context.root_dir,
         "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions"
@@ -855,8 +857,10 @@
       let active_zones_series = [];
       let calibrated_series = [];
       let context = this.A_loadManifestAndMasks(options);
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : context.hyde_years));
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
+        ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : context.hyde_years)).slice().sort((a, b) => a - b));
+      if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
       let mosaic_mod = global.ViscountSubstrataMosaic || require(path.resolve(__dirname, "../population_Substrata.viscount/ViscountSubstrataMosaic.js")).ViscountSubstrataMosaic;
       let n_valid = context.n_valid;
       let n_years = hyde_years.length;

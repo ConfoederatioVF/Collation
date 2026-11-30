@@ -36,8 +36,13 @@
     let city_grid = new Map();
     let cluster_members = new Map();
     let cutoff_year = (cfg && cfg.cutoff_year) ? cfg.cutoff_year : 1975;
-    let end_year = (cfg && cfg.end_year) ? cfg.end_year : 2026;
-    let epochs = [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025, 2030];
+    let ghsl_max_year = (cfg && cfg.ghsl_max_year) ? cfg.ghsl_max_year : 2025;
+    let raw_end_year = (cfg && cfg.end_year) ? cfg.end_year : 2026;
+    let end_year = raw_end_year;
+    let epochs = Array.isArray(options.epochs) ? options.epochs : [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025];
+    let active_ghsl_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears({ min: cutoff_year, max: end_year }, options) :
+      epochs.filter((y) => y >= cutoff_year && y <= end_year);
     let ghsl_by_id;
     let ghsl_folder = options.ghsl_mask_folder || path.join((typeof h1 !== "undefined") ? h1 : "./histmap/1.data_raw", "population_GHSL");
     let ghsl_json_path;
@@ -51,6 +56,7 @@
     
     //Guard clauses
     if (!stadester_obj) return stadester_obj;
+    if (active_ghsl_years.length === 0 || end_year < cutoff_year) return stadester_obj;
     
     //Function body
     if (!ghsl_obj) {
@@ -163,7 +169,7 @@
     //2. Group Stadestér settlements by GHSL cluster ID across 1975..2025
     for (let i = 0; i < city_entries.length; i++) {
       let ce = city_entries[i];
-      if (ce.city && Number.isFinite(ce.city._annexation_year) && ce.city._annexation_year <= 1975) continue;
+      if (ce.city && Number.isFinite(ce.city._annexation_year) && ce.city._annexation_year <= cutoff_year) continue;
       for (let x = 0; x < epochs.length; x++) {
         let uc_id = ce.epoch_cluster[epochs[x]];
         if (uc_id) {
@@ -387,7 +393,7 @@
           if (yr < first_active_ep) alpha = (yr - (first_active_ep - 5))/5;
         }
         
-        let eff_yr = Math.max(first_active_ep, yr);
+        let eff_yr = Math.min(Math.max(first_active_ep, yr), pop_interp.last_active_ep || epochs[epochs.length - 1]);
         let g_pop = pop_interp.values[eff_yr];
         if (!Number.isFinite(g_pop) || g_pop <= 0) continue;
         let g_area = (area_interp && area_interp.values && area_interp.values[eff_yr] > 0) ?
@@ -395,11 +401,16 @@
         
         let e0 = epochs[0];
         let e1 = epochs[epochs.length - 1];
-        for (let a = 0; a < epochs.length - 1; a++) {
-          if (yr >= epochs[a] && yr <= epochs[a + 1]) {
-            e0 = epochs[a];
-            e1 = epochs[a + 1];
-            break;
+        if (yr >= epochs[epochs.length - 1]) {
+          e0 = epochs[epochs.length - 1];
+          e1 = epochs[epochs.length - 1];
+        } else {
+          for (let a = 0; a < epochs.length - 1; a++) {
+            if (yr >= epochs[a] && yr <= epochs[a + 1]) {
+              e0 = epochs[a];
+              e1 = epochs[a + 1];
+              break;
+            }
           }
         }
         

@@ -3,19 +3,31 @@ global.GDP_nominal_SEDAC = class {
 	static intermediate_folder = `${h2}/GDP_nominal_SEDAC/`;
 	static intermediate_ols_folder = `${h2}/GDP_nominal_SEDAC/OLS/`;
 	
-	static async A_normaliseSEDACRastersToNominal () {
+	static async A_normaliseSEDACRastersToNominal (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years;
+		if (years.length === 0) {
+			console.log("[GDP_nominal_SEDAC] Step A: No overlapping years in [1990, 2022]; skipping.");
+			return;
+		}
 		let all_ppp_files = await File.getAllFiles(GDP_PPP_SEDAC.bf);
-		let gdp_obj = GDP_nominal.getGDPObject();
+		let allowed_years_set = new Set(years);
+		let gdp_obj = GDP_nominal.getGDPObject({ years: years });
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
-		let world_gdp_obj = GDP_nominal.getWorldGDPObject();
-		let years = GDP_PPP_SEDAC.years;
+		let world_gdp_obj = GDP_nominal.getWorldGDPObject({ years: years });
 		
-		//Copy all_ppp_files into this.bf
+		//Copy matching SEDAC PPP files into this.bf
 		for (let i = 0; i < all_ppp_files.length; i++)
 			if (all_ppp_files[i].endsWith(".png")) {
-				let local_output_file_path = `${this.bf}${path.basename(all_ppp_files[i]).replace("_PPP", "")}`;
+				let base = path.basename(all_ppp_files[i]);
+				let yr_match = base.match(/(-?\d+)\.png$/);
+				if (yr_match && !allowed_years_set.has(parseInt(yr_match[1], 10))) continue;
+				let local_output_file_path = `${this.bf}${base.replace("_PPP", "")}`;
 				fs.copyFileSync(all_ppp_files[i], local_output_file_path);
 				
 				console.log(`Copied ${all_ppp_files[i]} to ${local_output_file_path}.`);
@@ -25,6 +37,7 @@ global.GDP_nominal_SEDAC = class {
 		//Iterate over all_files; normalise them to world_gdp_obj
 		for (let i = 0; i < years.length; i++) {
 			let local_file_path = `${this.bf}GDP_${years[i]}.png`;
+			if (!fs.existsSync(local_file_path)) continue;
 			let local_input_png = GeoPNG.loadNumberRasterImage(local_file_path, {
 				format: "float32"
 			});
@@ -32,7 +45,7 @@ global.GDP_nominal_SEDAC = class {
 				format: "float32"
 			});
 			let local_target = world_gdp_obj[years[i]];
-			let local_scalar = (local_input_sum > 0) ? local_target / local_input_sum : 1;
+			let local_scalar = (local_input_sum > 0 && local_target) ? local_target / local_input_sum : 1;
 			
 			GeoPNG.saveNumberRasterImage({
 				file_path: local_file_path,
@@ -50,6 +63,7 @@ global.GDP_nominal_SEDAC = class {
 			let local_gdp_scalars = {};
 			let local_gdp_sums = {};
 			let local_file_path = `${this.bf}GDP_${years[i]}.png`;
+			if (!fs.existsSync(local_file_path)) continue;
 			let local_raster = GeoPNG.loadNumberRasterImage(local_file_path, {
 				format: "float32"
 			});
@@ -142,7 +156,13 @@ global.GDP_nominal_SEDAC = class {
 	static async B_trainGDPModels (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
-		let years = GDP_PPP_SEDAC.years;
+		let years = ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years)
+			.filter((y) => fs.existsSync(`${this.bf}/GDP_${y}.png`));
+		if (years.length === 0) {
+			console.log("[GDP_nominal_SEDAC] Step B: No overlapping SEDAC rasters available for OLS training; skipping.");
+			return [];
+		}
 		
 		//Declare local instance variables
 		let all_covariate_keys = Object.keys(GDP_PPP_SEDAC.covariates_obj);
@@ -191,7 +211,9 @@ global.GDP_nominal_SEDAC = class {
 		//Declare local instance variables
 		let model_file_path = `${this.intermediate_ols_folder}/geomean_OLS_GDP.json`;
 		let output_file_path = `${this.intermediate_ols_folder}/processed_base_model.json`;
-		let years = GDP_PPP_SEDAC.years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years;
+		if (years.length === 0) return null;
 		
 		//Return statement
 		return Statistics.processOLSModel(model_file_path, {
@@ -213,7 +235,7 @@ global.GDP_nominal_SEDAC = class {
 		let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
 		
 		//1. Normalise SEDAC rasters to nominal GDP
-		if (!options.exclude.includes("A")) await this.A_normaliseSEDACRastersToNominal();
+		if (!options.exclude.includes("A")) await this.A_normaliseSEDACRastersToNominal(options);
 		
 		//2. Train individual yearly OLS models
 		if (!options.exclude.includes("B") && !skip_training) await this.B_trainGDPModels(options);

@@ -67,9 +67,10 @@
       //Declare local instance variables
       let ccf_cfg = (context.manifest && context.manifest.county_census_frontier && context.manifest.county_census_frontier.enabled) ? context.manifest.county_census_frontier : null;
       let ccf_cls = global.ViscountCountyCensusFrontier || null;
-      let nwm_years = (global.config?.defines?.NWM?.years) ?
-        config.defines.NWM.years.slice().sort((a, b) => a - b) : context.hyde_years;
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : nwm_years);
+      let hyde_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
+        global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
+        ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : context.hyde_years)).slice().sort((a, b) => a - b));
+      if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
       let n_valid = context.n_valid;
       let out_folder = (options.output_folder) ? options.output_folder :
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
@@ -874,16 +875,21 @@
       }
 
       //Return statement
+      let raw_nat_masks = (Array.isArray(manifest_obj.national_epoch_masks) && manifest_obj.national_epoch_masks.length > 0) ?
+        manifest_obj.national_epoch_masks :
+        (Array.isArray(manifest_obj.chapter_masks) ? manifest_obj.chapter_masks : []);
+
       return {
         fallback_hab_mask: fallback_hab_mask,
         height: height,
-        hyde_years: (global.config?.defines?.NWM?.years) ?
-          config.defines.NWM.years.slice().sort((a, b) => a - b) : (manifest_obj.hyde_years || []),
+        hyde_years: (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
+          global.landuse_HYDE.getOverlappingYears() :
+          ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : (manifest_obj.hyde_years || [])),
         key: proj_cfg.key,
         macro_entry: manifest_obj.macro_mask ? loadMaskGroup([manifest_obj.macro_mask])[0] || null : null,
         manifest: manifest_obj,
         n_valid: valid_indices.length,
-        national_epoch_entries: loadMaskGroup(manifest_obj.national_epoch_masks),
+        national_epoch_entries: loadMaskGroup(raw_nat_masks),
         order: proj_cfg.order,
         pixel_domain: pixel_domain,
         pixel_to_valid: pixel_to_valid,

@@ -142,7 +142,8 @@
     }
     
     let cfg = global.population_Stadester_config;
-    let max_yr = (cfg && cfg.end_year) ? cfg.end_year : 2026;
+    let ghsl_max = (cfg && cfg.ghsl_max_year) ? cfg.ghsl_max_year : 2025;
+    let max_yr = Math.min((cfg && cfg.end_year) ? cfg.end_year : ghsl_max, ghsl_max);
     for (let i = 0; i < pop_keys.length; i++) {
       let yr = pop_keys[i];
       let cur_val = Number(raw_pop[yr]) || 0;
@@ -350,7 +351,7 @@
     
     //Declare local instance variables
     let d = [];
-    let epochs = options.epochs || [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025, 2030];
+    let epochs = options.epochs || [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025];
     let h = [];
     let m;
     let n;

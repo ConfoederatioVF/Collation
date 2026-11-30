@@ -259,10 +259,24 @@
         }
         if (max_found > -Infinity) max_ghsl_yr = max_found;
       }
+      let max_urb_yr = max_ghsl_yr;
+      if (fs.existsSync(ghsl_urb_dir)) {
+        let u_files = fs.readdirSync(ghsl_urb_dir);
+        let max_u_found = -Infinity;
+        for (let i = 0; i < u_files.length; i++) {
+          let m = u_files[i].match(/^GHSL_(-?\d+)\.png$/);
+          if (m && parseInt(m[1]) > max_u_found) max_u_found = parseInt(m[1]);
+        }
+        if (max_u_found > -Infinity) max_urb_yr = max_u_found;
+      }
       let ghsl_yr = Math.max(1975, Math.min(max_ghsl_yr, Math.round(year)));
+      let ghsl_urb_yr = Math.max(1975, Math.min(max_urb_yr, Math.round(year)));
+      let exact_hyde_lbl = (Math.round(year) < 0) ? `${Math.abs(Math.round(year))}BC` : `${Math.round(year)}AD`;
       let hyde_lbl = this.resolveHYDEYearLabel(year);
       let hyde_raw_dir = path.resolve(mask_data.project_root || ".", cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters");
-      let hyde_rur_path = path.join(hyde_raw_dir, `rurc_${hyde_lbl}.png`);
+      let exact_rur_path = path.join(hyde_raw_dir, `rurc_${exact_hyde_lbl}.png`);
+      let hyde_rur_path = (fs.existsSync(exact_rur_path) && fs.statSync(exact_rur_path).size > 0) ?
+        exact_rur_path : path.join(hyde_raw_dir, `rurc_${hyde_lbl}.png`);
       let n_valid = mask_data.valid_cell_count;
       let out_rur = new Float32Array(n_valid);
       let perm_ice = bio_covs.perm_ice;
@@ -307,7 +321,7 @@
       }
 
       let ghs_pop_path = path.join(ghs_dir, `GHS_POP_${ghsl_yr}.png`);
-      let ghsl_urb_path = path.join(ghsl_urb_dir, `GHSL_${ghsl_yr}.png`);
+      let ghsl_urb_path = path.join(ghsl_urb_dir, `GHSL_${ghsl_urb_yr}.png`);
       let ghs_pop_grid = fs.existsSync(ghs_pop_path) ?
         this.readCachedGlobalFloat(ghs_pop_path, total_px, cache) : null;
       let ghsl_urb_grid = fs.existsSync(ghsl_urb_path) ?
@@ -784,14 +798,18 @@
       let yr = Number(arg0_year) || 0;
       let best = -10000;
       let best_d = 1e9;
-      let y_list = [
-        -10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000,
-        0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
-        1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850,
-        1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950
-      ];
+      let y_list = (global.landuse_HYDE && Array.isArray(landuse_HYDE.hyde_original_years) && landuse_HYDE.hyde_original_years.length > 0) ?
+        landuse_HYDE.hyde_original_years : null;
 
-      for (let y = 1951; y <= 2023; y++) y_list.push(y);
+      if (!y_list) {
+        y_list = [
+          -10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000,
+          0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
+          1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850,
+          1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950
+        ];
+        for (let y = 1951; y <= 2025; y++) y_list.push(y);
+      }
       for (let i = 0; i < y_list.length; i++) {
         let d = Math.abs(y_list[i] - yr);
 

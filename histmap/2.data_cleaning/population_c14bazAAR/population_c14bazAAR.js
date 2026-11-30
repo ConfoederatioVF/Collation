@@ -221,7 +221,20 @@
 
       //Declare local instance variables
       let all_models = {};
-      let anchor_years = this.anchor_years;
+      let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) :
+        ((options.years) ? options.years.filter((y) => y >= -10000 && y <= 0).sort((a, b) => a - b) : this.target_years);
+      if (target_years.length === 0) return {};
+
+      let min_t = target_years[0];
+      let max_t = target_years[target_years.length - 1];
+      let b0 = this.anchor_years[0];
+      let b1 = this.anchor_years[this.anchor_years.length - 1];
+      for (let a = 0; a < this.anchor_years.length; a++) {
+        if (this.anchor_years[a] <= min_t) b0 = this.anchor_years[a];
+        if (this.anchor_years[a] >= max_t) { b1 = this.anchor_years[a]; break; }
+      }
+      let anchor_years = this.anchor_years.filter((a) => a >= b0 && a <= b1);
       let chunk_index = null;
       let do_not_erase_borders = Boolean(options.do_not_erase_borders);
       let glaciated_basins = this._getGlaciatedOutlierBasins(options);
@@ -229,7 +242,6 @@
       let land_area_raster = GeoPNG.loadNumberRasterImage(this.input_land_area_raster, { format: "int32" });
       let model_path = path.join(this.config_folder, "c14_wls_disaggregation_models.json");
       let rural_targets;
-      let target_years = this.target_years;
       let total_pixels = 4320*2160;
       let uopp_raster = (fs.existsSync(this.input_hyde_uopp_raster)) ?
         GeoPNG.loadNumberRasterImage(this.input_hyde_uopp_raster, { format: "float32" }) : null;
@@ -498,7 +510,11 @@
       let options = (arg0_options) ? arg0_options : {};
 
       //Declare local instance variables
-      let target_years = this.target_years;
+      let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) :
+        ((options.years) ? options.years.filter((y) => y >= -10000 && y <= 0).sort((a, b) => a - b) : this.target_years);
+      if (target_years.length === 0) return {};
+
       let urban_overlay_year = this.urban_overlay_start_year;
       let watershed_pops = JSON.parse(fs.readFileSync(path.join(this.config_folder, "watershed_populations.json"), "utf8"));
       let watershed_rurals = {};
@@ -560,9 +576,10 @@
             let direct_urb = (global.population_Stadester_rasters && global.population_Stadester_rasters.getUrbanSettlementsData) ?
               global.population_Stadester_rasters.getUrbanSettlementsData(yr, options) : null;
             let u_anchors = this.anchor_years;
+            let clamped_yr = Math.max(u_anchors[0], Math.min(u_anchors[u_anchors.length - 1], yr));
             let y0 = u_anchors[0], y1 = u_anchors[u_anchors.length - 1];
             for (let a = 0; a < u_anchors.length - 1; a++) {
-              if (yr >= u_anchors[a] && yr <= u_anchors[a + 1]) {
+              if (clamped_yr >= u_anchors[a] && clamped_yr <= u_anchors[a + 1]) {
                 y0 = u_anchors[a]; y1 = u_anchors[a + 1]; break;
               }
             }
@@ -571,7 +588,7 @@
             let u0 = (fs.existsSync(p0)) ? GeoPNG.loadNumberRasterImage(p0, { format: "float32" }) : null;
             let u1 = (fs.existsSync(p1)) ? GeoPNG.loadNumberRasterImage(p1, { format: "float32" }) : null;
             if (u0 && u1) {
-              let f = (yr - y0)/(y1 - y0);
+              let f = (y1 > y0) ? (clamped_yr - y0)/(y1 - y0) : 0;
               let u_data = new Float32Array(4320*2160);
               for (let p = 0; p < u_data.length; p++) {
                 let interp_u = (1 - f)*u0.data[p] + f*u1.data[p];
@@ -651,8 +668,12 @@
       let options = (arg0_options) ? arg0_options : {};
 
       //Declare local instance variables
+      let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) :
+        ((options.years) ? options.years.filter((y) => y >= -10000 && y <= 0).sort((a, b) => a - b) : this.target_years);
+      if (target_years.length === 0) return {};
+
       let land_area_raster = GeoPNG.loadNumberRasterImage(this.input_land_area_raster, { format: "int32" });
-      let target_years = this.target_years;
       let total_pixels = 4320*2160;
       let watershed_rurals = JSON.parse(fs.readFileSync(path.join(this.config_folder, "watershed_rural_targets.json"), "utf8"));
       let wmobb_raster = population_c14bazAAR_watersheds.loadBufferedWMOBBRaster(this.input_wmobb_raster);
@@ -892,7 +913,10 @@
       let options = (arg0_options) ? arg0_options : {};
 
       //Declare local instance variables
-      let target_years = this.target_years;
+      let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) :
+        ((options.years) ? options.years.filter((y) => y >= -10000 && y <= 0).sort((a, b) => a - b) : this.target_years);
+      if (target_years.length === 0) return { years: {} };
       let validation_report = { years: {} };
 
       console.log("- Validating output rasters ...");

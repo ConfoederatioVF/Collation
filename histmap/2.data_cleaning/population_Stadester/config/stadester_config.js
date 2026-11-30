@@ -5,6 +5,8 @@
   global.population_Stadester_config = {
     baseline_year: 1800,
     cutoff_year: 1975,
+    ghsl_min_year: 1975,
+    ghsl_max_year: 2025,
     deg_to_radians: Math.PI/180,
     earth_radius: 6371,
     get end_year () {

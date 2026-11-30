@@ -47,6 +47,12 @@ global.GDP_PPP_SEDAC = class {
 		//Declare local instance variables
 		let offset_x = Math.returnSafeNumber(options.offset_x, 0);
 		let offset_y = Math.returnSafeNumber(options.offset_y, 0);
+		let overlapping_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years;
+		if (overlapping_years.length === 0) {
+			console.log("[GDP_PPP_SEDAC] Step A: No overlapping years in [1990, 2022]; skipping.");
+			return [];
+		}
 		
 		//Return statement
 		return GeoTIFF.convertToPNGs(`${GDP_PPP_SEDAC.bf}/GDP_PPP_1990_2022.tif`, `${GDP_PPP_SEDAC.bf}/GDP_PPP`, {
@@ -54,6 +60,7 @@ global.GDP_PPP_SEDAC = class {
 			format: "float32",
 			offset_x: offset_x,
 			offset_y: offset_y,
+			target_years: overlapping_years,
 			years: GDP_PPP_SEDAC.years
 		});
 	}
@@ -84,6 +91,11 @@ global.GDP_PPP_SEDAC = class {
 		if (!options.key) options.key = year.toString();
 		
 		//Declare local instance variables
+		let input_file_path = `${this.bf}/GDP_PPP_${year}.png`;
+		if (!fs.existsSync(input_file_path)) {
+			console.warn(`[GDP_PPP_SEDAC] Missing SEDAC raster for ${year}: ${input_file_path}`);
+			return null;
+		}
 		let covariates_obj = await this.B_loadCovariates(year);
 		let output_file_path =  `${this.intermediate_ols_folder}/OLS_GDP_PPP_${year}.json`;
 		
@@ -98,9 +110,16 @@ global.GDP_PPP_SEDAC = class {
 		//Declare local instance variables
 		let all_covariate_keys = Object.keys(this.covariates_obj);
 		let lambda_val = (options.lambda !== undefined) ? options.lambda : 1e11;
+		let train_years = ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : this.years)
+			.filter((y) => fs.existsSync(`${this.bf}/GDP_PPP_${y}.png`));
+		if (train_years.length === 0) {
+			console.log("[GDP_PPP_SEDAC] Step B: No overlapping SEDAC rasters available for OLS training; skipping.");
+			return [];
+		}
 		
 		//Return statement
-		return await Statistics.trainOLSModelsParallel(this.years, (year) => {
+		return await Statistics.trainOLSModelsParallel(train_years, (year) => {
 			let covariates_map = {};
 			for (let i = 0; i < all_covariate_keys.length; i++) {
 				let local_key = all_covariate_keys[i];
@@ -142,6 +161,9 @@ global.GDP_PPP_SEDAC = class {
 		//Declare local instance variables
 		let model_file_path = `${this.intermediate_ols_folder}/geomean_OLS_GDP_PPP.json`;
 		let output_file_path = `${this.intermediate_ols_folder}/processed_base_model.json`;
+		let steps = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : this.years;
+		if (steps.length === 0) return null;
 		
 		//Return statement
 		return Statistics.processOLSModel(model_file_path, {
@@ -150,7 +172,7 @@ global.GDP_PPP_SEDAC = class {
 			
 			covariates_obj: this.covariates_obj,
 			target: (y) => [`${this.bf}/GDP_PPP_${y}.png`, "float32"],
-			steps: this.years,
+			steps: steps,
 		});
 	}
 	
@@ -165,7 +187,7 @@ global.GDP_PPP_SEDAC = class {
 		//1. Convert to PNGs
 		if (!options.exclude.includes("A")) {
 			await this.A_convertToPNGs(options);
-			await population_Stadester.processRasters();
+			await population_Stadester.processRasters(options);
 		}
 		
 		//2. Train individual yearly OLS models

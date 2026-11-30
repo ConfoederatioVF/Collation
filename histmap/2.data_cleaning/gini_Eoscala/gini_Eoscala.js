@@ -35,7 +35,9 @@ global.gini_Eoscala = class {
 		let base_dir = this.intermediate_ols_rasters;
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let target_years = [];
-		let years = (options.years) ? options.years : this.years();
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : ((options.years) ? options.years : this.years());
+		if (years.length === 0) return [];
 
 		if (!fs.existsSync(base_dir)) fs.mkdirSync(base_dir, { recursive: true });
 
@@ -107,7 +109,9 @@ global.gini_Eoscala = class {
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Declare local instance variables
-		let target_years = (options.years) ? options.years : this.years();
+		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : ((options.years) ? options.years : this.years());
+		if (target_years.length === 0) return;
 		let src_dir = this.intermediate_ols_rasters;
 		let dest_dir = this.intermediate_normalised_rasters;
 		if (!fs.existsSync(dest_dir)) fs.mkdirSync(dest_dir, { recursive: true });
@@ -119,13 +123,18 @@ global.gini_Eoscala = class {
 		let landarea_file = metadata_HYDE.input_raster_land_area;
 		let landarea_raster = GeoPNG.loadNumberRasterImage(landarea_file, { format: "int32" });
 		
-		let eoscala_global_ginis = eoscala_points.map(p => p.gini).filter(g => g !== undefined && !isNaN(g));
+		let gapminder_domain = this.options.gapminder_domain;
+		let subngini_domain = this.options.subngini_domain;
+
+		let eoscala_global_ginis = eoscala_points.filter(p => parseInt(p.year) < gapminder_domain[0]).map(p => p.gini).filter(g => g !== undefined && !isNaN(g));
 		let eoscala_global_min = (eoscala_global_ginis.length > 0) ? Math.min(...eoscala_global_ginis) : 0;
 		let eoscala_global_max = (eoscala_global_ginis.length > 0) ? Math.max(...eoscala_global_ginis) : 1;
 		
 		let gapminder_global_ginis = [];
 		Object.iterate(gapminder_data, (country, years_obj) => {
 			Object.iterate(years_obj, (yr, val) => {
+				let y_num = parseInt(yr, 10);
+				if (y_num < gapminder_domain[0] || y_num >= subngini_domain[0]) return;
 				let parsed_val = parseFloat(val);
 				if (!isNaN(parsed_val)) gapminder_global_ginis.push(parsed_val);
 			});
@@ -136,6 +145,8 @@ global.gini_Eoscala = class {
 		let subngini_global_ginis = [];
 		Object.iterate(subngini_data, (region_key, years_obj) => {
 			Object.iterate(years_obj, (yr, val) => {
+				let y_num = parseInt(yr, 10);
+				if (y_num < subngini_domain[0]) return;
 				let parsed_val = parseFloat(val);
 				if (parsed_val !== 0 && !isNaN(parsed_val)) subngini_global_ginis.push(parsed_val);
 			});
@@ -145,9 +156,6 @@ global.gini_Eoscala = class {
 		
 		let absolute_global_min = Math.min(eoscala_global_min, gapminder_global_min, subngini_global_min);
 		let absolute_global_max = Math.max(eoscala_global_max, gapminder_global_max, subngini_global_max);
-		
-		let gapminder_domain = this.options.gapminder_domain;
-		let subngini_domain = this.options.subngini_domain;
 		
 		for (let i = 0; i < target_years.length; i++) {
 			let local_year = target_years[i];
@@ -264,19 +272,22 @@ global.gini_Eoscala = class {
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Declare local instance variables
-		let years = (options.years) ? options.years : this.years();
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : ((options.years) ? options.years : this.years());
+		if (years.length === 0) return;
 		let src_dir = this.intermediate_normalised_rasters;
 		let dest_dir = this.intermediate_clamped_rasters;
 		if (!fs.existsSync(dest_dir)) fs.mkdirSync(dest_dir, { recursive: true });
 		
+		let needs_subngini = years.some((y) => y >= this.options.subngini_domain[0]);
 		let gapminder_obj = gini_OLS.getGapminderGiniObject();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		let subngini_obj = gini_OLS.getSubNGiniObject();
+		let subngini_obj = needs_subngini ? gini_OLS.getSubNGiniObject() : {};
 		let areal_raster_path = gini_SubNGini.output_areal_raster;
-		let areal_raster = (fs.existsSync(areal_raster_path)) ? GeoPNG.loadImage(areal_raster_path) : null;
-		if (!areal_raster) {
+		let areal_raster = (needs_subngini && fs.existsSync(areal_raster_path)) ? GeoPNG.loadImage(areal_raster_path) : null;
+		if (needs_subngini && !areal_raster) {
 			console.error(`[gini_Eoscala] Missing SubNGini areal raster at ${areal_raster_path}`);
 			return;
 		}
@@ -294,15 +305,17 @@ global.gini_Eoscala = class {
 		}
 		
 		let areal_pixel_indices = {};
-		for (let index = 0; index < areal_raster.data.length / 4; index++) {
-			let byte_index = index * 4;
-			let r = areal_raster.data[byte_index];
-			let g = areal_raster.data[byte_index + 1];
-			let b = areal_raster.data[byte_index + 2];
-			let a = areal_raster.data[byte_index + 3];
-			let k = `${r},${g},${b},${a}`;
-			if (!areal_pixel_indices[k]) areal_pixel_indices[k] = [];
-			areal_pixel_indices[k].push(index);
+		if (areal_raster) {
+			for (let index = 0; index < areal_raster.data.length / 4; index++) {
+				let byte_index = index * 4;
+				let r = areal_raster.data[byte_index];
+				let g = areal_raster.data[byte_index + 1];
+				let b = areal_raster.data[byte_index + 2];
+				let a = areal_raster.data[byte_index + 3];
+				let k = `${r},${g},${b},${a}`;
+				if (!areal_pixel_indices[k]) areal_pixel_indices[k] = [];
+				areal_pixel_indices[k].push(index);
+			}
 		}
 		
 		for (let i = 0; i < years.length; i++) {
@@ -351,7 +364,7 @@ global.gini_Eoscala = class {
 			} else {
 				Object.iterate(subngini_obj, (colour_key, local_value) => {
 					let region_gini = local_value?.[year];
-					if (region_gini === undefined || isNaN(region_gini)) {
+					if (region_gini === undefined || isNaN(region_gini) || region_gini === 0) {
 						let yrs = Object.keys(local_value || {}).map(Number).filter(n => !isNaN(n) && n <= year).sort((a, b) => b - a);
 						for (let k = 0; k < yrs.length; k++) {
 							let fv = local_value[yrs[k]];
@@ -361,7 +374,7 @@ global.gini_Eoscala = class {
 							}
 						}
 					}
-					if (region_gini !== undefined && !isNaN(region_gini)) {
+					if (region_gini !== undefined && !isNaN(region_gini) && region_gini !== 0) {
 						target_gini_map[colour_key] = region_gini;
 					}
 				});
@@ -398,7 +411,9 @@ global.gini_Eoscala = class {
 	
 	static async D_interpolateRasters (arg0_options = {}) {
 		let options = arg0_options;
-		let years = (options.years) ? options.years : this.years();
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : ((options.years) ? options.years : this.years());
+		if (years.length === 0) return;
 		let src_dir = this.intermediate_clamped_rasters;
 		let dest_dir = this.output_rasters;
 		
@@ -412,12 +427,12 @@ global.gini_Eoscala = class {
 		let subngini_gap = subngini_interp[1] - subngini_interp[0];
 		
 		// This strictly prepares the brushed target ONLY for the 1800 Gapminder endpoint.
-		const getBrushedGapminderTarget = async (year) => {
+		let getBrushedGapminderTarget = async (year) => {
 			let clamped_path = `${src_dir}gini_clamped_${year}.png`;
 			let smoothed_path = `${src_dir}gini_clamped_${year}_brushed.png`;
 			
 			if (!fs.existsSync(clamped_path)) {
-				console.error(`[ERROR] Missing clamped source: ${clamped_path}`);
+				console.warn(`[WARN] Missing clamped Gapminder endpoint: ${clamped_path}`);
 				return null;
 			}
 			
@@ -454,16 +469,15 @@ global.gini_Eoscala = class {
 			return smoothed_path;
 		};
 		
-		// 1. Fetch brushed target for 1800.
-		let gapminder_target_path = await getBrushedGapminderTarget(gapminder_interp[1]);
+		let needs_gapminder_endpoint = years.some((y) => y >= gapminder_interp[0] && y < gapminder_interp[1]);
+		let needs_subngini_endpoint = years.some((y) => y >= subngini_interp[0] && y < subngini_interp[1]);
+
+		// 1. Fetch brushed target for 1800 only if transition years exist
+		let gapminder_target_path = needs_gapminder_endpoint ? await getBrushedGapminderTarget(gapminder_interp[1]) : null;
 		
-		// 2. The SubNGini target is untouched (raw clamped).
+		// 2. SubNGini target only required if transition years exist
 		let subngini_target_path = `${src_dir}gini_clamped_${subngini_interp[1]}.png`;
-		
-		if (!gapminder_target_path || !fs.existsSync(subngini_target_path)) {
-			console.error(`[ERROR] Critical endpoints missing. Aborting interpolation.`);
-			return;
-		}
+		let has_subngini_target = needs_subngini_endpoint && fs.existsSync(subngini_target_path);
 		
 		await GeoPNG.processTimeseriesParallel({
 			concurrency: options.concurrency || 8,
@@ -478,7 +492,7 @@ global.gini_Eoscala = class {
 				if (fs.existsSync(output_path) && !overwrite) return null;
 				if (!fs.existsSync(source_path)) return null;
 
-				if (year >= gapminder_interp[0] && year < gapminder_interp[1]) {
+				if (year >= gapminder_interp[0] && year < gapminder_interp[1] && gapminder_target_path && fs.existsSync(gapminder_target_path)) {
 					fraction = (year - gapminder_interp[0]) / gapminder_gap;
 					return {
 						type: "linear_interpolation",
@@ -492,7 +506,7 @@ global.gini_Eoscala = class {
 						output_file_path: output_path,
 						to_file_path: gapminder_target_path
 					};
-				} else if (year >= subngini_interp[0] && year < subngini_interp[1]) {
+				} else if (year >= subngini_interp[0] && year < subngini_interp[1] && has_subngini_target) {
 					fraction = (year - subngini_interp[0]) / subngini_gap;
 					return {
 						type: "linear_interpolation",
@@ -524,7 +538,7 @@ global.gini_Eoscala = class {
 				
 				try {
 					// Eoscala -> Gapminder (Target is BRUSHED to prevent 1800 borders bleeding back into 1760)
-					if (year >= gapminder_interp[0] && year < gapminder_interp[1]) {
+					if (year >= gapminder_interp[0] && year < gapminder_interp[1] && gapminder_target_path && fs.existsSync(gapminder_target_path)) {
 						let fraction = (year - gapminder_interp[0]) / gapminder_gap;
 						console.log(`- [Interpolating] ${year} Eoscala -> Gapminder [Phase: ${fraction.toFixed(3)}]`);
 						
@@ -534,7 +548,7 @@ global.gini_Eoscala = class {
 							lower_value_threshold: 0,
 							threshold_fraction: 0
 						});
-					} else if (year >= subngini_interp[0] && year < subngini_interp[1]) {
+					} else if (year >= subngini_interp[0] && year < subngini_interp[1] && has_subngini_target) {
 						let fraction = (year - subngini_interp[0]) / subngini_gap;
 						console.log(`- [Interpolating] ${year} Gapminder -> SubNGini [Phase: ${fraction.toFixed(3)}]`);
 						

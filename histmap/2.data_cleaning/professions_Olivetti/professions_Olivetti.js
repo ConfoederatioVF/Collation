@@ -88,11 +88,22 @@ global.professions_Olivetti = class {
 		let parsed_olivetti = this.A_getOlivettiLocalObject();
 		let raw_olivetti_data = parsed_olivetti.data;
 		
-		let max_empirical_year = Math.min(Math.max(parsed_olivetti.latest_year, 2025), 2025);
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = ((options.years) ? options.years : nwm_years)
-			.filter(y => y >= parsed_olivetti.earliest_year && y <= max_empirical_year);
+		let max_ilo_yr = null;
+		if (fs.existsSync(this.ilo_rasters_folder)) {
+			let ilo_files = fs.readdirSync(this.ilo_rasters_folder);
+			for (let f_i = 0; f_i < ilo_files.length; f_i++) {
+				let m = ilo_files[f_i].match(/_[mft]_(-?\d+)\.png$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (max_ilo_yr === null || yr > max_ilo_yr) max_ilo_yr = yr;
+				}
+			}
+		}
+		let max_empirical_year = Math.max(parsed_olivetti.latest_year, max_ilo_yr || 2025);
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: parsed_olivetti.earliest_year, max: max_empirical_year }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= parsed_olivetti.earliest_year && y <= max_empirical_year);
+		if (hyde_years.length === 0) return;
 		
 		let geocode_obj = (typeof admin_modern.getISO3ColourcodesObject === "function")
 			? admin_modern.getISO3ColourcodesObject()
@@ -160,6 +171,7 @@ global.professions_Olivetti = class {
 					let p = `${this.ilo_rasters_folder}${bins[b]}_${sex}_${year}.png`;
 					if (fs.existsSync(p)) ilo_rasters[bins[b]] = GeoPNG.loadNumberRasterImage(p, { format: "float32" });
 				}
+				if (year > parsed_olivetti.latest_year && Object.keys(ilo_rasters).length === 0) continue;
 				
 				for (let b = 0; b < bins.length; b++) {
 					let bin = bins[b];

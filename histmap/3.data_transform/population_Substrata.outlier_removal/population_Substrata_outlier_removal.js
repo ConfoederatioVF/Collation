@@ -98,8 +98,12 @@ global.population_Substrata_outlier_removal = class {
     let all_hyde_outlier_rasters = [];
     let cleaned_data = null;
     let fallback_file_path = `${population_KK10LUH2.output_kk10_luh2_global_rasters}popc_${year}.png`;
-    let fallback_raster = GeoPNG.loadNumberRasterImage(fallback_file_path, { format: "float32" });
     let hyde_input_file_path = `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${year}.png`;
+    if (!fs.existsSync(hyde_input_file_path) || !fs.existsSync(fallback_file_path)) {
+      console.warn(`[population_Substrata_outlier_removal] Skipping ${year}: missing HYDE (${fs.existsSync(hyde_input_file_path)}) or KK10LUH2 (${fs.existsSync(fallback_file_path)}) source raster.`);
+      return;
+    }
+    let fallback_raster = GeoPNG.loadNumberRasterImage(fallback_file_path, { format: "float32" });
     let hyde_outlier_masks = (options.hyde_outlier_masks) ?
       options.hyde_outlier_masks : await this.A_getHYDEOutlierMasksObject();
     let hyde_outlier_rasters = {};
@@ -209,7 +213,8 @@ global.population_Substrata_outlier_removal = class {
 
     //Declare local instance variables
     let hyde_outlier_masks = await this.A_getHYDEOutlierMasksObject();
-    let hyde_years = (options.hyde_years) ? options.hyde_years : landuse_HYDE.hyde_years;
+    let hyde_years = landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years });
+    if (hyde_years.length === 0) return;
 
     //Iterate over all hyde_years
     for (let i = 0; i < hyde_years.length; i++) try {
@@ -227,7 +232,8 @@ global.population_Substrata_outlier_removal = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let hyde_years = options.hyde_years || landuse_HYDE.hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years });
+		if (hyde_years.length === 0) return;
 		let regions_mask = GeoPNG.loadImage(this.statista_regions_raster);
 		let regions_map = {};
 		let statista_obj = this.statista_obj();
@@ -403,8 +409,9 @@ global.population_Substrata_outlier_removal = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let hyde_years = (options.hyde_years) ? options.hyde_years : landuse_HYDE.hyde_years;
-		let world_pop_obj = population_Global.A_getWorldPopulationObject();
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years });
+		if (hyde_years.length === 0) return;
+		let world_pop_obj = population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
 
 		//Fast pipelined Native C++20 / OpenCL GPU path (zero worker_threads RAM duplication, overlapped sharp I/O)
 		let has_fast_accel = (options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
@@ -454,7 +461,7 @@ global.population_Substrata_outlier_removal = class {
 				let local_output_path = `${this.intermediate_rasters_scaled_to_global}popc_${year}.png`;
 				let local_world_pop = world_pop_obj[year];
 
-				if (!fs.existsSync(local_hyde_input_path)) return null;
+				if (!fs.existsSync(local_hyde_input_path) || !Number.isFinite(local_world_pop) || local_world_pop <= 0) return null;
 
 				return {
 					type: "scale_to_global",
@@ -469,10 +476,11 @@ global.population_Substrata_outlier_removal = class {
 				let local_output_path = `${this.intermediate_rasters_scaled_to_global}popc_${year}.png`;
 				let local_world_pop = world_pop_obj[year];
 
-				if (fs.existsSync(local_hyde_input_path)) {
+				if (fs.existsSync(local_hyde_input_path) && Number.isFinite(local_world_pop) && local_world_pop > 0) {
 					let local_hyde_sum = GeoPNG.getImageSum(local_hyde_input_path, {
 						format: "float32"
 					});
+					if (!Number.isFinite(local_hyde_sum) || local_hyde_sum <= 0) return;
 					let local_scalar = local_world_pop / local_hyde_sum;
 
 					let local_hyde_image = GeoPNG.loadNumberRasterImage(local_hyde_input_path, {
@@ -498,12 +506,11 @@ global.population_Substrata_outlier_removal = class {
 		let GHSL_domain = this.options.interpolate_to_GHSL_domain;
 		let GHSL1_domain = this.options.interpolate_to_GHSL1_domain;
 		let GHSL2_domain = this.options.interpolate_to_GHSL2_domain;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = (options.hyde_years) ? options.hyde_years : nwm_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years });
 		let land_area_path = (typeof metadata_HYDE !== "undefined" && metadata_HYDE.input_raster_land_area) ?
 			metadata_HYDE.input_raster_land_area : `${h1}/metadata_HYDE/general_rasters/land_area.png`;
 		let target_years = hyde_years.filter((y) => y >= GHSL_domain[0]);
+		if (target_years.length === 0) return;
 		let to_path = `${this.input_GHSL_rasters}GHS_POP_${GHSL_domain[1]}.png`;
 		let year_gap = GHSL_domain[1] - GHSL_domain[0];
 		let year_gap2 = GHSL2_domain[1] - GHSL2_domain[0];
@@ -520,6 +527,7 @@ global.population_Substrata_outlier_removal = class {
 				let local_output_path = `${this.intermediate_rasters_interpolated}popc_${current_year}.png`;
 
 				if (current_year < GHSL1_domain[1]) {
+					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return null;
 					return {
 						type: "linear_interpolation",
 						from_file_path: local_from_path,
@@ -534,6 +542,7 @@ global.population_Substrata_outlier_removal = class {
 						to_file_path: to_path
 					};
 				} else if (current_year >= GHSL2_domain[0] && current_year < GHSL2_domain[1]) {
+					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return null;
 					let threshold_fraction = (current_year - GHSL2_domain[0])/year_gap2;
 					return {
 						type: "linear_interpolation",
@@ -567,6 +576,7 @@ global.population_Substrata_outlier_removal = class {
 				let local_output_path = `${this.intermediate_rasters_interpolated}popc_${current_year}.png`;
 
 				if (current_year < GHSL1_domain[1]) {
+					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return;
 					GeoPNG.linearInterpolation(local_from_path, to_path, local_output_path, {
 						buffer_distance: 5,
 						format: "float32",
@@ -575,6 +585,7 @@ global.population_Substrata_outlier_removal = class {
 						upper_value_threshold: 256
 					});
 				} else if (current_year >= GHSL2_domain[0] && current_year < GHSL2_domain[1]) {
+					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return;
 					let threshold_fraction = (current_year - GHSL2_domain[0])/year_gap2;
 					GeoPNG.linearInterpolation(local_from_path, to_path, local_output_path, {
 						buffer_distance: 5,
@@ -642,7 +653,8 @@ global.population_Substrata_outlier_removal = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let hyde_years = (options.hyde_years) ? options.hyde_years : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years });
+		if (hyde_years.length === 0) return;
 
 		console.log(`Converting from float32 to int32 for older versions of SVE.`);
 
@@ -693,6 +705,8 @@ global.population_Substrata_outlier_removal = class {
 				let local_output_path = `${this.intermediate_rasters_geopng_int32}popc_${year}.png`;
 				if (!fs.existsSync(local_input_path))
 					local_input_path = `${this.intermediate_rasters_scaled_to_global}popc_${year}.png`;
+				if (!fs.existsSync(local_input_path)) return;
+				if (!fs.existsSync(local_input_path)) return null;
 
 				let rounding_method = (year < 1600) ? "ceil" : "round";
 
@@ -708,6 +722,8 @@ global.population_Substrata_outlier_removal = class {
 				let local_output_path = `${this.intermediate_rasters_geopng_int32}popc_${year}.png`;
 				if (!fs.existsSync(local_input_path))
 					local_input_path = `${this.intermediate_rasters_scaled_to_global}popc_${year}.png`;
+				if (!fs.existsSync(local_input_path)) return;
+				if (!fs.existsSync(local_input_path)) return null;
 
 				let current_raster = GeoPNG.loadNumberRasterImage(local_input_path, {
 					format: "float32"

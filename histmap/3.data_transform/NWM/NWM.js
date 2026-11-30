@@ -68,6 +68,127 @@
     }
 
     /**
+     * Resolves the ascending, deduplicated intersection between canonical NWM years,
+     * optional caller-supplied `options.years`, and a sub-model's empirical/structural domain.
+     * @alias NWM.getOverlappingYears
+     *
+     * @param {Object|Array<number>|null} [arg0_domain]
+     * @param {Object} [arg1_options]
+     *
+     * @returns {Array<number>}
+     */
+    static getOverlappingYears (arg0_domain, arg1_options) {
+      //Convert from parameters
+      let domain = arg0_domain;
+      let options = (arg1_options) ? arg1_options : {};
+
+      //Declare local instance variables
+      if (global.landuse_HYDE && typeof landuse_HYDE.getOverlappingYears === "function")
+        return landuse_HYDE.getOverlappingYears(domain, options);
+
+      let nwm_years = this.getYears();
+      let nwm_set = new Set(nwm_years);
+      let requested = Array.isArray(options.years) ?
+        Array.from(new Set(options.years.map(Number).filter(Number.isFinite))).sort((a, b) => a - b) :
+        nwm_years;
+      if (Array.isArray(options.years) && options.allow_non_nwm_years !== true && nwm_set.size > 0)
+        requested = requested.filter((y) => nwm_set.has(y));
+
+      let result = requested;
+      if (Array.isArray(domain)) {
+        let dom_set = new Set(domain);
+        result = requested.filter((y) => dom_set.has(y));
+      } else if (domain && typeof domain === "object") {
+        let min_y = (domain.min !== undefined) ? domain.min : -Infinity;
+        let max_y = (domain.max !== undefined) ? domain.max : Infinity;
+        result = requested.filter((y) => y >= min_y && y <= max_y);
+      }
+
+      if (Array.isArray(options.include_anchors) && (result.length > 0 || options.force_anchors === true)) {
+        let merged = new Set(result);
+        for (let i = 0; i < options.include_anchors.length; i++) {
+          let ay = Number(options.include_anchors[i]);
+          if (!Number.isFinite(ay)) continue;
+          if (Array.isArray(domain) && !domain.includes(ay)) continue;
+          if (domain && !Array.isArray(domain) && typeof domain === "object") {
+            let min_y = (domain.min !== undefined) ? domain.min : -Infinity;
+            let max_y = (domain.max !== undefined) ? domain.max : Infinity;
+            if (ay < min_y || ay > max_y) continue;
+          }
+          merged.add(ay);
+        }
+        result = Array.from(merged).sort((a, b) => a - b);
+      }
+
+      //Return statement
+      return result;
+    }
+
+    /**
+     * Resolves the raster path for a year, preferring exact year on disk and falling back
+     * to a bounded empirical year (e.g. 2025 for 2026+) when missing.
+     * @alias NWM.resolveFallbackRasterPath
+     *
+     * @param {number|string} arg0_year
+     * @param {Function} arg1_path_fn
+     * @param {Object} [arg2_options]
+     *
+     * @returns {{ path: string, year: number, is_fallback: boolean }|null}
+     */
+    static resolveFallbackRasterPath (arg0_year, arg1_path_fn, arg2_options) {
+      //Convert from parameters
+      let year = arg0_year;
+      let path_fn = arg1_path_fn;
+      let options = (arg2_options) ? arg2_options : {};
+
+      //Declare local instance variables
+      if (global.landuse_HYDE && typeof landuse_HYDE.resolveFallbackRasterPath === "function")
+        return landuse_HYDE.resolveFallbackRasterPath(year, path_fn, options);
+
+      let yr = parseInt(year);
+      let fallback_year = (options.fallback_year !== undefined) ? options.fallback_year : 2025;
+      let max_empirical_year = (options.max_empirical_year !== undefined) ? options.max_empirical_year : fallback_year;
+      let min_year = (options.min_year !== undefined) ? options.min_year : -Infinity;
+      let validate_fn = (typeof options.validate_fn === "function") ? options.validate_fn : ((p) => {
+        try {
+          return Boolean(p && fs.existsSync(p) && fs.statSync(p).size > 0);
+        } catch (e) {
+          return false;
+        }
+      });
+
+      if (!Number.isFinite(yr) || yr < min_year || typeof path_fn !== "function")
+        return null;
+
+      let checkYear = (cand_yr) => {
+        let res = path_fn(cand_yr);
+        let arr = Array.isArray(res) ? res : [res];
+        for (let i = 0; i < arr.length; i++)
+          if (arr[i] && validate_fn(arr[i])) return arr[i];
+        return null;
+      };
+
+      let exact = checkYear(yr);
+      if (exact) return { is_fallback: false, path: exact, year: yr };
+
+      if (yr > Math.min(fallback_year, max_empirical_year) || options.allow_past_fallback === true) {
+        if (fallback_year >= min_year && fallback_year <= yr) {
+          let fb = checkYear(fallback_year);
+          if (fb) return { is_fallback: true, path: fb, year: fallback_year };
+        }
+        let upper = Math.min(yr - 1, max_empirical_year);
+        let lower = Math.max(min_year, max_empirical_year - 35);
+        for (let c = upper; c >= lower; c--) {
+          let fb = checkYear(c);
+          if (fb) return { is_fallback: true, path: fb, year: c };
+        }
+      }
+
+      //Return statement
+      return null;
+    }
+
+    /**
      * Loads all required pipeline dependency classes if not already present in the global scope.
      * @alias NWM.loadDependencies
      * 
@@ -161,9 +282,10 @@
       let skip_primary = (options.skip_primary || options.skip_raw || options.skip_primary_data || options.skip_raw_data || options.skip_databases);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let hyde_options = { ...(concurrency ? { concurrency } : {}), exclude: ["A"], overwrite: overwrite, ...(options.hyde || {}) };
-      let kk10luh2_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.kk10luh2 || {}) };
-      let substrata_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.substrata || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let hyde_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, exclude: ["A"], overwrite: overwrite, ...(options.hyde || {}) };
+      let kk10luh2_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.kk10luh2 || {}) };
+      let substrata_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.substrata || {}) };
       
       //Function body
       console.log(`[NWM] === Step A: Processing Substrata & HYDE Land Use ===`);
@@ -180,6 +302,7 @@
         console.log(`[NWM] Step A: Refreshing Stadestér UUD & urban rasters prior to Substrata Russia calibration...`);
         await population_Stadester.processRasters({
           ...(concurrency ? { concurrency } : {}),
+          ...years_opt,
           exclude: ["H", "I", "J"],
           overwrite: true,
           ...(options.stadester || {})
@@ -211,14 +334,16 @@
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
       let concurrency = options.concurrency || options.concurrecy;
-      let c14_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.c14bazAAR || options.c14 || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let c14_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.c14bazAAR || options.c14 || {}) };
       let stadester_options = {
         ...(concurrency ? { concurrency } : {}),
+        ...years_opt,
         ...(options._stadester_uud_refreshed ? { exclude: ["A", "B", "C", "D", "E"] } : {}),
         overwrite: overwrite,
         ...(options.stadester || {})
       };
-      let velkscala_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.velkscala || {}) };
+      let velkscala_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.velkscala || {}) };
       
       //Function body
       console.log(`[NWM] === Step B: Processing Demographics (Stadestér -> c14bazAAR -> Velkscala) ===`);
@@ -272,12 +397,13 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let gdp_nom_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_nominal_ols || {}) };
-      let gdp_nom_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_nominal || {}) };
-      let gdp_nom_sedac_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_nominal_sedac || {}) };
-      let gdp_ppp_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_ppp_ols || {}) };
-      let gdp_ppp_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_ppp || {}) };
-      let gdp_ppp_sedac_options = { ...(concurrency ? { concurrency } : {}), exclude: ["A"], overwrite: overwrite, ...(options.gdp_ppp_sedac || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let gdp_nom_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_nominal_ols || {}) };
+      let gdp_nom_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_nominal || {}) };
+      let gdp_nom_sedac_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_nominal_sedac || {}) };
+      let gdp_ppp_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_ppp_ols || {}) };
+      let gdp_ppp_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_ppp || {}) };
+      let gdp_ppp_sedac_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, exclude: ["A"], overwrite: overwrite, ...(options.gdp_ppp_sedac || {}) };
 
       if (skip_training) {
         if (!gdp_ppp_sedac_options.exclude) gdp_ppp_sedac_options.exclude = [];
@@ -323,8 +449,9 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let gdp_pc_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_pc || {}) };
-      let gdp_ppp_pc_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_ppp_pc || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let gdp_pc_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_pc || {}) };
+      let gdp_ppp_pc_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_ppp_pc || {}) };
       
       if (skip_training) {
         if (!gdp_pc_options.exclude) gdp_pc_options.exclude = [];
@@ -361,8 +488,9 @@
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       
       let concurrency = options.concurrency || options.concurrecy;
-      let eoscala_transform_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gdp_eoscala_transform || options.eoscala_transform || {}) };
-      let stadester_transform_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.population_velkscala_transform || options.velkscala_transform || options.population_stadester_transform || options.stadester_transform || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let eoscala_transform_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gdp_eoscala_transform || options.eoscala_transform || {}) };
+      let stadester_transform_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.population_velkscala_transform || options.velkscala_transform || options.population_stadester_transform || options.stadester_transform || {}) };
       
       //Function body
       console.log(`[NWM] === Step E: Processing Covariate Delta Transforms ===`);
@@ -393,8 +521,9 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let gini_eoscala_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gini_eoscala || {}) };
-      let gini_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.gini_ols || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let gini_eoscala_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gini_eoscala || {}) };
+      let gini_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gini_ols || {}) };
       
       //Function body
       console.log(`[NWM] === Step F: Processing GINI Inequality ===`);
@@ -428,9 +557,10 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let wealth_income_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.wealth_income_ols || {}) };
-      let wealth_income_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.wealth_income || {}) };
-      let wealth_income_wid_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.wealth_income_wid || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let wealth_income_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.wealth_income_ols || {}) };
+      let wealth_income_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.wealth_income || {}) };
+      let wealth_income_wid_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.wealth_income_wid || {}) };
       
       //Function body
       console.log(`[NWM] === Step G: Processing Wealth & Income (WID) ===`);
@@ -470,17 +600,19 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let age_sex_hmd_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.age_sex_hmd || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let age_sex_hmd_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.age_sex_hmd || {}) };
       let age_sex_options = {
         ...(concurrency ? { concurrency } : {}),
+        ...years_opt,
         overwrite: overwrite,
         skip_primary: skip_primary,
         skip_training: skip_training,
         use_existing_models: options.use_existing_models,
         ...(options.age_sex || {})
       };
-      let age_sex_unwpp_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.age_sex_unwpp || {}) };
-      let age_sex_worldpop_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.age_sex_worldpop || {}) };
+      let age_sex_unwpp_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.age_sex_unwpp || {}) };
+      let age_sex_worldpop_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.age_sex_worldpop || {}) };
       
       if (skip_training || skip_primary) {
         if (!age_sex_options.exclude) age_sex_options.exclude = [];
@@ -528,11 +660,12 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let births_deaths_hmd_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.births_deaths_hmd || {}) };
-      let births_deaths_kummu_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.births_deaths_kummu || {}) };
-      let births_deaths_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, skip_training: skip_training, ...(options.births_deaths_ols || {}) };
-      let migration_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, skip_training: skip_training, ...(options.migration_ols || {}) };
-      let births_deaths_unwpp_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.births_deaths_unwpp || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let births_deaths_hmd_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.births_deaths_hmd || {}) };
+      let births_deaths_kummu_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.births_deaths_kummu || {}) };
+      let births_deaths_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, skip_training: skip_training, ...(options.births_deaths_ols || {}) };
+      let migration_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, skip_training: skip_training, ...(options.migration_ols || {}) };
+      let births_deaths_unwpp_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.births_deaths_unwpp || {}) };
       
       //Function body
       console.log(`[NWM] === Step I: Processing Crude Births & Deaths ===`);
@@ -572,13 +705,15 @@
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
-      let lfpr_ilo_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.lfpr_ilo || {}) };
-      let lfpr_olivetti_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.lfpr_olivetti || {}) };
-      let lfpr_ols_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, skip_training: skip_training, ...(options.lfpr_ols || {}) };
-      let professions_ilo_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.professions_ilo || {}) };
-      let professions_olivetti_options = { ...(concurrency ? { concurrency } : {}), overwrite: overwrite, ...(options.professions_olivetti || {}) };
+      let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
+      let lfpr_ilo_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.lfpr_ilo || {}) };
+      let lfpr_olivetti_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.lfpr_olivetti || {}) };
+      let lfpr_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, skip_training: skip_training, ...(options.lfpr_ols || {}) };
+      let professions_ilo_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.professions_ilo || {}) };
+      let professions_olivetti_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.professions_olivetti || {}) };
       let professions_options = {
         ...(concurrency ? { concurrency } : {}),
+        ...years_opt,
         overwrite: overwrite,
         skip_primary: skip_primary,
         skip_training: skip_training,
@@ -671,4 +806,5 @@
       console.log(`[NWM] Successfully completed Master NWM Pipeline.`);
     }
   };
+  NWM.loadDefines();
 }

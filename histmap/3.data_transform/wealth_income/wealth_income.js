@@ -29,9 +29,10 @@ global.wealth_income = class {
 	static async A_normaliseOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = (options.years) ? options.years : nwm_years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		let src_dir = wealth_income_OLS.intermediate_ols_rasters_folder;
 		
 		let dest_dir = this.intermediate_normalised_rasters;
@@ -110,7 +111,7 @@ global.wealth_income = class {
 					let T_upper = Q3 + (1.5 * alpha);
 					
 					// 2. C1-Continuous Log-Tail Regularisation
-					const regularise = (val) => {
+					let regularise = (val) => {
 						if (val > T_upper) {
 							return T_upper + alpha * Math.log(1 + ((val - T_upper) / alpha));
 						} else if (val < T_lower) {
@@ -147,9 +148,11 @@ global.wealth_income = class {
 	static async B_clampOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = (options.years) ? options.years : nwm_years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
+		let clamp_start_yr = this.options.interpolate_to_WID_domain[1];
 		
 		let src_dir = this.intermediate_normalised_rasters;
 		let dest_dir = this.intermediate_clamped_rasters;
@@ -164,8 +167,10 @@ global.wealth_income = class {
 			let local_dest_dir = `${dest_dir}${current_variable}/`;
 			if (!fs.existsSync(local_dest_dir)) fs.mkdirSync(local_dest_dir, { recursive: true });
 			
-			// Load Target WID JSON for the variable
-			let wid_json_path = `${wealth_income_WID.input_json}${current_variable}.json`;
+			// Load Target WID JSON for the variable (reconciled preferred, raw fallback)
+			let wid_json_path = `${wealth_income_WID.reconciled_json}${current_variable}.json`;
+			if (!fs.existsSync(wid_json_path))
+				wid_json_path = `${wealth_income_WID.input_json}${current_variable}.json`;
 			let wid_targets = fs.existsSync(wid_json_path) ? JSON.parse(fs.readFileSync(wid_json_path, "utf8")) : {};
 			
 			for (let x = 0; x < years.length; x++) {
@@ -174,6 +179,11 @@ global.wealth_income = class {
 				let output_path = `${local_dest_dir}clamped_${current_variable}_${year}.png`;
 				
 				if (!fs.existsSync(source_path)) continue;
+
+				if (year < clamp_start_yr) {
+					fs.copyFileSync(source_path, output_path);
+					continue;
+				}
 				
 				let normalised_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
 				let popc_info = wealth_income_OLS.covariates_obj["popc_"](year);
@@ -290,13 +300,15 @@ global.wealth_income = class {
 	static async C_interpolateRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = (options.years) ? options.years : nwm_years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		let src_dir = this.intermediate_clamped_rasters;
 		let interp_domain = this.options.interpolate_to_WID_domain;
 		let interp_gap = interp_domain[1] - interp_domain[0];
+		let needs_brushed_target = years.some((y) => y >= interp_domain[0] && y < interp_domain[1]);
 		
 		//Declare local instance variables
 		let all_tasks = [];
@@ -310,11 +322,11 @@ global.wealth_income = class {
 
 			if (!fs.existsSync(dest_dir)) fs.mkdirSync(dest_dir, { recursive: true });
 
-			// Establish the brushed gravity-target for 1800 (or upper domain edge)
+			// Establish the brushed gravity-target for 1800 (or upper domain edge) only when transition years exist
 			let brushed_target_path = `${local_src_dir}clamped_${current_variable}_${interp_domain[1]}_brushed.png`;
 			let clamped_target_path = `${local_src_dir}clamped_${current_variable}_${interp_domain[1]}.png`;
 
-			if (fs.existsSync(clamped_target_path) && (options.overwrite || !fs.existsSync(brushed_target_path))) {
+			if (needs_brushed_target && fs.existsSync(clamped_target_path) && (options.overwrite || !fs.existsSync(brushed_target_path))) {
 				console.log(`Synthesizing Population-Masked Brush for WID Target (${interp_domain[1]}) for ${current_variable}...`);
 				try {
 					let popc_info = wealth_income_OLS.covariates_obj["popc_"](interp_domain[1]);
@@ -396,6 +408,9 @@ global.wealth_income = class {
 								lower_value_threshold: 0,
 								threshold_fraction: 0
 							});
+							generated = true;
+						} else if (fs.existsSync(source_path)) {
+							fs.copyFileSync(source_path, output_path);
 							generated = true;
 						}
 					} else {

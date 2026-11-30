@@ -38,11 +38,13 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (hyde_years.length === 0) return [];
       let geocode_obj = admin_modern.getISO3ColourcodesObject();
       let geocodes_raster_path = admin_modern.input_geocodes_raster;
-      let gdp_obj = this.getGDPObject();
-      let hyde_years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let gdp_obj = this.getGDPObject({ ...options, years: hyde_years });
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.input_gdp_pc_folder) : this.input_gdp_pc_folder;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       let target_years = [];
@@ -194,8 +196,10 @@
       
       //Declare local instance variables
       let invalid_years = [];
-      let years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (years.length === 0) return;
       
       if (!fs.existsSync(this.intermediate_ols_folder))
         fs.mkdirSync(this.intermediate_ols_folder, { recursive: true });
@@ -273,8 +277,10 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (hyde_years.length === 0) return [];
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_ols_rasters_folder) : this.intermediate_ols_rasters_folder;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       let target_years = [];
@@ -331,8 +337,10 @@
       let landarea_raster = GeoPNG.loadNumberRasterImage(landarea_file, { format: "int32" });
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_pc_estimates_folder) : this.intermediate_pc_estimates_folder;
       let thresholds = {};
-      let years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (years.length === 0) return;
       
       if (!fs.existsSync(out_dir)) fs.mkdirSync(out_dir, { recursive: true });
       
@@ -418,20 +426,27 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (hyde_years.length === 0) return [];
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_gdp_interpolated) : this.intermediate_gdp_interpolated;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-      let sedac_domain = [1800, 1990];
+      let sedac_cls = this.sedac_class();
+      let sedac_years = (sedac_cls && Array.isArray(sedac_cls.years)) ? sedac_cls.years :
+        ((typeof GDP_PPP_SEDAC !== "undefined" && Array.isArray(GDP_PPP_SEDAC.years)) ? GDP_PPP_SEDAC.years : Array.getFilledDomain(1990, 2022));
+      let sedac_min = sedac_years[0];
+      let sedac_max = sedac_years[sedac_years.length - 1];
+      let sedac_domain = [1800, sedac_min];
       let sedac1_domain = [1800, 1950];
-      let sedac2_domain = [1950, 1990];
+      let sedac2_domain = [1950, sedac_min];
       let target_years = [];
-      let template_path = `${this.sedac_class().bf}${this.prefix}_2022.png`;
-      let template_sum = 0;
-      if (fs.existsSync(template_path))
-        template_sum = GeoPNG.getImageSum(template_path, { format: "float32" });
-      let to_path = `${this.sedac_class().bf}${this.prefix}_1990.png`;
-      let world_gdp_obj = this.getWorldGDPObject();
+      let to_path = `${sedac_cls.bf}${this.prefix}_${sedac_min}.png`;
+      let world_gdp_obj = this.getWorldGDPObject({
+        ...options,
+        allow_non_nwm_years: true,
+        years: Array.from(new Set(hyde_years.concat([sedac_max, 2025])))
+      });
       let year_gap = sedac_domain[1] - sedac_domain[0];
       let year_gap2 = sedac2_domain[1] - sedac2_domain[0];
       
@@ -455,12 +470,12 @@
           let pop_path = `${population_Velkscala.input_popc_folder}population_${current_year}.png`;
           let pop_raster = (fs.existsSync(pop_path)) ?
             GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" }) : null;
+          let exact_sedac_path = `${sedac_cls.bf}${this.prefix}_${current_year}.png`;
           
-          //1. Empirical SEDAC era (1990-2022): compute empirical per capita (SEDAC_Total / Pop)
-          if (current_year >= 1990 && current_year <= 2022) {
-            let local_sedac_path = `${this.sedac_class().bf}${this.prefix}_${current_year}.png`;
-            if (fs.existsSync(local_sedac_path) && pop_raster) {
-              let sedac_raster = GeoPNG.loadNumberRasterImage(local_sedac_path, { format: "float32" });
+          //1. Empirical SEDAC era (1990-2022, or any future year with an exact raster on disk): empirical per capita (SEDAC_Total / Pop)
+          if (current_year >= sedac_min && (current_year <= sedac_max || (fs.existsSync(exact_sedac_path) && fs.statSync(exact_sedac_path).size > 0))) {
+            if (fs.existsSync(exact_sedac_path) && pop_raster) {
+              let sedac_raster = GeoPNG.loadNumberRasterImage(exact_sedac_path, { format: "float32" });
               GeoPNG.saveNumberRasterImage({
                 file_path: local_output_path,
                 format: "float32",
@@ -475,16 +490,26 @@
               });
               return;
             }
-          }
-          
-          //2. Post-2022: scale SEDAC 2022 per-capita by world per-capita growth
-          if (current_year > 2022) {
-            let pop_2022_path = `${population_Velkscala.input_popc_folder}population_2022.png`;
-            if (fs.existsSync(template_path) && fs.existsSync(pop_2022_path) && pop_raster) {
-              let target_global = Math.returnSafeNumber(world_gdp_obj[current_year], template_sum);
-              let global_scalar = (template_sum > 0) ? target_global / template_sum : 1;
-              let template_raster = GeoPNG.loadNumberRasterImage(template_path, { format: "float32" });
-              let pop_2022_raster = GeoPNG.loadNumberRasterImage(pop_2022_path, { format: "float32" });
+          } else if (current_year > sedac_max) {
+            //2. Post-SEDAC (2023+ without exact raster): resolve latest empirical SEDAC template (e.g. 2022) and scale by world GDP growth
+            let resolved_template = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
+              landuse_HYDE.resolveFallbackRasterPath(current_year, (yr) => `${sedac_cls.bf}${this.prefix}_${yr}.png`, {
+                allow_past_fallback: true,
+                fallback_year: 2025,
+                max_empirical_year: sedac_max,
+                min_year: sedac_min
+              }) : null;
+            let tpl_path = resolved_template ? resolved_template.path : `${sedac_cls.bf}${this.prefix}_${sedac_max}.png`;
+            let tpl_yr = resolved_template ? resolved_template.year : sedac_max;
+            let pop_tpl_path = `${population_Velkscala.input_popc_folder}population_${tpl_yr}.png`;
+            if (!fs.existsSync(pop_tpl_path)) pop_tpl_path = pop_path;
+
+            if (fs.existsSync(tpl_path) && fs.existsSync(pop_tpl_path) && pop_raster) {
+              let tpl_sum = GeoPNG.getImageSum(tpl_path, { format: "float32" });
+              let target_global = Math.returnSafeNumber(world_gdp_obj[current_year], tpl_sum);
+              let global_scalar = (tpl_sum > 0) ? target_global / tpl_sum : 1;
+              let template_raster = GeoPNG.loadNumberRasterImage(tpl_path, { format: "float32" });
+              let pop_tpl_raster = GeoPNG.loadNumberRasterImage(pop_tpl_path, { format: "float32" });
               
               GeoPNG.saveNumberRasterImage({
                 file_path: local_output_path,
@@ -492,62 +517,62 @@
                 height: 2160,
                 width: 4320,
                 function: (local_index) => {
-                  let p_2022 = pop_2022_raster.data[local_index];
-                  if (p_2022 < 0.01) return 0;
-                  let base_pc = template_raster.data[local_index] / p_2022;
+                  let p_tpl = pop_tpl_raster.data[local_index];
+                  if (p_tpl < 0.01) return 0;
+                  let base_pc = template_raster.data[local_index] / p_tpl;
                   return base_pc * global_scalar;
                 }
               });
               return;
             }
-          }
-          
-          //3. Pre-1990: derive from normalised modelled per capita
-          let pc_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`;
-          if (!fs.existsSync(pc_path)) return;
-          let pc_raster = GeoPNG.loadNumberRasterImage(pc_path, { format: "float32" });
-          
-          if (current_year < sedac_domain[0]) {
-            //Pre-1800: preserve modelled per capita directly in per-capita space
-            GeoPNG.saveNumberRasterImage({
-              file_path: local_output_path,
-              format: "float32",
-              height: 2160,
-              width: 4320,
-              function: (local_index) => {
-                let pc = pc_raster.data[local_index];
-                let p = (pop_raster) ? pop_raster.data[local_index] : 0;
-                return (p >= 0.01 && isFinite(pc) && pc > 0) ? pc : 0;
-              }
-            });
           } else {
-            //1800 <= current_year < 1990: blend modelled per capita into SEDAC 1990 per capita in per-capita space
-            let fraction = (current_year - sedac_domain[0]) / year_gap;
-            let is_early = (current_year < sedac1_domain[1]);
-            let pop_1990_path = `${population_Velkscala.input_popc_folder}population_1990.png`;
+            //3. Pre-SEDAC (< 1990): derive from normalised modelled per capita
+            let pc_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`;
+            if (!fs.existsSync(pc_path)) return;
+            let pc_raster = GeoPNG.loadNumberRasterImage(pc_path, { format: "float32" });
+            let pop_1990_path = `${population_Velkscala.input_popc_folder}population_${sedac_min}.png`;
             let pop_1990_raster = (fs.existsSync(pop_1990_path)) ?
               GeoPNG.loadNumberRasterImage(pop_1990_path, { format: "float32" }) : null;
-            let threshold_fraction = (!is_early) ? (current_year - sedac2_domain[0]) / year_gap2 : 0;
-            let to_raster = GeoPNG.loadNumberRasterImage(to_path, { format: "float32" });
             
-            GeoPNG.saveNumberRasterImage({
-              file_path: local_output_path,
-              format: "float32",
-              height: 2160,
-              width: 4320,
-              function: (local_index) => {
-                let from_pc = pc_raster.data[local_index];
-                let p_1990 = (pop_1990_raster) ? pop_1990_raster.data[local_index] : 1;
-                let to_pc = (p_1990 >= 0.01) ? to_raster.data[local_index] / p_1990 : 0;
-                
-                if (is_early) {
-                  return from_pc + (to_pc - from_pc) * fraction;
-                } else {
-                  let effective_fraction = fraction * (1 - threshold_fraction) + threshold_fraction;
-                  return from_pc + (to_pc - from_pc) * effective_fraction;
+            if (current_year < sedac_domain[0] || !fs.existsSync(to_path) || !pop_1990_raster) {
+              //Pre-1800 (or when 1990 SEDAC anchor absent): preserve modelled per capita directly
+              GeoPNG.saveNumberRasterImage({
+                file_path: local_output_path,
+                format: "float32",
+                height: 2160,
+                width: 4320,
+                function: (local_index) => {
+                  let pc = pc_raster.data[local_index];
+                  let p = (pop_raster) ? pop_raster.data[local_index] : 0;
+                  return (p >= 0.01 && isFinite(pc) && pc > 0) ? pc : 0;
                 }
-              }
-            });
+              });
+            } else {
+              //1800 <= current_year < 1990: blend modelled per capita into SEDAC 1990 per capita in per-capita space
+              let fraction = (current_year - sedac_domain[0]) / year_gap;
+              let is_early = (current_year < sedac1_domain[1]);
+              let threshold_fraction = (!is_early) ? (current_year - sedac2_domain[0]) / year_gap2 : 0;
+              let to_raster = GeoPNG.loadNumberRasterImage(to_path, { format: "float32" });
+              
+              GeoPNG.saveNumberRasterImage({
+                file_path: local_output_path,
+                format: "float32",
+                height: 2160,
+                width: 4320,
+                function: (local_index) => {
+                  let from_pc = pc_raster.data[local_index];
+                  let p_1990 = pop_1990_raster.data[local_index];
+                  let to_pc = (p_1990 >= 0.01) ? to_raster.data[local_index] / p_1990 : 0;
+                  
+                  if (is_early) {
+                    return from_pc + (to_pc - from_pc) * fraction;
+                  } else {
+                    let effective_fraction = fraction * (1 - threshold_fraction) + threshold_fraction;
+                    return from_pc + (to_pc - from_pc) * effective_fraction;
+                  }
+                }
+              });
+            }
           }
         }
       });
@@ -629,11 +654,17 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (hyde_years.length === 0) return;
       let geocode_obj = admin_modern.getISO3ColourcodesObject();
       let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
-      let gdp_national_obj = this.getGDPObject();
-      let hyde_years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let gdp_national_obj = this.getGDPObject({ ...options, years: hyde_years });
+      let sedac_cls = this.sedac_class();
+      let sedac_years = (sedac_cls && Array.isArray(sedac_cls.years)) ? sedac_cls.years :
+        ((typeof GDP_PPP_SEDAC !== "undefined" && Array.isArray(GDP_PPP_SEDAC.years)) ? GDP_PPP_SEDAC.years : Array.getFilledDomain(1990, 2022));
+      let sedac_min = sedac_years[0];
       let out_dir_national = (typeof path !== "undefined") ? path.resolve(this.intermediate_gdp_scaled_to_national) : this.intermediate_gdp_scaled_to_national;
       let out_dir_pc = (typeof path !== "undefined") ? path.resolve(this.output_gdp_pc_folder) : this.output_gdp_pc_folder;
       let previous_max_pc = 0;
@@ -645,7 +676,7 @@
       //1. Fast sequential pre-pass for thresholds and country calibration scalars in per-capita space
       for (let i = 0; i < hyde_years.length; i++) {
         let current_year = hyde_years[i];
-        let local_input_file_path = (current_year < 1990 && fs.existsSync(`${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`)) ?
+        let local_input_file_path = (current_year < sedac_min && fs.existsSync(`${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`)) ?
           `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png` :
           `${this.intermediate_gdp_interpolated}${this.prefix}_${current_year}.png`;
         if (!fs.existsSync(local_input_file_path))
@@ -891,8 +922,10 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = (options.years) ? options.years :
-        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+      let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears(null, options) :
+        ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+      if (hyde_years.length === 0) return [];
       let missing_years = [];
       
       for (let i = 0; i < hyde_years.length; i++) {

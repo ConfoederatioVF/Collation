@@ -5,6 +5,8 @@ global.age_sex_HMD = class {
 	static output_clamped_to_stadester = `${this.bf}/2.clamped_to_stadester/`;
 	
 	static A_getHMDObject () {
+		if (this._cached_hmd_obj) return this._cached_hmd_obj;
+
 		//Declare local instance variables
 		let raw_text = fs.readFileSync(this.input_HMD_population_file, "utf8");
 		let lines = raw_text.split(/\r?\n/);
@@ -63,18 +65,28 @@ global.age_sex_HMD = class {
 		}
 		
 		//Return statement
+		this._cached_hmd_obj = return_obj;
 		return return_obj;
 	}
 	
 	static async A_generateHMDRasters (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		//Guard: HMD covers strictly pre-UNWPP historical domain [1751, 1949]
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 1949 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 1949);
+		if (hyde_years.length === 0) {
+			console.log("[age_sex_HMD] Step A: No overlapping years in [1751, 1949]; skipping.");
+			return;
+		}
 
 		//Declare local instance variables
 		let raw_hmd_data = this.A_getHMDObject();
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
-		let hyde_years = (options.years) ? options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		//Map colours to geocodes for fast pixel lookup
 		let colour_to_geocode = {};
@@ -123,6 +135,15 @@ global.age_sex_HMD = class {
 		for (let c = 0; c < all_cohorts.length; c++) {
 			let cohort = all_cohorts[c];
 			let base_1950_path = `${age_sex_UNWPP.intermediate_worldpop_backcalculated}global_${cohort}_1950.png`;
+			if (!fs.existsSync(base_1950_path)) {
+				for (let ay = 1951; ay <= 2023; ay++) {
+					let cand = `${age_sex_UNWPP.intermediate_worldpop_backcalculated}global_${cohort}_${ay}.png`;
+					if (fs.existsSync(cand)) {
+						base_1950_path = cand;
+						break;
+					}
+				}
+			}
 			
 			if (!fs.existsSync(base_1950_path)) continue;
 			
@@ -192,6 +213,7 @@ global.age_sex_HMD = class {
 				if (!has_data) continue;
 				
 				let output_path = `${this.intermediate_unwpp_backcalculated}global_${cohort}_${year}.png`;
+				if (!overwrite && fs.existsSync(output_path)) continue;
 				
 				//3. Dasymetrically save the historical raster
 				GeoPNG.saveNumberRasterImage({
@@ -231,12 +253,21 @@ global.age_sex_HMD = class {
 	static async B_clampToStadester (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		//Guard: HMD covers strictly [1751, 1949]
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 1949 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 1949);
+		if (hyde_years.length === 0) {
+			console.log("[age_sex_HMD] Step B: No overlapping years in [1751, 1949]; skipping.");
+			return;
+		}
 
 		//Declare local instance variables
 		let raw_hmd_data = this.A_getHMDObject();
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
-		let hyde_years = (options.years) ? options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		let colour_to_geocode = {};
 		Object.iterate(geocode_obj, (geocode, data) => {
@@ -303,6 +334,7 @@ global.age_sex_HMD = class {
 			
 			let national_fractions = {};
 			Object.iterate(geocode_obj, (geocode, data) => {
+				if (data.domain && (year_num < data.domain[0] || year_num > data.domain[1])) return;
 				let hmd_code = geocode.split(".")[0];
 				let local_data = hmd_data[hmd_code]?.[year];
 				if (!local_data) return;
@@ -342,6 +374,7 @@ global.age_sex_HMD = class {
 				let clamped_output_path = `${this.output_clamped_to_stadester}global_${cohort_key}_${year}.png`;
 				
 				if (!fs.existsSync(backcalc_path)) continue;
+				if (!overwrite && fs.existsSync(clamped_output_path)) continue;
 				
 				let local_cohort_raster = GeoPNG.loadNumberRasterImage(backcalc_path, { format: "float32" });
 				
@@ -396,7 +429,7 @@ global.age_sex_HMD = class {
 		if (!options.exclude) options.exclude = [];
 		
 		//Process to Stadestér
-		if (!options.exclude.includes("A")) await this.A_generateHMDRasters();
-		if (!options.exclude.includes("B")) await this.B_clampToStadester();
+		if (!options.exclude.includes("A")) await this.A_generateHMDRasters(options);
+		if (!options.exclude.includes("B")) await this.B_clampToStadester(options);
 	}
 };

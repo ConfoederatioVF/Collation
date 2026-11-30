@@ -72,7 +72,7 @@
 
       //Function body
       let cfg_files = fs.readdirSync(config_dir).filter(function (arg0_f) {
-        return arg0_f.endsWith(".json5") || arg0_f.endsWith(".json");
+        return (arg0_f.endsWith(".json5") || arg0_f.endsWith(".json")) && !arg0_f.endsWith("_dasymetric_admixture.json5");
       });
 
       let descriptors = [];
@@ -80,7 +80,8 @@
         let abs_cfg = path.join(config_dir, cfg_files[i]);
         try {
           let raw = JSON5.parse(fs.readFileSync(abs_cfg, "utf8"));
-          let proj_key = String(raw.key || "").toUpperCase();
+          if (!raw || !raw.key || raw.enabled === false) continue;
+          let proj_key = String(raw.key).toUpperCase();
           let reg_proj = (registry.projects_by_key && registry.projects_by_key[proj_key]) ? registry.projects_by_key[proj_key] : {};
           descriptors.push({
             ...reg_proj,
@@ -230,12 +231,18 @@
         return;
       }
 
+      let allowed_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
+        new Set(global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years })) : null;
       let target_dirs = [r3_dir, r4_dir];
       for (let d = 0; d < target_dirs.length; d++) {
         let t_dir = target_dirs[d];
         if (!fs.existsSync(t_dir)) continue;
 
-        let files = fs.readdirSync(t_dir).filter(function (arg0_f) { return /^popc_-?\d+\.png$/.test(arg0_f); });
+        let files = fs.readdirSync(t_dir).filter(function (arg0_f) {
+          let m = arg0_f.match(/^popc_(-?\d+)\.png$/);
+          if (!m) return false;
+          return (!allowed_years || allowed_years.has(parseInt(m[1])));
+        });
         for (let f = 0; f < files.length; f++) {
           let r2_path = path.join(r2_dir, files[f]);
           let dst_path = path.join(t_dir, files[f]);
@@ -315,9 +322,10 @@
       //Declare local instance variables
       let active_zones_series = [];
       let calibrated_series = [];
-      let nwm_years = (global.config?.defines?.NWM?.years) ?
-        config.defines.NWM.years.slice().sort((a, b) => a - b) : ctx.hyde_years;
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : nwm_years);
+      let hyde_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
+        global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
+        ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : ctx.hyde_years)).slice().sort((a, b) => a - b));
+      if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
       let start_ms = Date.now();
       let temp_weight = (ctx.manifest && ctx.manifest.smoothing && Number.isFinite(ctx.manifest.smoothing.temporal_log_Laplacian_weight)) ?
         ctx.manifest.smoothing.temporal_log_Laplacian_weight : 0.15;

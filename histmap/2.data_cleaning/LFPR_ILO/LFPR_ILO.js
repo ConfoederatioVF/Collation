@@ -62,7 +62,7 @@ global.LFPR_ILO = class {
 		return {
 			data: return_obj,
 			earliest_year: (min_year === Infinity) ? 1990 : min_year, // Fallback to 1990 if empty
-			latest_year: (max_year === -Infinity) ? 2025 : Math.min(max_year, 2025)
+			latest_year: (max_year === -Infinity) ? 2025 : max_year
 		};
 	}
 	
@@ -80,10 +80,10 @@ global.LFPR_ILO = class {
 		let raw_ilo_data = parsed_ilo.data;
 		
 		// Filter HYDE years to only process from the CSV's start year through latest empirical year
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = ((options.years) ? options.years : nwm_years)
-			.filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: parsed_ilo.earliest_year, max: parsed_ilo.latest_year }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
+		if (hyde_years.length === 0) return;
 		
 		let ilo_geocode_obj = admin_modern.getILOColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster); // 4-channel image
@@ -95,13 +95,13 @@ global.LFPR_ILO = class {
 			
 			Object.iterate(sexes, (sex, cohorts) => {
 				Object.iterate(cohorts, (c_key, series) => {
-					// Handle cases where survey data only has 1 point (Spline Extrapolator fails if < 2)
+					// Handle cases where survey data only has 1 point (avoid flatlining across all years)
 					if (Object.keys(series).length < 2) {
-						let single_val = Object.values(series)[0];
+						let only_yr = parseInt(Object.keys(series)[0]);
+						let single_val = series[only_yr];
 						if (!lfpr_data[country][sex][c_key]) lfpr_data[country][sex][c_key] = {};
-						
-						for (let y = 0; y < hyde_years.length; y++) {
-							lfpr_data[country][sex][c_key][hyde_years[y]] = single_val;
+						if (hyde_years.includes(only_yr)) {
+							lfpr_data[country][sex][c_key][only_yr] = single_val;
 						}
 					} else {
 						let interp_series = Object.cubicSplineInterpolation(series, { years: hyde_years });

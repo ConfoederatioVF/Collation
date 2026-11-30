@@ -111,7 +111,10 @@ global.population_GHSL = class { //[WIP] - Finish class body
 		}
 	}
 	
-	static async B_interpolatePNGs () {
+	static async B_interpolatePNGs (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		this.B_is_interpolating = true;
 		let all_files = await File.getAllFiles(this.cleaned_rasters_folder);
@@ -121,9 +124,10 @@ global.population_GHSL = class { //[WIP] - Finish class body
 		for (let i = 0; i < all_files.length; i++) {
 			let file_name = path.basename(all_files[i]);
 			
-			if (file_name.startsWith("GHS_POP_"))
-				all_years.push(parseInt(file_name.replace("GHS_POP_", "")
-					.replace(".png", "")));
+			if (file_name.startsWith("GHS_POP_")) {
+				let parsed = parseInt(file_name.replace("GHS_POP_", "").replace(".png", ""));
+				if (Number.isFinite(parsed)) all_years.push(parsed);
+			}
 		}
 		
 		//Iterate over all_years and interpolate between them
@@ -150,16 +154,48 @@ global.population_GHSL = class { //[WIP] - Finish class body
 				}
 			}
 		}
+
+		//Fallback carry-forward for 2026+ NWM years when exact raster is absent on disk
+		let max_disk_year = (all_years.length > 0) ? all_years[all_years.length - 1] : 2025;
+		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1975, max: Infinity }, options) : [];
+		for (let i = 0; i < target_years.length; i++) {
+			let yr = target_years[i];
+			if (yr <= max_disk_year) continue;
+			let dest_path = path.join(this.cleaned_rasters_folder, `GHS_POP_${yr}.png`);
+			if (fs.existsSync(dest_path) && fs.statSync(dest_path).size > 0) continue;
+
+			let resolved = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
+				landuse_HYDE.resolveFallbackRasterPath(yr, (cand_yr) => path.join(this.cleaned_rasters_folder, `GHS_POP_${cand_yr}.png`), {
+					candidate_years: all_years,
+					fallback_year: 2025,
+					max_empirical_year: max_disk_year,
+					min_year: 1975
+				}) : null;
+			if (resolved && resolved.path) {
+				fs.copyFileSync(resolved.path, dest_path);
+				console.log(`- Created fallback GHSL raster ${dest_path} from ${path.basename(resolved.path)}.`);
+			}
+		}
+
 		this.B_is_interpolating = false;
 	}
 	
-	static async C_scalePNGsToGlobalPopulation () {
+	static async C_scalePNGsToGlobalPopulation (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Poll until this.B_interpolatePNGs() has finished executing
 		while (this.B_is_interpolating) await new Promise((resolve) => setTimeout(resolve, 100));
 		
 		//Declare local instance variables
 		let all_files = await File.getAllFiles(this.cleaned_rasters_folder);
-		let world_pop_obj = population_Global.A_getWorldPopulationObject();
+		let allowed_years = (Array.isArray(options.years) && typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			new Set(landuse_HYDE.getOverlappingYears({ min: 1975, max: Infinity }, options)) : null;
+		let pop_years = (allowed_years) ? Array.from(allowed_years) :
+			((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+				landuse_HYDE.getOverlappingYears({ min: 1975, max: Infinity }, options) : undefined);
+		let world_pop_obj = population_Global.A_getWorldPopulationObject(pop_years ? { years: pop_years } : undefined);
 		
 		//Iterate over all_files in this.cleaned_rasters_folder and scale them
 		for (let i = 0; i < all_files.length; i++) {
@@ -174,6 +210,10 @@ global.population_GHSL = class { //[WIP] - Finish class body
 							
 							if (file_name.startsWith("GHS_POP_") && file_name.endsWith(".png")) {
 								let local_year = parseInt(file_name.replace("GHS_POP_", "").replace(".png", ""));
+								if (allowed_years && !allowed_years.has(local_year)) {
+									resolve();
+									return;
+								}
 								
 								//Only scale if world pop target explicitly exists for this year
 								if (world_pop_obj[local_year]) {
@@ -183,7 +223,7 @@ global.population_GHSL = class { //[WIP] - Finish class body
 									let local_input_sum = GeoPNG.getImageSum(local_input_file_path, {
 										format: "float32"
 									});
-									local_scalar = world_pop_obj[local_year]/local_input_sum;
+									local_scalar = (local_input_sum > 0) ? world_pop_obj[local_year]/local_input_sum : 1;
 									
 									GeoPNG.saveNumberRasterImage({
 										file_path: local_input_file_path,
@@ -271,15 +311,15 @@ global.population_GHSL = class { //[WIP] - Finish class body
 		
 		//1st Pass C: Normalise raw anchor rasters to their real global population totals first
 		if (!options.exclude.includes("C"))
-			await this.C_scalePNGsToGlobalPopulation();
+			await this.C_scalePNGsToGlobalPopulation(options);
 		
 		//Interpolate spatial distribution linearly using the now properly scaled anchors
 		if (!options.exclude.includes("B"))
-			await this.B_interpolatePNGs();
+			await this.B_interpolatePNGs(options);
 		
 		//2nd Pass C: Re-scale the newly interpolated frames to map them onto the true non-linear exponential population curve
 		if (!options.exclude.includes("C"))
-			await this.C_scalePNGsToGlobalPopulation();
+			await this.C_scalePNGsToGlobalPopulation(options);
 		
 		//Adjust modern substrata for 2020-2025 using empirical WorldPop and Worldometer projections
 		if (!options.exclude.includes("E"))

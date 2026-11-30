@@ -395,10 +395,11 @@ global.age_sex_classifier_rasters = class {
 		let options = (arg1_options) ? arg1_options : {};
 
 		//Declare local instance variables
-		let years = options.raster_years || options.years ||
-			((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) :
-			((typeof classifier.getHYDEYears === "function") ? classifier.getHYDEYears() :
-			((typeof landuse_HYDE !== "undefined") ? landuse_HYDE.sorted_hyde_years : [])));
+		let raw_years = options.raster_years || options.years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, raw_years ? { ...options, years: raw_years } : options) :
+			(raw_years || classifier.getHYDEYears());
+		if (years.length === 0) return [];
 
 		//Function body
 		let results = await GeoPNG.processTimeseriesParallel({
@@ -453,12 +454,29 @@ global.age_sex_classifier_rasters = class {
 		let options = (arg3_options) ? arg3_options : {};
 
 		//Guard clauses
-		if (year < 1950 || typeof age_sex_UNWPP === "undefined") return false;
+		if (year < 1950) return false;
 
 		//Declare local instance variables
-		let paths = cohorts.map((cohort) => `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`);
+		let paths = null;
+		if (year <= 2023 && typeof age_sex_UNWPP !== "undefined") {
+			let unwpp_paths = cohorts.map((cohort) => `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`);
+			if (this._allFilesExist(unwpp_paths)) paths = unwpp_paths;
+		}
+		if (!paths && year >= 2015 && typeof age_sex_WorldPop !== "undefined" && typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") {
+			let wp_paths = [];
+			let all_resolved = true;
+			for (let c = 0; c < cohorts.length; c++) {
+				let res = age_sex_WorldPop.resolveWorldPopRasterPath(cohorts[c], year);
+				if (!res || !res.path) {
+					all_resolved = false;
+					break;
+				}
+				wp_paths.push(res.path);
+			}
+			if (all_resolved) paths = wp_paths;
+		}
 
-		if (!this._allFilesExist(paths)) return false;
+		if (!paths || !this._allFilesExist(paths)) return false;
 
 		//Function body
 		fs.mkdirSync(classifier.m2_rasters, { recursive: true });
@@ -523,7 +541,7 @@ global.age_sex_classifier_rasters = class {
 		let modern_lookup = this._modernColourLookupPacked();
 
 		//3. HMD historical empirical masks
-		let has_hmd = (year < 1950 && typeof age_sex_HMD !== "undefined");
+		let has_hmd = (year >= 1751 && year < 1950 && typeof age_sex_HMD !== "undefined");
 		let hmd_target_data = has_hmd && typeof age_sex_HMD.A_getHMDObject === "function" ?
 			age_sex_HMD.A_getHMDObject() : {};
 		let hmd_lookup = has_hmd ? classifier._buildHMDColourLookup(year, hmd_target_data) : {};
@@ -676,10 +694,11 @@ global.age_sex_classifier_rasters = class {
 		let options = (arg1_options) ? arg1_options : {};
 
 		//Declare local instance variables
-		let years = options.raster_years || options.years ||
-			((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) :
-			((typeof classifier.getHYDEYears === "function") ? classifier.getHYDEYears() :
-			((typeof landuse_HYDE !== "undefined") ? landuse_HYDE.sorted_hyde_years : [])));
+		let raw_years = options.raster_years || options.years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, raw_years ? { ...options, years: raw_years } : options) :
+			(raw_years || classifier.getHYDEYears());
+		if (years.length === 0) return [];
 
 		//Function body
 		let results = await GeoPNG.processTimeseriesParallel({

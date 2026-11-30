@@ -42,12 +42,19 @@
 
       //Declare local instance variables
       let composite_hab = new Float32Array(mask_data.valid_cell_count);
-      let nwm_years = (global.config?.defines?.NWM?.years) ?
-        config.defines.NWM.years.slice().sort((a, b) => a - b) :
+      let raw_nwm_years = (global.config?.defines?.NWM?.years) ?
+        global.config.defines.NWM.years :
+        ((global.landuse_HYDE && typeof landuse_HYDE._ensureNWMDefines === "function") ? landuse_HYDE._ensureNWMDefines() : []);
+      let nwm_years = (raw_nwm_years.length > 0) ?
+        raw_nwm_years.slice().sort((a, b) => a - b) :
         [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0, 500, 1000, 1400, 1600, 1750, 1850, 1900];
-      let hyde_years = (config.kriging_config && Array.isArray(config.kriging_config.all_hyde_years)) ?
+      let cfg_hyde = (config.kriging_config && Array.isArray(config.kriging_config.all_hyde_years) && config.kriging_config.all_hyde_years.length > 0) ?
         config.kriging_config.all_hyde_years :
-        ((config.kriging_config && Array.isArray(config.kriging_config.hyde_years)) ? config.kriging_config.hyde_years : nwm_years);
+        ((config.kriging_config && Array.isArray(config.kriging_config.hyde_years) && config.kriging_config.hyde_years.length > 0) ? config.kriging_config.hyde_years : null);
+      let hyde_years = (cfg_hyde) ?
+        nwm_years.filter((y) => y >= Math.min(...cfg_hyde) && y <= Math.max(...cfg_hyde)) :
+        nwm_years;
+      if (hyde_years.length === 0 && cfg_hyde) hyde_years = cfg_hyde;
       let matched_years = [];
       let n_valid = mask_data.valid_cell_count;
       let p_end = (period_config.approx_end_year !== undefined) ? period_config.approx_end_year : period_config.representative_year;

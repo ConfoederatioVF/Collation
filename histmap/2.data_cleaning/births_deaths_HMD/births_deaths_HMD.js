@@ -22,7 +22,10 @@ global.births_deaths_HMD = class {
 
 		//Declare local instance variables
 		let groups = this.hmd_groups || this.A_getHMDGroups();
-		let hyde_years = (options.years) ? options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y < 1950);
+		if (hyde_years.length === 0) return { births: {}, female_deaths: {}, male_deaths: {} };
 		let return_obj = {};
 		
 		//Interpolate each series independently onto the HYDE temporal domain
@@ -183,10 +186,13 @@ global.births_deaths_HMD = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y < 1950);
+		if (hyde_years.length === 0) return;
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
 		let hmd_series = this._getInterpolatedSeries(options);
-		let hyde_years = (options.years) ? options.years.map(String) : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		//Map colours to geocodes for fast pixel lookup
 		let colour_to_geocode = {};
@@ -201,11 +207,11 @@ global.births_deaths_HMD = class {
 		});
 		
 		//Define the three raster series to backcalculate:
-		//[intermediate_folder, file_prefix, series_key, UNWPP 1950 base path]
+		//[intermediate_folder, file_prefix, series_key, UNWPP base folder]
 		let raster_series = [
-			[this.intermediate_backcalculated_births_folder, "births", "births", `${births_deaths_UNWPP.output_crude_births_folder}births_1950.png`],
-			[this.intermediate_backcalculated_female_deaths_folder, "female_deaths", "female_deaths", `${births_deaths_UNWPP.output_female_crude_deaths_folder}female_deaths_1950.png`],
-			[this.intermediate_backcalculated_male_deaths_folder, "male_deaths", "male_deaths", `${births_deaths_UNWPP.output_male_crude_deaths_folder}male_deaths_1950.png`]
+			[this.intermediate_backcalculated_births_folder, "births", "births", births_deaths_UNWPP.output_crude_births_folder],
+			[this.intermediate_backcalculated_female_deaths_folder, "female_deaths", "female_deaths", births_deaths_UNWPP.output_female_crude_deaths_folder],
+			[this.intermediate_backcalculated_male_deaths_folder, "male_deaths", "male_deaths", births_deaths_UNWPP.output_male_crude_deaths_folder]
 		];
 		
 		//Iterate over all raster series
@@ -213,10 +219,20 @@ global.births_deaths_HMD = class {
 			let intermediate_folder = raster_series[s][0];
 			let file_prefix = raster_series[s][1];
 			let series_key = raster_series[s][2];
-			let base_1950_path = raster_series[s][3];
+			let base_folder = raster_series[s][3];
 			
-			if (!fs.existsSync(base_1950_path)) {
-				console.warn(`[WARN] Missing UNWPP 1950 base raster: ${base_1950_path}. Skipping ${file_prefix} series.`);
+			let anchor_year = null;
+			let base_1950_path = null;
+			for (let ay = 1950; ay <= 2023; ay++) {
+				let candidate = `${base_folder}${file_prefix}_${ay}.png`;
+				if (fs.existsSync(candidate)) {
+					anchor_year = ay;
+					base_1950_path = candidate;
+					break;
+				}
+			}
+			if (!base_1950_path) {
+				console.warn(`[WARN] Missing UNWPP 1950-2023 base raster in ${base_folder} for ${file_prefix}. Skipping series.`);
 				continue;
 			}
 			
@@ -225,7 +241,9 @@ global.births_deaths_HMD = class {
 			let base_raster = GeoPNG.loadNumberRasterImage(base_1950_path, {
 				format: "float32"
 			});
-			let base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_1950.png`;
+			let base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${anchor_year}.png`;
+			if (!fs.existsSync(base_popc_path) && global.population_Velkscala?.input_popc_folder)
+				base_popc_path = `${population_Velkscala.input_popc_folder}population_${anchor_year}.png`;
 			let base_popc_raster = (fs.existsSync(base_popc_path)) ? GeoPNG.loadNumberRasterImage(base_popc_path, { format: "float32" }) : null;
 			
 			//1. Calculate the 1950 starting event and population mass for each HMD region
@@ -268,11 +286,7 @@ global.births_deaths_HMD = class {
 				let output_path = `${intermediate_folder}${file_prefix}_${year}.png`;
 				if (!overwrite && fs.existsSync(output_path)) continue;
 				
-				let target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
-				if (!fs.existsSync(target_popc_path)) continue;
-				let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
-				
-				//Resolve colour to active geocode for target year
+				//Resolve colour to active geocode for target year before loading raster
 				let year_colour_to_geocode = {};
 				Object.iterate(geocode_obj, (geocode, data) => {
 					let in_domain = true;
@@ -294,6 +308,13 @@ global.births_deaths_HMD = class {
 						}
 					}
 				});
+				if (Object.keys(year_colour_to_geocode).length === 0) continue;
+				
+				let target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
+				if (!fs.existsSync(target_popc_path) && global.population_Velkscala?.input_popc_folder)
+					target_popc_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
+				if (!fs.existsSync(target_popc_path)) continue;
+				let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 				
 				let expected_weights = new Float32Array(target_popc_raster.data.length);
 				let expected_sums = {};
@@ -393,10 +414,13 @@ global.births_deaths_HMD = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y < 1950);
+		if (hyde_years.length === 0) return;
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
 		let hmd_series = this._getInterpolatedSeries(options);
-		let hyde_years = (options.years) ? options.years.map(String) : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let raster_series = [
 			[this.intermediate_backcalculated_births_folder, this.output_crude_births_folder, "births", "births"],
 			[this.intermediate_backcalculated_female_deaths_folder, this.output_female_crude_deaths_folder, "female_deaths", "female_deaths"],

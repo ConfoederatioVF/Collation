@@ -382,7 +382,11 @@ global.age_sex_classifier = class {
 	static async _collectEmpiricalRows (arg0_options) {
 		let options = arg0_options || {};
 		let config = this.getConfig();
-		let years = options.training_years || options.years || config.training_years;
+		let raw_training_years = options.training_years || options.years || config.training_years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2023 }, { allow_non_nwm_years: true, years: raw_training_years }) :
+			raw_training_years.filter((y) => Number(y) >= 1751 && Number(y) <= 2023);
+		if (years.length === 0) return [];
 		let keys = options.covariates || config.covariates;
 		let cohorts = this.getCohorts();
 		let hmd_targets = (typeof age_sex_HMD !== "undefined" && typeof age_sex_HMD.A_getHMDObject === "function") ?

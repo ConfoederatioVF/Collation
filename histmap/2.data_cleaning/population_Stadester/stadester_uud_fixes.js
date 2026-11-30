@@ -275,21 +275,30 @@
       all_cities = Object.keys(stadester_obj);
 
       //Ensure Vaduz and Macau have smooth modern annual entries through config.end_year
+      let max_fix_cap = Math.min(
+        (global.population_Stadester_config && global.population_Stadester_config.ghsl_max_year) ?
+          global.population_Stadester_config.ghsl_max_year : 2025,
+        (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+          global.population_Stadester_config.end_year : 2026
+      );
       let max_manual_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
         global.population_Stadester_config.end_year : 2026;
-      for (let i = 0; i < manual_entries.length; i++) {
-        let m_cfg = manual_entries[i];
-        let m_city = stadester_obj[m_cfg.key];
-        if (!m_city || !m_city.population) continue;
-        if (m_city.population["2025"] === undefined) m_city.population["2025"] = m_cfg.pop_2025;
-        for (let x = 2026; x <= max_manual_yr; x++)
-          if (m_city.population[String(x)] === undefined) m_city.population[String(x)] = m_city.population["2025"];
-        m_city._raw_max_year = max_manual_yr;
-        let missing_yrs = [];
-        for (let x = 1950; x <= max_manual_yr; x++)
-          if (m_city.population[x] === undefined) missing_yrs.push(x);
-        if (missing_yrs.length > 0)
-          m_city.population = population_Stadester_uud.linearInterpolationObject(m_city.population, { years: missing_yrs });
+      if (max_manual_yr >= 1950) {
+        for (let i = 0; i < manual_entries.length; i++) {
+          let m_cfg = manual_entries[i];
+          let m_city = stadester_obj[m_cfg.key];
+          if (!m_city || !m_city.population) continue;
+          if (max_fix_cap >= 2025 && m_city.population["2025"] === undefined) m_city.population["2025"] = m_cfg.pop_2025;
+          for (let x = 2026; x <= max_manual_yr; x++)
+            if (m_city.population[String(x)] === undefined && m_city.population["2025"] !== undefined)
+              m_city.population[String(x)] = m_city.population["2025"];
+          m_city._raw_max_year = Math.min(max_manual_yr, max_fix_cap);
+          let missing_yrs = [];
+          for (let x = 1950; x <= max_manual_yr; x++)
+            if (m_city.population[x] === undefined) missing_yrs.push(x);
+          if (missing_yrs.length > 0)
+            m_city.population = population_Stadester_uud.linearInterpolationObject(m_city.population, { years: missing_yrs });
+        }
       }
 
       delete stadester_obj["Minneapolis-United States of America"];
@@ -563,8 +572,10 @@
         city["found.yr"] = found_yr;
         city.foundation_year = found_yr;
       }
-      if (Number.isFinite(found_yr) && found_yr > 2026) {
-        found_yr = (found_yr >= 100000 && found_yr <= 202699) ? Math.floor(found_yr/100) : NaN;
+      let max_found_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+        global.population_Stadester_config.end_year : 2026;
+      if (Number.isFinite(found_yr) && found_yr > max_found_yr) {
+        found_yr = (found_yr >= 100000 && found_yr <= max_found_yr*100 + 99) ? Math.floor(found_yr/100) : NaN;
         if (Number.isFinite(found_yr)) {
           city["found.yr"] = found_yr;
           city.foundation_year = found_yr;
@@ -772,9 +783,11 @@
       global.population_Stadester_config.end_year : 2026;
     for (let i = 0; i < manual_defs.length; i++) {
       let md = manual_defs[i];
-      for (let x = 2026; x <= max_fix_yr; x++)
-        if (md.population[String(x)] === undefined) md.population[String(x)] = md.population["2025"];
-      md._raw_max_year = max_fix_yr;
+      if (max_fix_yr >= 2026) {
+        for (let x = 2026; x <= max_fix_yr; x++)
+          if (md.population[String(x)] === undefined) md.population[String(x)] = md.population["2025"];
+      }
+      md._raw_max_year = Math.min(max_fix_yr, 2025);
       if (!stadester_obj[md.key]) stadester_obj[md.key] = md;
     }
 
@@ -1429,7 +1442,9 @@
         };
         let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
           global.population_Stadester_config.end_year : 2026;
-        for (let x = 2026; x <= fix_end_yr; x++) c.population[x] = c.population[2025];
+        if (fix_end_yr >= 2026 && c.population[2025] !== undefined) {
+          for (let x = 2026; x <= fix_end_yr; x++) c.population[x] = c.population[2025];
+        }
         c.sources = ["manual", "MAGNETIC"];
       } else if (ctry_low === "italy" && (nm_low === "napoli" || nm_low === "naples") && Number(c.coords[0]) > 40.89 && Number(c.coords[1]) < 14.23) {
         c.coords = [40.85177, 14.26812];
@@ -1443,16 +1458,18 @@
           let p2011 = Number(c.population[2011] || 0);
           let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
             global.population_Stadester_config.end_year : 2026;
-          if (p2011 > 0 && !(Number(c.population[2025] || 0) > 0))
+          if (fix_end_yr >= 2025 && p2011 > 0 && !(Number(c.population[2025] || 0) > 0))
             c.population[2025] = Math.round(p2011*1.25);
-          if (nm_low === "johannesburg" && Number(c.population[2025] || 0) < 1000000) {
+          if (fix_end_yr >= 2025 && nm_low === "johannesburg" && Number(c.population[2025] || 0) < 1000000) {
             c.population[2000] = Math.max(Number(c.population[2000] || 0), 3225810);
             c.population[2011] = Math.max(Number(c.population[2011] || 0), 4434827);
             c.population[2020] = Math.max(Number(c.population[2020] || 0), 5635127);
             c.population[2025] = 5926668;
           }
-          for (let x = 2026; x <= fix_end_yr; x++)
-            if (c.population[2025] !== undefined && c.population[x] === undefined) c.population[x] = c.population[2025];
+          if (fix_end_yr >= 2026 && c.population[2025] !== undefined) {
+            for (let x = 2026; x <= fix_end_yr; x++)
+              if (c.population[x] === undefined) c.population[x] = c.population[2025];
+          }
         }
       }
     }
@@ -1837,16 +1854,18 @@
               let p2011 = Number(pc.population[2011] || 0);
               let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
                 global.population_Stadester_config.end_year : 2026;
-              if (p2011 > 0 && !(Number(pc.population[2025] || 0) > 0))
+              if (fix_end_yr >= 2025 && p2011 > 0 && !(Number(pc.population[2025] || 0) > 0))
                 pc.population[2025] = Math.round(p2011*1.25);
-              if (/^johannesburg$/i.test(String(pc.name || "").trim()) && Number(pc.population[2025] || 0) < 1000000) {
+              if (fix_end_yr >= 2025 && /^johannesburg$/i.test(String(pc.name || "").trim()) && Number(pc.population[2025] || 0) < 1000000) {
                 pc.population[2000] = Math.max(Number(pc.population[2000] || 0), 3225810);
                 pc.population[2011] = Math.max(Number(pc.population[2011] || 0), 4434827);
                 pc.population[2020] = Math.max(Number(pc.population[2020] || 0), 5635127);
                 pc.population[2025] = 5926668;
               }
-              for (let x = 2026; x <= fix_end_yr; x++)
-                if (pc.population[2025] !== undefined && pc.population[x] === undefined) pc.population[x] = pc.population[2025];
+              if (fix_end_yr >= 2026 && pc.population[2025] !== undefined) {
+                for (let x = 2026; x <= fix_end_yr; x++)
+                  if (pc.population[x] === undefined) pc.population[x] = pc.population[2025];
+              }
             }
             pc.population_scope = "city_proper";
             delete pc.extent_type;

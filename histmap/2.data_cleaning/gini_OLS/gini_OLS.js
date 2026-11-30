@@ -55,7 +55,7 @@ global.gini_OLS = class {
 	static options = {
 		eoscala_domain: [-21500, 2006],
 		gapminder_domain: [1800, 1990],
-		subngini_domain: [1990, 2025]
+		subngini_domain: [1990, 2023]
 	};
 	
 	static _getNearestCovariateYear (arg0_year) {
@@ -162,66 +162,106 @@ global.gini_OLS = class {
 		return gini_obj;
 	}
 	
-	static getSubNGiniObject () {
+	/**
+	 * Reads raw empirical SubNGini areal metadata JSON from disk without mutation or extrapolation.
+	 * @alias gini_OLS.getEmpiricalSubNGiniObject
+	 *
+	 * @returns {Object}
+	 */
+	static getEmpiricalSubNGiniObject () {
 		//Declare local instance variables
 		let subngini_file = this.input_gini_subngini_json();
 		if (!fs.existsSync(subngini_file)) return {};
-		let subngini_obj = JSON.parse(fs.readFileSync(subngini_file, "utf8"));
-		
-		//Check if up to max_nwm_year (e.g. 2026) is already present in subngini_obj
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let max_nwm_year = (nwm_years.length > 0) ? nwm_years[nwm_years.length - 1] : 2026;
+
+		//Return statement
+		return JSON.parse(fs.readFileSync(subngini_file, "utf8"));
+	}
+
+	static getSubNGiniObject () {
+		//Declare local instance variables
+		let subngini_obj = this.getEmpiricalSubNGiniObject();
 		let sample_keys = Object.keys(subngini_obj);
-		if (sample_keys.length > 0 && subngini_obj[sample_keys[0]][String(max_nwm_year)] !== undefined) {
-			return subngini_obj;
-		}
-		
-		//Otherwise, extrapolate relativistically beyond 2023 via population-weighted OLS rate of change
+		if (sample_keys.length === 0) return subngini_obj;
+
+		//Otherwise, extrapolate relativistically beyond empirical ceiling purely in memory
 		return this.extrapolateSubNGiniSeries(subngini_obj);
 	}
 	
 	/**
-	 * Extrapolates the SubNGini series beyond 2023 based on population-weighted
-	 * OLS rate of change per ISO3 geocode in logit-space (Option A).
+	 * Extrapolates the SubNGini series beyond its latest empirical year based on population-weighted
+	 * OLS rate of change per ISO3 geocode in logit-space (pure in-memory, never mutating disk JSON).
 	 * 
 	 * @param {Object} [arg0_subngini_obj]
+	 * @param {Object} [arg1_options]
 	 * @returns {Object}
 	 */
-	static extrapolateSubNGiniSeries (arg0_subngini_obj) {
+	static extrapolateSubNGiniSeries (arg0_subngini_obj, arg1_options) {
 		//Convert from parameters
-		let subngini_obj = arg0_subngini_obj;
+		let source_obj = (arg0_subngini_obj) ? arg0_subngini_obj : {};
+		let options = (arg1_options) ? arg1_options : {};
 		
-		//Declare local instance variables
+		//Declare local instance variables: deep clone so caller / empirical JSON are never mutated
+		let subngini_obj = {};
+		let all_region_keys = Object.keys(source_obj);
+		let base_year = 2023;
+		let detected_max = -Infinity;
+		for (let i = 0; i < all_region_keys.length; i++) {
+			let k = all_region_keys[i];
+			subngini_obj[k] = { ...source_obj[k] };
+			let yr_keys = Object.keys(subngini_obj[k]).map(Number).filter((y) => Number.isFinite(y) && y <= 2025);
+			for (let x = 0; x < yr_keys.length; x++) {
+				if (yr_keys[x] > detected_max) detected_max = yr_keys[x];
+			}
+		}
+		if (detected_max > -Infinity) base_year = detected_max;
+
 		let areal_raster_path = gini_SubNGini.output_areal_raster;
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster_path = admin_modern.input_geocodes_raster;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let max_nwm_year = (nwm_years.length > 0) ? nwm_years[nwm_years.length - 1] : 2026;
-		let ext_years = [];
-		for (let y = 2024; y <= max_nwm_year; y++)
-			ext_years.push(y);
+		let nwm_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) : landuse_HYDE.sorted_hyde_years;
+		let ext_years = nwm_years.filter((y) => y > base_year);
+		if (ext_years.length === 0) return subngini_obj;
 
-		let ols_2023_path = `${h2}/gini_Eoscala/1.OLS_rasters/gini_OLS_2023.png`;
-		let pop_path = (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_popc_folder}population_2023.png` : `${population_Stadester.input_popc_folder}stadester_population_2023.png`;
+		let carryForwardBase = (target_yrs) => {
+			Object.iterate(subngini_obj, (r_key, year_map) => {
+				let g_prev = parseFloat(year_map[String(base_year)]);
+				if (isNaN(g_prev) || g_prev === 0) return;
+				for (let y_i = 0; y_i < target_yrs.length; y_i++) {
+					let eyr_key = String(target_yrs[y_i]);
+					if (year_map[eyr_key] === undefined) year_map[eyr_key] = g_prev;
+				}
+			});
+		};
+
+		let ols_base_path = `${h2}/gini_Eoscala/1.OLS_rasters/gini_OLS_${base_year}.png`;
+		let pop_path = (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_popc_folder}population_${base_year}.png` : `${population_Stadester.input_popc_folder}stadester_population_${base_year}.png`;
 		if (!fs.existsSync(pop_path))
-			pop_path = `${population_Stadester.input_popc_folder}stadester_population_2023.png`;
+			pop_path = `${population_Stadester.input_popc_folder}stadester_population_${base_year}.png`;
 		
-		if (!fs.existsSync(areal_raster_path) || !fs.existsSync(geocode_raster_path) || !fs.existsSync(ols_2023_path))
+		if (!fs.existsSync(areal_raster_path) || !fs.existsSync(geocode_raster_path) || !fs.existsSync(ols_base_path)) {
+			carryForwardBase(ext_years);
 			return subngini_obj;
+		}
 
 		let ols_rasters = {};
 		let active_ext_years = [];
-		ols_rasters[2023] = GeoPNG.loadNumberRasterImage(ols_2023_path, { format: "float32" });
+		let fallback_ext_years = [];
+		ols_rasters[base_year] = GeoPNG.loadNumberRasterImage(ols_base_path, { format: "float32" });
 		for (let i = 0; i < ext_years.length; i++) {
 			let yr = ext_years[i];
 			let p = `${h2}/gini_Eoscala/1.OLS_rasters/gini_OLS_${yr}.png`;
-			if (!fs.existsSync(p)) break;
+			if (!fs.existsSync(p)) {
+				fallback_ext_years.push(yr);
+				continue;
+			}
 			ols_rasters[yr] = GeoPNG.loadNumberRasterImage(p, { format: "float32" });
 			active_ext_years.push(yr);
 		}
-		if (active_ext_years.length === 0) return subngini_obj;
+		if (active_ext_years.length === 0) {
+			carryForwardBase(ext_years);
+			return subngini_obj;
+		}
 		
 		let areal_raster = GeoPNG.loadImage(areal_raster_path);
 		let geocode_raster = GeoPNG.loadImage(geocode_raster_path);
@@ -257,13 +297,14 @@ global.gini_OLS = class {
 			region_to_country[r_key] = best_c;
 		});
 		
-		//2. Calculate population-weighted OLS Gini per ISO3 for 2023 and each extrapolated year
+		//2. Calculate population-weighted OLS Gini per ISO3 for base_year and each extrapolated year
 		let pop_sums = {};
-		let year_sums = { 2023: {} };
+		let year_sums = {};
+		year_sums[base_year] = {};
 		for (let y_i = 0; y_i < active_ext_years.length; y_i++)
 			year_sums[active_ext_years[y_i]] = {};
 		
-		for (let i = 0; i < ols_rasters[2023].data.length; i++) {
+		for (let i = 0; i < ols_rasters[base_year].data.length; i++) {
 			let bi = i * 4;
 			let g_key = `${geocode_raster.data[bi]},${geocode_raster.data[bi+1]},${geocode_raster.data[bi+2]}`;
 			let codes = geocode_obj[g_key];
@@ -271,7 +312,7 @@ global.gini_OLS = class {
 				let c = codes[0];
 				let p = (pop_raster) ? pop_raster.data[i] : 1.0;
 				if (p > 0) {
-					year_sums[2023][c] = (year_sums[2023][c] || 0) + ols_rasters[2023].data[i]*p;
+					year_sums[base_year][c] = (year_sums[base_year][c] || 0) + ols_rasters[base_year].data[i]*p;
 					for (let y_i = 0; y_i < active_ext_years.length; y_i++) {
 						let eyr = active_ext_years[y_i];
 						year_sums[eyr][c] = (year_sums[eyr][c] || 0) + ols_rasters[eyr].data[i]*p;
@@ -295,7 +336,7 @@ global.gini_OLS = class {
 
 		Object.iterate(pop_sums, (c, total_pop) => {
 			if (total_pop > 0) {
-				let prev_m = year_sums[2023][c]/total_pop;
+				let prev_m = year_sums[base_year][c]/total_pop;
 				for (let y_i = 0; y_i < active_ext_years.length; y_i++) {
 					let eyr = active_ext_years[y_i];
 					let cur_m = year_sums[eyr][c]/total_pop;
@@ -305,12 +346,12 @@ global.gini_OLS = class {
 			}
 		});
 		
-		//3. Extrapolate each subnational region in logit space
+		//3. Extrapolate each subnational region in logit space (pure in-memory)
 		Object.iterate(subngini_obj, (r_key, year_map) => {
-			let g_prev = parseFloat(year_map["2023"]);
+			let g_prev = parseFloat(year_map[String(base_year)]);
 			if (isNaN(g_prev) || g_prev === 0) {
-				for (let y_i = 0; y_i < active_ext_years.length; y_i++)
-					year_map[String(active_ext_years[y_i])] = 0;
+				for (let y_i = 0; y_i < ext_years.length; y_i++)
+					year_map[String(ext_years[y_i])] = 0;
 			} else {
 				let c = region_to_country[r_key];
 				let l_prev = safe_logit(g_prev);
@@ -320,16 +361,13 @@ global.gini_OLS = class {
 					l_prev = l_prev + d_yr;
 					year_map[String(eyr)] = Math.min(0.95, Math.max(0.05, safe_sigmoid(l_prev)));
 				}
+				let last_val = year_map[String(active_ext_years[active_ext_years.length - 1])];
+				for (let y_i = 0; y_i < fallback_ext_years.length; y_i++) {
+					let fyr = fallback_ext_years[y_i];
+					if (year_map[String(fyr)] === undefined) year_map[String(fyr)] = last_val;
+				}
 			}
 		});
-		
-		//Persist to disk so subsequent reads are cached
-		try {
-			fs.writeFileSync(gini_SubNGini.output_areal_json, JSON.stringify(subngini_obj));
-			console.log(`[gini_OLS] Successfully extended SubNGini to ${active_ext_years[0]}-${active_ext_years[active_ext_years.length - 1]} and saved to ${gini_SubNGini.output_areal_json}`);
-		} catch (e) {
-			console.warn(`[gini_OLS] Failed writing extended SubNGini JSON to disk:`, e);
-		}
 		
 		//Return statement
 		return subngini_obj;
@@ -394,14 +432,17 @@ global.gini_OLS = class {
 		
 		for (let i = 0; i < raw_points.length; i++) {
 			let target_year = parseInt(raw_points[i].year);
-			if (!isNaN(target_year) && !unique_years.includes(target_year))
-				unique_years.push(target_year);
-			formatted_points.push({
-				coords: raw_points[i].coords,
-				target: raw_points[i].gini,
-				year: raw_points[i].year
-			});
+			if (!isNaN(target_year) && Math.abs(target_year - this._getNearestCovariateYear(target_year)) <= 100) {
+				if (!unique_years.includes(target_year))
+					unique_years.push(target_year);
+				formatted_points.push({
+					coords: raw_points[i].coords,
+					target: raw_points[i].gini,
+					year: raw_points[i].year
+				});
+			}
 		}
+		if (unique_years.length === 0) return [];
 		
 		unique_years.sort((a, b) => a - b);
 		console.log(`- Began training for ${unique_years.length} unique years in parallel across background workers.`);
@@ -470,11 +511,14 @@ global.gini_OLS = class {
 		if (!options.lambda) options.lambda = 1; //Gini is bounded to [0, 1]
 		
 		//Declare local instance variables
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = (options.years) ? options.years : nwm_years;
 		let domain = this.options.gapminder_domain;
-		let target_years = hyde_years.filter(y => y >= domain[0] && y <= domain[1]);
+		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: domain[0], max: domain[1] }, options) :
+			landuse_HYDE.sorted_hyde_years.filter((y) => y >= domain[0] && y <= domain[1]);
+		if (target_years.length === 0) {
+			console.log("[gini_OLS] Step B: No overlapping years in Gapminder domain; skipping.");
+			return;
+		}
 		
 		let gapminder_obj = this.getGapminderGiniObject();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
@@ -556,14 +600,16 @@ global.gini_OLS = class {
 		if (!options.lambda) options.lambda = 1; //Gini is bounded to [0, 1]
 		
 		//Declare local instance variables
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = (options.years) ? options.years : nwm_years;
-		let max_nwm_year = (hyde_years.length > 0) ? hyde_years[hyde_years.length - 1] : this.options.subngini_domain[1];
-		let domain = [this.options.subngini_domain[0], Math.max(this.options.subngini_domain[1], max_nwm_year)];
-		let target_years = hyde_years.filter(y => y >= domain[0] && y <= domain[1]);
+		let domain = this.options.subngini_domain;
+		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: domain[0], max: domain[1] }, options) :
+			landuse_HYDE.sorted_hyde_years.filter((y) => y >= domain[0] && y <= domain[1]);
+		if (target_years.length === 0) {
+			console.log("[gini_OLS] Step C: No overlapping years in SubNGini domain [1990, 2023]; skipping.");
+			return;
+		}
 		
-		let subngini_obj = this.getSubNGiniObject();
+		let subngini_obj = this.getEmpiricalSubNGiniObject();
 		let areal_raster_path = gini_SubNGini.output_areal_raster;
 		let areal_raster = GeoPNG.loadImage(areal_raster_path);
 		

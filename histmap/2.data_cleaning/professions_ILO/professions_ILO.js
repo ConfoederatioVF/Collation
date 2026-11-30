@@ -129,7 +129,7 @@ global.professions_ILO = class {
 			data: shares_obj,
 			unique_professions: Array.from(unique_professions),
 			earliest_year: (min_year === Infinity) ? 1990 : min_year,
-			latest_year: (max_year === -Infinity) ? 2025 : Math.min(max_year, 2025)
+			latest_year: (max_year === -Infinity) ? 2025 : max_year
 		};
 	}
 	
@@ -143,10 +143,10 @@ global.professions_ILO = class {
 		let raw_shares_data = parsed_ilo.data;
 		let profs_list = parsed_ilo.unique_professions;
 		
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = ((options.years) ? options.years : nwm_years)
-			.filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: parsed_ilo.earliest_year, max: parsed_ilo.latest_year }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
+		if (hyde_years.length === 0) return;
 		let ilo_geocode_obj = admin_modern.getILOColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
@@ -159,8 +159,8 @@ global.professions_ILO = class {
 					Object.iterate(areas, (area_type, series) => {
 						if (Object.keys(series).length === 0) return;
 						if (Object.keys(series).length < 2) {
-							let single_val = Object.values(series)[0];
-							for (let y = 0; y < hyde_years.length; y++) interpolated_data[country][sex][prof][area_type][hyde_years[y]] = single_val;
+							let only_yr = parseInt(Object.keys(series)[0]);
+							if (hyde_years.includes(only_yr)) interpolated_data[country][sex][prof][area_type][only_yr] = series[only_yr];
 						} else {
 							let interp_series = Object.cubicSplineInterpolation(series, { years: hyde_years });
 							Object.iterate(interp_series, (h_yr, h_val) => interpolated_data[country][sex][prof][area_type][h_yr] = Math.max(0, Math.min(1, h_val)));
@@ -290,10 +290,10 @@ global.professions_ILO = class {
 		if (!fs.existsSync(this.output_rasters)) fs.mkdirSync(this.output_rasters, { recursive: true });
 		
 		let parsed_ilo = this.A_getILOLocalObject();
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let hyde_years = ((options.years) ? options.years : nwm_years)
-			.filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
+		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: parsed_ilo.earliest_year, max: parsed_ilo.latest_year }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
+		if (hyde_years.length === 0) return;
 		
 		let sexes = ["m", "f", "t"];
 		let target_bins = Object.keys(this.professions_map);

@@ -62,16 +62,19 @@ global.wealth_income_OLS = class {
 		//Declare local instance variables
 		let training_tasks = [];
 		let variables = wealth_income_WID.options.variables;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = (options.years) ? options.years : nwm_years;
+		let emp_domains = wealth_income_WID.options.empirical_domains || {};
 		let cloneable_options = { ...options };
 		delete cloneable_options.weighting_function;
 
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
+			let dom = emp_domains[current_variable] || [1800, 2025];
+			let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+				landuse_HYDE.getOverlappingYears({ min: dom[0], max: dom[1] }, options) :
+				((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= dom[0] && y <= dom[1]);
 			let local_models_folder = `${this.intermediate_ols_models_folder}${current_variable}/`;
 
+			if (years.length === 0) continue;
 			if (!fs.existsSync(local_models_folder)) fs.mkdirSync(local_models_folder, { recursive: true });
 
 			for (let x = 0; x < years.length; x++) {
@@ -131,12 +134,15 @@ global.wealth_income_OLS = class {
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
 			let local_models_folder = `${this.intermediate_ols_models_folder}${current_variable}/`;
+			let model_prefix = `OLS_${current_variable}_`;
 			
 			if (fs.existsSync(local_models_folder)) {
+				let model_files = fs.readdirSync(local_models_folder).filter((f) => f.startsWith(model_prefix) && f.endsWith(".json"));
+				if (model_files.length === 0) continue;
 				console.log(`\n--- Aggregating Temporal Models (Geometric Mean) for ${current_variable} ---`);
 				
 				//Using the trailing underscore prefix isolates the correct target jsons and results in a clean format_slug: geomean_OLS_${current_variable}.json
-				await Statistics.geomeanOLSModels(local_models_folder, `OLS_${current_variable}_`, options);
+				await Statistics.geomeanOLSModels(local_models_folder, model_prefix, options);
 			}
 		}
 	}
@@ -149,9 +155,10 @@ global.wealth_income_OLS = class {
 		let landarea_file = metadata_HYDE.input_raster_land_area;
 		let target_tasks = [];
 		let variables = wealth_income_WID.options.variables;
-		let nwm_years = (global.config?.defines?.NWM?.years) ?
-			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
-		let years = (options.years) ? options.years : nwm_years;
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return [];
 
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];

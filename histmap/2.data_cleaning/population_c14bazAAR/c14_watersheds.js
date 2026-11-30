@@ -67,7 +67,11 @@
 
 
     anchor_years = options.anchor_years || c14_cls.anchor_years || [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0];
-    target_years = options.target_years || c14_cls.target_years || Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    let raw_targets = options.target_years || options.years || c14_cls.target_years || Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function" && !options.target_years) ?
+      landuse_HYDE.getOverlappingYears({ min: -10000, max: 0 }, options) :
+      raw_targets.map(Number).filter((y) => Number.isFinite(y) && y >= -10000 && y <= 0).sort((a, b) => a - b);
+    if (target_years.length === 0) return {};
     out_pops_path = path.join(config_folder, "watershed_populations.json");
     spds_path = path.join(config_folder, "watershed_spds.json");
     stadester_0_path = path.join(stadester_pop_folder, "stadester_population_0.png");
@@ -241,7 +245,8 @@
         let yr = target_years[x];
 
         if (yr === 0) continue;
-        if (global_targets[0] > 0) global_rel = global_targets[yr]/global_targets[0];
+        let g0 = (global_targets[0] > 0) ? global_targets[0] : (anchor_targets[0] || 0);
+        if (g0 > 0 && global_targets[yr] > 0) global_rel = global_targets[yr]/g0;
         r_ag = population_c14bazAAR_watersheds.interpolateMonotonicSpline(ag_pts_x, ag_pts_y, yr);
         if (h0_val > 0) {
           r_h = (basin_hyde_series[yr][basin_id] || 0)/h0_val;
@@ -433,7 +438,11 @@
     let shcal_curve = null;
     let shcal_lookup = {};
     let shcal_path = options.input_shcal_json || c14_cls.input_shcal_json;
-    let target_years = options.target_years || c14_cls.target_years || Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    let raw_target_years = options.target_years || options.years || c14_cls.target_years || Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function" && !options.target_years) ?
+      landuse_HYDE.getOverlappingYears({ min: -53050, max: 0 }, options) :
+      raw_target_years.map(Number).filter((y) => Number.isFinite(y) && y >= -53050 && y <= 0).sort((a, b) => a - b);
+    if (target_years.length === 0) return {};
     let watershed_spds = {};
     let wmobb_meta = {};
     let wmobb_meta_path = options.input_wmobb_meta || c14_cls.input_wmobb_meta;
@@ -605,7 +614,11 @@
     let shcal_age_map = null;
     let shcal_curve = null;
     let shcal_path = options.input_shcal_json || c14_cls.input_shcal_json;
-    let target_years = options.target_years || c14_cls.target_years || Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    let raw_target_years = options.target_years || options.years || c14_cls.target_years || Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function" && !options.target_years) ?
+      landuse_HYDE.getOverlappingYears({ min: -53050, max: 0 }, options) :
+      raw_target_years.map(Number).filter((y) => Number.isFinite(y) && y >= -53050 && y <= 0).sort((a, b) => a - b);
+    if (target_years.length === 0) return {};
     let wmobb_meta = null;
     let wmobb_meta_path = options.input_wmobb_meta || c14_cls.input_wmobb_meta;
 
@@ -685,8 +698,9 @@
       for (let x = 0; x < target_years.length; x++) {
         let local_sum = 0;
         let yr = target_years[x];
+        let yr_snapped = Math.round(yr/100)*100;
         for (let y = -10; y <= 10; y++)
-          local_sum += (b_map[yr + y*100] || 0);
+          local_sum += (b_map[yr_snapped + y*100] || 0);
         n_local[b][yr] = local_sum;
       }
     }

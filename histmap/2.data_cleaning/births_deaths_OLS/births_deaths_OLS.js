@@ -77,6 +77,10 @@ global.births_deaths_OLS = class {
 		//Convert from parameters
 		let variable_obj = arg0_variable_obj;
 		let year = arg1_year;
+		let min_yr = (variable_obj && variable_obj.actual_prefix === "births") ? 1749 : 1751;
+
+		//Guard clauses
+		if (year < min_yr || year > 2023) return null;
 		
 		//Declare local instance variables
 		let folder = (year >= 1950) ? variable_obj.actual_folder_unwpp : variable_obj.actual_folder_hmd;
@@ -290,8 +294,10 @@ global.births_deaths_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		let variables_obj = this._getVariablesObj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 2023 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y <= 2023);
+		if (years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -361,8 +367,10 @@ global.births_deaths_OLS = class {
 		let covariates_obj = this.covariates_obj();
 		let variables_obj = this._getVariablesObj();
 		let variable_keys = Object.keys(variables_obj);
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		for (let v = 0; v < variable_keys.length; v++) {
 			let variable_obj = variables_obj[variable_keys[v]];
@@ -423,8 +431,10 @@ global.births_deaths_OLS = class {
 		let covariates_obj = this.covariates_obj();
 		let variables_obj = this._getVariablesObj();
 		let variable_keys = Object.keys(variables_obj);
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		for (let v = 0; v < variable_keys.length; v++) {
 			let variable_obj = variables_obj[variable_keys[v]];
@@ -473,8 +483,10 @@ global.births_deaths_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		let variables_obj = this._getVariablesObj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		let sf = age_sex.sf();
 		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		
@@ -485,9 +497,19 @@ global.births_deaths_OLS = class {
 			let global_min = Infinity;
 			let global_max = -Infinity;
 			let yearly_target_stats = {};
+			let scan_years_set = new Set(years);
+			if (fs.existsSync(variable_obj.target_folder)) {
+				let tf_files = fs.readdirSync(variable_obj.target_folder);
+				let rx = new RegExp(`^${variable_obj.actual_prefix}_target_(-?\\d+)\\.png$`);
+				for (let f_i = 0; f_i < tf_files.length; f_i++) {
+					let m = tf_files[f_i].match(rx);
+					if (m) scan_years_set.add(parseInt(m[1], 10));
+				}
+			}
+			let scan_years = Array.from(scan_years_set).sort((a, b) => a - b);
 			
-			for (let y = 0; y < years.length; y++) {
-				let year = years[y];
+			for (let y = 0; y < scan_years.length; y++) {
+				let year = scan_years[y];
 				let target_path = `${variable_obj.target_folder}${variable_obj.actual_prefix}_target_${year}.png`;
 				
 				if (!fs.existsSync(target_path)) continue;
@@ -629,8 +651,10 @@ global.births_deaths_OLS = class {
 		//Declare local instance variables
 		let sf = age_sex.sf();
 		let variables_obj = this._getVariablesObj();
-		let years = (options.years) ?
-			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
+		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears(null, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
+		if (years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -652,7 +676,7 @@ global.births_deaths_OLS = class {
 				let unwpp_b_path = (unwpp_b_folder) ? path.join(unwpp_b_folder, `births_${year}.png`) : null;
 				let unwpp_fd_path = (unwpp_fd_folder) ? path.join(unwpp_fd_folder, `female_deaths_${year}.png`) : null;
 				let unwpp_md_path = (unwpp_md_folder) ? path.join(unwpp_md_folder, `male_deaths_${year}.png`) : null;
-				let has_unwpp = unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path);
+				let has_unwpp = (year >= 1950 && year <= 2023 && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
 
 				let b_out = `${this.output_births_folder}births_${year}.png`;
 				let fd_out = `${this.output_female_deaths_folder}female_deaths_${year}.png`;

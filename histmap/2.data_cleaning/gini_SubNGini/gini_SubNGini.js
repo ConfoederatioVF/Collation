@@ -7,19 +7,38 @@ global.gini_SubNGini = class { //[WIP] - Finish class body
 	static output_areal_raster = `${this.intermediate_subnational_masks_folder}areal_masks.png`;
 	static years = Array.getFilledDomain(1990, 2023);
 	
-	static async A_convertToPNGs () {
+	static async A_convertToPNGs (arg0_options) {
+		let options = (arg0_options) ? arg0_options : {};
+		let overlapping_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2023 }, options) : this.years;
+		if (overlapping_years.length === 0) {
+			console.log("[gini_SubNGini] Step A: No overlapping years in [1990, 2023]; skipping.");
+			return [];
+		}
 		if (!fs.existsSync(this.intermediate_subnational_rasters))
 			fs.mkdirSync(this.intermediate_subnational_rasters, { recursive: true });
 		console.log(`- Converting SubNGini to rasters ...`);
-		await GeoTIFF.convertToPNGs(this.input_subnational_raster, `${this.intermediate_subnational_rasters}gini`, {
+		let res = await GeoTIFF.convertToPNGs(this.input_subnational_raster, `${this.intermediate_subnational_rasters}gini`, {
+			...options,
 			format: "float32",
+			target_years: overlapping_years,
 			years: this.years
 		});
 		console.log(`- Finished converting Gini GeoTIFFs to rasters.`);
+		return res;
 	}
 	
-	static async B_generateArealMasks () {
+	static async B_generateArealMasks (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
+		let overlapping_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2023 }, options) : this.years;
+		if (overlapping_years.length === 0) {
+			console.log("[gini_SubNGini] Step B: No overlapping years in [1990, 2023]; skipping.");
+			return null;
+		}
 		let input_prefix = `${this.intermediate_subnational_rasters}gini_`;
 		let output_prefix = this.output_areal_raster.replace("_masks.png", "").replace(".png", "");
 		if (!fs.existsSync(this.intermediate_subnational_masks_folder))
@@ -27,7 +46,7 @@ global.gini_SubNGini = class { //[WIP] - Finish class body
 		
 		//Return statement
 		return GeoPNG.shatter(input_prefix, output_prefix, {
-			years: this.years
+			years: overlapping_years
 		});
 	}
 	
@@ -40,8 +59,8 @@ global.gini_SubNGini = class { //[WIP] - Finish class body
 		
 		//1. Convert to intermediate_subnational_rasters
 		if (!options.exclude.includes("A"))
-			await this.A_convertToPNGs();
+			await this.A_convertToPNGs(options);
 		if (!options.exclude.includes("B"))
-			await this.B_generateArealMasks();
+			await this.B_generateArealMasks(options);
 	}
 };

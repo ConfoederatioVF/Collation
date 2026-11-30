@@ -616,7 +616,13 @@
     }
     
     //Chronological sweep across years assigning centre densities directly without retaining per-year ordinal maps
-    for (let yr = cfg.baseline_year; yr <= cfg.end_year; yr++) {
+    let sweep_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears({ min: cfg.baseline_year, max: cfg.end_year }, options) : [];
+    if (sweep_years.length === 0 && cfg.end_year >= cfg.baseline_year) {
+      for (let y = cfg.baseline_year; y <= cfg.end_year; y++) sweep_years.push(y);
+    }
+    for (let y_i = 0; y_i < sweep_years.length; y_i++) {
+      let yr = sweep_years[y_i];
       let density_list = [];
       let g_dens = global_density[yr] || 180;
       
@@ -827,8 +833,14 @@
       if (area_years.length === 0) continue;
       
       let px_area = population_Stadester_density.getPixelAreaAtLatitude(city.coords[0]);
+      let buf_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+        landuse_HYDE.getOverlappingYears({ min: cfg.baseline_year, max: cfg.end_year }, options) : [];
+      if (buf_years.length === 0 && cfg.end_year >= cfg.baseline_year) {
+        for (let y = cfg.baseline_year; y <= cfg.end_year; y++) buf_years.push(y);
+      }
       
-      for (let yr = cfg.baseline_year; yr <= cfg.end_year; yr++) {
+      for (let b_i = 0; b_i < buf_years.length; b_i++) {
+        let yr = buf_years[b_i];
         if (city.population[yr]) {
           let city_area = parseFloat(city.area[yr]) || 0;
           let pixel_size = Math.ceil(city_area/px_area);

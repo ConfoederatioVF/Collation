@@ -111,6 +111,158 @@ global.landuse_HYDE = class {
 		//Return statement
 		return this.hyde_years.slice().sort((a, b) => a - b);
 	}
+
+	/**
+	 * Resolves the ascending, deduplicated intersection between canonical NWM years,
+	 * optional caller-supplied `options.years`, and a sub-model's domain.
+	 * @alias landuse_HYDE.getOverlappingYears
+	 *
+	 * @param {Object|Array<number>|null} [arg0_domain]
+	 * @param {Object} [arg1_options]
+	 *
+	 * @returns {Array<number>}
+	 */
+	static getOverlappingYears (arg0_domain, arg1_options) {
+		//Convert from parameters
+		let domain = arg0_domain;
+		let options = (arg1_options) ? arg1_options : {};
+
+		//Declare local instance variables
+		let nwm_raw = this._ensureNWMDefines();
+		let nwm_years = (nwm_raw.length > 0 ? nwm_raw : this.hyde_original_years).slice().sort((a, b) => a - b);
+		let nwm_set = new Set(nwm_years);
+		let requested = Array.isArray(options.years) ?
+			Array.from(new Set(options.years.map(Number).filter(Number.isFinite))).sort((a, b) => a - b) :
+			nwm_years;
+
+		if (Array.isArray(options.years) && options.allow_non_nwm_years !== true && nwm_set.size > 0)
+			requested = requested.filter((y) => nwm_set.has(y));
+
+		let result = requested;
+		if (Array.isArray(domain)) {
+			let dom_set = new Set(domain);
+			result = requested.filter((y) => dom_set.has(y));
+		} else if (domain && typeof domain === "object") {
+			let min_y = (domain.min !== undefined) ? domain.min : -Infinity;
+			let max_y = (domain.max !== undefined) ? domain.max : Infinity;
+			result = requested.filter((y) => y >= min_y && y <= max_y);
+		}
+
+		if (Array.isArray(options.include_anchors) && (result.length > 0 || options.force_anchors === true)) {
+			let merged = new Set(result);
+			for (let i = 0; i < options.include_anchors.length; i++) {
+				let ay = Number(options.include_anchors[i]);
+				if (!Number.isFinite(ay)) continue;
+				if (Array.isArray(domain) && !domain.includes(ay)) continue;
+				if (domain && !Array.isArray(domain) && typeof domain === "object") {
+					let min_y = (domain.min !== undefined) ? domain.min : -Infinity;
+					let max_y = (domain.max !== undefined) ? domain.max : Infinity;
+					if (ay < min_y || ay > max_y) continue;
+				}
+				merged.add(ay);
+			}
+			result = Array.from(merged).sort((a, b) => a - b);
+		}
+
+		//Return statement
+		return result;
+	}
+
+	/**
+	 * Resolves the raster path for a given year, preferring the exact year file if valid on disk,
+	 * and falling back to a bounded empirical raster (defaulting to 2025 for 2026+) when missing.
+	 * @alias landuse_HYDE.resolveFallbackRasterPath
+	 *
+	 * @param {number|string} arg0_year
+	 * @param {Function} arg1_path_fn - `(yr) => string | Array<string> | null`
+	 * @param {Object} [arg2_options]
+	 *  @param {boolean} [arg2_options.allow_past_fallback=false]
+	 *  @param {Array<number>} [arg2_options.candidate_years]
+	 *  @param {number} [arg2_options.fallback_year=2025]
+	 *  @param {number} [arg2_options.max_empirical_year=2025]
+	 *  @param {number} [arg2_options.min_year=-Infinity]
+	 *  @param {Function} [arg2_options.validate_fn]
+	 *
+	 * @returns {{ path: string, year: number, is_fallback: boolean }|null}
+	 */
+	static resolveFallbackRasterPath (arg0_year, arg1_path_fn, arg2_options) {
+		//Convert from parameters
+		let year = parseInt(arg0_year);
+		let path_fn = arg1_path_fn;
+		let options = (arg2_options) ? arg2_options : {};
+
+		//Initialise options
+		let allow_past_fallback = Boolean(options.allow_past_fallback);
+		let candidate_years = Array.isArray(options.candidate_years) ? options.candidate_years : null;
+		let fallback_year = (options.fallback_year !== undefined) ? options.fallback_year : 2025;
+		let max_empirical_year = (options.max_empirical_year !== undefined) ? options.max_empirical_year : fallback_year;
+		let min_year = (options.min_year !== undefined) ? options.min_year : -Infinity;
+		let validate_fn = (typeof options.validate_fn === "function") ? options.validate_fn : ((p) => {
+			try {
+				return Boolean(p && fs.existsSync(p) && fs.statSync(p).size > 0);
+			} catch (e) {
+				return false;
+			}
+		});
+
+		//Guard clauses
+		if (!Number.isFinite(year) || year < min_year || typeof path_fn !== "function")
+			return null;
+
+		let checkYear = (yr) => {
+			let candidates = path_fn(yr);
+			let list = Array.isArray(candidates) ? candidates : [candidates];
+			for (let i = 0; i < list.length; i++) {
+				let cand = list[i];
+				if (cand && validate_fn(cand)) return cand;
+			}
+			return null;
+		};
+
+		//1. Exact year always wins if valid on disk
+		let exact = checkYear(year);
+		if (exact) {
+			//Return statement
+			return { is_fallback: false, path: exact, year: year };
+		}
+
+		//2. Fallback for years exceeding the empirical raw dataset ceiling (e.g. 2026+ -> 2025) or when explicitly allowed
+		if (year > Math.min(fallback_year, max_empirical_year) || allow_past_fallback === true) {
+			if (fallback_year >= min_year && fallback_year <= year) {
+				let fb = checkYear(fallback_year);
+				if (fb) {
+					//Return statement
+					return { is_fallback: true, path: fb, year: fallback_year };
+				}
+			}
+
+			let upper = Math.min(year - 1, max_empirical_year);
+			if (candidate_years) {
+				let sorted_cands = candidate_years.slice().map(Number).filter(Number.isFinite).sort((a, b) => b - a);
+				for (let i = 0; i < sorted_cands.length; i++) {
+					let cand_yr = sorted_cands[i];
+					if (cand_yr > upper || cand_yr < min_year) continue;
+					let cand_path = checkYear(cand_yr);
+					if (cand_path) {
+						//Return statement
+						return { is_fallback: true, path: cand_path, year: cand_yr };
+					}
+				}
+			} else {
+				let lower = Math.max(min_year, max_empirical_year - 35);
+				for (let cand_yr = upper; cand_yr >= lower; cand_yr--) {
+					let cand_path = checkYear(cand_yr);
+					if (cand_path) {
+						//Return statement
+						return { is_fallback: true, path: cand_path, year: cand_yr };
+					}
+				}
+			}
+		}
+
+		//Return statement
+		return null;
+	}
 	
 	static input_mcevedy_json = `${h2}/landuse_HYDE/config/mcevedy_data.json`;
 	static input_raster_mcevedy = `${h2}/landuse_HYDE/config/mcevedy_subdivisions.png`;
@@ -121,15 +273,17 @@ global.landuse_HYDE = class {
 	
 	static async _checkGlobalPopulation () {
 		//Declare local instance variables
-		let hyde_years = this.hyde_years;
+		let hyde_years = this.getOverlappingYears({ min: -10000, max: 1500 });
 		
 		//Iterate over all hyde_years before 1500AD and clamp them
-		for (let i = 0; i < hyde_years.length; i++)
+		for (let i = 0; i < hyde_years.length; i++) {
+			let local_path = `${this.intermediate_rasters_scaled_to_global}/popc_${hyde_years[i]}.png`;
+			if (!fs.existsSync(local_path)) continue;
 			await new Promise((resolve, reject) => {
 				setImmediate(() => {
 					try {
 						console.log(`Global population for ${this._getHYDEYearName(hyde_years[i])}:`, String.formatNumber(
-							GeoPNG.getImageSum(`${this.intermediate_rasters_scaled_to_global}/popc_${hyde_years[i]}.png`, {
+							GeoPNG.getImageSum(local_path, {
 								format: "float32"
 							})
 						));
@@ -139,6 +293,7 @@ global.landuse_HYDE = class {
 					}
 				});
 			});
+		}
 	}
 	
 	/**
@@ -288,10 +443,21 @@ global.landuse_HYDE = class {
 			let folder_path = `${this.hollinger_landuse_folder}${folder_name}/`;
 			let exact_path = `${folder_path}${key}${this._getHYDEYearName(year)}.png`;
 
-			if (fs.existsSync(exact_path))
-				return exact_path;
+			try {
+				if (fs.existsSync(exact_path) && fs.statSync(exact_path).size > 0)
+					return exact_path;
+			} catch (e) {}
 
 			let available = this._getHollingerAvailableYears(key);
+			if (year > 2025) {
+				let resolved = this.resolveFallbackRasterPath(year, (yr) => `${folder_path}${key}${this._getHYDEYearName(yr)}.png`, {
+					candidate_years: available,
+					fallback_year: 2025,
+					max_empirical_year: 2025,
+					min_year: -10000
+				});
+				if (resolved) return resolved.path;
+			}
 			if (available.length > 0) {
 				let best_yr = available[0];
 				let best_dist = Math.abs(year - best_yr);
@@ -310,8 +476,14 @@ global.landuse_HYDE = class {
 			return exact_path;
 		}
 
+		let resolved_hyde = this.resolveFallbackRasterPath(year, (yr) => `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(yr)}.png`, {
+			fallback_year: 2025,
+			max_empirical_year: 2025,
+			min_year: -10000
+		});
+
 		//Return statement
-		return `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(year)}.png`;
+		return (resolved_hyde) ? resolved_hyde.path : `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(year)}.png`;
 	}
 
 	/**
@@ -436,6 +608,14 @@ global.landuse_HYDE = class {
 			
 			if (!skip_file && local_left_image && local_right_image) {
 				if (hyde_domain[0] === hyde_domain[1]) {
+					let boundary_scalar = 1;
+					if (year > max_anchor && global.population_Global && typeof population_Global.A_getWorldPopulationObject === "function") {
+						let wp_obj = options.world_pop_obj || population_Global.A_getWorldPopulationObject({ years: [max_anchor, year], allow_non_nwm_years: true });
+						let wp_base = wp_obj[max_anchor];
+						let wp_target = wp_obj[year];
+						if (Number.isFinite(wp_base) && wp_base > 0 && Number.isFinite(wp_target) && wp_target > 0)
+							boundary_scalar = wp_target/wp_base;
+					}
 					GeoPNG.saveNumberRasterImage({
 						file_path: local_number_output_file_path,
 						format: "float32",
@@ -443,7 +623,7 @@ global.landuse_HYDE = class {
 						height: local_left_image.height,
 						function: function (arg0_index) {
 							let local_value = local_left_image.data[arg0_index];
-							return (local_value < 0) ? 0 : local_value;
+							return (local_value < 0) ? 0 : local_value*boundary_scalar;
 						}
 					});
 				} else {
@@ -483,10 +663,13 @@ global.landuse_HYDE = class {
 		
 		//Declare local instance variables
 		let actual_hyde_years = this.hyde_original_years;
-		let target_years = (options.years) ? options.years : this.hyde_years;
+		let target_years = this.getOverlappingYears(null, options);
 		let missing_years = target_years.filter(y => !actual_hyde_years.includes(y));
 		
 		if (missing_years.length === 0) return;
+		
+		let world_pop_obj = (missing_years.some((y) => y > actual_hyde_years[actual_hyde_years.length - 1]) && global.population_Global) ?
+			population_Global.A_getWorldPopulationObject({ years: [actual_hyde_years[actual_hyde_years.length - 1], ...missing_years], allow_non_nwm_years: true }) : null;
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: missing_years,
@@ -495,7 +678,8 @@ global.landuse_HYDE = class {
 			handler: async (year) => {
 				await this.B_interpolateHYDEYearRaster(year, {
 					...options,
-					skip_file_if_it_exists: (options.overwrite === false)
+					skip_file_if_it_exists: (options.overwrite === false),
+					...(world_pop_obj ? { world_pop_obj: world_pop_obj } : {})
 				});
 			}
 		});
@@ -646,11 +830,11 @@ global.landuse_HYDE = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Guard clause if already calculated
-		if (!options.force_reload && this._cache_mcevedy_obj)
+		if (!options.force_reload && !options.years && this._cache_mcevedy_obj)
 			return this._cache_mcevedy_obj;
 
 		//Declare local instance variables
-		let all_hyde_years = Array.sort(this.hyde_years.slice(), { mode: "ascending" });
+		let all_hyde_years = this.getOverlappingYears(null, options);
 		let mcevedy_obj = JSON.parse(fs.readFileSync(this.input_mcevedy_json, "utf8"));
 
 		//Process McEvedy data
@@ -770,10 +954,11 @@ global.landuse_HYDE = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let hyde_years = (options.years) ?
-			options.years : this.hyde_years.filter(y => y <= 1500);
+		let hyde_years = this.getOverlappingYears({ min: -10000, max: 1500 }, options);
+		if (hyde_years.length === 0) return;
+
 		let mcevedy_obj = (options.mcevedy_obj) ?
-			options.mcevedy_obj : await this.C_getMcEvedyObject(options);
+			options.mcevedy_obj : await this.C_getMcEvedyObject({ ...options, years: hyde_years });
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: hyde_years,
@@ -801,7 +986,8 @@ global.landuse_HYDE = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let hyde_years = (options.years) ? options.years : this.hyde_years;
+		let hyde_years = this.getOverlappingYears(null, options);
+		if (hyde_years.length === 0) return;
 		let world_pop_obj = (options.world_pop_obj) ?
 			options.world_pop_obj : population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
 		
@@ -815,7 +1001,10 @@ global.landuse_HYDE = class {
 				
 				if (!fs.existsSync(local_input_raster))
 					local_input_raster = `${this.intermediate_rasters_equirectangular}/popc_${this._getHYDEYearName(year)}.png`;
-				if (!fs.existsSync(local_input_raster)) return;
+				if (!fs.existsSync(local_input_raster)) {
+					console.warn(`[landuse_HYDE] Skipping global scaling for ${year}: missing input raster ${local_input_raster}`);
+					return;
+				}
 				
 				let local_input_png = GeoPNG.loadNumberRasterImage(local_input_raster, { format: "float32" });
 				let local_input_sum = GeoPNG.getImageSum(local_input_raster, { format: "float32" });
@@ -856,3 +1045,4 @@ global.landuse_HYDE = class {
 		if (!options.exclude.includes("D")) await this.D_scaleRastersToGlobalEstimates(options);
 	}
 };
+landuse_HYDE._ensureNWMDefines();
