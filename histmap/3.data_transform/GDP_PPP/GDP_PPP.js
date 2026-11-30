@@ -26,13 +26,18 @@ global.GDP_PPP = class {
 	 * 
 	 * @returns {Object}
 	 */
-	static getDelongBaselineObject () {
+	static getDelongBaselineObject (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		let csv_path = (fs.existsSync(this.input_delong_gdp_pc_csv)) ?
 			this.input_delong_gdp_pc_csv :
 			path.join((typeof root_dir !== "undefined") ? root_dir : ".", "histmap/1.data_raw/GDP_PPP/delong_gdp_pc.csv");
 		let delong_series = {};
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : nwm_years;
 		let raw_csv = File.loadCSVAsJSON(csv_path, { delimiter: ",", mode: "vertical" });
 		
 		for (let y in raw_csv) {
@@ -42,8 +47,37 @@ global.GDP_PPP = class {
 			if (!isNaN(val)) delong_series[yr] = val;
 		}
 		
+		let anchor_years = Object.keys(delong_series).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+		let min_anchor = anchor_years[0];
+		let max_anchor = anchor_years[anchor_years.length - 1];
+		let max_anchor_val = delong_series[max_anchor];
+		let out_obj = Object.cubicSplineInterpolation(delong_series, { years: hyde_years });
+		let need_extrap = hyde_years.some((yr) => yr > max_anchor || yr < min_anchor);
+
+		if (need_extrap) {
+			let world_gdp_obj = (typeof this.getWorldGDP_PPPObject === "function") ? this.getWorldGDP_PPPObject(options) : {};
+			let world_pop_obj = (typeof population_Global !== "undefined" && typeof population_Global.A_getWorldPopulationObject === "function") ?
+				population_Global.A_getWorldPopulationObject({ years: hyde_years }) : {};
+			let anchor_pc = (world_gdp_obj[max_anchor] > 0 && world_pop_obj[max_anchor] > 0) ?
+				(world_gdp_obj[max_anchor]/world_pop_obj[max_anchor]) : 0;
+
+			for (let i = 0; i < hyde_years.length; i++) {
+				let yr = hyde_years[i];
+				if (out_obj[yr] === undefined || !Number.isFinite(out_obj[yr])) {
+					if (yr > max_anchor && Number.isFinite(max_anchor_val)) {
+						let cur_pc = (world_gdp_obj[yr] > 0 && world_pop_obj[yr] > 0) ?
+							(world_gdp_obj[yr]/world_pop_obj[yr]) : 0;
+						let ratio = (anchor_pc > 0 && cur_pc > 0) ? cur_pc/anchor_pc : 1;
+						out_obj[yr] = max_anchor_val*ratio;
+					} else if (yr < min_anchor) {
+						out_obj[yr] = delong_series[min_anchor];
+					}
+				}
+			}
+		}
+		
 		//Return statement
-		return Object.cubicSplineInterpolation(delong_series, { years: hyde_years });
+		return out_obj;
 	}
 	
 	/**
@@ -91,7 +125,10 @@ global.GDP_PPP = class {
 	 * 
 	 * @returns {Object}
 	 */
-	static getGDP_PPPObject () {
+	static getGDP_PPPObject (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		let dev_index_file = path.join(
 			(typeof root_dir !== "undefined") ? root_dir : ".",
@@ -145,9 +182,11 @@ global.GDP_PPP = class {
 		});
 		let gdp_ppp_obj = {};
 		let gdp_pc_obj = {};
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : nwm_years;
 		let raw_maddison_obj = {};
-		let world_gdp_obj = this.getWorldGDP_PPPObject();
+		let world_gdp_obj = this.getWorldGDP_PPPObject({ years: hyde_years });
 		let world_avg_pc = {};
 		
 		for (let i = 0; i < hyde_years.length; i++) {
@@ -156,9 +195,9 @@ global.GDP_PPP = class {
 			if (national_populations[y]) {
 				for (let c in national_populations[y]) p += national_populations[y][c];
 			}
-			world_avg_pc[y] = (p > 0) ? (world_gdp_obj[y] / p) : 0;
+			world_avg_pc[y] = (p > 0 && world_gdp_obj[y] > 0) ? (world_gdp_obj[y]/p) : 0;
 		}
-		let delong_baseline_obj = this.getDelongBaselineObject();
+		let delong_baseline_obj = this.getDelongBaselineObject({ years: hyde_years });
 		let delong_hg_base = delong_baseline_obj[-10000];
 		let delong_subsistence_obj = this.getDelongSubsistenceBaselineObject();
 		let delong_sub_base = delong_subsistence_obj[-10000];
@@ -224,33 +263,53 @@ global.GDP_PPP = class {
 			
 			let t_first = valid_entry_years[0];
 			
-			//Pre-entry trajectory: 100% empirical baseline modulated by national development index
+			//Pre-entry trajectory: empirical baseline modulated by national development index (skip missing BCE centuries so spline interpolates cleanly)
 			for (let i = 0; i < hyde_years.length; i++) {
 				let y = hyde_years[i];
 				if (y < t_first) {
 					let base_y = delong_baseline_obj[y] || delong_hg_base;
-					let sub_y = delong_subsistence_obj[y] || delong_sub_base;
-					let d_y = dev_index_cache[y]?.[code]?.dev_index || (delong_hg_base / base_y);
-					let target_pc = base_y * d_y;
-					pc_series[y] = Math.max(delong_hg_base, target_pc);
+					let dev_val = dev_index_cache[y]?.[code]?.dev_index;
+					if (dev_val !== undefined && Number.isFinite(dev_val)) {
+						pc_series[y] = Math.max(delong_hg_base, base_y*dev_val);
+					} else if (y === -10000 || y === hyde_years[0]) {
+						pc_series[y] = delong_hg_base;
+					}
 				}
 			}
 			
-			//Smooth monotonic interpolation across all HYDE years in per-capita space
+			//Smooth monotonic interpolation across all NWM years in per-capita space
 			let interpolated_pc = Object.cubicSplineInterpolation(pc_series, {
 				years: hyde_years
 			});
+			let max_emp_yr = valid_entry_years[valid_entry_years.length - 1];
+			let prev_emp_yr = valid_entry_years[Math.max(0, valid_entry_years.length - 6)];
+			let dt_emp = Math.max(1, max_emp_yr - prev_emp_yr);
+			let has_country_slope = (valid_entry_years.length >= 2 && pc_series[prev_emp_yr] > 0 && pc_series[max_emp_yr] > 0 && max_emp_yr > prev_emp_yr);
+			let country_cagr = has_country_slope ?
+				Math.min(0.15, Math.max(-0.10, Math.pow(pc_series[max_emp_yr]/pc_series[prev_emp_yr], 1/dt_emp) - 1)) : 0;
+			let anchor_pc_val = (interpolated_pc[max_emp_yr] !== undefined) ? interpolated_pc[max_emp_yr] : pc_series[max_emp_yr];
 			
 			gdp_pc_obj[code] = {};
 			gdp_ppp_obj[code] = {};
 			
 			for (let i = 0; i < hyde_years.length; i++) {
 				let y = hyde_years[i];
-				let pop_y = national_populations[y]?.[code] || 0;
-				let pc_y = Math.max(delong_hg_base, interpolated_pc[y] || delong_hg_base);
+				let pop_y = getNationalPopulation(code, y);
+				let raw_pc_y = interpolated_pc[y];
+
+				if ((raw_pc_y === undefined || !Number.isFinite(raw_pc_y)) && y > max_emp_yr && Number.isFinite(anchor_pc_val)) {
+					if (has_country_slope) {
+						raw_pc_y = anchor_pc_val*Math.pow(1 + country_cagr, y - max_emp_yr);
+					} else if (world_avg_pc[max_emp_yr] > 0 && world_avg_pc[y] > 0) {
+						raw_pc_y = anchor_pc_val*(world_avg_pc[y]/world_avg_pc[max_emp_yr]);
+					} else {
+						raw_pc_y = anchor_pc_val;
+					}
+				}
+				let pc_y = Math.max(delong_hg_base, raw_pc_y || delong_hg_base);
 				
 				gdp_pc_obj[code][y] = pc_y;
-				gdp_ppp_obj[code][y] = pc_y * pop_y;
+				gdp_ppp_obj[code][y] = pc_y*pop_y;
 			}
 		});
 		
@@ -263,10 +322,15 @@ global.GDP_PPP = class {
 	 * 
 	 * @returns {Object}
 	 */
-	static getWorldGDP_PPPObject () {
+	static getWorldGDP_PPPObject (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		let gdp_ppp_obj = {};
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : nwm_years;
 		let raw_gdp_ppp_obj = JSON5.parse(fs.readFileSync(this.input_gdp_ppp_world_json));
 		
 		//Iterate over raw_gdp_ppp_obj; populate raw figures
@@ -282,11 +346,35 @@ global.GDP_PPP = class {
 				}
 			});
 		});
-		Object.iterate(gdp_ppp_obj, (local_key, local_value) =>
-			gdp_ppp_obj[local_key] = Math.weightedGeometricMean(local_value));
+		let anchor_obj = {};
+		Object.iterate(gdp_ppp_obj, (local_key, local_value) => {
+			let gmean = Math.weightedGeometricMean(local_value);
+			gdp_ppp_obj[local_key] = gmean;
+			anchor_obj[parseInt(local_key)] = gmean;
+		});
 		
+		let anchor_years = Object.keys(anchor_obj).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+		let min_anchor = anchor_years[0];
+		let max_anchor = anchor_years[anchor_years.length - 1];
+		let prev_anchor = anchor_years[Math.max(0, anchor_years.length - 6)];
+		let dt_anchor = Math.max(1, max_anchor - prev_anchor);
+		let trailing_cagr = (anchor_obj[prev_anchor] > 0 && anchor_obj[max_anchor] > 0) ?
+			Math.min(0.15, Math.max(-0.10, Math.pow(anchor_obj[max_anchor]/anchor_obj[prev_anchor], 1/dt_anchor) - 1)) : 0;
+		let out_obj = Object.cubicSplineInterpolation(gdp_ppp_obj, { years: hyde_years });
+
+		for (let i = 0; i < hyde_years.length; i++) {
+			let yr = hyde_years[i];
+			if (out_obj[yr] === undefined || !Number.isFinite(out_obj[yr])) {
+				if (yr > max_anchor) {
+					out_obj[yr] = anchor_obj[max_anchor]*Math.pow(1 + trailing_cagr, yr - max_anchor);
+				} else if (yr < min_anchor) {
+					out_obj[yr] = anchor_obj[min_anchor];
+				}
+			}
+		}
+
 		//Return statement
-		return Object.cubicSplineInterpolation(gdp_ppp_obj, { years: hyde_years });
+		return out_obj;
 	}
 	
 	static async A_scaleGDP_PPPRastersToNational (arg0_options) {

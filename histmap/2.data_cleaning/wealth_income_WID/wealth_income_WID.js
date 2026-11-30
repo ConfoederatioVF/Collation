@@ -169,7 +169,8 @@ global.wealth_income_WID = class {
 			);
 		}
 		let geocodes_lines = fs.readFileSync(admin_modern.input_iso2_geocodes_csv, "utf8").trim().split("\n").slice(1);
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let iso2_to_iso3 = {};
 		let national_populations = JSON.parse(fs.readFileSync(dev_index_file, "utf8"));
 		let regional_csv = File.loadCSVAsJSON(admin_modern.input_regional_geocodes_csv, { delimiter: ";", mode: "vertical" });
@@ -193,7 +194,11 @@ global.wealth_income_WID = class {
 			if (str) regions[r_key] = str.split(",").map(s => s.trim()).filter(Boolean);
 		}
 		
-		let gdp_ppp_extensive = GDP_PPP.getGDP_PPPObject();
+		let gdp_ppp_extensive = GDP_PPP.getGDP_PPPObject({ years: hyde_years });
+		let world_gdp_ppp = GDP_PPP.getWorldGDP_PPPObject({ years: hyde_years });
+		let world_pop_obj = (typeof population_Global !== "undefined" && typeof population_Global.A_getWorldPopulationObject === "function") ?
+			population_Global.A_getWorldPopulationObject({ years: hyde_years }) : {};
+		let getWorldGdpPc = (yr) => (world_gdp_ppp[yr] > 0 && world_pop_obj[yr] > 0) ? (world_gdp_ppp[yr]/world_pop_obj[yr]) : 0;
 		
 		let getPop = (iso2, yr) => {
 			let iso3 = iso2_to_iso3[iso2];
@@ -253,6 +258,31 @@ global.wealth_income_WID = class {
 								if (g_yr > 0) series[yr] = val_latest * (g_yr / gdp_pc_latest);
 							}
 						}
+					}
+
+					//Fill missing interior years (e.g. non-millennial BCE centuries when updating an existing JSON)
+					let sorted_yrs = Object.keys(series).map(Number).filter(n => !isNaN(n)).sort((a, b) => a - b);
+					if (sorted_yrs.length >= 2)
+						Object.cubicSplineInterpolation(series, { years: hyde_years.filter(yr => yr >= sorted_yrs[0] && yr <= sorted_yrs[sorted_yrs.length - 1] && series[yr] === undefined) });
+				}
+			}
+
+			//1b. Forward-extrapolate regional aggregate series (e.g. QE-MER, XL-MER, WO) past t_latest to 2026+
+			let all_reg_keys = Object.keys(var_data).filter(k => !countries.includes(k));
+			for (let x = 0; x < all_reg_keys.length; x++) {
+				let r_series = var_data[all_reg_keys[x]];
+				if (!r_series || typeof r_series !== "object") continue;
+				let r_emp_years = Object.keys(r_series).map(Number).filter(n => !isNaN(n) && Number.isFinite(r_series[n])).sort((a, b) => a - b);
+				if (r_emp_years.length === 0) continue;
+				let r_latest = r_emp_years[r_emp_years.length - 1];
+				let r_val_latest = r_series[r_latest];
+				let w_pc_latest = getWorldGdpPc(r_latest);
+				for (let y = 0; y < hyde_years.length; y++) {
+					let yr = hyde_years[y];
+					if (yr > r_latest && r_series[yr] === undefined) {
+						let w_pc_yr = getWorldGdpPc(yr);
+						let ratio = (w_pc_latest > 0 && w_pc_yr > 0) ? (w_pc_yr/w_pc_latest) : 1;
+						r_series[yr] = r_val_latest*ratio;
 					}
 				}
 			}
@@ -335,11 +365,13 @@ global.wealth_income_WID = class {
 		if (!options.variables) options.variables = this.options.variables;
 		
 		//Declare local instance variables
-		let all_hyde_years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let all_hyde_years = nwm_years;
 		let iso2_obj = admin_modern.getWIDColourcodesObject();
 		let iso2_raster = GeoPNG.loadImage(admin_modern.input_iso2_geocodes_raster);
 		let target_variables = options.variables;
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ? options.years : nwm_years;
 		
 		//Create folders
 		for (let i = 0; i < target_variables.length; i++) {
@@ -350,9 +382,9 @@ global.wealth_income_WID = class {
 			if (!fs.existsSync(local_folder_path))
 				fs.mkdirSync(local_folder_path, { recursive: true });
 			
-			//local_json_obj needs to be processed for all HYDE years via cubic spline
+			//local_json_obj needs to be processed for all target years via cubic spline
 			Object.iterate(local_json_obj, (local_key, local_value) => 
-				Object.cubicSplineInterpolation(local_value, { years: all_hyde_years }));
+				Object.cubicSplineInterpolation(local_value, { years: years }));
 			
 			//Filter years with data matching target_years
 			let years_with_data = [];

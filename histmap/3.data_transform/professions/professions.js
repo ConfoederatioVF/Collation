@@ -33,7 +33,9 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		if (!fs.existsSync(this.standardised_targets_folder)) fs.mkdirSync(this.standardised_targets_folder, { recursive: true });
-		let years = landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = ((options.years) ? options.years : nwm_years).filter(y => y >= 1750 && y <= 2025);
 		
 		for (let y = 0; y < years.length; y++) {
 			let year = years[y];
@@ -117,7 +119,9 @@ global.professions = class {
 		//Declare local instance variables
 		let cov_obj = this.covariates_obj();
 		let items = [];
-		let train_years = landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let train_years = ((options.years) ? options.years : nwm_years).filter(y => y >= 1750 && y <= 2025);
 		
 		if (!fs.existsSync(this.intermediate_logit_folder)) fs.mkdirSync(this.intermediate_logit_folder, { recursive: true });
 		
@@ -154,7 +158,7 @@ global.professions = class {
 			task_generator: (item) => {
 				let all_keys = Object.keys(cov_obj);
 				let covariates_map = {};
-				let format_year = item.year > 2023 ? 2023 : item.year;
+				let format_year = item.year;
 				let model_path = `${this.intermediate_logit_folder}ensemble_model_${item.cat}_${item.sex}_${item.year}.json`;
 				let target_paths = {};
 				for (let i = 0; i < all_keys.length; i++) covariates_map[all_keys[i]] = cov_obj[all_keys[i]](format_year);
@@ -166,13 +170,14 @@ global.professions = class {
 				return {
 					type: "train_superlearner_model", cat: item.cat, categories: this.olivetti_categories,
 					covariates_map: covariates_map, model_path: model_path, target_paths: target_paths,
+					year: item.year,
 					options: { fit_intercept: true, lambda: Math.returnSafeNumber(options.lambda, 1e-4) }
 				};
 			},
 			handler: async (item) => {
 				let all_keys = Object.keys(cov_obj);
 				let covariates_map = {};
-				let format_year = item.year > 2023 ? 2023 : item.year;
+				let format_year = item.year;
 				let model_path = `${this.intermediate_logit_folder}ensemble_model_${item.cat}_${item.sex}_${item.year}.json`;
 				
 				for (let i = 0; i < all_keys.length; i++)
@@ -255,7 +260,9 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
-		let train_years = landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let train_years = ((options.years) ? options.years : nwm_years).filter(y => y >= 1750 && y <= 2025);
 		
 		for (let s = 0; s < this.sexes.length; s++) {
 			let sex = this.sexes[s];
@@ -318,7 +325,8 @@ global.professions = class {
 		//Declare local instance variables
 		let cov_obj = this.covariates_obj();
 		let items = [];
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		if (!fs.existsSync(this.intermediate_logit_rasters)) fs.mkdirSync(this.intermediate_logit_rasters, { recursive: true });
 		
@@ -403,7 +411,7 @@ global.professions = class {
 			task_generator: (item) => {
 				let all_keys = Object.keys(cov_obj);
 				let covariates_map = {};
-				let format_year = item.year > 2023 ? 2023 : item.year;
+				let format_year = item.year;
 				for (let i = 0; i < all_keys.length; i++) covariates_map[all_keys[i]] = cov_obj[all_keys[i]](format_year);
 				
 				return {
@@ -414,7 +422,7 @@ global.professions = class {
 			handler: async (item) => {
 				let all_keys = Object.keys(cov_obj);
 				let covariates_map = {};
-				let format_year = item.year > 2023 ? 2023 : item.year;
+				let format_year = item.year;
 				for (let i = 0; i < all_keys.length; i++)
 					covariates_map[all_keys[i]] = cov_obj[all_keys[i]](format_year);
 				
@@ -588,7 +596,8 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sexes = this.sexes;
 		let working_cohorts = this.working_cohorts;
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
 		if (!fs.existsSync(output_percentages)) fs.mkdirSync(output_percentages, { recursive: true });
 		if (!fs.existsSync(output_aggregates)) fs.mkdirSync(output_aggregates, { recursive: true });
@@ -623,11 +632,19 @@ global.professions = class {
 				output_aggregates: output_aggregates,
 				output_folder: output_percentages,
 				output_percentages: output_percentages,
-				rur_path: (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_rurc_folder}population_rural_${year}.png` : `${global.h2 || "./histmap/2.data_cleaning/"}population_Velkscala/population_rural_rasters/population_rural_${year}.png`,
+				rur_path: (() => {
+					let p = (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_rurc_folder}population_rural_${year}.png` : `${global.h2 || "./histmap/2.data_cleaning/"}population_Velkscala/population_rural_rasters/population_rural_${year}.png`;
+					if (!fs.existsSync(p)) p = `${global.h2 || "./histmap/2.data_cleaning/"}population_Stadester/stadester_rural_rasters/stadester_rural_${year}.png`;
+					return p;
+				})(),
 				sector_baselines: { f: this.getDynamicSectorBaselines(year, "f"), m: this.getDynamicSectorBaselines(year, "m") },
 				sexes: sexes,
 				target_folder: (typeof professions_Olivetti !== "undefined") ? professions_Olivetti.output_rasters : `${global.h1 || "./histmap/1.data_raw/"}professions_Olivetti/output_rasters/`,
-				urb_path: (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_urbc_folder}population_urban_${year}.png` : `${global.h2 || "./histmap/2.data_cleaning/"}population_Velkscala/population_urban_rasters/population_urban_${year}.png`,
+				urb_path: (() => {
+					let p = (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_urbc_folder}population_urban_${year}.png` : `${global.h2 || "./histmap/2.data_cleaning/"}population_Velkscala/population_urban_rasters/population_urban_${year}.png`;
+					if (!fs.existsSync(p)) p = `${global.h2 || "./histmap/2.data_cleaning/"}population_Stadester/stadester_urban_rasters/stadester_urban_${year}.png`;
+					return p;
+				})(),
 				working_cohorts: working_cohorts,
 				year: year
 			}),
@@ -749,6 +766,9 @@ global.professions = class {
 					if (!fs.existsSync(rur_path))
 						rur_path = `${global.h2 || "./histmap/2.data_cleaning/"}population_Stadester/stadester_rural_rasters/stadester_rural_${year}.png`;
 
+					let gdp_pc_path = (typeof GDP_pc !== "undefined" && GDP_pc.output_gdp_pc_folder) ?
+						path.join(GDP_pc.output_gdp_pc_folder, `GDP_pc_${year}.png`) :
+						`${global.h3 || "./histmap/3.data_transform/"}GDP_pc/6.GDP_nominal_pc_rasters/GDP_pc_${year}.png`;
 					let gdp_raster = fs.existsSync(gdp_pc_path) ? GeoPNG.loadNumberRasterImage(gdp_pc_path, { format: "float32" }) : null;
 					let rur_raster = fs.existsSync(rur_path) ? GeoPNG.loadNumberRasterImage(rur_path, { format: "float32" }) : null;
 					let urb_raster = fs.existsSync(urb_path) ? GeoPNG.loadNumberRasterImage(urb_path, { format: "float32" }) : null;
@@ -854,7 +874,7 @@ global.professions = class {
 							}
 						} else {
 							let b_key = cid_to_bairoch_key[cid] || null;
-							if (b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
+							if (year >= 1750 && b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
 								target = professions_Bairoch.applyBairochTarget(b_key, struct_target, year, sex);
 							} else {
 								target = struct_target;
@@ -968,6 +988,7 @@ global.professions = class {
 						agg_t1[j] += a1;
 						agg_t2[j] += a2;
 						agg_t3[j] += a3;
+						if (agg_t_niw) agg_t_niw[j] += aniw;
 					}
 
 					for (let i = 0; i < categories.length; i++) {
@@ -1180,8 +1201,13 @@ global.professions = class {
 				{ y: 2025, m: { agriculture: 0.270, manufacturing: 0.230, services: 0.460, informal_labour: 0.040 }, f: { agriculture: 0.230, manufacturing: 0.160, services: 0.570, informal_labour: 0.040 } }
 			];
 			let lower = milestones[0], upper = milestones[milestones.length - 1];
-			for (let i = 0; i < milestones.length - 1; i++)
-				if (year >= milestones[i].y && year <= milestones[i + 1].y) { lower = milestones[i]; upper = milestones[i + 1]; break; }
+			if (year >= milestones[milestones.length - 1].y) {
+				lower = milestones[milestones.length - 1];
+				upper = milestones[milestones.length - 1];
+			} else {
+				for (let i = 0; i < milestones.length - 1; i++)
+					if (year >= milestones[i].y && year <= milestones[i + 1].y) { lower = milestones[i]; upper = milestones[i + 1]; break; }
+			}
 
 			let t = (upper.y === lower.y) ? 0 : (year - lower.y) / (upper.y - lower.y), s = t*t*(3 - 2*t);
 			return {

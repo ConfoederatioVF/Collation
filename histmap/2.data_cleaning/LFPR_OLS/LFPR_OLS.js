@@ -33,7 +33,8 @@ global.LFPR_OLS = class {
 		
 		//Declare local instance variables
 		let covariates_obj = this.covariates_obj();
-		let years = landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		if (!fs.existsSync(this.intermediate_ols_models)) fs.mkdirSync(this.intermediate_ols_models, { recursive: true });
 		
@@ -51,7 +52,7 @@ global.LFPR_OLS = class {
 				await Statistics.trainOLSModelsParallel(target_years, (year) => {
 					let all_cov_keys = Object.keys(covariates_obj);
 					let covariates_map = {};
-					let format_year = Math.min(year, 2023);
+					let format_year = year;
 					for (let i = 0; i < all_cov_keys.length; i++) {
 						let local_key = all_cov_keys[i];
 						let local_val = covariates_obj[local_key](format_year);
@@ -97,7 +98,8 @@ global.LFPR_OLS = class {
 		
 		//Declare local instance variables
 		let covariates_obj = this.covariates_obj();
-		let years = landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		if (!fs.existsSync(this.intermediate_ols_rasters)) fs.mkdirSync(this.intermediate_ols_rasters, { recursive: true });
 		
@@ -115,7 +117,7 @@ global.LFPR_OLS = class {
 				await Statistics.generateOLSRastersParallel(target_years, (year) => {
 					let all_cov_keys = Object.keys(covariates_obj);
 					let covariates_map = {};
-					let format_year = Math.min(year, 2023);
+					let format_year = year;
 					let specific_model_path = `${this.intermediate_ols_models}OLS_lfpr_${sex}_${year}.json`;
 					let resolved_model_path = fs.existsSync(specific_model_path) ? specific_model_path : unified_model_path;
 					
@@ -158,7 +160,8 @@ global.LFPR_OLS = class {
 		//Declare local instance variables
 		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		let sf = age_sex.sf();
-		let years = landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		// 1. Fetch Empirical Bounds and Stats from Olivetti Data
 		let parsed_olivetti = global.LFPR_Olivetti.A_getOlivettiLocalObject();
@@ -340,7 +343,9 @@ global.LFPR_OLS = class {
 				concurrency: options.concurrency || 4,
 				name: `LFPR_OLS C_normaliseOLSRasters (${sex})`,
 				handler: async (year) => {
-					let popc_path = `${sf.input_popc_folder}stadester_population_${year}.png`;
+					let popc_path = `${sf.input_popc_folder}population_${year}.png`;
+					if (!fs.existsSync(popc_path) && typeof population_Stadester !== "undefined")
+						popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 					let ols_path = `${this.intermediate_ols_rasters}ols_lfpr_${sex}_${year}.png`;
 					let normalised_path = `${this.intermediate_normalised_rasters}normalised_lfpr_${sex}_${year}.png`;
 					
@@ -436,7 +441,8 @@ global.LFPR_OLS = class {
 		let items = [];
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sf = age_sex.sf();
-		let years = landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
 		if (!fs.existsSync(this.output_lfpr_rates)) fs.mkdirSync(this.output_lfpr_rates, { recursive: true });
 
@@ -471,7 +477,9 @@ global.LFPR_OLS = class {
 				let normalised_raster = GeoPNG.loadNumberRasterImage(normalised_path, { format: "float32" });
 				let target_raster = fs.existsSync(target_path) ? GeoPNG.loadNumberRasterImage(target_path, { format: "float32" }) : null;
 
-				let popc_path = `${sf.input_popc_folder}stadester_population_${year}.png`;
+				let popc_path = `${sf.input_popc_folder}population_${year}.png`;
+				if (!fs.existsSync(popc_path) && typeof population_Stadester !== "undefined")
+					popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 				let popc_raster = fs.existsSync(popc_path) ? GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" }) : null;
 
 				let processed_data = new Float32Array(normalised_raster.data.length);
@@ -552,7 +560,8 @@ global.LFPR_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sexes = this.sexes;
 		let working_cohorts = this.working_cohorts;
-		let years = landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
 		if (!fs.existsSync(this.output_active_labourforce)) fs.mkdirSync(this.output_active_labourforce, { recursive: true });
 

@@ -249,7 +249,17 @@
         config.kriging_config.covariate_paths : {};
       let ghs_dir = path.resolve(mask_data.project_root || ".", "histmap/2.data_cleaning/population_GHSL/cleaned_rasters");
       let ghsl_urb_dir = path.resolve(mask_data.project_root || ".", cov_paths.ghsl_urban_folder || "histmap/1.data_raw/population_GHSL/urban_rasters");
-      let ghsl_yr = Math.max(1975, Math.min(2025, Math.round(year)));
+      let max_ghsl_yr = 2025;
+      if (fs.existsSync(ghs_dir)) {
+        let g_files = fs.readdirSync(ghs_dir);
+        let max_found = -Infinity;
+        for (let i = 0; i < g_files.length; i++) {
+          let m = g_files[i].match(/^GHS_POP_(-?\d+)\.png$/);
+          if (m && parseInt(m[1]) > max_found) max_found = parseInt(m[1]);
+        }
+        if (max_found > -Infinity) max_ghsl_yr = max_found;
+      }
+      let ghsl_yr = Math.max(1975, Math.min(max_ghsl_yr, Math.round(year)));
       let hyde_lbl = this.resolveHYDEYearLabel(year);
       let hyde_raw_dir = path.resolve(mask_data.project_root || ".", cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters");
       let hyde_rur_path = path.join(hyde_raw_dir, `rurc_${hyde_lbl}.png`);

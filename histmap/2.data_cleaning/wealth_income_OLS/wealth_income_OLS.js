@@ -5,26 +5,26 @@ global.wealth_income_OLS = class {
 	static intermediate_ols_models_folder = `${this.bf}1.OLS_models/`;
 	static intermediate_ols_rasters_folder = `${this.bf}2.OLS_rasters/`;
 	
-	//Hyde; Stadestér formatters
-	static hf = () => `${landuse_HYDE.bf}/rasters/`;
+	//Hollinger (land-use); Velkscala (demographics) formatters
+	static hf = () => landuse_HYDE.hollinger_landuse_folder;
 	static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
 	static sf = () => population_Velkscala;
 	static covariates_obj = {
-		//LU (Land Use)
-		"conv_rangeland": (y) => [`${this.hf()}/conv_rangeland${this.hf1(y)}.png`, "float32"],
-		"cropland": (y) => [`${this.hf()}/cropland${this.hf1(y)}.png`, "float32"],
-		"grazing": (y) => [`${this.hf()}/grazing${this.hf1(y)}.png`, "float32"],
-		"ir_norice": (y) => [`${this.hf()}/ir_norice${this.hf1(y)}.png`, "float32"],
-		"ir_rice": (y) => [`${this.hf()}/ir_rice${this.hf1(y)}.png`, "float32"],
-		"pasture": (y) => [`${this.hf()}/pasture${this.hf1(y)}.png`, "float32"],
-		"rangeland": (y) => [`${this.hf()}/rangeland${this.hf1(y)}.png`, "float32"],
-		"rf_norice": (y) => [`${this.hf()}/rf_norice${this.hf1(y)}.png`, "float32"],
-		"rf_rice": (y) => [`${this.hf()}/rf_rice${this.hf1(y)}.png`, "float32"],
-		"shifting": (y) => [`${this.hf()}/shifting${this.hf1(y)}.png`, "float32"],
-		"tot_irri": (y) => [`${this.hf()}/tot_irri${this.hf1(y)}.png`, "float32"],
-		"tot_rainfed": (y) => [`${this.hf()}/tot_rainfed${this.hf1(y)}.png`, "float32"],
-		"tot_rice": (y) => [`${this.hf()}/tot_rice${this.hf1(y)}.png`, "float32"],
-		"uopp_": (y) => [`${this.hf()}/uopp_${this.hf1(y)}.png`, "float32"],
+		//LU (Land Use - Hollinger)
+		"conv_rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("conv_rangeland", y), "float32"],
+		"cropland": (y) => [landuse_HYDE.getLandUseRasterPath("cropland", y), "float32"],
+		"grazing": (y) => [landuse_HYDE.getLandUseRasterPath("grazing", y), "float32"],
+		"ir_norice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_norice", y), "float32"],
+		"ir_rice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_rice", y), "float32"],
+		"pasture": (y) => [landuse_HYDE.getLandUseRasterPath("pasture", y), "float32"],
+		"rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("rangeland", y), "float32"],
+		"rf_norice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_norice", y), "float32"],
+		"rf_rice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_rice", y), "float32"],
+		"shifting": (y) => [landuse_HYDE.getLandUseRasterPath("shifting", y), "float32"],
+		"tot_irri": (y) => [landuse_HYDE.getLandUseRasterPath("tot_irri", y), "float32"],
+		"tot_rainfed": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rainfed", y), "float32"],
+		"tot_rice": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rice", y), "float32"],
+		"uopp_": (y) => [landuse_HYDE.getLandUseRasterPath("uopp_", y), "float32"],
 		
 		//POP (Demographics)
 		"popc_": (y) => [`${this.sf().input_popc_folder}population_${y}.png`, "float32"],
@@ -57,12 +57,16 @@ global.wealth_income_OLS = class {
 
 		//Initialise options
 		if (!options.lambda) options.lambda = 1e6;
-		if (!options.weighting_function) options.weighting_function = (value) => Math.abs(value);
+		if (!options.weighting_mode && !options.weighting_function) options.weighting_mode = "abs";
 
 		//Declare local instance variables
 		let training_tasks = [];
 		let variables = wealth_income_WID.options.variables;
-		let years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ? options.years : nwm_years;
+		let cloneable_options = { ...options };
+		delete cloneable_options.weighting_function;
 
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
@@ -104,10 +108,11 @@ global.wealth_income_OLS = class {
 			return {
 				covariates_map: covariates_map,
 				options: {
-					...options,
+					...cloneable_options,
 					filter_zero_targets: true,
 					formatting_parameters: [current_year],
-					key: `${current_variable}_${current_year}`
+					key: `${current_variable}_${current_year}`,
+					weighting_mode: "abs"
 				},
 				output_file_path: output_file_path,
 				target_file_path: utility_raster_path,
@@ -142,12 +147,11 @@ global.wealth_income_OLS = class {
 
 		//Declare local instance variables
 		let landarea_file = metadata_HYDE.input_raster_land_area;
-		let landarea_raster = GeoPNG.loadNumberRasterImage(landarea_file, {
-			format: "int32"
-		});
 		let target_tasks = [];
 		let variables = wealth_income_WID.options.variables;
-		let years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ? options.years : nwm_years;
 
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
@@ -192,10 +196,6 @@ global.wealth_income_OLS = class {
 				options: {
 					format: "float32",
 					formatting_parameters: [current_year],
-					guard_clause: (local_index, rasters_obj) => {
-						let local_population = Math.returnSafeNumber(rasters_obj["popd_"]?.data[local_index], 0);
-						return !(local_population === 0 || landarea_raster.data[local_index] === 0);
-					},
 					landarea_raster_path: landarea_file,
 					mask_uninhabited: true
 				},

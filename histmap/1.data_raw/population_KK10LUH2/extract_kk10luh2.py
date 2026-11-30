@@ -1,5 +1,7 @@
 import os
+import re
 import sys
+import json
 import time
 import numpy as np
 import netCDF4 as nc
@@ -8,6 +10,26 @@ from concurrent.futures import ProcessPoolExecutor
 
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(line_buffering=True)
+
+def load_nwm_years(base_dir):
+    defines_path = os.path.abspath(os.path.join(base_dir, "..", "..", "..", "common", "defines", "nwm_defines.json5"))
+    if os.path.exists(defines_path):
+        try:
+            with open(defines_path, "r", encoding="utf-8") as f:
+                raw = f.read()
+            cleaned = re.sub(r"//.*?$", "", raw, flags=re.MULTILINE)
+            cleaned = re.sub(r",(\s*[}\]])", r"\1", cleaned)
+            cleaned = re.sub(r"(\w+)\s*:", r'"\1":', cleaned)
+            data = json.loads(cleaned)
+            if isinstance(data.get("years"), list):
+                return sorted([int(y) for y in data["years"]])
+        except Exception as e:
+            print(f"[Warning] Failed to parse {defines_path}: {e}")
+    return (
+        list(range(-10000, 1701, 100))
+        + list(range(1710, 1951, 10))
+        + list(range(1951, 2027, 1))
+    )
 
 def encode_float32_geopng(arr):
     arr_f32 = arr.astype(np.float32)
@@ -49,11 +71,8 @@ def extract_kk10(base_dir, land_mask=None, force=False):
     print(f"[KK10] Checking KK10 rasters in {output_dir} ...")
     ds = None
     
-    hyde_years_kk10 = [
-        -6000, -5000, -4000, -3000, -2000, -1000,
-        0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
-        1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850
-    ]
+    nwm_years = load_nwm_years(base_dir)
+    hyde_years_kk10 = [y for y in nwm_years if -6000 <= y <= 1850]
     
     rendered_count = 0
     for y in hyde_years_kk10:
@@ -153,11 +172,8 @@ def extract_luh2_parallel(base_dir, land_mask=None, force=False):
         "urban": "urban"
     }
     
-    hyde_years_luh2 = [
-        900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
-        1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950,
-        *list(range(1951, 2019))
-    ]
+    nwm_years = load_nwm_years(base_dir)
+    hyde_years_luh2 = [y for y in nwm_years if 900 <= y <= 2018]
     
     tasks = [
         (luh2_nc_path, nc_var, folder_name, luh2_dir, hyde_years_luh2, land_mask, force)

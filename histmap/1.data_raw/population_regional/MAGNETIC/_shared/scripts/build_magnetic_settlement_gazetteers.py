@@ -1873,23 +1873,27 @@ def sample_region_id(lat, lon, mask_arr, rgb_to_reg, exact_only=False):
   return None
 
 
+def interp_growth_curve(year):
+  r = GROWTH_CURVE.get(year)
+  if r is not None:
+    return r
+  ks = sorted(GROWTH_CURVE.keys())
+  if year <= ks[0]:
+    return GROWTH_CURVE[ks[0]]
+  if year >= ks[-1]:
+    return GROWTH_CURVE[ks[-1]]
+  for i in range(len(ks) - 1):
+    if ks[i] <= year <= ks[i + 1]:
+      t = (year - ks[i]) / float(ks[i + 1] - ks[i])
+      return GROWTH_CURVE[ks[i]] * (1 - t) + GROWTH_CURVE[ks[i + 1]] * t
+  return 1.38
+
+
 def project_series(anchor_pop, anchor_yr, target_years):
-  base_r = GROWTH_CURVE.get(anchor_yr, 1.38)
+  base_r = interp_growth_curve(anchor_yr)
   out = {}
   for y in target_years:
-    r = GROWTH_CURVE.get(y)
-    if r is None:
-      ks = sorted(GROWTH_CURVE.keys())
-      if y <= ks[0]:
-        r = GROWTH_CURVE[ks[0]]
-      elif y >= ks[-1]:
-        r = GROWTH_CURVE[ks[-1]]
-      else:
-        for i in range(len(ks) - 1):
-          if ks[i] <= y <= ks[i + 1]:
-            t = (y - ks[i]) / float(ks[i + 1] - ks[i])
-            r = GROWTH_CURVE[ks[i]] * (1 - t) + GROWTH_CURVE[ks[i + 1]] * t
-            break
+    r = interp_growth_curve(y)
     val = max(50, int(round(anchor_pop * (r / max(0.05, base_r)))))
     out[str(y)] = val
   return out

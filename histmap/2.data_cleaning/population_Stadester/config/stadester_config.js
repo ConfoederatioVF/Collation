@@ -7,12 +7,19 @@
     cutoff_year: 1975,
     deg_to_radians: Math.PI/180,
     earth_radius: 6371,
-    end_year: 2025,
+    get end_year () {
+      return (global.config?.defines?.NWM?.years && global.config.defines.NWM.years.length > 0) ?
+        Math.max(...config.defines.NWM.years) : 2026;
+    },
     min_urban_raster_population: 5000,
     pixel_deg: 5/60,
     area_to_pop_growth_rate_ratio: 1.27,
     stadester_y_offset: 0,
-    uud_domain: [-10000, 2025],
+    get uud_domain () {
+      let yrs = (global.config?.defines?.NWM?.years && global.config.defines.NWM.years.length > 0) ?
+        config.defines.NWM.years : [-10000, 2026];
+      return [Math.min(...yrs), Math.max(...yrs)];
+    },
     
     baseline_density_per_ha: [175, 190],
     angel_density_change_per_decade: {
@@ -288,8 +295,12 @@
             try {
               let parsed_cfg = json5_lib.parse(fs.readFileSync(candidate_path, "utf8"));
               global.population_Stadester_config[cfg_spec.key] = parsed_cfg;
-              if (cfg_spec.assign_top_level)
-                Object.assign(global.population_Stadester_config, parsed_cfg);
+              if (cfg_spec.assign_top_level) {
+                let safe_cfg = { ...parsed_cfg };
+                delete safe_cfg.end_year;
+                delete safe_cfg.uud_domain;
+                Object.assign(global.population_Stadester_config, safe_cfg);
+              }
               break;
             } catch (e) {
               console.warn(`[population_Stadester_config] Failed to parse ${candidate_path}:`, e);

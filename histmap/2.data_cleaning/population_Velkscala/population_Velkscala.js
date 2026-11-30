@@ -36,28 +36,32 @@
     static file_velkscala_national_development_index = `${this.bf}national_development_index.json`;
     static file_velkscala_national_populations = `${this.bf}national_populations.json`;
 
-    static antiquity_years = Array.from({ length: 101 }, (_, i) => -10000 + i * 100);
-
     /**
-     * Returns sorted array of post-1AD years supported by HYDE / Stadestér.
-     * @returns {Array<number>}
-     */
-    static get post_1ad_years () {
-      if (typeof landuse_HYDE !== "undefined" && landuse_HYDE.sorted_hyde_years)
-        return landuse_HYDE.sorted_hyde_years.filter(y => y > 0);
-      return [
-        100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
-        1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950,
-        1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969, 1970, 1971, 1972, 1973, 1974, 1975, 1976, 1977, 1978, 1979, 1980, 1981, 1982, 1983, 1984, 1985, 1986, 1987, 1988, 1989, 1990, 1991, 1992, 1993, 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025
-      ];
-    }
-
-    /**
-     * Returns complete list of all supported Velkscala years (218 timesteps).
+     * Returns complete sorted array of all supported Velkscala years from `config.defines.NWM.years`.
      * @returns {Array<number>}
      */
     static get all_years () {
-      return [...this.antiquity_years, ...this.post_1ad_years];
+      if (global.config?.defines?.NWM?.years && config.defines.NWM.years.length > 0)
+        return config.defines.NWM.years.slice().sort((a, b) => a - b);
+      if (typeof landuse_HYDE !== "undefined" && landuse_HYDE.sorted_hyde_years)
+        return landuse_HYDE.sorted_hyde_years.slice();
+      return [];
+    }
+
+    /**
+     * Returns sorted array of antiquity years (`<= 0`).
+     * @returns {Array<number>}
+     */
+    static get antiquity_years () {
+      return this.all_years.filter(y => y <= 0);
+    }
+
+    /**
+     * Returns sorted array of post-1AD years (`> 0`).
+     * @returns {Array<number>}
+     */
+    static get post_1ad_years () {
+      return this.all_years.filter(y => y > 0);
     }
 
     /**
@@ -85,7 +89,7 @@
     static async A_compositeAntiquityRasters (arg0_options) {
       let options = (arg0_options) ? arg0_options : {};
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-      let target_years = options.years || this.antiquity_years;
+      let target_years = (options.years) ? options.years.filter(y => y <= 0) : this.antiquity_years;
 
       this.ensureDirectories();
       let use_direct_viscount_composite = (options.use_gpu !== false && !options.exclude_viscount_antiquity && overwrite && typeof GeoPNG !== "undefined" && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
@@ -595,7 +599,8 @@
     static async B_compositePost1ADRasters (arg0_options) {
       let options = (arg0_options) ? arg0_options : {};
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-      let target_years = options.years || this.post_1ad_years;
+      let target_years = (options.years) ? options.years.filter(y => y > 0) : this.post_1ad_years;
+      let max_year = (target_years.length > 0) ? target_years[target_years.length - 1] : 2026;
 
       this.ensureDirectories();
       console.log(`[population_Velkscala] Step B: Compositing ${target_years.length} post-1AD timesteps from population_Stadester ...`);
@@ -617,7 +622,7 @@
         if (fs.existsSync(src_urbc) && (overwrite || !fs.existsSync(dst_urbc))) fs.copyFileSync(src_urbc, dst_urbc);
         if (fs.existsSync(src_popd) && (overwrite || !fs.existsSync(dst_popd))) fs.copyFileSync(src_popd, dst_popd);
 
-        if (yr % 500 === 0 || yr === 1800 || yr === 2025)
+        if (yr % 500 === 0 || yr === 1800 || yr === max_year)
           console.log(`  - Composited post-1AD year ${yr} to Velkscala.`);
       }
     }
@@ -633,7 +638,7 @@
       let options = (arg0_options) ? arg0_options : {};
 
       //Declare local instance variables
-      let anchor_years = [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0, ...this.post_1ad_years];
+      let anchor_years = (options.years) ? options.years.slice().sort((a, b) => a - b) : this.all_years;
       let geocode_img = null;
       let geocode_obj = null;
       let geocode_path = (typeof admin_modern !== "undefined" && admin_modern.input_geocodes_raster) ?
@@ -740,7 +745,7 @@
       }
 
       //Declare local instance variables
-      let anchor_years = [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0, ...this.post_1ad_years];
+      let anchor_years = (options.years) ? options.years.slice().sort((a, b) => a - b) : this.all_years;
       let geocode_path = (typeof admin_modern !== "undefined" && admin_modern.input_geocodes_raster) ?
         admin_modern.input_geocodes_raster : `${h1}/admin_modern/geocodes.png`;
       let legacy_ndi = path.join(this.bf, "velkscala_national_development_index.json");
@@ -949,7 +954,9 @@
         }
 
         //Sample benchmark years across antiquity and post-1AD
-        let benchmark_years = [-10000, -5000, -1000, 0, 100, 500, 1000, 1500, 1750, 1900, 1975, 2025];
+        let all_yrs = this.all_years;
+        let max_yr = (all_yrs.length > 0) ? all_yrs[all_yrs.length - 1] : 2026;
+        let benchmark_years = [-10000, -5000, -1000, 0, 100, 500, 1000, 1500, 1750, 1900, 1975, max_yr];
         for (let b = 0; b < benchmark_years.length; b++) {
           let b_yr = benchmark_years[b];
           let b_sum = this.getGlobalPopulationSum(b_yr);

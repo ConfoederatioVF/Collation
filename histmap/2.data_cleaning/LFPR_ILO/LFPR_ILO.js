@@ -10,6 +10,7 @@ global.LFPR_ILO = class {
 		// Use the native framework loader to bypass raw text parsing issues
 		let csv_array = File.loadCSVAsArray(this.input_lfpr_age_sex_csv, { delimiter: "," });
 		let return_obj = {};
+		let max_year = -Infinity;
 		let min_year = Infinity; // Anchors interpolation bounds
 		
 		for (let i = 0; i < csv_array.length; i++) {
@@ -32,6 +33,7 @@ global.LFPR_ILO = class {
 			if (!age_str.includes("10-year bands")) continue; // Explicitly avoids double-counting 15+, 15-64, etc.
 			
 			if (year < min_year) min_year = year;
+			if (year > max_year) max_year = year;
 			
 			let sex_prefix = (sex_str === "Male") ? "m" : "f";
 			let mapped_cohorts = [];
@@ -59,7 +61,8 @@ global.LFPR_ILO = class {
 		
 		return {
 			data: return_obj,
-			earliest_year: (min_year === Infinity) ? 1990 : min_year // Fallback to 1990 if empty
+			earliest_year: (min_year === Infinity) ? 1990 : min_year, // Fallback to 1990 if empty
+			latest_year: (max_year === -Infinity) ? 2025 : Math.min(max_year, 2025)
 		};
 	}
 	
@@ -76,8 +79,11 @@ global.LFPR_ILO = class {
 		let parsed_ilo = this.A_getILOLocalObject();
 		let raw_ilo_data = parsed_ilo.data;
 		
-		// Filter HYDE years to only process from the CSV's start year onward (prevents 10000 BC extrapolation)
-		let hyde_years = landuse_HYDE.sorted_hyde_years.filter(y => y >= parsed_ilo.earliest_year);
+		// Filter HYDE years to only process from the CSV's start year through latest empirical year
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = ((options.years) ? options.years : nwm_years)
+			.filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
 		
 		let ilo_geocode_obj = admin_modern.getILOColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster); // 4-channel image

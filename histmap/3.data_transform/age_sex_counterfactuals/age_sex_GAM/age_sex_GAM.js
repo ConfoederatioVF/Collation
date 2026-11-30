@@ -6,21 +6,21 @@ global.age_sex_GAM = class {
   static sf = () => population_Velkscala;
 
   static covariates_obj = {
-    //LU (Land Use)
-    "conv_rangeland": (y) => [`${this.hf()}/conv_rangeland${this.hf1(y)}.png`, "float32"],
-    "cropland": (y) => [`${this.hf()}/cropland${this.hf1(y)}.png`, "float32"],
-    "grazing": (y) => [`${this.hf()}/grazing${this.hf1(y)}.png`, "float32"],
-    "ir_norice": (y) => [`${this.hf()}/ir_norice${this.hf1(y)}.png`, "float32"],
-    "ir_rice": (y) => [`${this.hf()}/ir_rice${this.hf1(y)}.png`, "float32"],
-    "pasture": (y) => [`${this.hf()}/pasture${this.hf1(y)}.png`, "float32"],
-    "rangeland": (y) => [`${this.hf()}/rangeland${this.hf1(y)}.png`, "float32"],
-    "rf_norice": (y) => [`${this.hf()}/rf_norice${this.hf1(y)}.png`, "float32"],
-    "rf_rice": (y) => [`${this.hf()}/rf_rice${this.hf1(y)}.png`, "float32"],
-    "shifting": (y) => [`${this.hf()}/shifting${this.hf1(y)}.png`, "float32"],
-    "tot_irri": (y) => [`${this.hf()}/tot_irri${this.hf1(y)}.png`, "float32"],
-    "tot_rainfed": (y) => [`${this.hf()}/tot_rainfed${this.hf1(y)}.png`, "float32"],
-    "tot_rice": (y) => [`${this.hf()}/tot_rice${this.hf1(y)}.png`, "float32"],
-    "uopp_": (y) => [`${this.hf()}/uopp_${this.hf1(y)}.png`, "float32"],
+    //LU (Land Use - Hollinger)
+    "conv_rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("conv_rangeland", y), "float32"],
+    "cropland": (y) => [landuse_HYDE.getLandUseRasterPath("cropland", y), "float32"],
+    "grazing": (y) => [landuse_HYDE.getLandUseRasterPath("grazing", y), "float32"],
+    "ir_norice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_norice", y), "float32"],
+    "ir_rice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_rice", y), "float32"],
+    "pasture": (y) => [landuse_HYDE.getLandUseRasterPath("pasture", y), "float32"],
+    "rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("rangeland", y), "float32"],
+    "rf_norice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_norice", y), "float32"],
+    "rf_rice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_rice", y), "float32"],
+    "shifting": (y) => [landuse_HYDE.getLandUseRasterPath("shifting", y), "float32"],
+    "tot_irri": (y) => [landuse_HYDE.getLandUseRasterPath("tot_irri", y), "float32"],
+    "tot_rainfed": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rainfed", y), "float32"],
+    "tot_rice": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rice", y), "float32"],
+    "uopp_": (y) => [landuse_HYDE.getLandUseRasterPath("uopp_", y), "float32"],
 
     //POP (Demographics)
     "popc_": (y) => [`${this.sf().input_popc_folder}population_${y}.png`, "float32"],
@@ -188,7 +188,9 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let cohorts = this.getCohorts();
     let copy_tasks = [];
-    let train_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+    let nwm_years = (global.config?.defines?.NWM?.years) ?
+      config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+    let train_years = ((options.years) ? options.years : nwm_years).filter((y) => y >= 1750 && y <= 2025);
     let wp_files = [];
 
     if (!fs.existsSync(this.standardised_targets_folder))
@@ -609,7 +611,8 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let check_cohort = this.getCohorts()[0];
     let model_file = `${this.intermediate_gam_model_folder}anchored_gam_model.json`;
-    let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+    let years = (options.years) ?
+      options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
     if (!fs.existsSync(this.intermediate_gam_rasters))
       fs.mkdirSync(this.intermediate_gam_rasters, { recursive: true });
@@ -631,7 +634,7 @@ global.age_sex_GAM = class {
     return await Statistics.generateMultinomialRastersParallel(target_years, (year) => {
       let all_keys = Object.keys(this.covariates_obj);
       let covariates_map = {};
-      let format_year = (year > 2023) ? 2023 : year;
+      let format_year = year;
       let out_base = `${this.intermediate_gam_rasters}gam_${year}.png`;
       let resolved_model = model_file;
 
@@ -680,7 +683,8 @@ global.age_sex_GAM = class {
     //Declare local instance variables
     let cohorts = this.getCohorts();
     let num_cohorts = cohorts.length;
-    let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+    let years = (options.years) ?
+      options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
     if (!fs.existsSync(this.intermediate_clamped_rasters))
       fs.mkdirSync(this.intermediate_clamped_rasters, { recursive: true });
@@ -700,11 +704,11 @@ global.age_sex_GAM = class {
 
     //Return statement
     return await GeoPNG.processTimeseriesParallel({
-      concurrency: options.concurrency || 4,
+      concurrency: 1,
       items: target_years,
       name: "age_sex_GAM E_clampToStadester",
       handler: async (year) => {
-        let format_year = (year > 2023) ? 2023 : year;
+        let format_year = year;
         let popc_info = this.covariates_obj["popc_"](format_year);
 
         if (!popc_info || !fs.existsSync(popc_info[0])) return;
@@ -813,7 +817,8 @@ global.age_sex_GAM = class {
     let cohorts = this.getCohorts();
     let copy_tasks = [];
     let wp_files = [];
-    let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+    let years = (options.years) ?
+      options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
     if (!fs.existsSync(this.output_rasters))
       fs.mkdirSync(this.output_rasters, { recursive: true });
@@ -840,8 +845,8 @@ global.age_sex_GAM = class {
           }
         }
 
-        //2. WorldPop actuals for 2015-2025
-        if (year >= 2015 && year <= 2025) {
+        //2. WorldPop actuals for 2015+
+        if (year >= 2015) {
           let regex = new RegExp(`^.*${cohort}_${year}.*\\.png$`);
           let wp_match = wp_files.find(f => regex.test(f));
 

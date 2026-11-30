@@ -84,23 +84,25 @@
    * @returns {Array<number>}
    */
   population_Stadester_uud.getDefaultHYDEYears = function () {
-    //Declare local instance variables
-    let default_years = [
-      -10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000
-    ];
-    
-    //100-year intervals (0 to 1700 AD)
-    for (let i = 0; i <= 1700; i += 100)
+    //Return configured NWM years if available
+    if (global.config?.defines?.NWM?.years && config.defines.NWM.years.length > 0)
+      return config.defines.NWM.years.slice().sort((a, b) => a - b);
+
+    //Declare local instance variables (fallback 219-year schedule)
+    let default_years = [];
+
+    //100-year intervals (-10000 BC to 1700 AD)
+    for (let i = -10000; i <= 1700; i += 100)
       default_years.push(i);
-    
+
     //10-year intervals (1710 to 1950 AD)
     for (let i = 1710; i <= 1950; i += 10)
       default_years.push(i);
-    
-    //1-year intervals (1951 to 2025 AD)
-    for (let i = 1951; i <= 2025; i++)
+
+    //1-year intervals (1951 to 2026 AD)
+    for (let i = 1951; i <= 2026; i++)
       default_years.push(i);
-    
+
     //Return statement
     return default_years;
   };
@@ -132,8 +134,8 @@
     if (!Number.isFinite(y0) || !Number.isFinite(y1)) return min_hiatus;
     
     //Function body
-    if (min_yr < hyde_years[0])
-      max_hyde_step = 1000;
+    if (min_yr < hyde_years[0] || min_yr < 0 || max_yr <= 0)
+      max_hyde_step = Math.max(max_hyde_step, 1000);
     
     for (let i = 0; i < hyde_years.length - 1; i++) {
       let h_a = hyde_years[i];
@@ -1065,12 +1067,12 @@
     
     //Declare local instance variables
     let all_cities = Object.keys(uud_obj);
-    let hyde_years = (typeof landuse_HYDE !== "undefined" && landuse_HYDE && landuse_HYDE.sorted_hyde_years) ?
-      landuse_HYDE.sorted_hyde_years : population_Stadester_uud.getDefaultHYDEYears();
-    let prehistoric_1000y = [-10000, -9000, -8000, -7000, -6000, -5000, -4000];
-    let antiquity_100y = Array.from({ length: 31 }, (_, i) => -3000 + i*100);
-    let post_1ad = hyde_years.filter(y => y > 0 && y <= 2025);
-    let target_years = (options.years) ? options.years.filter(y => y >= -10000 && y <= 2025) : [...prehistoric_1000y, ...antiquity_100y, ...post_1ad];
+    let hyde_years = (global.config?.defines?.NWM?.years && config.defines.NWM.years.length > 0) ?
+      config.defines.NWM.years.slice().sort((a, b) => a - b) :
+      ((typeof landuse_HYDE !== "undefined" && landuse_HYDE && landuse_HYDE.sorted_hyde_years) ?
+        landuse_HYDE.sorted_hyde_years : population_Stadester_uud.getDefaultHYDEYears());
+    let target_years = (options.years) ? options.years.slice().sort((a, b) => a - b) : hyde_years.slice();
+    let max_target_year = (target_years.length > 0) ? target_years[target_years.length - 1] : 2026;
     
     console.log(`- Interpolating UUD for ${all_cities.length} cities over years:`, target_years.length);
     for (let i = 0; i < all_cities.length; i++) {
@@ -1149,7 +1151,7 @@
           let last_val = city.population[max_year];
           if (max_year >= 1975) {
             for (let j = 0; j < target_years.length; j++) {
-              if (target_years[j] > max_year && target_years[j] <= 2025)
+              if (target_years[j] > max_year && target_years[j] <= max_target_year)
                 city.population[target_years[j]] = last_val;
             }
           }

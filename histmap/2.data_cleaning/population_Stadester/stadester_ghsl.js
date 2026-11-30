@@ -36,8 +36,8 @@
     let city_grid = new Map();
     let cluster_members = new Map();
     let cutoff_year = (cfg && cfg.cutoff_year) ? cfg.cutoff_year : 1975;
-    let end_year = 2025;
-    let epochs = [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025];
+    let end_year = (cfg && cfg.end_year) ? cfg.end_year : 2026;
+    let epochs = [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025, 2030];
     let ghsl_by_id;
     let ghsl_folder = options.ghsl_mask_folder || path.join((typeof h1 !== "undefined") ? h1 : "./histmap/1.data_raw", "population_GHSL");
     let ghsl_json_path;

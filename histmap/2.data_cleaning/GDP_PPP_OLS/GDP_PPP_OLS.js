@@ -4,8 +4,8 @@ global.GDP_PPP_OLS = class {
 	static input_covariates_obj = () => GDP_PPP_SEDAC.covariates_obj;
 	static output_ols_folder = `${this.bf}rasters/`;
 	
-	//HYDE; Stadestér formatters
-	static hf = () => `${landuse_HYDE.bf}/rasters/`;
+	//Hollinger; Stadestér formatters
+	static hf = () => landuse_HYDE.hollinger_landuse_folder;
 	static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
 	static sf = () => population_Stadester;
 	
@@ -43,7 +43,9 @@ global.GDP_PPP_OLS = class {
 		//Declare local instance variables
 		let all_cov_keys = Object.keys(this.input_covariates_obj());
 		let cov_func_map = this.input_covariates_obj();
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : nwm_years;
 		let model_path = this.input_coefficients_json();
 		
 		if (!fs.existsSync(this.output_ols_folder)) fs.mkdirSync(this.output_ols_folder, { recursive: true });

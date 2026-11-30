@@ -66,12 +66,15 @@ global.age_sex_HMD = class {
 		return return_obj;
 	}
 	
-	static async A_generateHMDRasters () {
+	static async A_generateHMDRasters (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		let raw_hmd_data = this.A_getHMDObject();
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		//Map colours to geocodes for fast pixel lookup
 		let colour_to_geocode = {};
@@ -225,12 +228,15 @@ global.age_sex_HMD = class {
 		}
 	}
 	
-	static async B_clampToStadester () {
+	static async B_clampToStadester (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		let raw_hmd_data = this.A_getHMDObject();
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		let colour_to_geocode = {};
 		Object.iterate(geocode_obj, (geocode, data) => {
@@ -279,6 +285,8 @@ global.age_sex_HMD = class {
 			if (year_num >= 1950) continue;
 			
 			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
+			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
+				pop_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
 			
 			if (!fs.existsSync(pop_path)) continue;
 			

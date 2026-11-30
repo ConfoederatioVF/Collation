@@ -39,9 +39,10 @@
     static input_archaeoglobe_watershed_map = `${this.config_folder}archaeoglobe_watershed_map.json`;
     static input_c14_csv = `${this.raw_folder}c14_cleaned_dedup.csv`;
     static input_c14_summary = `${this.config_folder}c14_dates_summary.json`;
-    static input_hyde_landuse_folder = `${h2}/landuse_HYDE/rasters/`;
+    static input_hyde_landuse_folder = `${h1}/landuse_Hollinger/landuse/3.rasters/`;
     static input_hyde_popc_folder = `${h2}/landuse_HYDE/rasters_scaled_to_global/`;
-    static input_hyde_uopp_raster = `${h2}/landuse_HYDE/rasters/uopp_2023AD.png`;
+    static input_hyde_uopp_raster = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+      landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
     static input_intcal_json = `${this.config_folder}intcal20.json`;
     static input_kk10luh2_global_folder = `${h2}/population_KK10LUH2/rasters_KK10LUH2_2._global_scaling/`;
     static input_land_area_raster = `${h1}/metadata_HYDE/general_rasters/land_area.png`;
@@ -63,7 +64,13 @@
 
     static base_year = 0; // 1 AD (astronomical year 0 / 1950 cal BP)
     static anchor_years = [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0];
-    static target_years = Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    static get target_years () {
+      if (global.config?.defines?.NWM?.years)
+        return config.defines.NWM.years.filter(y => y <= 0).sort((a, b) => a - b);
+      if (typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years))
+        return landuse_HYDE.sorted_hyde_years.filter(y => y <= 0);
+      return Array.from({ length: 101 }, (_, i) => -10000 + i*100);
+    }
     static urban_overlay_start_year = -10000; // 10000 BC
 
     /**
@@ -270,14 +277,17 @@
         let yr_name = landuse_HYDE._getHYDEYearName(yr);
         let out_weights_path = path.join(this.intermediate_wls_folder, `c14_wls_weights_${yr}.png`);
 
-        let cr_path = path.join(this.input_hyde_landuse_folder, `cropland${yr_name}.png`);
-        let cv_path = path.join(this.input_hyde_landuse_folder, `conv_rangeland${yr_name}.png`);
-        let gr_path = path.join(this.input_hyde_landuse_folder, `grazing${yr_name}.png`);
+        let cr_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+          landuse_HYDE.getLandUseRasterPath("cropland", yr) : path.join(this.input_hyde_landuse_folder, `cropland/cropland${yr_name}.png`);
+        let cv_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+          landuse_HYDE.getLandUseRasterPath("conv_rangeland", yr) : path.join(this.input_hyde_landuse_folder, `conv_rangeland/conv_rangeland${yr_name}.png`);
+        let gr_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+          landuse_HYDE.getLandUseRasterPath("grazing", yr) : path.join(this.input_hyde_landuse_folder, `grazing/grazing${yr_name}.png`);
         let kk_path = path.join(this.input_kk10luh2_global_folder, `popc_${yr}.png`);
         let pop_path = path.join(this.input_stadester_population_folder, `stadester_population_${yr}.png`);
         let urb_path = path.join(this.input_stadester_urban_folder, `stadester_urban_${yr}.png`);
         let urbc_mcevedy_path = path.join(h2, "landuse_HYDE/rasters_mcevedy", `urbc_${yr}.png`);
-        let urbc_raw_path = path.join(this.input_hyde_landuse_folder, `urbc_${yr_name}.png`);
+        let urbc_raw_path = path.join(h2, "landuse_HYDE/rasters", `urbc_${yr_name}.png`);
         let urbc_mask_path = (fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
         let yr_urban_mask = GeoPNG.getModernUrbanMask(uopp_raster || this.input_hyde_uopp_raster, {
           buffer_radius: 1,
@@ -399,10 +409,11 @@
         let local_r0 = GeoPNG.loadNumberRasterImage(local_p0, { format: "float32" });
         let local_r1 = GeoPNG.loadNumberRasterImage(local_p1, { format: "float32" });
 
-        for (let x = 1; x < 10; x++) {
-          let local_f = x/10.0;
+        let between_years = target_years.filter(y => y > local_y0 && y < local_y1);
+        for (let x = 0; x < between_years.length; x++) {
+          let local_yr = between_years[x];
+          let local_f = (local_yr - local_y0)/(local_y1 - local_y0);
           let local_inter_data = new Float32Array(total_pixels);
-          let local_yr = local_y0 + x*100;
           let local_out_p = path.join(this.intermediate_wls_folder, `c14_wls_weights_${local_yr}.png`);
           let local_u_out = path.join(this.output_urban_folder, `urbc_${local_yr}.png`);
           let local_u_sta = path.join(this.input_stadester_urban_folder, `stadester_urban_${local_yr}.png`);

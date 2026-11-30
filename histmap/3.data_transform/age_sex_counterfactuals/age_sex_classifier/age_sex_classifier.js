@@ -40,16 +40,12 @@ global.age_sex_classifier = class {
 	 * @returns {Array<number>}
 	 */
 	static getHYDEYears () {
+		if (global.config?.defines?.NWM?.years)
+			return config.defines.NWM.years.slice().sort((a, b) => a - b);
 		if (typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years))
 			return landuse_HYDE.sorted_hyde_years;
 
-		let years = [
-			-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000,
-			0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
-			1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950,
-			1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969, 1970, 1971, 1972, 1973, 1974, 1975, 1976, 1977, 1978, 1979, 1980, 1981, 1982, 1983, 1984, 1985, 1986, 1987, 1988, 1989, 1990, 1991, 1992, 1993, 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025
-		];
-		return years.sort((a, b) => a - b);
+		return [];
 	}
 
 	static getConfig () {
@@ -262,7 +258,7 @@ global.age_sex_classifier = class {
 		let geocode_raster = GeoPNG.loadImage(geocode_path);
 		let colour_lookup = source === "HMD" ?
 			this._buildHMDColourLookupPacked(year, raw_data) : this._buildISOColourLookupPacked(raw_data);
-		let format_year = year > 2023 ? 2023 : year;
+		let format_year = year;
 		let pop_info = this.covariates_obj.popc_?.(format_year);
 		if (!pop_info || !fs.existsSync(pop_info[0])) return {};
 		let population_raster = GeoPNG.loadNumberRasterImage(pop_info[0], { format: pop_info[1] || "float32" });
@@ -322,7 +318,7 @@ global.age_sex_classifier = class {
 		let geocode_raster = GeoPNG.loadImage(geocode_path);
 		let colour_lookup = source === "HMD" ?
 			this._buildHMDColourLookupPacked(year, raw_data) : this._buildISOColourLookupPacked(raw_data);
-		let format_year = year > 2023 ? 2023 : year;
+		let format_year = year;
 		let pop_info = this.covariates_obj.popc_?.(format_year);
 		if (!pop_info || !fs.existsSync(pop_info[0])) return {};
 		let population_raster = await GeoPNG.loadNumberRasterImageAsync(pop_info[0], { format: pop_info[1] || "float32" });
@@ -426,7 +422,7 @@ global.age_sex_classifier = class {
 				let colour_lookup_packed = source === "HMD" ?
 					this._buildHMDColourLookupPacked(year, target_data) :
 					this._buildISOColourLookupPacked(target_data);
-				let format_year = year > 2023 ? 2023 : year;
+				let format_year = year;
 				let pop_info = this.covariates_obj.popc_?.(format_year);
 				let covariate_paths = {};
 				for (let k = 0; k < keys.length; k++) {

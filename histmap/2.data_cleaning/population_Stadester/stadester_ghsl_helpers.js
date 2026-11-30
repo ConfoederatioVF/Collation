@@ -141,13 +141,15 @@
       Object.defineProperty(raw_pop, "_sorted_keys", { configurable: true, value: pop_keys });
     }
     
+    let cfg = global.population_Stadester_config;
+    let max_yr = (cfg && cfg.end_year) ? cfg.end_year : 2026;
     for (let i = 0; i < pop_keys.length; i++) {
       let yr = pop_keys[i];
       let cur_val = Number(raw_pop[yr]) || 0;
       if (cur_val <= 0) continue;
       if (yr >= entry_year - 25 && yr <= entry_year && yr > best_pre_yr)
         best_pre_yr = yr;
-      if (yr > entry_year && yr <= 2025 && yr < earliest_post_yr) {
+      if (yr > entry_year && yr <= max_yr && yr < earliest_post_yr) {
         earliest_post_yr = yr;
         earliest_post_val = cur_val;
       }
@@ -348,7 +350,7 @@
     
     //Declare local instance variables
     let d = [];
-    let epochs = options.epochs || [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025];
+    let epochs = options.epochs || [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025, 2030];
     let h = [];
     let m;
     let n;

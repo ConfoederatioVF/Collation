@@ -5,9 +5,11 @@ global.gini_SubNGini = class { //[WIP] - Finish class body
 	static intermediate_subnational_rasters = `${h2}/gini_SubNGini/subnational_gini_rasters/`;
 	static output_areal_json = `${this.intermediate_subnational_masks_folder}areal_metadata.json`;
 	static output_areal_raster = `${this.intermediate_subnational_masks_folder}areal_masks.png`;
-	static years = Array.getFilledDomain(1990, 2025);
+	static years = Array.getFilledDomain(1990, 2023);
 	
 	static async A_convertToPNGs () {
+		if (!fs.existsSync(this.intermediate_subnational_rasters))
+			fs.mkdirSync(this.intermediate_subnational_rasters, { recursive: true });
 		console.log(`- Converting SubNGini to rasters ...`);
 		await GeoTIFF.convertToPNGs(this.input_subnational_raster, `${this.intermediate_subnational_rasters}gini`, {
 			format: "float32",
@@ -18,8 +20,10 @@ global.gini_SubNGini = class { //[WIP] - Finish class body
 	
 	static async B_generateArealMasks () {
 		//Declare local instance variables
-		let input_prefix = `${this.intermediate_subnational_masks_folder}gini_`;
+		let input_prefix = `${this.intermediate_subnational_rasters}gini_`;
 		let output_prefix = this.output_areal_raster.replace("_masks.png", "").replace(".png", "");
+		if (!fs.existsSync(this.intermediate_subnational_masks_folder))
+			fs.mkdirSync(this.intermediate_subnational_masks_folder, { recursive: true });
 		
 		//Return statement
 		return GeoPNG.shatter(input_prefix, output_prefix, {

@@ -29,7 +29,7 @@
     let cutoff_year = (options.cutoff_year !== undefined) ?
       options.cutoff_year : ((cfg && cfg.cutoff_year !== undefined) ? cfg.cutoff_year : 1975);
     let end_year = (options.end_year !== undefined) ?
-      options.end_year : ((cfg && cfg.end_year !== undefined) ? cfg.end_year : 2025);
+      options.end_year : ((cfg && cfg.end_year !== undefined) ? cfg.end_year : 2026);
     let preserve_manual = (options.preserve_manual_entries !== undefined) ?
       options.preserve_manual_entries :
       ((cfg && cfg.preserve_manual_entries !== undefined) ? cfg.preserve_manual_entries : true);

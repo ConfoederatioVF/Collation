@@ -29,13 +29,20 @@ global.wealth_income = class {
 	static async A_normaliseOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ? options.years : nwm_years;
 		let src_dir = wealth_income_OLS.intermediate_ols_rasters_folder;
 		
 		let dest_dir = this.intermediate_normalised_rasters;
 		if (!fs.existsSync(dest_dir)) fs.mkdirSync(dest_dir, { recursive: true });
 		
-		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
+		let landarea_raster = (fs.existsSync(metadata_HYDE.input_raster_land_area)) ?
+			GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" }) : null;
+		if (!landarea_raster) {
+			console.error(`[wealth_income] Missing landarea raster: ${metadata_HYDE.input_raster_land_area}`);
+			return;
+		}
 		
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
@@ -51,9 +58,22 @@ global.wealth_income = class {
 				if (!fs.existsSync(source_path)) continue;
 				
 				let raw_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
-				let format_year = year > 2023 ? 2023 : year;
-				let popc_info = wealth_income_OLS.covariates_obj["popc_"](format_year);
-				let popc_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });
+				let popc_info = wealth_income_OLS.covariates_obj["popc_"](year);
+				let popc_path = popc_info[0];
+				if (!fs.existsSync(popc_path)) {
+					let pop_folder = population_Velkscala.input_popc_folder;
+					if (fs.existsSync(pop_folder)) {
+						let pop_files = fs.readdirSync(pop_folder);
+						let best_yr = -Infinity;
+						for (let f_i = 0; f_i < pop_files.length; f_i++) {
+							let m = pop_files[f_i].match(/^population_(-?\d+)\.png$/);
+							if (m && parseInt(m[1], 10) <= year && parseInt(m[1], 10) > best_yr) best_yr = parseInt(m[1], 10);
+						}
+						if (best_yr > -Infinity) popc_path = `${pop_folder}population_${best_yr}.png`;
+					}
+				}
+				let popc_raster = (fs.existsSync(popc_path)) ? GeoPNG.loadNumberRasterImage(popc_path, { format: popc_info[1] }) : null;
+				if (!raw_raster || !popc_raster) continue;
 				
 				// 1. Gather valid data & calculate robust statistics
 				let valid_pixels = [];
@@ -127,7 +147,9 @@ global.wealth_income = class {
 	static async B_clampOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ? options.years : nwm_years;
 		
 		let src_dir = this.intermediate_normalised_rasters;
 		let dest_dir = this.intermediate_clamped_rasters;
@@ -154,15 +176,39 @@ global.wealth_income = class {
 				if (!fs.existsSync(source_path)) continue;
 				
 				let normalised_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
-				let format_year = year > 2023 ? 2023 : year;
-				let popc_info = wealth_income_OLS.covariates_obj["popc_"](format_year);
-				let popc_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });
+				let popc_info = wealth_income_OLS.covariates_obj["popc_"](year);
+				let popc_path = popc_info[0];
+				if (!fs.existsSync(popc_path)) {
+					let pop_folder = population_Velkscala.input_popc_folder;
+					if (fs.existsSync(pop_folder)) {
+						let pop_files = fs.readdirSync(pop_folder);
+						let best_yr = -Infinity;
+						for (let f_i = 0; f_i < pop_files.length; f_i++) {
+							let m = pop_files[f_i].match(/^population_(-?\d+)\.png$/);
+							if (m && parseInt(m[1], 10) <= year && parseInt(m[1], 10) > best_yr) best_yr = parseInt(m[1], 10);
+						}
+						if (best_yr > -Infinity) popc_path = `${pop_folder}population_${best_yr}.png`;
+					}
+				}
+				let popc_raster = (fs.existsSync(popc_path)) ? GeoPNG.loadNumberRasterImage(popc_path, { format: popc_info[1] }) : null;
+				if (!normalised_raster || !popc_raster) continue;
 				
 				let target_map = {};
 				Object.iterate(geocode_obj, (colour_key, local_geocodes) => {
 					if (local_geocodes) {
 						for (let c = 0; c < local_geocodes.length; c++) {
-							let val = wid_targets[local_geocodes[c]]?.[year];
+							let g_series = wid_targets[local_geocodes[c]];
+							let val = g_series?.[year];
+							if ((val === undefined || isNaN(val)) && year >= 1800 && g_series) {
+								let avail_yrs = Object.keys(g_series).map(Number).filter(n => !isNaN(n) && n <= year).sort((a, b) => b - a);
+								for (let k = 0; k < avail_yrs.length; k++) {
+									let fv = g_series[avail_yrs[k]];
+									if (fv !== undefined && !isNaN(fv)) {
+										val = fv;
+										break;
+									}
+								}
+							}
 							if (val !== undefined && !isNaN(val)) {
 								target_map[colour_key] = val;
 								break;
@@ -244,7 +290,9 @@ global.wealth_income = class {
 	static async C_interpolateRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ? options.years : nwm_years;
 		
 		let src_dir = this.intermediate_clamped_rasters;
 		let interp_domain = this.options.interpolate_to_WID_domain;
@@ -266,11 +314,10 @@ global.wealth_income = class {
 			let brushed_target_path = `${local_src_dir}clamped_${current_variable}_${interp_domain[1]}_brushed.png`;
 			let clamped_target_path = `${local_src_dir}clamped_${current_variable}_${interp_domain[1]}.png`;
 
-			if (fs.existsSync(clamped_target_path) && !fs.existsSync(brushed_target_path)) {
+			if (fs.existsSync(clamped_target_path) && (options.overwrite || !fs.existsSync(brushed_target_path))) {
 				console.log(`Synthesizing Population-Masked Brush for WID Target (${interp_domain[1]}) for ${current_variable}...`);
 				try {
-					let format_year = (interp_domain[1] > 2023) ? 2023 : interp_domain[1];
-					let popc_info = wealth_income_OLS.covariates_obj["popc_"](format_year);
+					let popc_info = wealth_income_OLS.covariates_obj["popc_"](interp_domain[1]);
 					let pop_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });
 					let raw_target = GeoPNG.loadNumberRasterImage(clamped_target_path, { format: "float32" });
 					let wid_mask = GeoPNG.loadImage(admin_modern.input_iso2_geocodes_raster);

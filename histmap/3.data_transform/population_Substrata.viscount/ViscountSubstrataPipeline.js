@@ -315,7 +315,9 @@
       //Declare local instance variables
       let active_zones_series = [];
       let calibrated_series = [];
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : ctx.hyde_years);
+      let nwm_years = (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) : ctx.hyde_years;
+      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : nwm_years);
       let start_ms = Date.now();
       let temp_weight = (ctx.manifest && ctx.manifest.smoothing && Number.isFinite(ctx.manifest.smoothing.temporal_log_Laplacian_weight)) ?
         ctx.manifest.smoothing.temporal_log_Laplacian_weight : 0.15;

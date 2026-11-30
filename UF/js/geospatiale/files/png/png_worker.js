@@ -118,6 +118,7 @@ let safeRequire = function (rel_path) {
 };
 
 //Load common histmap pipeline modules
+safeRequire("common/.config_backend.js");
 safeRequire("histmap/2.data_cleaning/metadata_HYDE/metadata_HYDE.js");
 safeRequire("histmap/2.data_cleaning/landuse_HYDE/landuse_HYDE.js");
 safeRequire("histmap/2.data_cleaning/population_Global/population_Global.js");

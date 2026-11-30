@@ -3,6 +3,8 @@ global.population_KK10LUH2 = class {
 	static luh2_domain = [900, 2018];
 	static luh2_variables = ["c3ann", "c3nfx", "c3per", "c4ann", "c4per", "pasture", "urban"];
 	
+	static _cache_kk10_available_years;
+	static _cache_kk10_raster_cache = {};
 	static _cache_nelson_data_obj;
 	static input_kk10luh2_domain = [-6000, 2018];
 	static input_luh2_folder = `${h1}/population_KK10LUH2/LUH2/`;
@@ -19,6 +21,87 @@ global.population_KK10LUH2 = class {
 	static intermediate_kk10_luh2_rasters = `${h2}/population_KK10LUH2/rasters_KK10LUH2/`;
 	static intermediate_kk10_luh2_regional_rasters = `${h2}/population_KK10LUH2/rasters_KK10LUH2_1._regional_scaling/`;
 	static output_kk10_luh2_global_rasters = `${h2}/population_KK10LUH2/rasters_KK10LUH2_2._global_scaling/`;
+
+	/**
+	 * Loads or linearly interpolates a raw KK10 raster for `arg0_year` across available KK10 keyframes.
+	 * Prevents BCE non-millennial centuries (`-5900..-100`) from failing `copyFileSync` and falling back to 2018 AD.
+	 * @alias population_KK10LUH2._loadKK10RasterForYear
+	 *
+	 * @param {number} arg0_year
+	 *
+	 * @returns {Object|null}
+	 */
+	static _loadKK10RasterForYear (arg0_year) {
+		//Convert from parameters
+		let year = parseInt(arg0_year);
+
+		//Declare local instance variables
+		let exact_path = `${this.input_kk10_folder}KK10_${year}.png`;
+		if (fs.existsSync(exact_path))
+			return GeoPNG.loadNumberRasterImage(exact_path, { format: "float32" });
+
+		if (!this._cache_kk10_available_years) {
+			let yrs = [];
+			if (fs.existsSync(this.input_kk10_folder)) {
+				let files = fs.readdirSync(this.input_kk10_folder);
+				for (let i = 0; i < files.length; i++) {
+					let m = files[i].match(/^KK10_(-?\d+)\.png$/);
+					if (m) yrs.push(parseInt(m[1]));
+				}
+			}
+			yrs.sort((a, b) => a - b);
+			this._cache_kk10_available_years = yrs;
+		}
+
+		let avail = this._cache_kk10_available_years;
+		if (avail.length === 0) return null;
+
+		let y0 = avail[0];
+		let y1 = avail[avail.length - 1];
+		if (year <= y0) {
+			y1 = y0;
+		} else if (year >= y1) {
+			y0 = y1;
+		} else {
+			for (let i = 0; i < avail.length - 1; i++)
+				if (year >= avail[i] && year <= avail[i + 1]) {
+					y0 = avail[i];
+					y1 = avail[i + 1];
+					break;
+				}
+		}
+
+		let loadCached = (y) => {
+			if (!this._cache_kk10_raster_cache[y]) {
+				let p = `${this.input_kk10_folder}KK10_${y}.png`;
+				if (fs.existsSync(p)) {
+					let cached_keys = Object.keys(this._cache_kk10_raster_cache);
+					for (let k_i = 0; k_i < cached_keys.length; k_i++) {
+						let ck = cached_keys[k_i];
+						if (ck !== String(y0) && ck !== String(y1))
+							delete this._cache_kk10_raster_cache[ck];
+					}
+					this._cache_kk10_raster_cache[y] = GeoPNG.loadNumberRasterImage(p, { format: "float32" });
+				}
+			}
+			return this._cache_kk10_raster_cache[y] || null;
+		};
+
+		let r0 = loadCached(y0);
+		if (y0 === y1 || !r0) return r0;
+		let r1 = loadCached(y1);
+		if (!r1) return r0;
+
+		let t = (year - y0)/(y1 - y0);
+		let out_data = new Float32Array(r0.data.length);
+		for (let i = 0; i < out_data.length; i++) {
+			let v = (1 - t)*r0.data[i] + t*r1.data[i];
+			out_data[i] = (v > 0) ? v : 0;
+		}
+
+		//Return statement
+		return { data: out_data, height: r0.height, width: r0.width };
+	}
 	
 	static async A_getNelsonDataObject () {
 		//Internal guard clause if _cache_nslon_data_obj is already defined
@@ -103,33 +186,50 @@ global.population_KK10LUH2 = class {
 					let luh2_image = GeoPNG.loadNumberRasterImage(luh2_file_path, { 
 						format: "float32" 
 					});
-					let kk10_image = GeoPNG.loadNumberRasterImage(kk10_file_path, { 
-						format: "float32" 
-					});
+					let kk10_image = this._loadKK10RasterForYear(hyde_years[i]);
 					
-					console.log(`- Averaging KK10 and LUH2 for ${hyde_years[i]} ..`);
-					GeoPNG.saveNumberRasterImage({
-						file_path: output_file_path,
-						filterType: 4,
-						format: "float32",
-						
-						height: luh2_image.height,
-						width: luh2_image.width,
-						function: function (arg0_index) {
-							//Convert from parameters
-							let index = arg0_index;
+					if (luh2_image && kk10_image) {
+						console.log(`- Averaging KK10 and LUH2 for ${hyde_years[i]} ..`);
+						GeoPNG.saveNumberRasterImage({
+							file_path: output_file_path,
+							filterType: 4,
+							format: "float32",
 							
-							//Return statement
-							return (kk10_image.data[index] + luh2_image.data[index])/2;
-						}
-					});
+							height: luh2_image.height,
+							width: luh2_image.width,
+							function: function (arg0_index) {
+								//Convert from parameters
+								let index = arg0_index;
+								
+								//Return statement
+								return (kk10_image.data[index] + luh2_image.data[index])/2;
+							}
+						});
+					}
 					
 					luh2_image = null;
 					kk10_image = null;
 					console.log(`- File written to ${output_file_path}.`);
 				} else if (in_kk10_domain && !in_luh2_domain) {
-					//2. If this is of only the kk10_domain; merely copy the kk10 raster to its destination
-					fs.copyFileSync(kk10_file_path, output_file_path);
+					//2. If this is of only the kk10_domain; copy exact or save interpolated KK10 raster
+					if (fs.existsSync(kk10_file_path)) {
+						fs.copyFileSync(kk10_file_path, output_file_path);
+					} else {
+						let kk10_interp = this._loadKK10RasterForYear(hyde_years[i]);
+						if (kk10_interp) {
+							console.log(`- Interpolating KK10 for ${hyde_years[i]} ..`);
+							GeoPNG.saveNumberRasterImage({
+								file_path: output_file_path,
+								filterType: 4,
+								format: "float32",
+								height: kk10_interp.height,
+								width: kk10_interp.width,
+								function: function (arg0_index) {
+									return kk10_interp.data[arg0_index];
+								}
+							});
+						}
+					}
 				} else if (in_luh2_domain && !in_kk10_domain) {
 					//3. If this is of only the luh2_domain; merely copy the luh2 raster to its destination
 					fs.copyFileSync(luh2_file_path, output_file_path);
@@ -140,6 +240,7 @@ global.population_KK10LUH2 = class {
 			let gc_func = (typeof global !== "undefined" && global.gc) || (typeof window !== "undefined" && window.gc) || (typeof gc !== "undefined" && gc);
 			if (gc_func) gc_func();
 		} catch (e) { console.error(e); }
+		this._cache_kk10_raster_cache = {};
 	}
 	
 	static async B2_generateALCCAreaRasters () {
@@ -192,6 +293,7 @@ global.population_KK10LUH2 = class {
 			let gc_func = (typeof global !== "undefined" && global.gc) || (typeof window !== "undefined" && window.gc) || (typeof gc !== "undefined" && gc);
 			if (gc_func) gc_func();
 		} catch (e) { console.error(e); }
+		this._cache_kk10_raster_cache = {};
 	}
 	
 	static async C_convertKK10LUH2RastersToRGBA (arg0_options) {
@@ -231,6 +333,10 @@ global.population_KK10LUH2 = class {
 				let raster_sum = 0;
 				for (let x = 0; x < local_raster.data.length; x++) raster_sum += local_raster.data[x];
 				let local_world_pop = world_pop_obj[hyde_years[i]];
+				if (!Number.isFinite(local_world_pop) || local_world_pop <= 0) {
+					console.error(`[population_KK10LUH2] Invalid world_pop_obj for ${hyde_years[i]}: ${local_world_pop}`);
+					continue;
+				}
 				let population_per_pixel = (raster_sum > 0) ? local_world_pop/raster_sum : 0;
 				
 				console.log(`- Calibrating KK10LUH2 float32 GeoPNG for ${hyde_years[i]} ..`);
@@ -667,7 +773,12 @@ global.population_KK10LUH2 = class {
 				});
 				let local_input_sum = 0;
 				for (let x = 0; x < local_input_png.data.length; x++) local_input_sum += local_input_png.data[x];
-				local_scalar = (local_input_sum > 0) ? world_pop_obj[hyde_years[i]]/local_input_sum : 0;
+				let target_world_pop = world_pop_obj[hyde_years[i]];
+				if (!Number.isFinite(target_world_pop) || target_world_pop <= 0) {
+					console.error(`[population_KK10LUH2] Invalid world_pop_obj in Step G for ${hyde_years[i]}: ${target_world_pop}`);
+					continue;
+				}
+				local_scalar = (local_input_sum > 0) ? target_world_pop/local_input_sum : 0;
 				
 				GeoPNG.saveNumberRasterImage({
 					file_path: `${this.output_kk10_luh2_global_rasters}/popc_${hyde_years[i]}.png`,

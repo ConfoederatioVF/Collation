@@ -274,15 +274,19 @@
       population_Stadester_uud.injectManualRecords(stadester_obj);
       all_cities = Object.keys(stadester_obj);
 
-      //Ensure Vaduz and Macau have smooth modern annual entries
+      //Ensure Vaduz and Macau have smooth modern annual entries through config.end_year
+      let max_manual_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+        global.population_Stadester_config.end_year : 2026;
       for (let i = 0; i < manual_entries.length; i++) {
         let m_cfg = manual_entries[i];
         let m_city = stadester_obj[m_cfg.key];
         if (!m_city || !m_city.population) continue;
         if (m_city.population["2025"] === undefined) m_city.population["2025"] = m_cfg.pop_2025;
-        m_city._raw_max_year = 2025;
+        for (let x = 2026; x <= max_manual_yr; x++)
+          if (m_city.population[String(x)] === undefined) m_city.population[String(x)] = m_city.population["2025"];
+        m_city._raw_max_year = max_manual_yr;
         let missing_yrs = [];
-        for (let x = 1950; x <= 2025; x++)
+        for (let x = 1950; x <= max_manual_yr; x++)
           if (m_city.population[x] === undefined) missing_yrs.push(x);
         if (missing_yrs.length > 0)
           m_city.population = population_Stadester_uud.linearInterpolationObject(m_city.population, { years: missing_yrs });
@@ -764,8 +768,15 @@
         }
       }
     ];
-    for (let i = 0; i < manual_defs.length; i++)
-      if (!stadester_obj[manual_defs[i].key]) stadester_obj[manual_defs[i].key] = manual_defs[i];
+    let max_fix_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+      global.population_Stadester_config.end_year : 2026;
+    for (let i = 0; i < manual_defs.length; i++) {
+      let md = manual_defs[i];
+      for (let x = 2026; x <= max_fix_yr; x++)
+        if (md.population[String(x)] === undefined) md.population[String(x)] = md.population["2025"];
+      md._raw_max_year = max_fix_yr;
+      if (!stadester_obj[md.key]) stadester_obj[md.key] = md;
+    }
 
     //Return statement
     return stadester_obj;
@@ -1416,6 +1427,9 @@
           1931: 22779, 1948: 18666, 1957: 18202, 1967: 15279, 1985: 9340,
           1995: 7184, 2005: 6315, 2011: 6444, 2021: 5157, 2025: 5157
         };
+        let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+          global.population_Stadester_config.end_year : 2026;
+        for (let x = 2026; x <= fix_end_yr; x++) c.population[x] = c.population[2025];
         c.sources = ["manual", "MAGNETIC"];
       } else if (ctry_low === "italy" && (nm_low === "napoli" || nm_low === "naples") && Number(c.coords[0]) > 40.89 && Number(c.coords[1]) < 14.23) {
         c.coords = [40.85177, 14.26812];
@@ -1427,6 +1441,8 @@
         delete c.is_agglomeration;
         if (c.population && typeof c.population === "object") {
           let p2011 = Number(c.population[2011] || 0);
+          let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+            global.population_Stadester_config.end_year : 2026;
           if (p2011 > 0 && !(Number(c.population[2025] || 0) > 0))
             c.population[2025] = Math.round(p2011*1.25);
           if (nm_low === "johannesburg" && Number(c.population[2025] || 0) < 1000000) {
@@ -1435,6 +1451,8 @@
             c.population[2020] = Math.max(Number(c.population[2020] || 0), 5635127);
             c.population[2025] = 5926668;
           }
+          for (let x = 2026; x <= fix_end_yr; x++)
+            if (c.population[2025] !== undefined && c.population[x] === undefined) c.population[x] = c.population[2025];
         }
       }
     }
@@ -1459,6 +1477,9 @@
         viscount_project: "MAGNETIC",
         viscount_z_priority: 10
       };
+      let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+        global.population_Stadester_config.end_year : 2026;
+      for (let x = 2026; x <= fix_end_yr; x++) val_rec.population[x] = val_rec.population[2025];
       stadester_obj["Valletta-Malta"] = val_rec;
     }
 
@@ -1814,6 +1835,8 @@
               pc.population = JSON.parse(JSON.stringify(c.population || {}));
             } else if (pc.population) {
               let p2011 = Number(pc.population[2011] || 0);
+              let fix_end_yr = (global.population_Stadester_config && global.population_Stadester_config.end_year) ?
+                global.population_Stadester_config.end_year : 2026;
               if (p2011 > 0 && !(Number(pc.population[2025] || 0) > 0))
                 pc.population[2025] = Math.round(p2011*1.25);
               if (/^johannesburg$/i.test(String(pc.name || "").trim()) && Number(pc.population[2025] || 0) < 1000000) {
@@ -1822,6 +1845,8 @@
                 pc.population[2020] = Math.max(Number(pc.population[2020] || 0), 5635127);
                 pc.population[2025] = 5926668;
               }
+              for (let x = 2026; x <= fix_end_yr; x++)
+                if (pc.population[2025] !== undefined && pc.population[x] === undefined) pc.population[x] = pc.population[2025];
             }
             pc.population_scope = "city_proper";
             delete pc.extent_type;

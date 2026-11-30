@@ -538,8 +538,12 @@ def B_ingest_mexico_and_maya_regional(arg0_geo, arg1_audit):
   # 6. INAH / SIC México Official Zonas Arqueológicas
   sic_path = RAW_DIR / "sic_inah_zonas_arqueologicas.json"
   sic_cnt, sic_placeholder = 0, 0
+  paleo_re = re.compile(r"paleontol|palaeontol|f[oó]sil|dinosaur|mamut|mammoth|mastodon", re.I)
   if sic_path.exists():
     for r in json.loads(sic_path.read_text(encoding="utf-8")):
+      raw_nm = (r.get("zona_arqueologica_nombre") or "").strip()
+      if not raw_nm or paleo_re.search(raw_nm):
+        continue
       try:
         lat, lon = float(r.get("gmaps_latitud")), float(r.get("gmaps_longitud"))
       except Exception:
@@ -550,7 +554,7 @@ def B_ingest_mexico_and_maya_regional(arg0_geo, arg1_audit):
         sic_placeholder += 1
       s_yr, e_yr = default_phase_for_region("Mexico", lat, lon)
       rec = make_site_record(
-        (r.get("zona_arqueologica_nombre") or "").strip(), lat, lon, s_yr, e_yr,
+        raw_nm, lat, lon, s_yr, e_yr,
         "sic_inah_mexico_register", arg0_geo,
         {"country_hint": "Mexico", "date_basis": "regional_cultural_phase", "reference": f"INAH/SIC ({r.get('nom_ent')}, {r.get('nom_mun')})"},
       )
@@ -588,7 +592,7 @@ def B_ingest_mexico_and_maya_regional(arg0_geo, arg1_audit):
         continue
       pr = feat.get("properties") or {}
       sname = str(pr.get("NOMBRE") or pr.get("Nombre") or pr.get("nombre") or pr.get("NOM_ZA") or pr.get("ZONA") or pr.get("SITIO") or pr.get("DESCRIPCIO") or "").strip()
-      if not sname:
+      if not sname or paleo_re.search(sname):
         continue
       s_yr, e_yr = default_phase_for_region(c_hint, lat, lon)
       rec = make_site_record(

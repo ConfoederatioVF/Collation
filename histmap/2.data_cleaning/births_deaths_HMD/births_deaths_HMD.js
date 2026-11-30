@@ -16,10 +16,13 @@ global.births_deaths_HMD = class {
 	 *
 	 * @returns {Object} An object containing interpolated births/female_deaths/male_deaths keyed by PopName -> HYDE year.
 	 */
-	static _getInterpolatedSeries () {
+	static _getInterpolatedSeries (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
 		//Declare local instance variables
 		let groups = this.hmd_groups || this.A_getHMDGroups();
-		let hyde_years = landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.years) ? options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let return_obj = {};
 		
 		//Interpolate each series independently onto the HYDE temporal domain
@@ -182,8 +185,8 @@ global.births_deaths_HMD = class {
 		//Declare local instance variables
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
-		let hmd_series = this._getInterpolatedSeries();
-		let hyde_years = (options.years) ? options.years.map(String) : landuse_HYDE.sorted_hyde_years;
+		let hmd_series = this._getInterpolatedSeries(options);
+		let hyde_years = (options.years) ? options.years.map(String) : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		//Map colours to geocodes for fast pixel lookup
 		let colour_to_geocode = {};
@@ -392,8 +395,8 @@ global.births_deaths_HMD = class {
 		//Declare local instance variables
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
-		let hmd_series = this._getInterpolatedSeries();
-		let hyde_years = (options.years) ? options.years.map(String) : landuse_HYDE.sorted_hyde_years;
+		let hmd_series = this._getInterpolatedSeries(options);
+		let hyde_years = (options.years) ? options.years.map(String) : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let raster_series = [
 			[this.intermediate_backcalculated_births_folder, this.output_crude_births_folder, "births", "births"],
 			[this.intermediate_backcalculated_female_deaths_folder, this.output_female_crude_deaths_folder, "female_deaths", "female_deaths"],
@@ -409,8 +412,10 @@ global.births_deaths_HMD = class {
 			if (year_num >= 1950) continue;
 			
 			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
+			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
+				pop_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
 			
-			//Guard clause if no Stadestér temporal anchor exists for this year
+			//Guard clause if no Stadestér/Velkscala temporal anchor exists for this year
 			if (!fs.existsSync(pop_path)) continue;
 			
 			//Guard clause: if no backcalculated rasters exist for this year at all

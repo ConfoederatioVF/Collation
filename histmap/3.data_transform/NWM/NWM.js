@@ -9,6 +9,65 @@
    */
   global.NWM = class {
     /**
+     * Ensures `config.defines.NWM.years` is loaded from `common/defines/nwm_defines.json5`.
+     * @alias NWM.loadDefines
+     *
+     * @returns {Object}
+     */
+    static loadDefines () {
+      //Declare local instance variables
+      let local_fs = global.fs || require("fs");
+      let local_json5 = global.JSON5 || require("json5");
+      let local_path = global.path || require("path");
+      let nwm_path = "";
+
+      if (!global.config) global.config = {};
+      if (!config.defines) config.defines = {};
+      if (config.defines.NWM && Array.isArray(config.defines.NWM.years))
+        return config.defines.NWM;
+
+      let candidate_paths = [];
+      if (global.main_dir)
+        candidate_paths.push(local_path.join(global.main_dir, "common", "defines", "nwm_defines.json5"));
+      if (typeof __dirname !== "undefined")
+        candidate_paths.push(local_path.resolve(__dirname, "../../../common/defines/nwm_defines.json5"));
+      candidate_paths.push(local_path.join(process.cwd(), "common", "defines", "nwm_defines.json5"));
+
+      for (let i = 0; i < candidate_paths.length; i++)
+        if (local_fs.existsSync(candidate_paths[i])) {
+          nwm_path = candidate_paths[i];
+          break;
+        }
+
+      if (nwm_path) {
+        try {
+          let parsed = local_json5.parse(local_fs.readFileSync(nwm_path, "utf8"));
+          if (parsed && Array.isArray(parsed.years))
+            config.defines.NWM = parsed;
+        } catch (e) {
+          console.error("[NWM] Failed to parse common/defines/nwm_defines.json5:", e);
+        }
+      }
+
+      //Return statement
+      return config.defines.NWM || { years: [] };
+    }
+
+    /**
+     * Returns the sorted modelled timestep years from `config.defines.NWM.years`.
+     * @alias NWM.getYears
+     *
+     * @returns {Array<number>}
+     */
+    static getYears () {
+      //Declare local instance variables
+      let nwm_defines = this.loadDefines();
+
+      //Return statement
+      return (Array.isArray(nwm_defines.years)) ? nwm_defines.years.slice().sort((a, b) => a - b) : [];
+    }
+
+    /**
      * Loads all required pipeline dependency classes if not already present in the global scope.
      * @alias NWM.loadDependencies
      * 
@@ -19,11 +78,13 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
+      this.loadDefines();
       let dep_keys;
       let dep_map = {
         admin_modern: (global.h2) ? path.join(h2, "admin_modern", "admin_modern.js") : "",
         metadata_HYDE: (global.h2) ? path.join(h2, "metadata_HYDE", "metadata_HYDE.js") : "",
         landuse_HYDE: (global.h2) ? path.join(h2, "landuse_HYDE", "landuse_HYDE.js") : "",
+        population_Global: (global.h2) ? path.join(h2, "population_Global", "population_Global.js") : "",
         population_KK10LUH2: (global.h2) ? path.join(h2, "population_KK10LUH2", "population_KK10LUH2.js") : "",
         population_Substrata_russia: (global.h3) ? path.join(h3, "population_Substrata.russia", "population_Substrata_russia.js") : "",
         ViscountSubstrataPipeline: (global.h3) ? path.join(h3, "population_Substrata.viscount", "ViscountSubstrataPipeline.js") : "",
@@ -43,6 +104,7 @@
         population_Stadester_transform: (global.h3) ? path.join(h3, "population_Stadester.transform", "population_Stadester_transform.js") : "",
         population_Velkscala_transform: (global.h3) ? path.join(h3, "population_Stadester.transform", "population_Stadester_transform.js") : "",
         GDP_Eoscala_transform: (global.h3) ? path.join(h3, "GDP_Eoscala.transform", "GDP_Eoscala_transform.js") : "",
+        gini_SubNGini: (global.h2) ? path.join(h2, "gini_SubNGini", "gini_SubNGini.js") : "",
         gini_OLS: (global.h2) ? path.join(h2, "gini_OLS", "gini_OLS.js") : "",
         gini_Eoscala: (global.h2) ? path.join(h2, "gini_Eoscala", "gini_Eoscala.js") : "",
         wealth_income_WID: (global.h2) ? path.join(h2, "wealth_income_WID", "wealth_income_WID.js") : "",
@@ -63,6 +125,7 @@
         LFPR_OLS: (global.h2) ? path.join(h2, "LFPR_OLS", "LFPR_OLS.js") : "",
         professions_ILO: (global.h2) ? path.join(h2, "professions_ILO", "professions_ILO.js") : "",
         professions_Olivetti: (global.h2) ? path.join(h2, "professions_Olivetti", "professions_Olivetti.js") : "",
+        professions_Bairoch: (global.h2) ? path.join(h2, "professions_Bairoch", "professions_Bairoch.js") : "",
         professions: (global.h3) ? path.join(h3, "professions", "professions.js") : ""
       };
       
@@ -376,11 +439,11 @@
       } else {
         if (global.wealth_income_WID) await wealth_income_WID.processRasters(wealth_income_wid_options);
       }
-      if (!skip_training) {
-        if (global.wealth_income_OLS) await wealth_income_OLS.processRasters(wealth_income_ols_options);
-      } else {
+      if (skip_training) {
+        wealth_income_ols_options.skip_training = true;
         console.log(`[NWM] Step G: Skipping wealth_income_OLS training (using existing models).`);
       }
+      if (global.wealth_income_OLS) await wealth_income_OLS.processRasters(wealth_income_ols_options);
       if (global.wealth_income) await wealth_income.processRasters(wealth_income_options);
     }
     
@@ -590,6 +653,7 @@
       
       //Function body
       console.log(`[NWM] Launching Master NWM Pipeline${options.skip_primary ? " (Skip Primary Databases & Ingests)" : ""}${options.skip_training ? " (Skip Training / Reusing Existing Models)" : ""}...`);
+      this.loadDefines();
       this.loadDependencies(options);
 
       if (should_run("A", "substrata")) await this.A_processSubstrata(options);

@@ -11,12 +11,17 @@ global.gini_Eoscala = class {
 	static intermediate_normalised_rasters = `${this.bf}2.normalised_rasters/`;
 	static intermediate_clamped_rasters = `${this.bf}3.clamped_rasters/`;
 	static output_rasters = `${this.bf}4.output_rasters/`;
-	static years = () => landuse_HYDE.sorted_hyde_years;
+	static years = () => (global.config?.defines?.NWM?.years) ?
+		config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
 	
 	static options = {
 		//Domains for dasymetric masking
 		gapminder_domain: [1800, 1990],
-		subngini_domain: [1990, 2025],
+		get subngini_domain () {
+			let yrs = gini_Eoscala.years();
+			let max_yr = (yrs.length > 0) ? yrs[yrs.length - 1] : 2026;
+			return [1990, Math.max(2025, max_yr)];
+		},
 		
 		interpolate_to_gapminder: [1700, 1800],
 		interpolate_to_subngini: [1950, 1990]
@@ -48,7 +53,7 @@ global.gini_Eoscala = class {
 			let cov_obj = this.input_covariates_obj();
 			let covariates_map = {};
 			let filtered_coefficients = {};
-			let format_year = (year > 2025) ? 2025 : year;
+			let format_year = year;
 			let keys = Object.keys(cov_obj);
 			let model_obj = null;
 			let model_path = this.input_eoscala_gini_json();
@@ -153,9 +158,28 @@ global.gini_Eoscala = class {
 			
 			let raw_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
 			
-			let format_year = local_year > 2025 ? 2025 : local_year;
-			let popc_info = this.input_covariates_obj()["popc_"](format_year);
-			let popc_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });
+			let popc_info = this.input_covariates_obj()["popc_"](local_year);
+			let popc_file = popc_info[0];
+			if (!fs.existsSync(popc_file)) {
+				let pop_folder = population_Velkscala.input_popc_folder;
+				if (fs.existsSync(pop_folder)) {
+					let pop_files = fs.readdirSync(pop_folder);
+					let best_yr = -Infinity;
+					for (let f_i = 0; f_i < pop_files.length; f_i++) {
+						let m = pop_files[f_i].match(/^population_(-?\d+)\.png$/);
+						if (m) {
+							let y_num = parseInt(m[1], 10);
+							if (y_num <= local_year && y_num > best_yr) best_yr = y_num;
+						}
+					}
+					if (best_yr > -Infinity) popc_file = `${pop_folder}population_${best_yr}.png`;
+				}
+			}
+			let popc_raster = (fs.existsSync(popc_file)) ? GeoPNG.loadNumberRasterImage(popc_file, { format: popc_info[1] }) : null;
+			if (!raw_raster || !popc_raster) {
+				console.error(`[gini_Eoscala] Missing OLS or population raster for ${local_year}, skipping normalisation.`);
+				continue;
+			}
 			
 			let target_min = 0, target_max = 1;
 			let domain_name = "Global", sample_size = 0;
@@ -182,8 +206,19 @@ global.gini_Eoscala = class {
 			} else {
 				domain_name = "SubNGini";
 				let year_ginis = [];
+				let resolveSubNGiniVal = (years_obj, target_yr) => {
+					if (!years_obj) return NaN;
+					let v = parseFloat(years_obj[target_yr]);
+					if (v !== 0 && !isNaN(v)) return v;
+					let yrs = Object.keys(years_obj).map(Number).filter(n => !isNaN(n) && n <= target_yr).sort((a, b) => b - a);
+					for (let k = 0; k < yrs.length; k++) {
+						let fv = parseFloat(years_obj[yrs[k]]);
+						if (fv !== 0 && !isNaN(fv)) return fv;
+					}
+					return NaN;
+				};
 				Object.iterate(subngini_data, (region_key, years_obj) => {
-					let val = parseFloat(years_obj[local_year]);
+					let val = resolveSubNGiniVal(years_obj, local_year);
 					if (val !== 0 && !isNaN(val)) year_ginis.push(val);
 				});
 				sample_size = year_ginis.length;
@@ -240,7 +275,11 @@ global.gini_Eoscala = class {
 		
 		let subngini_obj = gini_OLS.getSubNGiniObject();
 		let areal_raster_path = gini_SubNGini.output_areal_raster;
-		let areal_raster = GeoPNG.loadImage(areal_raster_path);
+		let areal_raster = (fs.existsSync(areal_raster_path)) ? GeoPNG.loadImage(areal_raster_path) : null;
+		if (!areal_raster) {
+			console.error(`[gini_Eoscala] Missing SubNGini areal raster at ${areal_raster_path}`);
+			return;
+		}
 		
 		//Pre-index pixel indices for each mask colour key once
 		let geocode_pixel_indices = {};
@@ -280,17 +319,19 @@ global.gini_Eoscala = class {
 			}
 			
 			let normalised_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
-			let format_year = year > 2025 ? 2025 : year;
-			
-			let gdp_info = this.input_covariates_obj()["gdp_ppp"](format_year);
+			let gdp_info = this.input_covariates_obj()["gdp_ppp"](year);
 			let gdp_file = gdp_info[0];
 			let gdp_format = gdp_info[1];
-			let gdp_raster = GeoPNG.loadNumberRasterImage(gdp_file, { format: gdp_format });
+			let gdp_raster = (fs.existsSync(gdp_file)) ? GeoPNG.loadNumberRasterImage(gdp_file, { format: gdp_format }) : null;
 			
-			let popc_info = this.input_covariates_obj()["popc_"](format_year);
+			let popc_info = this.input_covariates_obj()["popc_"](year);
 			let popc_file = popc_info[0];
 			let popc_format = popc_info[1];
-			let popc_raster = GeoPNG.loadNumberRasterImage(popc_file, { format: popc_format });
+			let popc_raster = (fs.existsSync(popc_file)) ? GeoPNG.loadNumberRasterImage(popc_file, { format: popc_format }) : null;
+			if (!normalised_raster || !gdp_raster || !popc_raster) {
+				console.error(`[gini_Eoscala] Missing clamping inputs for ${year}, skipping.`);
+				continue;
+			}
 			
 			let is_gapminder = (year >= this.options.gapminder_domain[0] && year < this.options.subngini_domain[0]);
 			let target_gini_map = {};
@@ -310,6 +351,16 @@ global.gini_Eoscala = class {
 			} else {
 				Object.iterate(subngini_obj, (colour_key, local_value) => {
 					let region_gini = local_value?.[year];
+					if (region_gini === undefined || isNaN(region_gini)) {
+						let yrs = Object.keys(local_value || {}).map(Number).filter(n => !isNaN(n) && n <= year).sort((a, b) => b - a);
+						for (let k = 0; k < yrs.length; k++) {
+							let fv = local_value[yrs[k]];
+							if (fv !== undefined && !isNaN(fv) && fv !== 0) {
+								region_gini = fv;
+								break;
+							}
+						}
+					}
 					if (region_gini !== undefined && !isNaN(region_gini)) {
 						target_gini_map[colour_key] = region_gini;
 					}
@@ -370,13 +421,12 @@ global.gini_Eoscala = class {
 				return null;
 			}
 			
-			if (!fs.existsSync(smoothed_path)) {
+			if (options.overwrite || !fs.existsSync(smoothed_path)) {
 				console.log(`- Synthesizing Population-Masked Brush for Gapminder Target (${year}) ...`);
 				try {
 					let gapminder_mask = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 					let raw_target = GeoPNG.loadNumberRasterImage(clamped_path, { format: "float32" });
-					let format_year = year > 2025 ? 2025 : year;
-					let popc_info = this.input_covariates_obj()["popc_"](format_year);
+					let popc_info = this.input_covariates_obj()["popc_"](year);
 					let pop_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });
 					
 					let brushed_data = GeoPNG.dasymetricBlur({

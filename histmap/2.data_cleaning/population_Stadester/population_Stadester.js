@@ -74,6 +74,9 @@
      * @returns {Array<number>}
      */
     static get resolved_hyde_years () {
+      if (global.config?.defines?.NWM?.years && config.defines.NWM.years.length > 0)
+        return config.defines.NWM.years.slice().sort((a, b) => a - b);
+
       let default_years = (typeof population_Stadester_uud !== "undefined" && population_Stadester_uud.getDefaultHYDEYears) ?
         population_Stadester_uud.getDefaultHYDEYears() : [1800];
       
@@ -748,7 +751,7 @@
       
       //Declare local instance variables
       let hyde_years = this.resolved_hyde_years;
-      let years = options.years || hyde_years.filter(y => y >= -10000 && y <= 2025);
+      let years = options.years || hyde_years;
       
       this.ensureDirectories();
       
@@ -773,7 +776,7 @@
       
       //Declare local instance variables
       let hyde_years = this.resolved_hyde_years;
-      let years = options.years || hyde_years.filter(y => y >= -10000 && y <= 2025);
+      let years = options.years || hyde_years;
       
       this.ensureDirectories();
       
@@ -798,7 +801,7 @@
       
       //Declare local instance variables
       let hyde_years = this.resolved_hyde_years;
-      let years = options.years || hyde_years.filter(y => y >= -10000 && y <= 2025);
+      let years = options.years || hyde_years;
       
       this.ensureDirectories();
       

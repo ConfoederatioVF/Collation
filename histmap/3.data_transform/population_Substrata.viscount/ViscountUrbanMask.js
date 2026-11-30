@@ -52,7 +52,8 @@
       let uopp_grid;
       let uopp_path = path.resolve(
         root,
-        cov_paths.hyde_uopp_raster || "histmap/2.data_cleaning/landuse_HYDE/rasters/uopp_2023AD.png"
+        cov_paths.hyde_uopp_raster || ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+          landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
       );
       let uopp_threshold = (cov_paths.urban_uopp_threshold !== undefined) ?
         Number(cov_paths.urban_uopp_threshold) : 10.0;

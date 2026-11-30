@@ -89,13 +89,16 @@
       let valid_indices = mask_data.valid_indices;
 
       //Function body
+      let hollinger_root = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters");
+      let resolveLu = (k) => (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+        landuse_HYDE.getLandUseRasterPath(k, year) : path.join(hollinger_root, k, `${k}${hyde_lbl}.png`);
       let rurc_grid = fs.existsSync(rurc_path) ?
         ViscountHUResidualHelpers.readCachedGlobalFloat(rurc_path, total_px, cache) : null;
-      let crp_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(path.join(hyde_raw_dir, `cropland${hyde_lbl}.png`), total_px, cache);
-      let irr_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(path.join(hyde_raw_dir, `tot_irri${hyde_lbl}.png`), total_px, cache);
-      let rice_path = path.join(hyde_raw_dir, `tot_rice${hyde_lbl}.png`);
+      let crp_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("cropland"), total_px, cache);
+      let irr_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("tot_irri"), total_px, cache);
+      let rice_path = resolveLu("tot_rice");
       let rice_grid = fs.existsSync(rice_path) ? ViscountHUResidualHelpers.readCachedGlobalFloat(rice_path, total_px, cache) : null;
-      let grz_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(path.join(hyde_raw_dir, `grazing${hyde_lbl}.png`), total_px, cache);
+      let grz_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("grazing"), total_px, cache);
 
       for (let i = 0; i < n_valid; i++) {
         let gidx = valid_indices[i];

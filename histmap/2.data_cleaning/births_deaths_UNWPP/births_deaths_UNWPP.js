@@ -176,7 +176,8 @@ global.births_deaths_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		let unwpp_years = (options.years) ? options.years : age_sex_UNWPP.unwpp_years;
+		let unwpp_years = (options.years) ?
+			options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years;
 		let kummu_years = births_deaths_Kummu.years;
 		let kummu_min_year = kummu_years[0];
 		let kummu_max_year = kummu_years[kummu_years.length - 1];
@@ -210,6 +211,8 @@ global.births_deaths_UNWPP = class {
 				let base_births_path = `${births_deaths_Kummu.output_births_folder}births_${base_year}.png`;
 				let base_deaths_path = `${births_deaths_Kummu.output_deaths_folder}deaths_${base_year}.png`;
 				let base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${base_year}.png`;
+				if (!fs.existsSync(base_popc_path) && global.population_Velkscala?.input_popc_folder)
+					base_popc_path = `${population_Velkscala.input_popc_folder}population_${base_year}.png`;
 				
 				if (!fs.existsSync(base_births_path) || !fs.existsSync(base_deaths_path) || !fs.existsSync(base_popc_path)) {
 					console.warn(`[WARN] Missing Kummu/Stadester base rasters for base year ${base_year}. Skipping ${local_year}.`);
@@ -241,6 +244,8 @@ global.births_deaths_UNWPP = class {
 			
 			//Load target-year Stadestér population anchor raster
 			let target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
+			if (!fs.existsSync(target_popc_path) && global.population_Velkscala?.input_popc_folder)
+				target_popc_path = `${population_Velkscala.input_popc_folder}population_${local_year}.png`;
 			if (!fs.existsSync(target_popc_path)) continue;
 			let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 			
@@ -395,7 +400,8 @@ global.births_deaths_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		let unwpp_years = (options.years) ? options.years : age_sex_UNWPP.unwpp_years;
+		let unwpp_years = (options.years) ?
+			options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years;
 		
 		//Define the three raster series to clamp: [intermediate_path, output_path, UNWPP total accessor]
 		let raster_series = [
@@ -408,8 +414,10 @@ global.births_deaths_UNWPP = class {
 		for (let y = 0; y < unwpp_years.length; y++) {
 			let local_year = unwpp_years[y];
 			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
+			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
+				pop_path = `${population_Velkscala.input_popc_folder}population_${local_year}.png`;
 			
-			//Guard clause if no Stadestér temporal anchor exists for this year
+			//Guard clause if no Stadestér/Velkscala temporal anchor exists for this year
 			if (!fs.existsSync(pop_path)) continue;
 			
 			console.log(`Processing Stadester clamping of births/deaths for year: ${local_year}`);

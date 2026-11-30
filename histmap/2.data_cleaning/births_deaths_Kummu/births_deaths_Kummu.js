@@ -74,6 +74,12 @@ global.births_deaths_Kummu = class {
 		for (let i = 0; i < years_list.length; i++) {
 			let current_year = years_list[i];
 			let local_stadester_path = `${population_Stadester.input_popc_folder}stadester_population_${current_year}.png`;
+			if (!fs.existsSync(local_stadester_path) && global.population_Velkscala?.input_popc_folder)
+				local_stadester_path = `${population_Velkscala.input_popc_folder}population_${current_year}.png`;
+			if (!fs.existsSync(local_stadester_path)) {
+				console.warn(`[WARN] Missing Stadestér/Velkscala population raster for Kummu year ${current_year}. Skipping.`);
+				continue;
+			}
 			
 			let local_stadester_popc_raster = GeoPNG.loadNumberRasterImage(local_stadester_path, {
 				format: "float32"

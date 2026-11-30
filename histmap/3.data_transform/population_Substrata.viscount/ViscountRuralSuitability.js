@@ -105,8 +105,10 @@
       let hab_cache = arg5_hab_cache;
 
       //Declare local instance variables
+      let nwm_years = (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) : [0, 900, 1500];
       let hyde_years = (config.kriging_config && config.kriging_config.all_hyde_years) ?
-        config.kriging_config.all_hyde_years : [0, 900, 1500];
+        config.kriging_config.all_hyde_years : nwm_years;
       let matched = [];
       let n_valid = mask_data.valid_cell_count;
       let out = new Float32Array(n_valid);

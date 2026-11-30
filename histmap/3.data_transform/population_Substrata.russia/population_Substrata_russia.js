@@ -96,38 +96,129 @@
       let rus_path = path.join(rus_folder, `popc_${year}.png`);
 
       //Function body
-      if (year <= 1900) {
-        if (fs.existsSync(rus_path)) {
-          let rus_png = PNG.sync.read(fs.readFileSync(rus_path));
-          let rus_dv = new DataView(rus_png.data.buffer, rus_png.data.byteOffset, rus_png.data.byteLength);
+      let loadKrigedDomainValid = (arg0_folder, arg1_dom_code, arg2_target_yr) => {
+        let exact_path = path.join(arg0_folder, `popc_${arg2_target_yr}.png`);
+        if (fs.existsSync(exact_path)) {
+          let png = PNG.sync.read(fs.readFileSync(exact_path));
+          let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
           for (let i = 0; i < context.n_valid; i++) {
             let idx = context.valid_indices[i];
-            if (context.pixel_domain[idx] !== 1) continue;
-            let val = this.readPositiveFloat32(rus_png.data, rus_dv, idx*4);
+            if (context.pixel_domain[idx] !== arg1_dom_code) continue;
+            let val = this.readPositiveFloat32(png.data, dv, idx*4);
             if (val > 0) mosaic_valid[i] = val;
           }
+          return;
         }
 
-        if (fs.existsSync(bu_path)) {
-          let bu_png = PNG.sync.read(fs.readFileSync(bu_path));
-          let bu_dv = new DataView(bu_png.data.buffer, bu_png.data.byteOffset, bu_png.data.byteLength);
+        if (!context._kriged_avail_cache) context._kriged_avail_cache = {};
+        if (!context._kriged_avail_cache[arg0_folder]) {
+          let avail = [];
+          if (fs.existsSync(arg0_folder)) {
+            let files = fs.readdirSync(arg0_folder);
+            for (let i = 0; i < files.length; i++) {
+              let m = files[i].match(/^popc_(-?\d+)\.png$/);
+              if (m) avail.push(parseInt(m[1]));
+            }
+            avail.sort((a, b) => a - b);
+          }
+          context._kriged_avail_cache[arg0_folder] = avail;
+        }
+
+        let avail = context._kriged_avail_cache[arg0_folder];
+        if (avail.length === 0) return;
+
+        let y0 = avail[0];
+        let y1 = avail[avail.length - 1];
+        if (arg2_target_yr <= y0) {
+          y1 = y0;
+        } else if (arg2_target_yr >= y1) {
+          y0 = y1;
+        } else {
+          for (let i = 0; i < avail.length - 1; i++)
+            if (arg2_target_yr >= avail[i] && arg2_target_yr <= avail[i + 1]) {
+              y0 = avail[i];
+              y1 = avail[i + 1];
+              break;
+            }
+        }
+
+        let getDomPng = (y) => {
+          let ck = `${arg0_folder}::${y}`;
+          if (!context._kriged_png_cache) context._kriged_png_cache = {};
+          if (!context._kriged_png_cache[ck]) {
+            let fp = path.join(arg0_folder, `popc_${y}.png`);
+            if (fs.existsSync(fp)) {
+              let existing_keys = Object.keys(context._kriged_png_cache);
+              let prefix = `${arg0_folder}::`;
+              for (let k_i = 0; k_i < existing_keys.length; k_i++) {
+                let ek = existing_keys[k_i];
+                if (ek.startsWith(prefix) && ek !== `${prefix}${y0}` && ek !== `${prefix}${y1}`)
+                  delete context._kriged_png_cache[ek];
+              }
+              let p = PNG.sync.read(fs.readFileSync(fp));
+              context._kriged_png_cache[ck] = { png: p, dv: new DataView(p.data.buffer, p.data.byteOffset, p.data.byteLength) };
+            }
+          }
+          return context._kriged_png_cache[ck] || null;
+        };
+
+        let p0 = getDomPng(y0);
+        if (!p0) return;
+        if (y0 === y1) {
           for (let i = 0; i < context.n_valid; i++) {
             let idx = context.valid_indices[i];
-            if (context.pixel_domain[idx] !== 2) continue;
-            let val = this.readPositiveFloat32(bu_png.data, bu_dv, idx*4);
+            if (context.pixel_domain[idx] !== arg1_dom_code) continue;
+            let val = this.readPositiveFloat32(p0.png.data, p0.dv, idx*4);
             if (val > 0) mosaic_valid[i] = val;
           }
+          return;
         }
+
+        let p1 = getDomPng(y1);
+        if (!p1) return;
+        let t = (arg2_target_yr - y0)/(y1 - y0);
+        for (let i = 0; i < context.n_valid; i++) {
+          let idx = context.valid_indices[i];
+          if (context.pixel_domain[idx] !== arg1_dom_code) continue;
+          let v0 = this.readPositiveFloat32(p0.png.data, p0.dv, idx*4);
+          let v1 = this.readPositiveFloat32(p1.png.data, p1.dv, idx*4);
+          let val = (1 - t)*v0 + t*v1;
+          if (val > 0) mosaic_valid[i] = val;
+        }
+      };
+
+      if (year <= 1900) {
+        loadKrigedDomainValid(rus_folder, 1, year);
+        loadKrigedDomainValid(bu_folder, 2, year);
       } else {
         if (!context._cached_mosaic_1900)
           context._cached_mosaic_1900 = this.B_mosaicKrigedSubstrataForYear(context, 1900);
 
-        let ghsl_year = Math.max(1975, Math.min(2025, year));
-        let ghsl_path = path.join(
-          context.root_dir,
-          "histmap/2.data_cleaning/population_GHSL/cleaned_rasters",
-          `GHS_POP_${ghsl_year}.png`
-        );
+        let ghsl_dir = path.join(context.root_dir, "histmap/2.data_cleaning/population_GHSL/cleaned_rasters");
+        if (!context._ghsl_avail_years) {
+          let g_yrs = [];
+          if (fs.existsSync(ghsl_dir)) {
+            let g_files = fs.readdirSync(ghsl_dir);
+            for (let i = 0; i < g_files.length; i++) {
+              let m = g_files[i].match(/^GHS_POP_(-?\d+)\.png$/);
+              if (m) g_yrs.push(parseInt(m[1]));
+            }
+            g_yrs.sort((a, b) => a - b);
+          }
+          context._ghsl_avail_years = g_yrs;
+        }
+
+        let g_yrs = context._ghsl_avail_years;
+        let max_ghsl_yr = (g_yrs.length > 0) ? g_yrs[g_yrs.length - 1] : 2025;
+        let min_ghsl_yr = (g_yrs.length > 0) ? g_yrs[0] : 1975;
+        let ghsl_year = Math.max(min_ghsl_yr, Math.min(max_ghsl_yr, year));
+        if (g_yrs.length > 0 && !g_yrs.includes(ghsl_year)) {
+          let best_g = min_ghsl_yr;
+          for (let i = 0; i < g_yrs.length; i++)
+            if (g_yrs[i] <= year) best_g = g_yrs[i];
+          ghsl_year = best_g;
+        }
+        let ghsl_path = path.join(ghsl_dir, `GHS_POP_${ghsl_year}.png`);
         let r1_path = path.join(
           context.root_dir,
           "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_outliers_removed",
@@ -557,7 +648,8 @@
         context.root_dir,
         "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_3.scaled_to_global"
       );
-      let hyde_years = (options.hyde_years) ? options.hyde_years : context.hyde_years;
+      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : context.hyde_years));
       let regions_folder = path.join(
         context.root_dir,
         "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions"
@@ -763,7 +855,8 @@
       let active_zones_series = [];
       let calibrated_series = [];
       let context = this.A_loadManifestAndMasks(options);
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : context.hyde_years);
+      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : context.hyde_years));
       let mosaic_mod = global.ViscountSubstrataMosaic || require(path.resolve(__dirname, "../population_Substrata.viscount/ViscountSubstrataMosaic.js")).ViscountSubstrataMosaic;
       let n_valid = context.n_valid;
       let n_years = hyde_years.length;
@@ -793,6 +886,7 @@
         w_int_series.push(cal_obj.w_int || null);
         zone_targets_series.push(cal_obj.zone_targets);
       }
+      context._kriged_png_cache = null;
 
       let temporally_smoothed = calibrated_series.map((arr) => new Float32Array(arr));
       for (let t = 1; t < n_years - 1; t++) {

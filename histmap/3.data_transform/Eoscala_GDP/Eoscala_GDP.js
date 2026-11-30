@@ -41,7 +41,8 @@
       let geocode_obj = admin_modern.getISO3ColourcodesObject();
       let geocodes_raster_path = admin_modern.input_geocodes_raster;
       let gdp_obj = this.getGDPObject();
-      let hyde_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let hyde_years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.input_gdp_pc_folder) : this.input_gdp_pc_folder;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       let target_years = [];
@@ -193,7 +194,8 @@
       
       //Declare local instance variables
       let invalid_years = [];
-      let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       
       if (!fs.existsSync(this.intermediate_ols_folder))
         fs.mkdirSync(this.intermediate_ols_folder, { recursive: true });
@@ -271,7 +273,8 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let hyde_years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_ols_rasters_folder) : this.intermediate_ols_rasters_folder;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       let target_years = [];
@@ -328,7 +331,8 @@
       let landarea_raster = GeoPNG.loadNumberRasterImage(landarea_file, { format: "int32" });
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_pc_estimates_folder) : this.intermediate_pc_estimates_folder;
       let thresholds = {};
-      let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       
       if (!fs.existsSync(out_dir)) fs.mkdirSync(out_dir, { recursive: true });
       
@@ -358,14 +362,21 @@
           if (!thresholds[year]) return null;
           let prev_max = thresholds[years[Math.max(0, years.indexOf(year) - 1)]] || 0;
           
-          let first_pass_path = `${this.input_gdp_pc_folder}${this.pc_prefix}_${year}.png`;
           let second_pass_path = `${this.intermediate_ols_rasters_folder}OLS_${this.pc_prefix}_${year}.png`;
           let pop_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
           let output_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${year}.png`;
+
+          if (!fs.existsSync(second_pass_path) || !fs.existsSync(pop_path)) {
+            console.error(`[${this.pc_prefix}] Missing OLS or population raster for ${year}, skipping Step D.`);
+            return null;
+          }
           
-          let first_pass_raster = GeoPNG.loadNumberRasterImage(first_pass_path, { format: "float32" });
           let second_pass_raster = GeoPNG.loadNumberRasterImage(second_pass_path, { format: "float32" });
           let pop_raster = GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" });
+          if (!second_pass_raster || !pop_raster) {
+            console.error(`[${this.pc_prefix}] Failed to decode OLS or population raster for ${year}, skipping Step D.`);
+            return null;
+          }
           
           //Tukey's fences with log-tail normalisation
           let regularised_pc = GeoPNG.regulariseLogTail({
@@ -407,7 +418,8 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let hyde_years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_gdp_interpolated) : this.intermediate_gdp_interpolated;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       let sedac_domain = [1800, 1990];
@@ -620,7 +632,8 @@
       let geocode_obj = admin_modern.getISO3ColourcodesObject();
       let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
       let gdp_national_obj = this.getGDPObject();
-      let hyde_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let hyde_years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       let out_dir_national = (typeof path !== "undefined") ? path.resolve(this.intermediate_gdp_scaled_to_national) : this.intermediate_gdp_scaled_to_national;
       let out_dir_pc = (typeof path !== "undefined") ? path.resolve(this.output_gdp_pc_folder) : this.output_gdp_pc_folder;
       let previous_max_pc = 0;
@@ -639,12 +652,14 @@
           local_input_file_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`;
         if (!fs.existsSync(local_input_file_path)) continue;
         
-        let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
         let local_popc_file_path = `${population_Velkscala.input_popc_folder}population_${current_year}.png`;
+        if (!fs.existsSync(local_popc_file_path)) {
+          console.error(`[${this.pc_prefix}] Missing population raster for ${current_year}, skipping Step H pre-pass.`);
+          continue;
+        }
+        let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
         let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_file_path, { format: "float32" });
-        let local_urbc_file_path = `${population_Velkscala.input_urbc_folder}population_urban_${current_year}.png`;
-        let local_urbc_raster = (fs.existsSync(local_urbc_file_path)) ?
-          GeoPNG.loadNumberRasterImage(local_urbc_file_path, { format: "float32" }) : null;
+        if (!local_input_raster || !local_popc_raster) continue;
         
         let country_stats = {};
         let current_max_pc = 0;
@@ -755,12 +770,11 @@
             `${this.intermediate_gdp_interpolated}${this.prefix}_${year}.png`;
           if (!fs.existsSync(local_input_file_path))
             local_input_file_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${year}.png`;
-          let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
           let local_popc_file_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
+          if (!fs.existsSync(local_input_file_path) || !fs.existsSync(local_popc_file_path)) return null;
+          let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
           let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_file_path, { format: "float32" });
-          let local_urbc_file_path = `${population_Velkscala.input_urbc_folder}population_urban_${year}.png`;
-          let local_urbc_raster = (fs.existsSync(local_urbc_file_path)) ?
-            GeoPNG.loadNumberRasterImage(local_urbc_file_path, { format: "float32" }) : null;
+          if (!local_input_raster || !local_popc_raster) return null;
           let local_output_pc = `${this.output_gdp_pc_folder}${this.pc_prefix}_${year}.png`;
           let local_output_total = `${this.intermediate_gdp_scaled_to_national}${this.prefix}_${year}.png`;
           let is_total_raster = local_input_file_path.includes(this.prefix + "_") && !local_input_file_path.includes(this.pc_prefix + "_") && !local_input_file_path.includes("interpolated") && !local_input_file_path.includes("sedac_blended");
@@ -877,7 +891,8 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
-      let hyde_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+      let hyde_years = (options.years) ? options.years :
+        ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
       let missing_years = [];
       
       for (let i = 0; i < hyde_years.length; i++) {
@@ -934,7 +949,10 @@
       
       //4. Calibrate per-capita GDP to national targets FIRST, then aggregate Total GDP downstream
       if (!options.exclude.includes("H")) await this.H_scaleGDPRastersToNational(options);
-      if (!options.exclude.includes("I")) await this.I_recalculateGDP_pcRasters(options);
+      if (!options.exclude.includes("I")) {
+        let i_options = (!options.exclude.includes("H")) ? { ...options, overwrite: false } : options;
+        await this.I_recalculateGDP_pcRasters(i_options);
+      }
     }
   };
 }

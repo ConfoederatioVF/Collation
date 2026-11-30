@@ -42,10 +42,12 @@
 
       //Declare local instance variables
       let composite_hab = new Float32Array(mask_data.valid_cell_count);
-      let default_hyde_years = [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0, 500, 1000, 1400, 1600, 1750, 1850, 1900];
+      let nwm_years = (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) :
+        [-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000, 0, 500, 1000, 1400, 1600, 1750, 1850, 1900];
       let hyde_years = (config.kriging_config && Array.isArray(config.kriging_config.all_hyde_years)) ?
         config.kriging_config.all_hyde_years :
-        ((config.kriging_config && Array.isArray(config.kriging_config.hyde_years)) ? config.kriging_config.hyde_years : default_hyde_years);
+        ((config.kriging_config && Array.isArray(config.kriging_config.hyde_years)) ? config.kriging_config.hyde_years : nwm_years);
       let matched_years = [];
       let n_valid = mask_data.valid_cell_count;
       let p_end = (period_config.approx_end_year !== undefined) ? period_config.approx_end_year : period_config.representative_year;

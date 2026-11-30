@@ -370,7 +370,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
             }
           } else {
             let b_key = cid_to_bairoch_key[cid] || null;
-            if (b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
+            if (year >= 1750 && b_key && typeof professions_Bairoch !== "undefined" && professions_Bairoch.applyBairochTarget) {
               target = professions_Bairoch.applyBairochTarget(b_key, struct_target, year, sex);
             } else {
               target = struct_target;
@@ -416,6 +416,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
         let agg_t1 = agg_t[olivetti_categories[1]];
         let agg_t2 = agg_t[olivetti_categories[2]];
         let agg_t3 = agg_t[olivetti_categories[3]];
+        let agg_t_niw = agg_t["not_in_work"];
 
         for (let j = 0; j < data_len; j++) {
           let pop = pop_raster[j];
@@ -483,6 +484,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
           agg_t1[j] += a1;
           agg_t2[j] += a2;
           agg_t3[j] += a3;
+          if (agg_t_niw) agg_t_niw[j] += aniw;
         }
 
         for (let i = 0; i < categories.length; i++) {

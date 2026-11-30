@@ -67,7 +67,9 @@
       //Declare local instance variables
       let ccf_cfg = (context.manifest && context.manifest.county_census_frontier && context.manifest.county_census_frontier.enabled) ? context.manifest.county_census_frontier : null;
       let ccf_cls = global.ViscountCountyCensusFrontier || null;
-      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : context.hyde_years);
+      let nwm_years = (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) : context.hyde_years;
+      let hyde_years = (options.years) ? options.years : ((options.hyde_years) ? options.hyde_years : nwm_years);
       let n_valid = context.n_valid;
       let out_folder = (options.output_folder) ? options.output_folder :
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
@@ -139,7 +141,27 @@
         let rural_valid = new Float32Array(n_valid);
         let loaded_ghsl = false;
         if (is_ghsl_era) {
-          let ghsl_file = path.join(context.root_dir, "histmap/2.data_cleaning/population_GHSL/cleaned_rasters", `GHS_POP_${yr}.png`);
+          let ghsl_dir = path.join(context.root_dir, "histmap/2.data_cleaning/population_GHSL/cleaned_rasters");
+          let ghsl_file = path.join(ghsl_dir, `GHS_POP_${yr}.png`);
+          if (!fs.existsSync(ghsl_file) && fs.existsSync(ghsl_dir)) {
+            if (!context._ghsl_avail_years) {
+              let g_yrs = [];
+              let g_files = fs.readdirSync(ghsl_dir);
+              for (let g_i = 0; g_i < g_files.length; g_i++) {
+                let m = g_files[g_i].match(/^GHS_POP_(-?\d+)\.png$/);
+                if (m) g_yrs.push(parseInt(m[1]));
+              }
+              g_yrs.sort((a, b) => a - b);
+              context._ghsl_avail_years = g_yrs;
+            }
+            let g_yrs = context._ghsl_avail_years;
+            if (g_yrs.length > 0) {
+              let best_g = g_yrs[0];
+              for (let g_i = 0; g_i < g_yrs.length; g_i++)
+                if (g_yrs[g_i] <= yr) best_g = g_yrs[g_i];
+              ghsl_file = path.join(ghsl_dir, `GHS_POP_${best_g}.png`);
+            }
+          }
           if (fs.existsSync(ghsl_file)) {
             let g_png = PNG.sync.read(fs.readFileSync(ghsl_file));
             let g_dv = new DataView(g_png.data.buffer, g_png.data.byteOffset, g_png.data.byteLength);
@@ -152,18 +174,92 @@
           }
         }
         if (!loaded_ghsl) {
+          if (!context._visc_avail_years_cache) context._visc_avail_years_cache = {};
+          if (!context._visc_png_cache) context._visc_png_cache = {};
           for (let s = 0; s < source_keys.length; s++) {
             let src_cfg = context.manifest.substrata_sources[source_keys[s]];
             let src_dom = (src_cfg.domain_code !== undefined) ? src_cfg.domain_code : (s + 1);
-            let src_file = path.join(context.root_dir, src_cfg.rasters_folder, `popc_${yr}.png`);
-            if (!fs.existsSync(src_file)) continue;
-            let s_png = PNG.sync.read(fs.readFileSync(src_file));
-            let s_dv = new DataView(s_png.data.buffer, s_png.data.byteOffset, s_png.data.byteLength);
-            for (let x = 0; x < n_valid; x++) {
-              let idx = context.valid_indices[x];
-              if (context.pixel_domain[idx] !== src_dom) continue;
-              let val = this.readPositiveFloat32(s_png.data, s_dv, idx*4);
-              if (val > 0) rural_valid[x] = val;
+            let src_dir = path.join(context.root_dir, src_cfg.rasters_folder);
+            let src_file = path.join(src_dir, `popc_${yr}.png`);
+            if (fs.existsSync(src_file)) {
+              let s_png = PNG.sync.read(fs.readFileSync(src_file));
+              let s_dv = new DataView(s_png.data.buffer, s_png.data.byteOffset, s_png.data.byteLength);
+              for (let x = 0; x < n_valid; x++) {
+                let idx = context.valid_indices[x];
+                if (context.pixel_domain[idx] !== src_dom) continue;
+                let val = this.readPositiveFloat32(s_png.data, s_dv, idx*4);
+                if (val > 0) rural_valid[x] = val;
+              }
+            } else if (fs.existsSync(src_dir)) {
+              if (!context._visc_avail_years_cache[src_dir]) {
+                let yrs = [];
+                let files = fs.readdirSync(src_dir);
+                for (let f_i = 0; f_i < files.length; f_i++) {
+                  let m = files[f_i].match(/^popc_(-?\d+)\.png$/);
+                  if (m) yrs.push(parseInt(m[1]));
+                }
+                yrs.sort((a, b) => a - b);
+                context._visc_avail_years_cache[src_dir] = yrs;
+              }
+              let avail = context._visc_avail_years_cache[src_dir];
+              if (avail.length === 0) continue;
+
+              let y0 = avail[0];
+              let y1 = avail[avail.length - 1];
+              if (yr <= y0) {
+                y1 = y0;
+              } else if (yr >= y1) {
+                y0 = y1;
+              } else {
+                for (let k = 0; k < avail.length - 1; k++)
+                  if (yr >= avail[k] && yr <= avail[k + 1]) {
+                    y0 = avail[k];
+                    y1 = avail[k + 1];
+                    break;
+                  }
+              }
+
+              let getCachedSrc = (target_y) => {
+                let ck = `${src_dir}::${target_y}`;
+                if (!context._visc_png_cache[ck]) {
+                  let fp = path.join(src_dir, `popc_${target_y}.png`);
+                  if (fs.existsSync(fp)) {
+                    let existing_keys = Object.keys(context._visc_png_cache);
+                    let prefix = `${src_dir}::`;
+                    for (let k_i = 0; k_i < existing_keys.length; k_i++) {
+                      let ek = existing_keys[k_i];
+                      if (ek.startsWith(prefix) && ek !== `${prefix}${y0}` && ek !== `${prefix}${y1}`)
+                        delete context._visc_png_cache[ek];
+                    }
+                    let p = PNG.sync.read(fs.readFileSync(fp));
+                    context._visc_png_cache[ck] = { png: p, dv: new DataView(p.data.buffer, p.data.byteOffset, p.data.byteLength) };
+                  }
+                }
+                return context._visc_png_cache[ck] || null;
+              };
+
+              let b0 = getCachedSrc(y0);
+              if (!b0) continue;
+              if (y0 === y1) {
+                for (let x = 0; x < n_valid; x++) {
+                  let idx = context.valid_indices[x];
+                  if (context.pixel_domain[idx] !== src_dom) continue;
+                  let val = this.readPositiveFloat32(b0.png.data, b0.dv, idx*4);
+                  if (val > 0) rural_valid[x] = val;
+                }
+              } else {
+                let b1 = getCachedSrc(y1);
+                if (!b1) continue;
+                let t = (yr - y0)/(y1 - y0);
+                for (let x = 0; x < n_valid; x++) {
+                  let idx = context.valid_indices[x];
+                  if (context.pixel_domain[idx] !== src_dom) continue;
+                  let v0 = this.readPositiveFloat32(b0.png.data, b0.dv, idx*4);
+                  let v1 = this.readPositiveFloat32(b1.png.data, b1.dv, idx*4);
+                  let val = (1 - t)*v0 + t*v1;
+                  if (val > 0) rural_valid[x] = val;
+                }
+              }
             }
           }
         }
@@ -370,6 +466,7 @@
         urban_series.push(urban_valid);
         zone_targets_series.push(zone_targets_by_id);
       }
+      context._visc_png_cache = null;
 
       for (let t = 0; t < hyde_years.length; t++) {
         let yr = hyde_years[t];
@@ -780,7 +877,8 @@
       return {
         fallback_hab_mask: fallback_hab_mask,
         height: height,
-        hyde_years: manifest_obj.hyde_years || [],
+        hyde_years: (global.config?.defines?.NWM?.years) ?
+          config.defines.NWM.years.slice().sort((a, b) => a - b) : (manifest_obj.hyde_years || []),
         key: proj_cfg.key,
         macro_entry: manifest_obj.macro_mask ? loadMaskGroup([manifest_obj.macro_mask])[0] || null : null,
         manifest: manifest_obj,

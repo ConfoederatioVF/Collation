@@ -146,8 +146,11 @@
 		for (let key in all_coefficients) {
 			let local_val = Math.weightedGeometricMean(all_coefficients[key]);
 			
-			if (options.weighting_function)
+			if (options.weighting_function) {
 				local_val = options.weighting_function(local_val);
+			} else if (options.weighting_mode === "abs") {
+				local_val = Math.abs(local_val);
+			}
 			if (local_val === null || isNaN(local_val) || !isFinite(local_val))
 				local_val = 0;
 			
@@ -606,8 +609,11 @@
 			//User directive: any coefficients over 1 or under -1 are erroneous in % space
 			if (options.clamp_percentage && (raw_beta > 1 || raw_beta < -1)) raw_beta = 0;
 			
-			if (options.weighting_function)
+			if (options.weighting_function) {
 				raw_beta = options.weighting_function(raw_beta);
+			} else if (options.weighting_mode === "abs") {
+				raw_beta = Math.abs(raw_beta);
+			}
 				
 			coefficients_obj[keys[j]] = raw_beta;
 		}

@@ -4,25 +4,25 @@ global.GDP_PPP_SEDAC = class {
 	static intermediate_ols_folder = `${h2}/GDP_PPP_SEDAC/OLS/`;
 	static years = Array.getFilledDomain(1990, 2022);
 	
-	//Hyde; Stadestér formatters
-	static hf = () => `${landuse_HYDE.bf}/rasters/`;
+	//Hollinger (land-use); Stadestér (demographics) formatters
+	static hf = () => landuse_HYDE.hollinger_landuse_folder;
 	static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
 	static sf = () => population_Stadester;
 	static covariates_obj = {
-		//LU (Land Use)
-		"conv_rangeland": (y) => [`${this.hf()}/conv_rangeland${this.hf1(y)}.png`, "float32"],
-		"cropland": (y) => [`${this.hf()}/cropland${this.hf1(y)}.png`, "float32"],
-		"grazing": (y) => [`${this.hf()}/grazing${this.hf1(y)}.png`, "float32"],
-		"ir_norice": (y) => [`${this.hf()}/ir_norice${this.hf1(y)}.png`, "float32"],
-		"ir_rice": (y) => [`${this.hf()}/ir_rice${this.hf1(y)}.png`, "float32"],
-		"pasture": (y) => [`${this.hf()}/pasture${this.hf1(y)}.png`, "float32"],
-		"rangeland": (y) => [`${this.hf()}/rangeland${this.hf1(y)}.png`, "float32"],
-		"rf_norice": (y) => [`${this.hf()}/rf_norice${this.hf1(y)}.png`, "float32"],
-		"rf_rice": (y) => [`${this.hf()}/rf_rice${this.hf1(y)}.png`, "float32"],
-		"tot_irri": (y) => [`${this.hf()}/tot_irri${this.hf1(y)}.png`, "float32"],
-		"tot_rainfed": (y) => [`${this.hf()}/tot_rainfed${this.hf1(y)}.png`, "float32"],
-		"tot_rice": (y) => [`${this.hf()}/tot_rice${this.hf1(y)}.png`, "float32"],
-		"uopp_": (y) => [`${this.hf()}/uopp_${this.hf1(y)}.png`, "float32"],
+		//LU (Land Use - Hollinger)
+		"conv_rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("conv_rangeland", y), "float32"],
+		"cropland": (y) => [landuse_HYDE.getLandUseRasterPath("cropland", y), "float32"],
+		"grazing": (y) => [landuse_HYDE.getLandUseRasterPath("grazing", y), "float32"],
+		"ir_norice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_norice", y), "float32"],
+		"ir_rice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_rice", y), "float32"],
+		"pasture": (y) => [landuse_HYDE.getLandUseRasterPath("pasture", y), "float32"],
+		"rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("rangeland", y), "float32"],
+		"rf_norice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_norice", y), "float32"],
+		"rf_rice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_rice", y), "float32"],
+		"tot_irri": (y) => [landuse_HYDE.getLandUseRasterPath("tot_irri", y), "float32"],
+		"tot_rainfed": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rainfed", y), "float32"],
+		"tot_rice": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rice", y), "float32"],
+		"uopp_": (y) => [landuse_HYDE.getLandUseRasterPath("uopp_", y), "float32"],
 		
 		//POP (Demographics)
 		//We only include popd_, rurc_, urbc_ to prevent double-counting pops

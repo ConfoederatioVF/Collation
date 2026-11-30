@@ -22,8 +22,11 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
+      let nwm_years = (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.hyde_years;
       let hyde_years = (options.years) ?
-        options.years : landuse_HYDE.hyde_years;
+        options.years : nwm_years;
+      let anchor_obj = {};
       let return_obj = {};
       let world_pop_obj = JSON5.parse(fs.readFileSync(this.input_global_population_json, "utf8"));
       
@@ -37,9 +40,35 @@
       });
       
       //Iterate over all years in return_obj and set them to their weighted geometric mean
-      Object.iterate(return_obj, (local_key, local_value) =>
-        return_obj[local_key] = Math.weightedGeometricMean(local_value));
+      Object.iterate(return_obj, (local_key, local_value) => {
+        let gmean = Math.weightedGeometricMean(local_value);
+        return_obj[local_key] = gmean;
+        anchor_obj[parseInt(local_key)] = gmean;
+      });
+      
+      let anchor_years = Object.keys(anchor_obj).map(Number).filter(Number.isFinite).sort((a, b) => a - b);
+      let min_anchor = anchor_years[0];
+      let max_anchor = anchor_years[anchor_years.length - 1];
+      let prev_anchor = anchor_years[Math.max(0, anchor_years.length - 6)];
+      let dt_anchor = Math.max(1, max_anchor - prev_anchor);
+      let trailing_cagr = (anchor_obj[prev_anchor] > 0 && anchor_obj[max_anchor] > 0) ?
+        Math.pow(anchor_obj[max_anchor]/anchor_obj[prev_anchor], 1/dt_anchor) - 1 : 0;
+      trailing_cagr = Math.min(0.05, Math.max(-0.05, trailing_cagr));
+      
       return_obj = Object.cubicSplineInterpolation(return_obj, { years: hyde_years });
+      
+      //Extrapolate/clamp outside empirical bounds (e.g. 2026+)
+      for (let i = 0; i < hyde_years.length; i++) {
+        let yr = hyde_years[i];
+        if (return_obj[yr] === undefined || !Number.isFinite(return_obj[yr])) {
+          if (yr > max_anchor) {
+            return_obj[yr] = anchor_obj[max_anchor]*Math.pow(1 + trailing_cagr, yr - max_anchor);
+          } else if (yr < min_anchor) {
+            return_obj[yr] = anchor_obj[min_anchor];
+          }
+        }
+      }
+      
       return_obj = Object.multiply(return_obj, 1000000); //Figures are given in millions, so multiply them by a million
       return_obj = Object.operate(return_obj, `Math.round(n)`);
       

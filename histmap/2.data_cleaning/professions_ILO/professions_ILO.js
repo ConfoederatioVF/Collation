@@ -59,6 +59,7 @@ global.professions_ILO = class {
 		let csv_array = File.loadCSVAsArray(this.input_csv, { delimiter: "," });
 		let return_obj = {};
 		let unique_professions = new Set();
+		let max_year = -Infinity;
 		let min_year = Infinity;
 		
 		for (let i = 0; i < csv_array.length; i++) {
@@ -76,6 +77,7 @@ global.professions_ILO = class {
 			if (!country || !classif1 || !classif2) continue;
 			
 			if (year < min_year) min_year = year;
+			if (year > max_year) max_year = year;
 			
 			let sex_prefix = 't';
 			if (sex_str === "Male") sex_prefix = "m";
@@ -126,7 +128,8 @@ global.professions_ILO = class {
 		return {
 			data: shares_obj,
 			unique_professions: Array.from(unique_professions),
-			earliest_year: (min_year === Infinity) ? 1990 : min_year
+			earliest_year: (min_year === Infinity) ? 1990 : min_year,
+			latest_year: (max_year === -Infinity) ? 2025 : Math.min(max_year, 2025)
 		};
 	}
 	
@@ -140,7 +143,10 @@ global.professions_ILO = class {
 		let raw_shares_data = parsed_ilo.data;
 		let profs_list = parsed_ilo.unique_professions;
 		
-		let hyde_years = landuse_HYDE.sorted_hyde_years.filter(y => y >= parsed_ilo.earliest_year);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = ((options.years) ? options.years : nwm_years)
+			.filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
 		let ilo_geocode_obj = admin_modern.getILOColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
@@ -284,7 +290,10 @@ global.professions_ILO = class {
 		if (!fs.existsSync(this.output_rasters)) fs.mkdirSync(this.output_rasters, { recursive: true });
 		
 		let parsed_ilo = this.A_getILOLocalObject();
-		let hyde_years = landuse_HYDE.sorted_hyde_years.filter(y => y >= parsed_ilo.earliest_year);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = ((options.years) ? options.years : nwm_years)
+			.filter(y => y >= parsed_ilo.earliest_year && y <= parsed_ilo.latest_year);
 		
 		let sexes = ["m", "f", "t"];
 		let target_bins = Object.keys(this.professions_map);

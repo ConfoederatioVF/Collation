@@ -33,8 +33,8 @@
     static get intermediate_gdp_ppp_scaled_to_national () { return this.intermediate_gdp_scaled_to_national; }
     static get output_gdp_ppp_pc_folder () { return this.output_gdp_pc_folder; }
     
-    //HYDE; Stadestér formatters
-    static hf = () => `${landuse_HYDE.bf}/rasters/`;
+    //Hollinger; Velkscala formatters
+    static hf = () => landuse_HYDE.hollinger_landuse_folder;
     static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
     static sf = () => population_Velkscala;
     

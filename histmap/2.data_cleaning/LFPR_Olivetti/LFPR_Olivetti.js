@@ -10,9 +10,10 @@ global.LFPR_Olivetti = class {
 	static A_getOlivettiLocalObject () {
 		let csv_array = File.loadCSVAsArray(this.input_sex_csv, { delimiter: "," });
 		let return_obj = {};
+		let max_year = -Infinity;
 		let min_year = Infinity;
 		
-		if (csv_array.length === 0) return { data: return_obj, earliest_year: 1890 };
+		if (csv_array.length === 0) return { data: return_obj, earliest_year: 1890, latest_year: 2025 };
 		
 		// 1. Map headers directly from the cleanly parsed object keys
 		let headers = Object.keys(csv_array[0]);
@@ -23,6 +24,7 @@ global.LFPR_Olivetti = class {
 			if (!isNaN(yr) && yr >= 1000) {
 				year_columns.push(yr);
 				if (yr < min_year) min_year = yr;
+				if (yr > max_year) max_year = yr;
 			}
 		}
 		
@@ -60,7 +62,8 @@ global.LFPR_Olivetti = class {
 		
 		return {
 			data: return_obj,
-			earliest_year: (min_year === Infinity) ? 1890 : min_year
+			earliest_year: (min_year === Infinity) ? 1890 : min_year,
+			latest_year: (max_year === -Infinity) ? 2025 : Math.min(max_year, 2025)
 		};
 	}
 	
@@ -78,8 +81,12 @@ global.LFPR_Olivetti = class {
 		let parsed_olivetti = this.A_getOlivettiLocalObject();
 		let raw_olivetti_data = parsed_olivetti.data;
 		
-		// Filter HYDE years strictly from the CSV's starting bound onward
-		let hyde_years = landuse_HYDE.sorted_hyde_years.filter(y => y >= parsed_olivetti.earliest_year);
+		// Filter HYDE years strictly from the CSV's starting bound through empirical cap
+		let max_empirical_year = Math.min(Math.max(parsed_olivetti.latest_year, 2025), 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = ((options.years) ? options.years : nwm_years)
+			.filter(y => y >= parsed_olivetti.earliest_year && y <= max_empirical_year);
 		
 		// Map raster colors to ISO3
 		let geocode_obj = (typeof admin_modern.getISO3ColourcodesObject === "function")

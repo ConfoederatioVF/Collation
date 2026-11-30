@@ -183,7 +183,7 @@ global.age_sex_classifier_rasters = class {
 		let all_weights = options.weights || JSON.parse(fs.readFileSync(classifier.weights_file, "utf8"));
 		let cohorts = classifier.getCohorts();
 		let colour_lookup = this._modernColourLookupPacked();
-		let format_year = year > 2023 ? 2023 : year;
+		let format_year = year;
 		let geocode_raster = GeoPNG.loadImage(options.geocode_raster_path || admin_modern.input_geocodes_raster);
 		let manifest = options.manifest || JSON.parse(fs.readFileSync(classifier.manifest_file, "utf8"));
 		let models = this._loadModels(manifest);
@@ -396,12 +396,13 @@ global.age_sex_classifier_rasters = class {
 
 		//Declare local instance variables
 		let years = options.raster_years || options.years ||
+			((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) :
 			((typeof classifier.getHYDEYears === "function") ? classifier.getHYDEYears() :
-			((typeof landuse_HYDE !== "undefined") ? landuse_HYDE.sorted_hyde_years : []));
+			((typeof landuse_HYDE !== "undefined") ? landuse_HYDE.sorted_hyde_years : [])));
 
 		//Function body
 		let results = await GeoPNG.processTimeseriesParallel({
-			concurrency: options.concurrency || 4,
+			concurrency: 1,
 			handler: async (year) => {
 				return await this.generateM1Year(classifier, year, options);
 			},
@@ -444,11 +445,12 @@ global.age_sex_classifier_rasters = class {
 	 *
 	 * @returns {Promise<boolean>}
 	 */
-	static async _copyEmpiricalYear (arg0_classifier, arg1_year, arg2_cohorts) {
+	static async _copyEmpiricalYear (arg0_classifier, arg1_year, arg2_cohorts, arg3_options) {
 		//Convert from parameters
 		let classifier = arg0_classifier;
 		let year = Number(arg1_year);
 		let cohorts = (arg2_cohorts) ? arg2_cohorts : [];
+		let options = (arg3_options) ? arg3_options : {};
 
 		//Guard clauses
 		if (year < 1950 || typeof age_sex_UNWPP === "undefined") return false;
@@ -501,7 +503,7 @@ global.age_sex_classifier_rasters = class {
 		let num_cohorts = cohorts.length;
 
 		//1. Check empirical UNWPP fallback
-		if (await this._copyEmpiricalYear(classifier, year, cohorts))
+		if (await this._copyEmpiricalYear(classifier, year, cohorts, options))
 			return { year: year, empirical: "UNWPP", success: true };
 
 		//2. Verify probability raster presence
@@ -512,7 +514,7 @@ global.age_sex_classifier_rasters = class {
 			GeoPNG.loadNumberRasterImage(file_path, { format: "float32" })
 		);
 
-		let format_year = year > 2023 ? 2023 : year;
+		let format_year = year;
 		let pop_info = classifier.covariates_obj.popc_?.(format_year);
 		if (!pop_info || !fs.existsSync(pop_info[0])) return { year: year, success: false };
 
@@ -675,12 +677,13 @@ global.age_sex_classifier_rasters = class {
 
 		//Declare local instance variables
 		let years = options.raster_years || options.years ||
+			((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) :
 			((typeof classifier.getHYDEYears === "function") ? classifier.getHYDEYears() :
-			((typeof landuse_HYDE !== "undefined") ? landuse_HYDE.sorted_hyde_years : []));
+			((typeof landuse_HYDE !== "undefined") ? landuse_HYDE.sorted_hyde_years : [])));
 
 		//Function body
 		let results = await GeoPNG.processTimeseriesParallel({
-			concurrency: options.concurrency || 4,
+			concurrency: 1,
 			handler: async (year) => {
 				return await this.applyM2Year(classifier, year, options);
 			},

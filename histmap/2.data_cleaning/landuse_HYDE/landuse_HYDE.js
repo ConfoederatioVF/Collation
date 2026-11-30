@@ -1,7 +1,25 @@
 global.landuse_HYDE = class {
 	static _cache_mcevedy_annual_sums;
 	static _cache_mcevedy_obj;
+	static _hollinger_available_years_cache = {};
 	static bf = `${h2}/landuse_HYDE/`;
+	static hollinger_indicator_map = {
+		"conv_rangeland": "conv_rangeland",
+		"cropland": "cropland",
+		"grazing": "grazing",
+		"ir_norice": "ir_norice",
+		"ir_rice": "ir_rice",
+		"pasture": "pasture",
+		"rangeland": "rangeland",
+		"rf_norice": "rf_norice",
+		"rf_rice": "rf_rice",
+		"shifting": "shifting",
+		"tot_irri": "tot_irri",
+		"tot_rainfed": "tot_rainfed",
+		"tot_rice": "tot_rice",
+		"uopp_": "uopp"
+	};
+	static hollinger_landuse_folder = `${h1}/landuse_Hollinger/landuse/3.rasters/`;
 	static hyde_dictionary = {
 		//LU (Land Use)
 		"conv_rangeland": "Converted Rangeland (km^2/cell)",
@@ -38,21 +56,61 @@ global.landuse_HYDE = class {
 		//1-year intervals
 		1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969, 1970, 1971, 1972, 1973, 1974, 1975, 1976, 1977, 1978, 1979, 1980, 1981, 1982, 1983, 1984, 1985, 1986, 1987, 1988, 1989, 1990, 1991, 1992, 1993, 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025
 	];
-	static hyde_years = [
-		//1000-year intervals
-		-10000, -9000, -8000, -7000, -6000, -5000, -4000, -3000, -2000, -1000,
-		
-		//100-year intervals
-		0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
-		
-		//10-year intervals
-		1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950,
-		
-		//1-year intervals
-		1951, 1952, 1953, 1954, 1955, 1956, 1957, 1958, 1959, 1960, 1961, 1962, 1963, 1964, 1965, 1966, 1967, 1968, 1969, 1970, 1971, 1972, 1973, 1974, 1975, 1976, 1977, 1978, 1979, 1980, 1981, 1982, 1983, 1984, 1985, 1986, 1987, 1988, 1989, 1990, 1991, 1992, 1993, 1994, 1995, 1996, 1997, 1998, 1999, 2000, 2001, 2002, 2003, 2004, 2005, 2006, 2007, 2008, 2009, 2010, 2011, 2012, 2013, 2014, 2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025
-	];
-	static sorted_hyde_years = this.hyde_years.slice()
-		.sort((a, b) => a - b);
+	static hyde_population_keys = ["popc_", "popd_", "rurc_", "urbc_"];
+	
+	/**
+	 * Ensures `config.defines.NWM.years` is loaded from `common/defines/nwm_defines.json5`.
+	 * @alias landuse_HYDE._ensureNWMDefines
+	 *
+	 * @returns {Array<number>}
+	 */
+	static _ensureNWMDefines () {
+		//Declare local instance variables
+		let local_fs = global.fs || require("fs");
+		let local_json5 = global.JSON5 || require("json5");
+		let local_path = global.path || require("path");
+
+		if (!global.config) global.config = {};
+		if (!config.defines) config.defines = {};
+		if (config.defines.NWM && Array.isArray(config.defines.NWM.years))
+			return config.defines.NWM.years;
+
+		let candidate_paths = [];
+		if (global.main_dir)
+			candidate_paths.push(local_path.join(global.main_dir, "common", "defines", "nwm_defines.json5"));
+		if (typeof __dirname !== "undefined")
+			candidate_paths.push(local_path.resolve(__dirname, "../../../common/defines/nwm_defines.json5"));
+		candidate_paths.push(local_path.join(process.cwd(), "common", "defines", "nwm_defines.json5"));
+
+		for (let i = 0; i < candidate_paths.length; i++)
+			if (local_fs.existsSync(candidate_paths[i])) {
+				try {
+					let parsed = local_json5.parse(local_fs.readFileSync(candidate_paths[i], "utf8"));
+					if (parsed && Array.isArray(parsed.years)) {
+						config.defines.NWM = parsed;
+						return parsed.years;
+					}
+				} catch (e) {
+					console.error("[landuse_HYDE] Failed to parse common/defines/nwm_defines.json5:", e);
+				}
+			}
+
+		//Return statement
+		return [];
+	}
+
+	static get hyde_years () {
+		//Declare local instance variables
+		let nwm_years = this._ensureNWMDefines();
+
+		//Return statement
+		return (nwm_years.length > 0) ? nwm_years.slice() : this.hyde_original_years.slice();
+	}
+
+	static get sorted_hyde_years () {
+		//Return statement
+		return this.hyde_years.slice().sort((a, b) => a - b);
+	}
 	
 	static input_mcevedy_json = `${h2}/landuse_HYDE/config/mcevedy_data.json`;
 	static input_raster_mcevedy = `${h2}/landuse_HYDE/config/mcevedy_subdivisions.png`;
@@ -164,6 +222,110 @@ global.landuse_HYDE = class {
 	 * 
 	 * @returns {Object} GeoPNG raster object { data: Float32Array, height: 2160, width: 4320 }
 	 */
+	/**
+	 * Scans and caches sorted available years for a Hollinger land-use indicator directory.
+	 * @alias landuse_HYDE._getHollingerAvailableYears
+	 *
+	 * @param {string} arg0_indicator_key
+	 *
+	 * @returns {Array<number>}
+	 */
+	static _getHollingerAvailableYears (arg0_indicator_key) {
+		//Convert from parameters
+		let key = arg0_indicator_key;
+
+		//Guard clauses
+		let folder_name = this.hollinger_indicator_map[key];
+		if (!folder_name) return [];
+		if (this._hollinger_available_years_cache[key])
+			return this._hollinger_available_years_cache[key];
+
+		//Declare local instance variables
+		let folder_path = `${this.hollinger_landuse_folder}${folder_name}/`;
+		let prefix_escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		let regex = new RegExp(`^${prefix_escaped}(\\d+)(AD|BC)\\.png$`);
+		let years = [];
+
+		if (fs.existsSync(folder_path)) {
+			let files = fs.readdirSync(folder_path);
+			for (let i = 0; i < files.length; i++) {
+				let match = files[i].match(regex);
+				if (match) {
+					let num = parseInt(match[1]);
+					years.push((match[2] === "BC") ? -num : num);
+				}
+			}
+		}
+
+		years.sort((a, b) => a - b);
+		this._hollinger_available_years_cache[key] = years;
+
+		//Return statement
+		return years;
+	}
+
+	/**
+	 * Resolves the raster file path for any land-use or HYDE population indicator and year.
+	 * Land-use indicators resolve directly to Hollinger (`landuse_Hollinger/landuse/3.rasters/`),
+	 * snapping to the nearest available Hollinger year if an arbitrary year is missing on disk.
+	 * @alias landuse_HYDE.getLandUseRasterPath
+	 *
+	 * @param {string} arg0_key
+	 * @param {number|string} arg1_year
+	 *
+	 * @returns {string}
+	 */
+	static getLandUseRasterPath (arg0_key, arg1_year) {
+		//Convert from parameters
+		let key = arg0_key;
+		let year = parseInt(arg1_year);
+
+		//Declare local instance variables
+		let folder_name = this.hollinger_indicator_map[key];
+
+		//Function body
+		if (folder_name) {
+			let folder_path = `${this.hollinger_landuse_folder}${folder_name}/`;
+			let exact_path = `${folder_path}${key}${this._getHYDEYearName(year)}.png`;
+
+			if (fs.existsSync(exact_path))
+				return exact_path;
+
+			let available = this._getHollingerAvailableYears(key);
+			if (available.length > 0) {
+				let best_yr = available[0];
+				let best_dist = Math.abs(year - best_yr);
+
+				for (let i = 1; i < available.length; i++) {
+					let dist = Math.abs(year - available[i]);
+					if (dist < best_dist) {
+						best_dist = dist;
+						best_yr = available[i];
+					}
+				}
+
+				return `${folder_path}${key}${this._getHYDEYearName(best_yr)}.png`;
+			}
+
+			return exact_path;
+		}
+
+		//Return statement
+		return `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(year)}.png`;
+	}
+
+	/**
+	 * Returns an in-memory or on-disk number raster for any Hollinger land-use or HYDE variable and year.
+	 * If the exact year exists on disk, loads and returns it.
+	 * If not, finds surrounding anchor years and linearly interpolates (clamping outside domain).
+	 * @alias landuse_HYDE.getInterpolatedRaster
+	 * 
+	 * @param {string} arg0_key - e.g. "cropland", "grazing", "conv_rangeland"
+	 * @param {number} arg1_year - Target year e.g. -3500
+	 * @param {Object} [arg2_options]
+	 * 
+	 * @returns {Object} GeoPNG raster object { data: Float32Array, height: 2160, width: 4320 }
+	 */
 	static getInterpolatedRaster (arg0_key, arg1_year, arg2_options) {
 		//Convert from parameters
 		let key = arg0_key;
@@ -171,33 +333,39 @@ global.landuse_HYDE = class {
 		let options = (arg2_options) ? arg2_options : {};
 		
 		//Declare local instance variables
-		let actual_years = this.hyde_original_years;
-		let domain = (Array.findDomain) ? Array.findDomain(actual_years, year) : null;
-		if (!domain) {
-			let sorted = actual_years.slice().sort((a, b) => a - b);
-			let left = sorted[0];
-			let right = sorted[sorted.length - 1];
-			for (let i = 0; i < sorted.length - 1; i++)
-				if (year >= sorted[i] && year <= sorted[i + 1]) {
-					left = sorted[i];
-					right = sorted[i + 1];
-					break;
-				}
-			domain = [left, right];
-		}
-		let exact_file = `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(year)}.png`;
+		let is_hollinger = Boolean(this.hollinger_indicator_map[key]);
+		let folder_name = this.hollinger_indicator_map[key];
+		let actual_years = (is_hollinger) ?
+			this._getHollingerAvailableYears(key) : this.hyde_original_years.slice().sort((a, b) => a - b);
+		let getFilePath = (y) => (is_hollinger) ?
+			`${this.hollinger_landuse_folder}${folder_name}/${key}${this._getHYDEYearName(y)}.png` :
+			`${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(y)}.png`;
+		let exact_file = getFilePath(year);
 		
 		if (fs.existsSync(exact_file))
 			return GeoPNG.loadNumberRasterImage(exact_file, { format: "float32" });
+		if (actual_years.length === 0) return null;
 		
-		if (!domain || domain.length < 2 || domain[0] === domain[1]) {
-			let closest_year = (domain && domain[0] !== undefined) ? domain[0] : 0;
-			let closest_file = `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(closest_year)}.png`;
-			return (fs.existsSync(closest_file)) ? GeoPNG.loadNumberRasterImage(closest_file, { format: "float32" }) : null;
+		let min_yr = actual_years[0];
+		let max_yr = actual_years[actual_years.length - 1];
+		if (year <= min_yr) {
+			let f_min = getFilePath(min_yr);
+			return (fs.existsSync(f_min)) ? GeoPNG.loadNumberRasterImage(f_min, { format: "float32" }) : null;
+		}
+		if (year >= max_yr) {
+			let f_max = getFilePath(max_yr);
+			return (fs.existsSync(f_max)) ? GeoPNG.loadNumberRasterImage(f_max, { format: "float32" }) : null;
 		}
 		
-		let left_file = `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(domain[0])}.png`;
-		let right_file = `${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(domain[1])}.png`;
+		let domain = [min_yr, max_yr];
+		for (let i = 0; i < actual_years.length - 1; i++)
+			if (year >= actual_years[i] && year <= actual_years[i + 1]) {
+				domain = [actual_years[i], actual_years[i + 1]];
+				break;
+			}
+		
+		let left_file = getFilePath(domain[0]);
+		let right_file = getFilePath(domain[1]);
 		let left_img = (fs.existsSync(left_file)) ? GeoPNG.loadNumberRasterImage(left_file, { format: "float32" }) : null;
 		let right_img = (fs.existsSync(right_file)) ? GeoPNG.loadNumberRasterImage(right_file, { format: "float32" }) : null;
 		
@@ -205,12 +373,12 @@ global.landuse_HYDE = class {
 		if (!left_img) return right_img;
 		if (!right_img) return left_img;
 		
-		let f = (year - domain[0]) / (domain[1] - domain[0]);
-		let total_pixels = left_img.width * left_img.height;
+		let f = (year - domain[0])/(domain[1] - domain[0]);
+		let total_pixels = left_img.width*left_img.height;
 		let out_data = new Float32Array(total_pixels);
 		
 		for (let p = 0; p < total_pixels; p++) {
-			let v = (1 - f) * left_img.data[p] + f * right_img.data[p];
+			let v = (1 - f)*left_img.data[p] + f*right_img.data[p];
 			out_data[p] = (v > 0) ? v : 0;
 		}
 		
@@ -233,19 +401,29 @@ global.landuse_HYDE = class {
 		let options = (arg1_options) ? arg1_options : {};
 		
 		//Declare local instance variables
-		let actual_hyde_years = this.hyde_original_years;
-		let hyde_dictionary = this.hyde_dictionary;
-		let hyde_domain = Array.findDomain(actual_hyde_years, year);
+		let actual_hyde_years = this.hyde_original_years.slice().sort((a, b) => a - b);
+		let min_anchor = actual_hyde_years[0];
+		let max_anchor = actual_hyde_years[actual_hyde_years.length - 1];
+		let hyde_domain = (year <= min_anchor) ? [min_anchor, min_anchor] :
+			((year >= max_anchor) ? [max_anchor, max_anchor] : Array.findDomain(actual_hyde_years, year));
 		
-		//Iterate over all keys in hyde_dictionary and perform linear interpolation
+		//Iterate over population keys (land-use indicators come natively from Hollinger)
 		let all_hyde_keys = (options.hyde_keys) ?
-			Array.toArray(options.hyde_keys) : Object.keys(hyde_dictionary);
+			Array.toArray(options.hyde_keys) : this.hyde_population_keys;
 		
 		console.log(`Generating Rasters for year ${year} ..`);
 		
 		for (let i = 0; i < all_hyde_keys.length; i++) {
+			let local_number_output_file_path = `${this.intermediate_rasters_equirectangular}${all_hyde_keys[i]}${this._getHYDEYearName(year)}.png`;
+			let skip_file = (options.skip_file_if_it_exists) ? fs.existsSync(local_number_output_file_path) : false;
+			if (skip_file) continue;
+			
 			let local_left_image_path = `${this.intermediate_rasters_equirectangular}${all_hyde_keys[i]}${this._getHYDEYearName(hyde_domain[0])}.png`;
 			let local_right_image_path = `${this.intermediate_rasters_equirectangular}${all_hyde_keys[i]}${this._getHYDEYearName(hyde_domain[1])}.png`;
+			if (!fs.existsSync(local_left_image_path) || !fs.existsSync(local_right_image_path)) {
+				console.warn(`- Skipping ${all_hyde_keys[i]} for ${year}: missing bracket raster.`);
+				continue;
+			}
 			
 			let local_left_image = GeoPNG.loadNumberRasterImage(local_left_image_path, { 
 				format: "float32" 
@@ -254,51 +432,71 @@ global.landuse_HYDE = class {
 				format: "float32"
 			});
 			
-			let local_number_output_file_path = `${this.intermediate_rasters_equirectangular}${all_hyde_keys[i]}${this._getHYDEYearName(year)}.png`;
-			let skip_file = false;
-			if (options.skip_file_if_it_exists)
-				skip_file = fs.existsSync(local_number_output_file_path);
-			
 			console.log(`- Saving ${all_hyde_keys[i]}`);
 			
-			if (!skip_file)
-				GeoPNG.saveNumberRasterImage({
-					file_path: local_number_output_file_path,
-					format: "float32",
-					width: local_left_image.width,
-					height: local_left_image.height,
-					function: function (arg0_index) {
-						//Convert from parameters
-						let local_index = arg0_index;
-						
-						//Interpolate growth rate between left and right images at pixel value
-						let left_number = local_left_image.data[local_index];
-						let right_number = local_right_image.data[local_index];
-						
-						let local_value = Array.linearInterpolation([hyde_domain[0], hyde_domain[1]], [left_number, right_number], year);
-						if (local_value < 0) local_value = 0;
-						
-						//Return statement
-						return local_value;
-					}
-				});
+			if (!skip_file && local_left_image && local_right_image) {
+				if (hyde_domain[0] === hyde_domain[1]) {
+					GeoPNG.saveNumberRasterImage({
+						file_path: local_number_output_file_path,
+						format: "float32",
+						width: local_left_image.width,
+						height: local_left_image.height,
+						function: function (arg0_index) {
+							let local_value = local_left_image.data[arg0_index];
+							return (local_value < 0) ? 0 : local_value;
+						}
+					});
+				} else {
+					GeoPNG.saveNumberRasterImage({
+						file_path: local_number_output_file_path,
+						format: "float32",
+						width: local_left_image.width,
+						height: local_left_image.height,
+						function: function (arg0_index) {
+							//Convert from parameters
+							let local_index = arg0_index;
+							
+							//Interpolate growth rate between left and right images at pixel value
+							let left_number = local_left_image.data[local_index];
+							let right_number = local_right_image.data[local_index];
+							
+							let local_value = Array.linearInterpolation([hyde_domain[0], hyde_domain[1]], [left_number, right_number], year);
+							if (local_value < 0) local_value = 0;
+							
+							//Return statement
+							return local_value;
+						}
+					});
+				}
+			}
 		}
 	}
 	
 	/**
-	 * Interpolates missing HYDE rasters.
+	 * Interpolates missing HYDE population rasters.
+	 *
+	 * @param {Object} [arg0_options]
 	 */
-	static async B_interpolateHYDEYearRasters () {
+	static async B_interpolateHYDEYearRasters (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+		
 		//Declare local instance variables
 		let actual_hyde_years = this.hyde_original_years;
-		let missing_years = this.hyde_years.filter(y => !actual_hyde_years.includes(y));
+		let target_years = (options.years) ? options.years : this.hyde_years;
+		let missing_years = target_years.filter(y => !actual_hyde_years.includes(y));
+		
+		if (missing_years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: missing_years,
-			concurrency: 4,
+			concurrency: options.concurrency || 4,
 			name: "landuse_HYDE B_interpolateHYDEYearRasters",
 			handler: async (year) => {
-				await this.B_interpolateHYDEYearRaster(year);
+				await this.B_interpolateHYDEYearRaster(year, {
+					...options,
+					skip_file_if_it_exists: (options.overwrite === false)
+				});
 			}
 		});
 	}
@@ -579,7 +777,7 @@ global.landuse_HYDE = class {
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: hyde_years,
-			concurrency: 4,
+			concurrency: options.concurrency || 4,
 			name: "landuse_HYDE C_clampHYDERastersToMcEvedy",
 			handler: async (year) => {
 				await this.C_clampHYDEToMcEvedy(year, {
@@ -605,11 +803,11 @@ global.landuse_HYDE = class {
 		//Declare local instance variables
 		let hyde_years = (options.years) ? options.years : this.hyde_years;
 		let world_pop_obj = (options.world_pop_obj) ?
-			options.world_pop_obj : population_Global.A_getWorldPopulationObject(options);
+			options.world_pop_obj : population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: hyde_years,
-			concurrency: 4,
+			concurrency: options.concurrency || 4,
 			name: "landuse_HYDE D_scaleRastersToGlobalEstimates",
 			handler: async (year) => {
 				let local_input_raster = `${this.intermediate_rasters_mcevedy}/popc_${year}.png`;
@@ -621,14 +819,18 @@ global.landuse_HYDE = class {
 				
 				let local_input_png = GeoPNG.loadNumberRasterImage(local_input_raster, { format: "float32" });
 				let local_input_sum = GeoPNG.getImageSum(local_input_raster, { format: "float32" });
-				local_scalar = world_pop_obj[year] / local_input_sum;
+				if (!local_input_png || local_input_sum <= 0 || !Number.isFinite(world_pop_obj[year])) {
+					console.error(`[landuse_HYDE] Invalid scaling inputs for ${year}: sum=${local_input_sum}, target=${world_pop_obj[year]}`);
+					return;
+				}
+				local_scalar = world_pop_obj[year]/local_input_sum;
 				
 				GeoPNG.saveNumberRasterImage({
 					file_path: `${this.intermediate_rasters_scaled_to_global}/popc_${year}.png`,
 					format: "float32",
 					width: 4320,
 					height: 2160,
-					function: (local_index) => local_input_png.data[local_index] * local_scalar
+					function: (local_index) => local_input_png.data[local_index]*local_scalar
 				});
 				
 				console.log(`- ${year} - Input Population: ${local_input_sum}, Scalar: ${local_scalar}`);
@@ -647,7 +849,7 @@ global.landuse_HYDE = class {
 				format: "float32"
 			});
 		//2. Interpolate missing years
-		if (!options.exclude.includes("B")) await this.B_interpolateHYDEYearRasters();
+		if (!options.exclude.includes("B")) await this.B_interpolateHYDEYearRasters(options);
 		//3. Clamp to McEvedy
 		if (!options.exclude.includes("C")) await this.C_clampHYDERastersToMcEvedy(options);
 		//4. Clamp to global population estimates

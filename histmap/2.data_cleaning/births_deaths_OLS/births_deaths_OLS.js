@@ -147,9 +147,21 @@ global.births_deaths_OLS = class {
 		});
 		if (rasters.includes(null) || rasters.some(r => !r || !r.data)) return null;
 		
-		let years = landuse_HYDE.sorted_hyde_years;
-		let prev_year = years[Math.max(0, years.indexOf(year) - 1)];
-		let year_gap = (year === prev_year) ? 1 : (year - prev_year);
+		let years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let y_idx = years.indexOf(year);
+		let prev_year = years[0];
+		if (y_idx > 0) {
+			prev_year = years[y_idx - 1];
+		} else if (y_idx === -1) {
+			for (let i = years.length - 1; i >= 0; i--) {
+				if (years[i] < year) {
+					prev_year = years[i];
+					break;
+				}
+			}
+		}
+		let year_gap = (year <= prev_year) ? 1 : (year - prev_year);
 		
 		let sf = age_sex.sf();
 		let popc_path = `${sf.input_popc_folder}population_${year}.png`;
@@ -278,8 +290,8 @@ global.births_deaths_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		let variables_obj = this._getVariablesObj();
-		let years = landuse_HYDE.sorted_hyde_years;
-		if (options.years) years = years.filter(y => options.years.includes(y));
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -349,8 +361,8 @@ global.births_deaths_OLS = class {
 		let covariates_obj = this.covariates_obj();
 		let variables_obj = this._getVariablesObj();
 		let variable_keys = Object.keys(variables_obj);
-		let years = landuse_HYDE.sorted_hyde_years;
-		if (options.years) years = years.filter(y => options.years.includes(y));
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		for (let v = 0; v < variable_keys.length; v++) {
 			let variable_obj = variables_obj[variable_keys[v]];
@@ -366,7 +378,7 @@ global.births_deaths_OLS = class {
 				await Statistics.trainOLSModelsParallel(target_years, (year) => {
 					let all_cov_keys = Object.keys(covariates_obj);
 					let covariates_map = {};
-					let format_year = Math.min(year, 2023);
+					let format_year = year;
 					for (let i = 0; i < all_cov_keys.length; i++) {
 						let local_key = all_cov_keys[i];
 						let local_val = covariates_obj[local_key](format_year);
@@ -411,8 +423,8 @@ global.births_deaths_OLS = class {
 		let covariates_obj = this.covariates_obj();
 		let variables_obj = this._getVariablesObj();
 		let variable_keys = Object.keys(variables_obj);
-		let years = landuse_HYDE.sorted_hyde_years;
-		if (options.years) years = years.filter(y => options.years.includes(y));
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		for (let v = 0; v < variable_keys.length; v++) {
 			let variable_obj = variables_obj[variable_keys[v]];
@@ -430,7 +442,7 @@ global.births_deaths_OLS = class {
 				await Statistics.generateOLSRastersParallel(target_years, (year) => {
 					let all_cov_keys = Object.keys(covariates_obj);
 					let covariates_map = {};
-					let format_year = Math.min(year, 2023);
+					let format_year = year;
 					let model_path = `${variable_obj.ols_folder}${variable_obj.model_prefix}${year}.json`;
 					if (!fs.existsSync(model_path)) model_path = unified_model_path;
 					
@@ -461,8 +473,8 @@ global.births_deaths_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		let variables_obj = this._getVariablesObj();
-		let years = landuse_HYDE.sorted_hyde_years;
-		if (options.years) years = years.filter(y => options.years.includes(y));
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let sf = age_sex.sf();
 		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		
@@ -617,12 +629,12 @@ global.births_deaths_OLS = class {
 		//Declare local instance variables
 		let sf = age_sex.sf();
 		let variables_obj = this._getVariablesObj();
-		let years = landuse_HYDE.sorted_hyde_years;
-		if (options.years) years = years.filter(y => options.years.includes(y));
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
-			concurrency: options.concurrency || 4,
+			concurrency: Math.min(options.concurrency || 2, 2),
 			name: "births_deaths_OLS E_clampToStadester",
 			handler: async (year) => {
 				let popc_path = `${sf.input_popc_folder}population_${year}.png`;
@@ -827,7 +839,9 @@ global.births_deaths_OLS = class {
 					let md_actual = raw_data.male_deaths.has_actual_array;
 					let md_counts = raw_data.male_deaths.counts_array;
 					
-					let all_years = (typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years)) ? landuse_HYDE.sorted_hyde_years : years;
+					let all_years = (global.config?.defines?.NWM?.years) ?
+						config.defines.NWM.years.slice().sort((a, b) => a - b) :
+						((typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years)) ? landuse_HYDE.sorted_hyde_years : years);
 					let y_idx = all_years.indexOf(year);
 					let year_gap = 1;
 					if (y_idx > 0) year_gap = year - all_years[y_idx - 1];

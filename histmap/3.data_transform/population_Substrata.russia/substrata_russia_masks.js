@@ -653,7 +653,8 @@
       foreign_anchor_idx: foreign_anchor_idx,
       foreign_spillover_pairs: foreign_spillover_pairs,
       height: height,
-      hyde_years: manifest_obj.hyde_years,
+      hyde_years: (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) : (manifest_obj.hyde_years || []),
       macro_entry: macro_entry,
       manifest: manifest_obj,
       n_pixels: n_pixels,

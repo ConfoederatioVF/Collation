@@ -128,7 +128,9 @@ global.admin_modern = class {
 	static getHMDColourcodesObject () {
 		//Declare local instance variables
 		let csv_array = File.loadCSVAsArray(this.input_hmd_csv, { delimiter: ";" });
-		let last_year = landuse_HYDE.sorted_hyde_years[landuse_HYDE.sorted_hyde_years.length - 1];
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let last_year = nwm_years[nwm_years.length - 1];
 		let return_obj = {};
 		
 		//Iterate over csv_array

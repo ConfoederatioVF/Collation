@@ -5,21 +5,21 @@ global.age_sex = class {
 	static sf = () => population_Velkscala;
 	
 	static covariates_obj = {
-		//LU (Land Use)
-		"conv_rangeland": (y) => [`${this.hf()}/conv_rangeland${this.hf1(y)}.png`, "float32"],
-		"cropland": (y) => [`${this.hf()}/cropland${this.hf1(y)}.png`, "float32"],
-		"grazing": (y) => [`${this.hf()}/grazing${this.hf1(y)}.png`, "float32"],
-		"ir_norice": (y) => [`${this.hf()}/ir_norice${this.hf1(y)}.png`, "float32"],
-		"ir_rice": (y) => [`${this.hf()}/ir_rice${this.hf1(y)}.png`, "float32"],
-		"pasture": (y) => [`${this.hf()}/pasture${this.hf1(y)}.png`, "float32"],
-		"rangeland": (y) => [`${this.hf()}/rangeland${this.hf1(y)}.png`, "float32"],
-		"rf_norice": (y) => [`${this.hf()}/rf_norice${this.hf1(y)}.png`, "float32"],
-		"rf_rice": (y) => [`${this.hf()}/rf_rice${this.hf1(y)}.png`, "float32"],
-		"shifting": (y) => [`${this.hf()}/shifting${this.hf1(y)}.png`, "float32"],
-		"tot_irri": (y) => [`${this.hf()}/tot_irri${this.hf1(y)}.png`, "float32"],
-		"tot_rainfed": (y) => [`${this.hf()}/tot_rainfed${this.hf1(y)}.png`, "float32"],
-		"tot_rice": (y) => [`${this.hf()}/tot_rice${this.hf1(y)}.png`, "float32"],
-		"uopp_": (y) => [`${this.hf()}/uopp_${this.hf1(y)}.png`, "float32"],
+		//LU (Land Use - Hollinger)
+		"conv_rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("conv_rangeland", y), "float32"],
+		"cropland": (y) => [landuse_HYDE.getLandUseRasterPath("cropland", y), "float32"],
+		"grazing": (y) => [landuse_HYDE.getLandUseRasterPath("grazing", y), "float32"],
+		"ir_norice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_norice", y), "float32"],
+		"ir_rice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_rice", y), "float32"],
+		"pasture": (y) => [landuse_HYDE.getLandUseRasterPath("pasture", y), "float32"],
+		"rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("rangeland", y), "float32"],
+		"rf_norice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_norice", y), "float32"],
+		"rf_rice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_rice", y), "float32"],
+		"shifting": (y) => [landuse_HYDE.getLandUseRasterPath("shifting", y), "float32"],
+		"tot_irri": (y) => [landuse_HYDE.getLandUseRasterPath("tot_irri", y), "float32"],
+		"tot_rainfed": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rainfed", y), "float32"],
+		"tot_rice": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rice", y), "float32"],
+		"uopp_": (y) => [landuse_HYDE.getLandUseRasterPath("uopp_", y), "float32"],
 		
 		//POP (Demographics)
 		"popc_": (y) => [`${this.sf().input_popc_folder}population_${y}.png`, "float32"],
@@ -110,7 +110,9 @@ global.age_sex = class {
 		
 		let cohorts = this.getCohorts();
 		let copy_tasks = [];
-		let train_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let train_years = ((options.years) ? options.years : nwm_years).filter((y) => y >= 1750 && y <= 2025);
 		let wp_files = [];
 		
 		if (typeof age_sex_WorldPop !== "undefined" && fs.existsSync(age_sex_WorldPop.output_rasters)) {
@@ -178,7 +180,9 @@ global.age_sex = class {
 		
 		//Declare local instance variables
 		let cohorts = this.getCohorts();
-		let target_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let target_years = ((options.years) ? options.years : nwm_years).filter((y) => y >= 1750 && y <= 2025);
 		
 		if (!fs.existsSync(this.intermediate_logit_folder)) fs.mkdirSync(this.intermediate_logit_folder, { recursive: true });
 		
@@ -195,7 +199,7 @@ global.age_sex = class {
 		return Statistics.trainMultinomialLogitModelsParallel(target_years, (year) => {
 			let all_keys = Object.keys(this.covariates_obj);
 			let covariates_map = {};
-			let format_year = year > 2023 ? 2023 : year;
+			let format_year = year;
 			let model_path = `${this.intermediate_logit_folder}multinomial_model_${year}.json`;
 			let popc_info = this.covariates_obj["popc_"](format_year);
 			let target_paths = {};
@@ -249,7 +253,9 @@ global.age_sex = class {
 		let max_samples = 1;
 		let models_loaded = 0;
 		let raw_models = [];
-		let train_years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years.filter(y => y >= 1750 && y <= 2025);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let train_years = ((options.years) ? options.years : nwm_years).filter((y) => y >= 1750 && y <= 2025);
 		let unified_path = `${this.intermediate_logit_folder}multinomial_model_unified.json`;
 		let weights_path = `${this.intermediate_logit_folder}anchor_coverage_weights.json`;
 
@@ -331,7 +337,8 @@ global.age_sex = class {
 		
 		//Declare local instance variables
 		let check_cohort = this.getCohorts()[0];
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		if (!fs.existsSync(this.intermediate_logit_rasters)) fs.mkdirSync(this.intermediate_logit_rasters, { recursive: true });
 		
@@ -350,7 +357,7 @@ global.age_sex = class {
 		return Statistics.generateMultinomialRastersParallel(target_years, (year) => {
 			let all_keys = Object.keys(this.covariates_obj);
 			let covariates_map = {};
-			let format_year = year > 2023 ? 2023 : year;
+			let format_year = year;
 			let model_path = `${this.intermediate_logit_folder}multinomial_model_${year}.json`;
 			let out_base = `${this.intermediate_logit_rasters}logit_${year}.png`;
 			let has_local_anchor = fs.existsSync(model_path);
@@ -479,7 +486,8 @@ global.age_sex = class {
 		let start_index = (options.smoothing_start_index !== undefined) ? options.smoothing_start_index : 2;
 		let use_global_scaling = !do_not_smooth && options.global_cohort_scaling !== false;
 		let use_whittaker = (smoothing_method === "whittaker_henderson" || smoothing_method === "whittaker");
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
 		//Declare local instance variables
 		let cohorts = this.getCohorts();
@@ -565,7 +573,7 @@ global.age_sex = class {
 			items: target_years,
 			name: `Age Sex Clamping (${smoothing_method})`,
 			task_generator: (year) => {
-				let format_year = (year > 2023) ? 2023 : year;
+				let format_year = year;
 				let popc_path = (typeof population_Velkscala !== "undefined") ?
 					path.join(population_Velkscala.input_popc_folder, `population_${format_year}.png`) :
 					path.join(population_Stadester.input_popc_folder, `stadester_population_${format_year}.png`);
@@ -635,7 +643,8 @@ global.age_sex = class {
 			((typeof age_sex_HMD !== "undefined") ? age_sex_HMD.output_clamped_to_stadester :
 			(global.h2 ? path.join(global.h2, "age_sex_HMD/2.clamped_to_stadester/") : null));
 		let wp_files = [];
-		let years = (options.years) ? options.years : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 
 		if (!fs.existsSync(this.output_rasters)) fs.mkdirSync(this.output_rasters, { recursive: true });
 		
@@ -661,7 +670,7 @@ global.age_sex = class {
 				}
 
 				if (need_composite) {
-					let format_year = (year > 2023) ? 2023 : year;
+					let format_year = year;
 					let popc_info = (this.covariates_obj && this.covariates_obj["popc_"]) ? this.covariates_obj["popc_"](format_year) : null;
 					let popc_path = (popc_info) ? popc_info[0] : (typeof population_Velkscala !== "undefined" ? path.join(population_Velkscala.input_popc_folder, `population_${format_year}.png`) : (typeof population_Stadester !== "undefined" ? path.join(population_Stadester.input_popc_folder, `stadester_population_${format_year}.png`) : null));
 
@@ -692,8 +701,8 @@ global.age_sex = class {
 						}
 					}
 					
-					//2. WorldPop actuals take precedence for 2015-2025
-					if (year >= 2015 && year <= 2025) {
+					//2. WorldPop actuals take precedence for 2015+
+					if (year >= 2015) {
 						let regex = new RegExp(`^.*${cohort}_${year}.*\\.png$`);
 						let wp_match = wp_files.find(f => regex.test(f));
 						let wp_full_path = (wp_match) ? `${age_sex_WorldPop.output_rasters}${wp_match}` : null;

@@ -1,7 +1,8 @@
 global.population_Substrata_outlier_removal = class {
 	static bf = `${h3}/population_Substrata.outlier_removal/`;
 	static input_GHSL_rasters = `${h2}/population_GHSL/cleaned_rasters/`;
-	static input_hyde_uopp_raster = `${h2}/landuse_HYDE/rasters/uopp_2023AD.png`;
+	static input_hyde_uopp_raster = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+		landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
 	static input_land_area_raster = `${h1}/metadata_HYDE/general_rasters/land_area.png`;
 	static input_outlier_rasters = `${this.bf}rasters_outliers/`;
 	static input_outlier_rasters_to_scale = `${this.bf}rasters_outliers_to_scale/`;
@@ -497,7 +498,9 @@ global.population_Substrata_outlier_removal = class {
 		let GHSL_domain = this.options.interpolate_to_GHSL_domain;
 		let GHSL1_domain = this.options.interpolate_to_GHSL1_domain;
 		let GHSL2_domain = this.options.interpolate_to_GHSL2_domain;
-		let hyde_years = (options.hyde_years) ? options.hyde_years : landuse_HYDE.sorted_hyde_years;
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let hyde_years = (options.hyde_years) ? options.hyde_years : nwm_years;
 		let land_area_path = (typeof metadata_HYDE !== "undefined" && metadata_HYDE.input_raster_land_area) ?
 			metadata_HYDE.input_raster_land_area : `${h1}/metadata_HYDE/general_rasters/land_area.png`;
 		let target_years = hyde_years.filter((y) => y >= GHSL_domain[0]);
@@ -505,8 +508,8 @@ global.population_Substrata_outlier_removal = class {
 		let year_gap = GHSL_domain[1] - GHSL_domain[0];
 		let year_gap2 = GHSL2_domain[1] - GHSL2_domain[0];
 
-		//Return statement
-		return await GeoPNG.processTimeseriesParallel({
+		//Run main interpolation/copy pass
+		let res = await GeoPNG.processTimeseriesParallel({
 			concurrency: options.concurrency || 8,
 			items: target_years,
 			name: "population_Substrata D_interpolateToGHSL",
@@ -588,6 +591,50 @@ global.population_Substrata_outlier_removal = class {
 				}
 			}
 		});
+
+		//Extrapolate post-GHSL years (e.g. 2026+) from latest available GHS_POP raster scaled by global population growth
+		let avail_ghsl_years = [];
+		if (fs.existsSync(this.input_GHSL_rasters)) {
+			let ghsl_files = fs.readdirSync(this.input_GHSL_rasters);
+			for (let i = 0; i < ghsl_files.length; i++) {
+				let m = ghsl_files[i].match(/^GHS_POP_(-?\d+)\.png$/);
+				if (m) avail_ghsl_years.push(parseInt(m[1]));
+			}
+			avail_ghsl_years.sort((a, b) => a - b);
+		}
+		if (avail_ghsl_years.length > 0 && typeof population_Global !== "undefined") {
+			let world_pop_obj = population_Global.A_getWorldPopulationObject({ years: hyde_years });
+			for (let i = 0; i < target_years.length; i++) {
+				let yr = target_years[i];
+				if (yr < GHSL_domain[1]) continue;
+				let exact_ghsl = `${this.input_GHSL_rasters}GHS_POP_${yr}.png`;
+				if (fs.existsSync(exact_ghsl)) continue;
+
+				let fallback_yr = avail_ghsl_years[0];
+				for (let x = 0; x < avail_ghsl_years.length; x++)
+					if (avail_ghsl_years[x] <= yr) fallback_yr = avail_ghsl_years[x];
+
+				let fallback_path = `${this.input_GHSL_rasters}GHS_POP_${fallback_yr}.png`;
+				let out_path = `${this.intermediate_rasters_interpolated}popc_${yr}.png`;
+				if (!fs.existsSync(fallback_path)) continue;
+
+				let src_png = GeoPNG.loadNumberRasterImage(fallback_path, { format: "float32" });
+				let src_sum = GeoPNG.getImageSum(fallback_path, { format: "float32" });
+				let target_pop = world_pop_obj[yr];
+				let scalar = (src_sum > 0 && Number.isFinite(target_pop) && target_pop > 0) ? target_pop/src_sum : 1;
+
+				GeoPNG.saveNumberRasterImage({
+					file_path: out_path,
+					format: "float32",
+					width: src_png.width,
+					height: src_png.height,
+					function: (idx) => src_png.data[idx]*scalar
+				});
+			}
+		}
+
+		//Return statement
+		return res;
 	}
 	
 	static async D_convertToGeoPNG_int32 (arg0_options) {

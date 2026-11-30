@@ -16,7 +16,9 @@ global.migration_OLS = class {
 	static async A_generateTargetRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let years = (options.years || landuse_HYDE.sorted_hyde_years).filter(y => y >= 1950);
+		let nwm_years = (global.config?.defines?.NWM?.years) ?
+			config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years;
+		let years = (options.years || nwm_years).filter(y => y >= 1950);
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -57,7 +59,9 @@ global.migration_OLS = class {
 				let delta_r = GeoPNG.loadNumberRasterImage(delta_path, { format: "float32" });
 				let popc_r = GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" });
 				
-				let all_years = (typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years)) ? landuse_HYDE.sorted_hyde_years : years;
+				let all_years = (global.config?.defines?.NWM?.years) ?
+					config.defines.NWM.years.slice().sort((a, b) => a - b) :
+					((typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years)) ? landuse_HYDE.sorted_hyde_years : years);
 				let y_idx = all_years.indexOf(year);
 				let year_gap = 1;
 				if (y_idx > 0) year_gap = year - all_years[y_idx - 1];
@@ -110,7 +114,8 @@ global.migration_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		
 		let covariates_obj = this.covariates_obj();
-		let years = landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		let target_years = years.filter((year) => {
 			let target_path = `${this.intermediate_target}migration_target_${year}.png`;
@@ -123,7 +128,7 @@ global.migration_OLS = class {
 		if (target_years.length > 0) {
 			await Statistics.trainOLSModelsParallel(target_years, (year) => {
 				let covariates_map = {};
-				let format_year = Math.min(year, 2023);
+				let format_year = year;
 				for (let key in covariates_obj) covariates_map[key] = covariates_obj[key](format_year);
 				
 				return {
@@ -150,7 +155,8 @@ global.migration_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		
 		let covariates_obj = this.covariates_obj();
-		let years = options.years || landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let unified_model_path = `${this.intermediate_ols}geomean_OLS_migration.json`;
 		
 		let target_years = years.filter((year) => {
@@ -163,7 +169,7 @@ global.migration_OLS = class {
 		if (target_years.length > 0) {
 			await Statistics.generateOLSRastersParallel(target_years, (year) => {
 				let covariates_map = {};
-				let format_year = Math.min(year, 2023);
+				let format_year = year;
 				let model_path = `${this.intermediate_ols}OLS_migration_${year}.json`;
 				if (!fs.existsSync(model_path)) model_path = unified_model_path;
 				for (let key in covariates_obj) covariates_map[key] = covariates_obj[key](format_year);
@@ -181,7 +187,8 @@ global.migration_OLS = class {
 	static async D_normaliseOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let years = options.years || landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		
 		await GeoPNG.processTimeseriesParallel({
@@ -202,6 +209,8 @@ global.migration_OLS = class {
 				let popc_raster = GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" });
 				let ols_raster = GeoPNG.loadNumberRasterImage(ols_path, { format: "float32" });
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
+				if (!fs.existsSync(delta_path) && years.length > 1 && year === years[0])
+					delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${years[1]}.png`;
 				let delta_r = (fs.existsSync(delta_path)) ? GeoPNG.loadNumberRasterImage(delta_path, { format: "float32" }) : null;
 
 				let target_path = `${this.intermediate_target}migration_target_${year}.png`;
@@ -321,7 +330,8 @@ global.migration_OLS = class {
 	static async E_deriveFinalRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let years = options.years || landuse_HYDE.sorted_hyde_years;
+		let years = (options.years) ?
+			options.years : ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years.slice().sort((a, b) => a - b) : landuse_HYDE.sorted_hyde_years);
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -353,12 +363,16 @@ global.migration_OLS = class {
 				let has_unwpp = unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path);
 
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
+				if (!fs.existsSync(delta_path) && years.length > 1 && year === years[0])
+					delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${years[1]}.png`;
 				let delta_r = (fs.existsSync(delta_path)) ? GeoPNG.loadNumberRasterImage(delta_path, { format: "float32" }) : null;
 
 				let is_empirical_year = has_unwpp && delta_r !== null;
 				
 				if (is_empirical_year) {
-					let all_years = (typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years)) ? landuse_HYDE.sorted_hyde_years : years;
+					let all_years = (global.config?.defines?.NWM?.years) ?
+					config.defines.NWM.years.slice().sort((a, b) => a - b) :
+					((typeof landuse_HYDE !== "undefined" && Array.isArray(landuse_HYDE.sorted_hyde_years)) ? landuse_HYDE.sorted_hyde_years : years);
 					let y_idx = all_years.indexOf(year);
 					let year_gap = (y_idx > 0) ? (year - all_years[y_idx - 1]) : 1;
 

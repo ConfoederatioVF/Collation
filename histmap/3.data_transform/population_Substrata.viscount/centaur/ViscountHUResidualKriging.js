@@ -298,11 +298,14 @@
       let valid_indices = mask_data.valid_indices;
 
       //Function body
-      let crp_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(path.join(hyde_raw_dir, `cropland${hyde_lbl}.png`), total_px, cache);
-      let irr_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(path.join(hyde_raw_dir, `tot_irri${hyde_lbl}.png`), total_px, cache);
-      let rice_path = path.join(hyde_raw_dir, `tot_rice${hyde_lbl}.png`);
+      let hollinger_root = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters");
+      let resolveLu = (k) => (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
+        landuse_HYDE.getLandUseRasterPath(k, year) : path.join(hollinger_root, k, `${k}${hyde_lbl}.png`);
+      let crp_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("cropland"), total_px, cache);
+      let irr_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("tot_irri"), total_px, cache);
+      let rice_path = resolveLu("tot_rice");
       let rice_grid = fs.existsSync(rice_path) ? ViscountHUResidualHelpers.readCachedGlobalFloat(rice_path, total_px, cache) : null;
-      let grz_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(path.join(hyde_raw_dir, `grazing${hyde_lbl}.png`), total_px, cache);
+      let grz_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("grazing"), total_px, cache);
 
       for (let i = 0; i < n_valid; i++) {
         let gidx = valid_indices[i];
@@ -719,7 +722,10 @@
       let hab_mask = bio_covs.hab_mask;
       let horizons_cfg = (cfg.kriging_config && Array.isArray(cfg.kriging_config.chronological_horizons)) ? cfg.kriging_config.chronological_horizons : [];
       let hu_ctx = bundle._hu_ctx || this.A_buildHUAdmixtureAndSettlementContext(bundle.mask_data, bio_covs, cfg);
-      let hyde_years = cfg.kriging_config.all_hyde_years || [];
+      let nwm_years = (global.config?.defines?.NWM?.years) ?
+        config.defines.NWM.years.slice().sort((a, b) => a - b) : [];
+      let hyde_years = (cfg.kriging_config && Array.isArray(cfg.kriging_config.all_hyde_years) && cfg.kriging_config.all_hyde_years.length > 0) ?
+        cfg.kriging_config.all_hyde_years : nwm_years;
       let is_samoa = options.is_polynesia ? new Uint8Array(bundle.mask_data.valid_cell_count) : null;
       let only_years = (options && Array.isArray(options.only_years) && options.only_years.length > 0) ? new Set(options.only_years) : null;
       let n_obs = bundle.obs_bundle.obs_count;
