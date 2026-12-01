@@ -5,6 +5,12 @@
     try { require(path.join(__dirname, "config", "stadester_config.js")); } catch (e) {}
   if (!global.StadesterPartitionIO && typeof require !== "undefined")
     try { require(path.join(__dirname, "StadesterPartitionIO.js")); } catch (e) {}
+  if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
+    try {
+      let vs_p = path.resolve(__dirname, "../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js");
+      if (fs.existsSync(vs_p)) require(vs_p);
+    } catch (e) {}
+  }
 
   /**
    * Generates Stadestér Population rasters in parallel using GeoPNG.processTimeseriesParallel.
@@ -453,11 +459,17 @@
           cached_list.push({
             key: desc.key,
             macro_entry: compactGroup(macro_list)[0] || null,
+            manifest_dir: path.dirname(manifest_abs),
             national_epoch_entries: compactGroup(nat_list),
             pipeline_mode: desc.pipeline_mode || "generic_viscount_mosaic",
-            specialist_entries: compactGroup(spec_list)
+            root_dir: root_dir,
+            specialist_entries: compactGroup(spec_list),
+            z_priority: proj_z
           });
         }
+        cached_list.owner_z_grid = owner_z_grid;
+        if (!options.viscount_config_dir && !options.project_root)
+          global._cached_stadester_viscount_owner_z_grid = owner_z_grid;
       }
 
       if (!options.viscount_config_dir && !options.project_root)
@@ -519,6 +531,16 @@
             pixels: zone.pixels
           });
         }
+      }
+      if (global.ViscountSubadminScaler) {
+        let sub_res = global.ViscountSubadminScaler.D_collectStampsForProjectYear(
+          proj,
+          year,
+          root_dir,
+          projects.owner_z_grid || global._cached_stadester_viscount_owner_z_grid
+        );
+        for (let s = 0; s < sub_res.stamps.length; s++)
+          active_stamps.push(sub_res.stamps[s]);
       }
     }
 
@@ -726,6 +748,17 @@
           active_stamps.push({ label: lbl, pixels: zone.pixels });
           sig_parts.push(lbl);
         }
+      }
+      if (global.ViscountSubadminScaler) {
+        let sub_res = global.ViscountSubadminScaler.D_collectStampsForProjectYear(
+          proj,
+          year,
+          proj.root_dir,
+          projects.owner_z_grid || global._cached_stadester_viscount_owner_z_grid
+        );
+        for (let s = 0; s < sub_res.stamps.length; s++)
+          active_stamps.push(sub_res.stamps[s]);
+        if (sub_res.sig_tag) sig_parts.push(sub_res.sig_tag);
       }
     }
 

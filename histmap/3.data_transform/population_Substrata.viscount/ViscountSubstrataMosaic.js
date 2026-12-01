@@ -10,6 +10,8 @@
 
   if (!global.ViscountSubstrataSeamBlend && typeof require !== "undefined")
     require(path.join(viscount_dir, "ViscountSubstrataSeamBlend.js"));
+  if (!global.ViscountSubadminScaler && typeof require !== "undefined" && fs.existsSync(path.join(viscount_dir, "ViscountSubadminScaler.js")))
+    require(path.join(viscount_dir, "ViscountSubadminScaler.js"));
   /**
    * Generalised Operation Viscount regional substrata loader, hierarchical dasymetric calibrator
    * and inverse (`z-index`) borderland mosaic engine (`z_priority = order`: `14` down to `1`).
@@ -359,6 +361,18 @@
               }
             }
           }
+        }
+        if (global.ViscountSubadminScaler) {
+          global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+            context,
+            yr,
+            rural_valid,
+            urban_valid,
+            active_zone_of_v,
+            touched,
+            zone_targets_by_id,
+            { base_rural: base_rural, is_ghsl_era: is_ghsl_era }
+          );
         }
 
         if (!is_ghsl_era) {

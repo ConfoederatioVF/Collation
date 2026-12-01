@@ -1,0 +1,367 @@
+//Initialise functions
+{
+  let fs = global.fs || require("fs");
+  let path = global.path || require("path");
+  let { PNG } = global.pngjs || require("pngjs");
+
+  /**
+   * Manages Operation Viscount Stage A pycnophylactic sub-administrative division scaling and
+   * Stage B areal mask stamping across all 14 macro-regions (`subadmin_id_<year>.png` + `subadmin_meta_<year>.json`).
+   *
+   * @class ViscountSubadminScaler
+   */
+  global.ViscountSubadminScaler = class {
+    /**
+     * Step A: Discovers attested `subadmin_id_<year>.png` + `subadmin_meta_<year>.json` files for a project.
+     * @alias ViscountSubadminScaler.A_discoverSubadminRasters
+     *
+     * @param {string} arg0_project_dir
+     *
+     * @returns {Object}
+     */
+    static A_discoverSubadminRasters (arg0_project_dir) {
+      //Convert from parameters
+      let project_dir = String(arg0_project_dir || "");
+
+      //Guard clauses
+      if (!project_dir) return { present: false, rdir: "", years_map: new Map() };
+
+      //Declare local instance variables
+      if (!global._viscount_subadmin_discovery_cache)
+        global._viscount_subadmin_discovery_cache = new Map();
+      let cached = global._viscount_subadmin_discovery_cache.get(project_dir);
+      if (cached) return cached;
+
+      let rdir = path.join(project_dir, "_shared/subadmin_hgis/rasters");
+      let years_map = new Map();
+
+      //Function body
+      if (fs.existsSync(rdir)) {
+        let files = fs.readdirSync(rdir);
+        for (let i = 0; i < files.length; i++) {
+          let m = files[i].match(/^subadmin_id_(-?\d+)\.png$/i);
+          if (!m) continue;
+          let yr = Number(m[1]);
+          let meta_path = path.join(rdir, `subadmin_meta_${yr}.json`);
+          let png_path = path.join(rdir, files[i]);
+          if (fs.existsSync(meta_path))
+            years_map.set(yr, { meta_path: meta_path, png_path: png_path });
+        }
+      }
+      let out = { present: years_map.size > 0, rdir: rdir, years_map: years_map };
+      global._viscount_subadmin_discovery_cache.set(project_dir, out);
+
+      //Return statement
+      return out;
+    }
+
+    /**
+     * Step B: Loads and caches the decoded RGB24 unit-ID grid and metadata for one `(project_dir, year)`.
+     * @alias ViscountSubadminScaler.B_loadSubadminSnapshotForYear
+     *
+     * @param {string} arg0_project_dir
+     * @param {number} arg1_year
+     *
+     * @returns {Object|null}
+     */
+    static B_loadSubadminSnapshotForYear (arg0_project_dir, arg1_year) {
+      //Convert from parameters
+      let project_dir = String(arg0_project_dir || "");
+      let year = Number(arg1_year);
+
+      //Declare local instance variables
+      let disc = this.A_discoverSubadminRasters(project_dir);
+
+      //Guard clauses
+      if (!disc.present || !disc.years_map.has(year)) return null;
+
+      //Function body
+      if (!global._viscount_subadmin_snapshot_lru)
+        global._viscount_subadmin_snapshot_lru = new Map();
+      let ckey = `${project_dir}|${year}`;
+      if (global._viscount_subadmin_snapshot_lru.has(ckey))
+        return global._viscount_subadmin_snapshot_lru.get(ckey);
+
+      let entry = disc.years_map.get(year);
+      let meta = JSON.parse(fs.readFileSync(entry.meta_path, "utf8"));
+      let png = PNG.sync.read(fs.readFileSync(entry.png_path));
+      let w = png.width;
+      let h = png.height;
+      let n_px = w*h;
+      let buf = png.data;
+      let id_grid = new Uint32Array(n_px);
+      let unit_by_id = new Map();
+      let unit_pixels = new Map();
+
+      let units_raw = meta.units;
+      let units = Array.isArray(units_raw) ? units_raw :
+        (units_raw && typeof units_raw === "object" ? Object.values(units_raw) : []);
+      for (let i = 0; i < units.length; i++) {
+        let u = units[i] || {};
+        let uid = Number(u.id !== undefined ? u.id : u.rgb_id);
+        if (Number.isFinite(uid) && uid > 0) {
+          unit_by_id.set(uid, u);
+          unit_pixels.set(uid, []);
+        }
+      }
+
+      for (let i = 0; i < n_px; i++) {
+        let p4 = i*4;
+        if (buf[p4 + 3] === 0) continue;
+        let uid = (buf[p4] << 16) | (buf[p4 + 1] << 8) | buf[p4 + 2];
+        if (uid > 0 && unit_pixels.has(uid)) {
+          id_grid[i] = uid;
+          unit_pixels.get(uid).push(i);
+        }
+      }
+
+      let snap = {
+        height: h,
+        id_grid: id_grid,
+        meta: meta,
+        unit_by_id: unit_by_id,
+        unit_pixels: unit_pixels,
+        width: w,
+        year: year
+      };
+
+      if (global._viscount_subadmin_snapshot_lru.size >= 8) {
+        let oldest = global._viscount_subadmin_snapshot_lru.keys().next().value;
+        global._viscount_subadmin_snapshot_lru.delete(oldest);
+      }
+      global._viscount_subadmin_snapshot_lru.set(ckey, snap);
+
+      //Return statement
+      return snap;
+    }
+
+    /**
+     * Step C: Applies mass-conserving pycnophylactic scaling per enumerated sub-administrative division
+     * onto `rural_valid` while adjusting preexisting chapter zone targets cleanly.
+     * @alias ViscountSubadminScaler.C_applyPycnophylacticScalingForYear
+     *
+     * @param {Object} arg0_context
+     * @param {number} arg1_year
+     * @param {Float32Array} arg2_rural_valid
+     * @param {Float32Array} arg3_urban_valid
+     * @param {Int32Array} arg4_active_zone_of_v
+     * @param {Uint8Array|null} arg5_touched
+     * @param {Array<Object>} arg6_zone_targets_by_id
+     * @param {Object} [arg7_options]
+     *
+     * @returns {{ applied: boolean, scaled_units: number }}
+     */
+    static C_applyPycnophylacticScalingForYear (
+      arg0_context,
+      arg1_year,
+      arg2_rural_valid,
+      arg3_urban_valid,
+      arg4_active_zone_of_v,
+      arg5_touched,
+      arg6_zone_targets_by_id,
+      arg7_options
+    ) {
+      //Convert from parameters
+      let active_zone_of_v = arg4_active_zone_of_v;
+      let context = arg0_context;
+      let options = arg7_options || {};
+      let rural_valid = arg2_rural_valid;
+      let touched = arg5_touched;
+      let urban_valid = arg3_urban_valid;
+      let year = Number(arg1_year);
+      let zone_targets_by_id = arg6_zone_targets_by_id;
+
+      //Declare local instance variables
+      let project_dir = this.resolveProjectDirFromContext(context);
+      let snap = this.B_loadSubadminSnapshotForYear(project_dir, year);
+
+      //Guard clauses
+      if (!snap) return { applied: false, scaled_units: 0 };
+
+      //Function body
+      let is_ghsl_era = Boolean(options.is_ghsl_era !== undefined ? options.is_ghsl_era : (year >= 1975));
+      let scaled_units = 0;
+
+      snap.unit_pixels.forEach(function (arg0_pixels, arg1_uid) {
+        let u = snap.unit_by_id.get(arg1_uid);
+        if (!u || arg0_pixels.length === 0) return;
+        let pop_raw = (u.population !== undefined) ? u.population : u.pop;
+        if (pop_raw === null || pop_raw === undefined) return;
+        let raw_target = Number(pop_raw);
+        if (!Number.isFinite(raw_target) || raw_target < 0) return;
+
+        let dom_v = [];
+        for (let i = 0; i < arg0_pixels.length; i++) {
+          let v_idx = context.pixel_to_valid[arg0_pixels[i]];
+          if (v_idx >= 0) dom_v.push(v_idx);
+        }
+        if (dom_v.length === 0) return;
+
+        //Proportional fraction keeps frontier-straddling divisions mass-consistent across z-priority boundaries
+        let dom_frac = dom_v.length/arg0_pixels.length;
+        let target_pop = raw_target*dom_frac;
+        let curr_sum = 0;
+        let settled_sum = 0;
+        for (let i = 0; i < dom_v.length; i++) {
+          let v_idx = dom_v[i];
+          if (rural_valid[v_idx] > 0) curr_sum += rural_valid[v_idx];
+          if (urban_valid && urban_valid[v_idx] > 0) settled_sum += urban_valid[v_idx];
+        }
+
+        let rural_target_pop = 0;
+        let settled_scale = 1.0;
+        if (target_pop > 0) {
+          if (is_ghsl_era) {
+            rural_target_pop = target_pop;
+          } else if (settled_sum < 0.90*target_pop) {
+            rural_target_pop = target_pop - settled_sum;
+            settled_scale = 1.0;
+          } else {
+            rural_target_pop = 0.10*target_pop;
+            settled_scale = 0.90*target_pop/settled_sum;
+          }
+        }
+
+        if (active_zone_of_v && zone_targets_by_id) {
+          let z_id = zone_targets_by_id.length;
+          zone_targets_by_id.push({
+            rural_target_pop: rural_target_pop,
+            settled_scale: settled_scale,
+            target_pop: target_pop
+          });
+          for (let i = 0; i < dom_v.length; i++) {
+            let v_idx = dom_v[i];
+            let prev_z = active_zone_of_v[v_idx];
+            if (prev_z >= 0 && zone_targets_by_id[prev_z] && zone_targets_by_id[prev_z].target_pop > 0 && dom_v.length > 0)
+              zone_targets_by_id[prev_z].target_pop = Math.max(0, zone_targets_by_id[prev_z].target_pop - target_pop/dom_v.length);
+            active_zone_of_v[v_idx] = z_id;
+          }
+        }
+
+        if (target_pop === 0) {
+          for (let i = 0; i < dom_v.length; i++) {
+            rural_valid[dom_v[i]] = 0;
+            if (touched) touched[dom_v[i]] = 0;
+          }
+        } else if (curr_sum > 0 && rural_target_pop > 0) {
+          let scalar = rural_target_pop/curr_sum;
+          for (let i = 0; i < dom_v.length; i++) {
+            let v_idx = dom_v[i];
+            if (rural_valid[v_idx] > 0) {
+              rural_valid[v_idx] = Math.max(1e-4, rural_valid[v_idx]*scalar);
+              if (touched) touched[v_idx] = 1;
+            }
+          }
+        } else if (curr_sum === 0 && rural_target_pop > 0) {
+          let seed_v = [];
+          if (dom_v.length > 25 && context.fallback_hab_mask) {
+            for (let i = 0; i < dom_v.length; i++) {
+              let v_idx = dom_v[i];
+              if (context.fallback_hab_mask[context.valid_indices[v_idx]] === 1) seed_v.push(v_idx);
+            }
+          }
+          if (seed_v.length === 0) seed_v = dom_v;
+          let per_px = rural_target_pop/seed_v.length;
+          for (let i = 0; i < seed_v.length; i++) {
+            rural_valid[seed_v[i]] = Math.max(1e-4, per_px);
+            if (options.base_rural) options.base_rural[seed_v[i]] = rural_valid[seed_v[i]];
+            if (touched) touched[seed_v[i]] = 1;
+          }
+        }
+        scaled_units++;
+      });
+
+      //Return statement
+      return { applied: scaled_units > 0, scaled_units: scaled_units };
+    }
+
+    /**
+     * Step D: Collects attested subadmin stamp arrays for Stage B `getCompactArealMaskMapping` /
+     * `getPixelToArealMaskMapping` and appends deterministic cache-signature tags.
+     * @alias ViscountSubadminScaler.D_collectStampsForProjectYear
+     *
+     * @param {Object} arg0_proj
+     * @param {number} arg1_year
+     * @param {string} [arg2_root_dir]
+     * @param {Uint8Array|null} [arg3_owner_z_grid]
+     *
+     * @returns {{ sig_tag: string, stamps: Array<{ label: string, pixels: Array<number> }> }}
+     */
+    static D_collectStampsForProjectYear (arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid) {
+      //Convert from parameters
+      let owner_z_grid = arg3_owner_z_grid || null;
+      let proj = arg0_proj || {};
+      let root_dir = arg2_root_dir || proj.root_dir || process.cwd();
+      let year = Number(arg1_year);
+
+      //Declare local instance variables
+      let project_dir = (proj.manifest_dir) ? proj.manifest_dir :
+        (proj.key ? path.join(root_dir, "histmap/1.data_raw/population_regional", proj.key) : "");
+      let proj_z = Number(proj.z_priority || 0);
+      let sig_tag = "";
+      let snap = this.B_loadSubadminSnapshotForYear(project_dir, year);
+      let stamps = [];
+
+      //Guard clauses
+      if (!snap) return { sig_tag: sig_tag, stamps: stamps };
+
+      //Function body
+      let unit_ids = Array.from(snap.unit_pixels.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+      for (let i = 0; i < unit_ids.length; i++) {
+        let uid = unit_ids[i];
+        let u = snap.unit_by_id.get(uid);
+        let raw_px = snap.unit_pixels.get(uid) || [];
+        if (!u || raw_px.length === 0) continue;
+        let pop_raw = (u.population !== undefined) ? u.population : u.pop;
+        if (pop_raw === null || pop_raw === undefined || !Number.isFinite(Number(pop_raw)) || Number(pop_raw) < 0)
+          continue;
+
+        let px_arr = raw_px;
+        if (owner_z_grid && proj_z > 0) {
+          px_arr = [];
+          for (let k = 0; k < raw_px.length; k++) {
+            let p_idx = raw_px[k];
+            if (owner_z_grid[p_idx] === proj_z) px_arr.push(p_idx);
+          }
+          if (px_arr.length === 0) continue;
+        }
+        stamps.push({
+          label: `V:${proj.key}:SUBADMIN_${year}:${uid}`,
+          pixels: px_arr
+        });
+      }
+      if (stamps.length > 0) sig_tag = `SUB_${proj.key}_${year}_${stamps.length}`;
+
+      //Return statement
+      return { sig_tag: sig_tag, stamps: stamps };
+    }
+
+    /**
+     * Resolves a Viscount project directory path from a Mosaic/Pipeline context object.
+     * @alias ViscountSubadminScaler.resolveProjectDirFromContext
+     *
+     * @param {Object} arg0_context
+     *
+     * @returns {string}
+     */
+    static resolveProjectDirFromContext (arg0_context) {
+      //Convert from parameters
+      let ctx = arg0_context || {};
+
+      //Guard clauses
+      if (ctx.manifest_dir) return ctx.manifest_dir;
+      if (ctx.project_dir) return ctx.project_dir;
+
+      //Function body
+      let root = ctx.root_dir || process.cwd();
+      if (ctx.key)
+        return path.join(root, "histmap/1.data_raw/population_regional", String(ctx.key).toUpperCase());
+
+      //Return statement
+      return "";
+    }
+  };
+}
+
+if (typeof module !== "undefined" && module.exports)
+  module.exports = { ViscountSubadminScaler: global.ViscountSubadminScaler };

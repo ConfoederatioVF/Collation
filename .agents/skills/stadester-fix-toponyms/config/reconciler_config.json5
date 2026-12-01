@@ -1,0 +1,67 @@
+{
+  // Singleton localhost FIFO diff-queue daemon settings
+  daemon: {
+    host: "127.0.0.1",
+    port: 0,
+    idle_shutdown_ms: 1800000,
+    compile_debounce_ms: 1500,
+    max_batch_jobs: 8,
+    request_timeout_ms: 30000,
+  },
+
+  // Disjoint spatiotemporal leasing across parallel swarms
+  lease: {
+    ttl_ms: 900000,
+    default_cells_per_swarm: 6,
+    allow_revisit_after_release: true,
+  },
+
+  // Deterministic FIFO conflict resolution: "fifo_first_wins" | "fifo_last_wins" | "reject_on_stale"
+  conflict_policy: "fifo_first_wins",
+
+  // Telemetry & benchmark ceilings
+  resource_budgets: {
+    idle_rss_mb: 120,
+    peak_rss_mb: 650,
+    avg_cpu_pct: 30,
+    gpu_pct: 0,
+  },
+
+  // Canonical SVEA & Dataview paths
+  paths: {
+    svea_root: "f:/Active Projects/Project 1509 - SVEA",
+    dataview_root: "F:/Active Projects/Project 1436 - Dataview",
+    visu_dir: "f:/Active Projects/Project 1509 - SVEA/histmap/5.data_visualisation/stadester/stadester_2.0",
+    transform_dir: "f:/Active Projects/Project 1509 - SVEA/histmap/3.data_transform/population_Stadester.transform/stadester",
+    dv_dir: "F:/Active Projects/Project 1436 - Dataview/data/stadester/stadester_2.0",
+    meta_dir: "F:/Active Projects/Project 1436 - Dataview/data/stadester/stadester_2.0/city_metadata",
+    history_path: "f:/Active Projects/Project 1509 - SVEA/tests/alignment/auditor_history.jsonl",
+    state_dir: "f:/Active Projects/Project 1509 - SVEA/tests/alignment/reconciler_state",
+    swarms_dir: "f:/Active Projects/Project 1509 - SVEA/tests/uud_audit/swarms",
+    steering_contract_path: "f:/Active Projects/Project 1509 - SVEA/tests/alignment/STEERING_CONTRACT.json5",
+    compile_script: "F:/Active Projects/Project 1436 - Dataview/scripts/compile_stadester.ts",
+    compile_dataset_id: "stadester_2.0",
+    compile_enabled: true,
+  },
+
+  // Canonical 14 x 10 spatiotemporal grid matching export_live_dataview_panels.ts
+  spatiotemporal_grid: {
+    epochs: [-8000, -2000, -588, 100, 1000, 1300, 1532, 1814, 1950, 2025],
+    regions: [
+      { region: "01_centaur", bbox: [-105.0, -72.0, 29.0, 44.0] },
+      { region: "02_polaris", bbox: [28.0, 48.0, 50.0, 60.0] },
+      { region: "03_preta", bbox: [-72.0, -42.0, -28.0, -5.0] },
+      { region: "04_jade", bbox: [108.0, 122.0, 22.0, 39.0] },
+      { region: "05_indus", bbox: [71.0, 88.0, 14.0, 32.0] },
+      { region: "06_castle", bbox: [126.0, 141.0, 32.0, 40.0] },
+      { region: "07_mandala", bbox: [98.0, 122.0, -8.0, 18.0] },
+      { region: "08_saray", bbox: [52.0, 76.0, 38.0, 48.0] },
+      { region: "09_handbook", bbox: [32.0, 54.0, 25.0, 38.0] },
+      { region: "10_magnetic", bbox: [-4.0, 22.0, 39.0, 54.0] },
+      { region: "11_quipu", bbox: [-79.0, -66.0, -18.0, -2.0] },
+      { region: "12_jaguar", bbox: [-101.0, -88.0, 14.5, 22.0] },
+      { region: "13_austral", bbox: [138.0, 154.0, -39.0, -24.0] },
+      { region: "14_nicethi", bbox: [26.0, 42.0, -18.0, 14.0] },
+    ],
+  },
+}

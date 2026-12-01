@@ -21,6 +21,14 @@
       require(mos_p);
     } catch (e) {}
   }
+  if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
+    try {
+      let sub_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountSubadminScaler.js"))) ?
+        path.join(__dirname, "ViscountSubadminScaler.js") :
+        path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js");
+      if (fs.existsSync(sub_p)) require(sub_p);
+    } catch (e) {}
+  }
   if (!global.population_Substrata_russia && typeof require !== "undefined") {
     try {
       let rus_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../population_Substrata.russia/population_Substrata_russia.js"))) ?
@@ -340,6 +348,20 @@
         let urban_valid = (yr >= 1975) ? new Float32Array(ctx.n_valid) : rus.loadUrbanValidForYear(ctx, yr);
         let mosaic_valid = rus.B_mosaicKrigedSubstrataForYear(ctx, yr, urban_valid);
         let cal_obj = rus.C_computeCalibratedFieldForYear(ctx, mosaic_valid, yr, urban_valid);
+        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {
+          let sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+            ctx,
+            yr,
+            cal_obj.calibrated_rural,
+            urban_valid,
+            cal_obj.active_zone_of_v,
+            null,
+            cal_obj.zone_targets,
+            { base_rural: cal_obj.calibrated_rural, is_ghsl_era: yr >= 1975 }
+          );
+          if (sub_res.applied && yr < 1975 && global.ViscountSubstrataMosaic)
+            cal_obj.w_int = global.ViscountSubstrataMosaic.computeZoneInteriorWeights(ctx, cal_obj.active_zone_of_v);
+        }
 
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);
