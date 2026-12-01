@@ -24,7 +24,7 @@ PARSED_DIR = os.path.join(
 os.makedirs(PARSED_DIR, exist_ok=True)
 
 TARGET_YEARS = [
-  -500, -350, -200, 0, 100, 200, 300, 400,
+  -500, -400, -350, -300, -200, -100, 0, 100, 200, 300, 400,
   500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1347, 1400, 1492,
   1500, 1600, 1700, 1750, 1790, 1800, 1815, 1850, 1880, 1914, 1920, 1930, 1938
 ]
@@ -159,6 +159,34 @@ def extract_atlas_defacto():
   print(f"  Saved {out_p} ({n_ent} scanned):", {y: len(by_year[str(y)]) for y in (0, 200, 400, 600, 800, 1000, 1200, 1347, 1500, 1700, 1800, 1914, 1938)}, flush=True)
 
 
+def extract_atlas_dejure():
+  print("[1b] Extracting coastal-complete atlas_dejure Europe cache...", flush=True)
+  by_year = {str(y): [] for y in TARGET_YEARS}
+  parts = sorted(glob.glob(os.path.join(SVEA_ROOT, "saves", ".cache", "atlas_dejure", "partition_*.ndjson")))
+  n_ent = 0
+  for p in parts:
+    with open(p, "r", encoding="utf-8") as fh:
+      for line in fh:
+        s = line.strip().rstrip(",")
+        if not s or not s.startswith('"'):
+          continue
+        try:
+          obj = json.loads("{" + s + "}")
+        except Exception:
+          continue
+        for k, v in obj.items():
+          if not isinstance(v, dict) or v.get("class_name") != "GeometryPolygon":
+            continue
+          n_ent += 1
+          res = eval_entity_at_years(k, v, TARGET_YEARS)
+          for y, rec in res.items():
+            by_year[str(y)].append(rec)
+  out_p = os.path.join(PARSED_DIR, "atlas_dejure_europe_cache.json")
+  with open(out_p, "w", encoding="utf-8") as fh:
+    json.dump(by_year, fh)
+  print(f"  Saved {out_p} ({n_ent} scanned):", {y: len(by_year[str(y)]) for y in (-500, -300, -100, 0, 500, 800, 1000, 1500, 1700)}, flush=True)
+
+
 def extract_detailed_borders():
   print("[2] Extracting detailed_borders/*.naissance Europe feudatories & states...", flush=True)
   file_year_map = [
@@ -193,4 +221,5 @@ def extract_detailed_borders():
 
 if __name__ == "__main__":
   extract_atlas_defacto()
+  extract_atlas_dejure()
   extract_detailed_borders()

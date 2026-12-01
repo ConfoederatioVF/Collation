@@ -132,6 +132,46 @@ let path = require("node:path");
     },
 
     /**
+     * Binds a freshly spawned read-only auditor `conversationId` to an existing region lock.
+     * @alias viscount_subadmin_controller.bindAuditor
+     *
+     * @param {string} arg0_region
+     * @param {string} arg1_auditor_id
+     * @param {Object} [arg2_options]
+     *
+     * @returns {Object}
+     */
+    bindAuditor (arg0_region, arg1_auditor_id, arg2_options) {
+      //Convert from parameters
+      let auditor_id = String(arg1_auditor_id || "").trim();
+      let options = arg2_options || {};
+      let region = String(arg0_region || "").trim().toUpperCase();
+
+      //Declare local instance variables
+      let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
+      let lock_path = path.join(hooks_dir, `${region}.lock.json`);
+
+      //Guard clauses
+      if (!CANONICAL_REGIONS.includes(region) || !auditor_id || !fs.existsSync(lock_path)) {
+        console.error(`[viscount_subadmin_controller] Invalid bindAuditor params for ${region}.`);
+        return { ok: false, error: "INVALID_BIND_AUDITOR" };
+      }
+
+      //Function body
+      let lock = this.readJson(lock_path);
+      if (lock.worker_id === auditor_id) {
+        console.error(`[viscount_subadmin_controller] Auditor ID cannot match worker ID for ${region}.`);
+        return { ok: false, error: "SAME_WORKER_AND_AUDITOR" };
+      }
+      lock.auditor_id = auditor_id;
+      lock.updated_at = new Date().toISOString();
+      this.writeJson(lock_path, lock);
+
+      //Return statement
+      return { ok: true, auditor_id: auditor_id, region: region };
+    },
+
+    /**
      * Initialises the master orchestrator stop-hook lock file.
      * @alias viscount_subadmin_controller.initMaster
      *
@@ -600,7 +640,9 @@ let path = require("node:path");
     } else if (args["set-waiting"] !== undefined) {
       res = viscount_subadmin_controller.setWaiting(args["set-waiting"]);
     } else if (args["init-region"]) {
-      res = viscount_subadmin_controller.initRegion(args["init-region"], args["worker-id"], args["auditor-id"]);
+      res = viscount_subadmin_controller.initRegion(args["init-region"], args["worker-id"], args["auditor-id"] || "PENDING_AUDITOR");
+    } else if (args["bind-auditor"]) {
+      res = viscount_subadmin_controller.bindAuditor(args["bind-auditor"], args["auditor-id"]);
     } else if (args["submit-for-audit"]) {
       res = viscount_subadmin_controller.submitForAudit(args["submit-for-audit"], args.notes || "");
     } else if (args.reject) {

@@ -380,26 +380,9 @@ def load_historical_geometries():
   it_c_em = u_geoms([x["g"] for x in adm1.get("Italy", []) if 41.3 <= x["lat"] < 43.9 and x["lon"] > 10.0])
   it_s_em = u_geoms([x["g"] for x in adm1.get("Italy", []) if x["lat"] < 41.3 or x["lon"] <= 10.0])
 
-  # 10. Congress Poland & Historical Basemaps (world_800, world_1200, world_1300, world_1400, world_1650)
+  # 10. Congress Poland
   cp_gj = json.load(open(os.path.join(HGIS_RAW, "eu_hist_poland_1914.geojson"), encoding="utf-8"))
   congress_poland = u_geoms([clip_mag(shape(f["geometry"]), mag_union) for f in cp_gj["features"]])
-
-  hb = {}
-  for yr_hb in (600, 800, 1200, 1300, 1400, 1650):
-    fp = os.path.join(HGIS_RAW, "historical_basemaps", f"world_{yr_hb}.geojson")
-    if os.path.isfile(fp):
-      gj = json.load(open(fp, encoding="utf-8"))
-      d_y = defaultdict(list)
-      for f in gj["features"]:
-        if not f.get("geometry"):
-          continue
-        g = clip_mag(shape(f["geometry"]), mag_union)
-        if g is None:
-          continue
-        nm = norm_str(f["properties"].get("NAME") or f["properties"].get("SUBJECTO") or "")
-        if nm:
-          d_y[nm].append(g)
-      hb[yr_hb] = {k: u_geoms(gs) for k, gs in d_y.items()}
 
   # Authentic Habsburg Kingdom of Hungary (Crown of St Stephen: Hungary + Slovakia + Transylvania + Croatia-Slavonia!)
   hungary_crown_hist = u_geoms([ah_1910.get(k) for k in ah_1910 if any(t in k for t in ("ungarn", "kroatien", "siebenburgen", "fiume"))] + [ah_1850.get(k) for k in ah_1850 if "siebenburgen" in k])
@@ -419,7 +402,7 @@ def load_historical_geometries():
     "fr_med_n": fr_med_n, "fr_med_s": fr_med_s, "fr_em_1700": fr_em_1700, "fr_1876": fr_1876_u,
     "es_k": es_k, "se_danish_skane": u_geoms(se_danish_skane), "se_norw_jamt": u_geoms(se_norw_jamt), "se_core": u_geoms(se_core),
     "it01_nc": u_geoms(it01_nc), "it01_s": u_geoms(it01_s), "it_n_em": it_n_em, "it_c_em": it_c_em, "it_s_em": it_s_em,
-    "congress_poland": congress_poland, "cshapes": cshapes_yr, "hb": hb,
+    "congress_poland": congress_poland, "cshapes": cshapes_yr,
   }
 
 

@@ -85,12 +85,12 @@ let path = require("node:path");
         }
         if (tool_name === "run_command") {
           let cmd = String(tool_args.CommandLine || "");
-          let is_allowed_cmd = /audit_areal_masks\.js|viscount_subadmin_controller\.js\s+--(?:approve|reject)/i.test(cmd);
-          let has_shell_write = />\s*[^&|]|Set-Content|Out-File|Add-Content|python\s+-c|node\s+-e/i.test(cmd);
+          let is_allowed_cmd = /audit_areal_masks\.js|inspect_subadmin_summary\.js|viscount_subadmin_controller\.js\s+--(?:approve|reject)|^(?:\s*(?:Get-ChildItem|dir|ls)\b)/i.test(cmd);
+          let has_shell_write = />\s*[^&|]|Set-Content|Out-File|Add-Content|Remove-Item|Move-Item|Copy-Item|\b(?:rm|mv|cp)\b|python\s+-c|node\s+-e/i.test(cmd);
           if (!is_allowed_cmd || has_shell_write) {
             return {
               decision: "deny",
-              reason: "Viscount subadmin auditor run_command is restricted to audit_areal_masks.js and viscount_subadmin_controller.js --approve/--reject."
+              reason: "Viscount subadmin auditor run_command is restricted to read-only directory listings, audit_areal_masks.js, inspect_subadmin_summary.js, and viscount_subadmin_controller.js --approve/--reject."
             };
           }
         }
@@ -107,7 +107,7 @@ let path = require("node:path");
         }
         if (tool_name === "run_command") {
           let cmd = String(tool_args.CommandLine || "");
-          if (/viscount_subadmin_controller\.js.*--(?:approve|reject|init-master|lift-master-hook|record-final-audit|record-nwm-verify)/i.test(cmd)) {
+          if (/viscount_subadmin_controller\.js.*--(?:approve|reject|bind-auditor|init-master|lift-master-hook|record-final-audit|record-nwm-verify)/i.test(cmd)) {
             return {
               decision: "deny",
               reason: "Worker cannot call privileged auditor/orchestrator flags on viscount_subadmin_controller.js; use --submit-for-audit only."

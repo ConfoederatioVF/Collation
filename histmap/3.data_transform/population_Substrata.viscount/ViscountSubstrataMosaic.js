@@ -362,8 +362,9 @@
             }
           }
         }
+        let sub_res = null;
         if (global.ViscountSubadminScaler) {
-          global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
             context,
             yr,
             rural_valid,
@@ -383,6 +384,10 @@
             Math.max(3, context.manifest.smoothing.interior_multiplier_blur_passes) : 3;
           if (ccf_active && Number.isFinite(ccf_cfg.interior_multiplier_blur_radius_px)) blur_r = Number(ccf_cfg.interior_multiplier_blur_radius_px);
           if (ccf_active && Number.isFinite(ccf_cfg.interior_multiplier_blur_passes)) blur_passes = Number(ccf_cfg.interior_multiplier_blur_passes);
+          if (sub_res && sub_res.applied) {
+            blur_r = Math.min(blur_r, 2);
+            blur_passes = Math.min(blur_passes, 2);
+          }
           let log_mult = new Float32Array(n_valid);
           let tmp_mult = new Float32Array(n_valid);
 
@@ -513,9 +518,7 @@
               smoothed_r[i] = Math.max(1e-4, Math.exp((1 - t_w)*Math.log(cal_arr[i]) + 0.5*t_w*(Math.log(prev_v) + Math.log(next_v))));
             }
           }
-          this.conserveZoneTargetsInteriorPinned(smoothed_r, active_zones, w_int, z_targets);
-
-          //Fill isolated inland zero pinholes surrounded by 8 neighbours > 5,0
+          //Fill isolated inland zero pinholes surrounded by 8 neighbours > 5,0 prior to zone conservation
           let ph_updates = [];
           for (let i = 0; i < n_valid; i++) {
             let az = active_zones[i];
@@ -537,6 +540,7 @@
             if (cnt === 8) ph_updates.push([i, 0.25*(acc/8.0)]);
           }
           for (let p = 0; p < ph_updates.length; p++) smoothed_r[ph_updates[p][0]] = ph_updates[p][1];
+          this.conserveZoneTargetsInteriorPinned(smoothed_r, active_zones, w_int, z_targets);
         }
 
         for (let i = 0; i < n_valid; i++) {
@@ -693,6 +697,8 @@
           let m_val = (tgt - fixed_s[z])/free_s[z];
 
           mult[z] = (m_val >= 0.15 && m_val <= 6.0) ? m_val : -(tgt/(fixed_s[z] + free_s[z]));
+        } else if (tgt > 0 && fixed_s[z] > 1e-6) {
+          mult[z] = -(tgt/fixed_s[z]);
         }
       }
       for (let i = 0; i < f.length; i++) {

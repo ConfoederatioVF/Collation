@@ -211,7 +211,7 @@
       let cached_list = [];
 
       if (config_dir && fs.existsSync(config_dir) && json5_lib) {
-        let cfg_files = fs.readdirSync(config_dir).filter((arg0_f) => arg0_f.endsWith(".json5") || arg0_f.endsWith(".json"));
+        let cfg_files = fs.readdirSync(config_dir).filter((arg0_f) => (arg0_f.endsWith(".json5") || arg0_f.endsWith(".json")) && !arg0_f.endsWith("_dasymetric_admixture.json5"));
         let descriptors = [];
         let owner_z_grid = new Uint8Array(n_pixels);
         let registry = (global.StadesterPartitionIO) ?

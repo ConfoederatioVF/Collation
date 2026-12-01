@@ -9,6 +9,13 @@
       require(path.join(__dirname, "substrata_russia_masks.js"));
     } catch (e) {}
   }
+  if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
+    try {
+      let vs_path = path.resolve(__dirname, "../population_Substrata.viscount/ViscountSubadminScaler.js");
+
+      if (fs.existsSync(vs_path)) require(vs_path);
+    } catch (e) {}
+  }
 
   /**
    * Mosaics, dasymetrically calibrates, and spatiotemporally smooths the Russian (`sites_IA_RAS`, -10000 to 1900 AD)
@@ -877,6 +884,8 @@
       let zone_targets_series = [];
 
       //Function body
+      if (context && !context.key) context.key = "POLARIS";
+      if (context && !context.manifest_dir) context.manifest_dir = path.dirname(options.config_path || this.config_path);
       console.log(`[population_Substrata_russia] Calibrating & mosaicking ${n_years} benchmark years across ${n_valid} domain pixels...`);
 
       for (let i = 0; i < n_years; i++) {
@@ -884,6 +893,20 @@
         let urban_valid = (yr >= 1975) ? new Float32Array(n_valid) : this.loadUrbanValidForYear(context, yr);
         let mosaic_valid = this.B_mosaicKrigedSubstrataForYear(context, yr, urban_valid);
         let cal_obj = this.C_computeCalibratedFieldForYear(context, mosaic_valid, yr, urban_valid);
+        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {
+          let sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+            context,
+            yr,
+            cal_obj.calibrated_rural,
+            urban_valid,
+            cal_obj.active_zone_of_v,
+            null,
+            cal_obj.zone_targets,
+            { base_rural: cal_obj.calibrated_rural, is_ghsl_era: yr >= 1975 }
+          );
+          if (sub_res.applied && yr < 1975 && mosaic_mod)
+            cal_obj.w_int = mosaic_mod.computeZoneInteriorWeights(context, cal_obj.active_zone_of_v);
+        }
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);
         urban_series.push(urban_valid);
@@ -959,9 +982,14 @@
           }
         }
 
+        let az_t = active_zones_series[t];
         let comb_arr = new Float32Array(n_valid);
+        let has_legacy_pre_ad = false;
+        let legacy_az = (yr <= 0 && az_t) ? new Int32Array(n_valid).fill(-1) : null;
+        let r_feathered_arr = new Float32Array(n_valid);
+        let zt_t = zone_targets_series[t] || [];
+
         for (let i = 0; i < n_valid; i++) {
-          let u_val = u_arr[i];
           let w_feather = context.feather_weights[i];
           let r_val = (cal_arr[i] > 0) ? cal_arr[i] : 0;
           let r_feathered = r_val;
@@ -974,11 +1002,33 @@
               r_feathered = w_feather*r_val + (1 - w_feather)*f_clamped;
             }
           }
-          comb_arr[i] = (yr <= 0) ? Math.max(r_feathered, u_val) : r_feathered;
+          r_feathered_arr[i] = r_feathered;
         }
 
-        if (yr < 1975 && active_zones_series[t] && w_int_series[t])
-          mosaic_mod.conserveZoneTargetsInteriorPinned(comb_arr, active_zones_series[t], w_int_series[t], zone_targets_series[t]);
+        if (yr < 1975 && az_t && w_int_series[t])
+          mosaic_mod.conserveZoneTargetsInteriorPinned(r_feathered_arr, az_t, w_int_series[t], zt_t);
+
+        for (let i = 0; i < n_valid; i++) {
+          let r_f = r_feathered_arr[i];
+          let u_val = u_arr[i];
+          let zid = (az_t) ? az_t[i] : -1;
+          let zt = (zid >= 0) ? zt_t[zid] : null;
+
+          if (zt && zt.is_subadmin) {
+            let u_sc = Number.isFinite(zt.settled_scale) ? zt.settled_scale : 1.0;
+
+            comb_arr[i] = (zt.target_pop === 0) ? 0 : ((yr >= 1975) ? r_f : (r_f + u_val*u_sc));
+          } else {
+            comb_arr[i] = (yr <= 0) ? Math.max(r_f, u_val) : r_f;
+            if (legacy_az && zid >= 0) {
+              legacy_az[i] = zid;
+              has_legacy_pre_ad = true;
+            }
+          }
+        }
+
+        if (yr <= 0 && has_legacy_pre_ad && legacy_az && w_int_series[t])
+          mosaic_mod.conserveZoneTargetsInteriorPinned(comb_arr, legacy_az, w_int_series[t], zt_t);
 
         for (let i = 0; i < n_valid; i++) {
           let idx = context.valid_indices[i];

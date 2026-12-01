@@ -68,7 +68,7 @@ This rubric governs every `blind_visual_auditor` and `adversarial_red_team_steer
 
 4. **`spatial_ok`** — Are coordinates, duplicates, and regional density free of structural bugs?
    - **FAIL** on duplicate nearby labels (`Rey` twice, `Colombes` twice, two `London`s at the same point).
-   - **FAIL** on "Swiss-cheese" density voids around major landlocked cities in `1532–1800 AD` (`Praha`, `Paris`, `Wien`, `Milano`, `Zürich`, `Sheffield`, `Manchester`, `Bratislava`, `Baghdad`, `Tehrān`, `Moskva`, `Patna`, `Beijing`) or cliff discontinuities at border seams (`Pale of Settlement` / `East Prussia`).
+   - **FAIL** on "Swiss-cheese" density voids around major landlocked cities in `1532–1800 AD` (`Praha`, `Paris`, `Wien`, `Milano`, `Zürich`, `Sheffield`, `Manchester`, `Bratislava`, `Baghdad`, `Tehrān`, `Moskva`, `Patna`, `Beijing`) or cliff/rectangular bounding-box discontinuities across any coordinate parallel, meridian, or border seam (`34,5°E`/`35°E`/`41°E` Russia/`POLARIS`, Right-Bank Ukraine, `35,0°N`/`71,0°E` Kashmir, `18,5°N` Laos, `Pale of Settlement`, `East Prussia`). **NO-BBOX-LAW**: bounding boxes are strictly **READ-ONLY** (camera viewports and read-only diagnostics), NEVER **WRITE-TO** (never use rectangular `lat`/`lon` bounds for enculturation, settlement filtering, enrichment, thinning, or spatiotemporal cutoffs).
 
 ---
 

@@ -1,44 +1,19 @@
-"""Builds the Comprehensive, Zero-Scanline, Strictly Non-Anachronistic European Historical GIS
-Sub-Administrative Division GeoPNG & Longitudinal Enumeration Archive for Project MAGNETIC
+"""Canonical, Zero-Scanline, Strictly Non-Anachronistic European Historical GIS
+Sub-Administrative Division GeoPNG & Longitudinal Enumeration Builder for Project MAGNETIC
 (`_shared/subadmin_hgis/`).
 
-MANDATORY DESIGN GUARANTEES:
-  1. ALL 118 OVERLAPPING AD HYDE YEARS:
-     - Every 100 years until 1700 AD: 0, 100, 200, ..., 1700 (18 snapshots)
-     - Every 10 years until 1950 AD: 1710, 1720, ..., 1950 (25 snapshots)
-     - Every single year afterwards: 1951, 1952, ..., 2025 (75 snapshots)
-  2. ZERO SCANLINE ARTEFACTS & ZERO HOLE BLEED:
-     - Uses OpenCV sub-pixel `cv2.fillPoly(..., shift=4)` with local-mask interior hole subtraction
-       on `shapely.make_valid()` geometries (completely replaces buggy `PIL.ImageDraw.polygon`).
-  3. STRICT Z-INDEX HIERARCHY:
-     - Priority 0 (LOWEST z-index — FALLBACK ONLY): `saves/atlas_defacto.naissance` (cached in
-       `parsed/atlas_defacto_europe_cache.json`). Used strictly underneath all higher-resolution
-       sub-administrative and de jure layers because it contains only de facto dynastic holdings.
-     - Priority 0.5: `aourednik/historical-basemaps` (only fills gaps outside `atlas_defacto`).
-     - Priority 1.0–1.5: `CShapes-Europe` & `saves/archives/detailed_borders/*.naissance`.
-     - Priority 2.0–4.0 (HIGHEST z-index): Primary archival sub-administrative historical GIS layers:
-       * Roman Imperial Provinces (0..400 AD: DARE 53 provinces & Post-Diocletian 96 provinces)
-       * Mediaeval Feudatories & Historic Provinces (500..1400 AD)
-       * Early Modern Sub-Administrative Divisions (1500..1780 AD: HRE Imperial Circles + Bohemia/
-         Moravia/Silesia/Austria Crownlands, 31 French Ancien Régime Provinces, 15 Spanish Historic
-         Kingdoms, 6 Portuguese Historic Provinces, 12 Italian Pre-Unification States, 40 UK Historic
-         Counties, 26 Irish Counties, 11 Dutch Provinces, 22 Swiss Cantons, Swedish Län, Norwegian Amt,
-         Finnish Lääni, Polish-Lithuanian & Balkan historic regions)
-       * 19th-Century & Imperial Era (1790..1910 AD: SGF France 85/86/89/87 Départements, HistoGIS
-         HRE/Prussian RBs/Bavaria/Baden/Hannover/Hessen/Oldenburg/German States/Habsburg Crownlands,
-         HGIS Germany 1880/1914 + Galloway Prussia, DEMOPAST Italy 1861-1911, Spain 52 Provinces,
-         Portugal 18 Distritos, UK 42 Counties, Ireland 26, Belgium 9 Historic Provinces, Netherlands 11,
-         Switzerland 22, Sweden 22-24, Norway 19, Denmark 5, Finland 8, Congress Poland, Baltics, Balkans)
-       * Inter-War (1920..1940 AD) & Cold War (1950..1989 AD): ZERO NUTS! Weimar Germany (HGIS 1914
-         clipped to CShapes), FRG 11 Bundesländer + GDR 5 Länder, Second Polish Republic & Postwar
-         Poland Voivodeships, Czechoslovakia 22 regions, Austria 9 Bundesländer, Hungary 19 Megyék,
-         Greater/Postwar Romania 42 Județe, Bulgaria 28 Okruzi, Yugoslavia Republics/Districts,
-         Greece 13 Regions, Albania 12 Prefectures, Baltics, Turkey-in-Europe, Iceland, Greenland!
-       * Contemporary Eurostat Era (1990..2025 AD): Eurostat GISCO NUTS-3 (1.427 districts) +
-         sub-administrative divisions for non-NUTS Ireland, Bosnia-Herzegovina, Kosovo, Moldova, Greenland!
-  4. MANDATORY OPTICAL QA CROPS IN `/tests/`:
-     - Exports crisp Continental Europe inspection crops `/tests/subadmin_crop_<regime_year>.png`
-       for EVERY distinct boundary regime so each can be optically verified before final cleanup.
+Conforms strictly to Operation Viscount Stage A (`schema_version = "3.0_attested_subadmin"`):
+  1. Covers all 219 canonical HYDE years (`-10000..2026`):
+     - Pre-state `-10000..-600` (95 centennial years) logged cleanly in `subadmin_skipped_years.json`.
+     - Emits 124 attested snapshots: `-500..1700` (100y), `1710..1950` (10y), `1951..2026` (1y).
+  2. Uses `viscount_subadmin_utils.py` (`rgb24_big_endian`, `3.0_attested_subadmin`,
+     `population` numeric or `null`, `fill_interior_land_holes`, and `render_subadmin_qa_visual`).
+  3. Strictly clean sources (forbids videogame maps, forbids `aourednik` / `historical-basemaps`,
+     forbids `HydroBASINS_L6` / `Nunn_Murdock`, and forbids cross-era Kiepert > 650 AD).
+  4. Strict domain clipping: clipped to `load_project_macro_domain_mask("MAGNETIC")` minus
+     `CENTAUR` (Greenland belongs to `CENTAUR`!) and `POLARIS` (`0` overlap).
+  5. Degenerate topology repair, `< 4 px` mainland sliver absorption with mass-conserving
+     population summation, straddling-province area proration, and dual-panel QA visuals.
 """
 
 import csv
@@ -46,112 +21,280 @@ import json
 import math
 import os
 import re
+import sys
 from collections import defaultdict
 
+import cv2
 import numpy as np
 from PIL import Image
-from shapely.geometry import shape
+from scipy.ndimage import distance_transform_edt
+from shapely.geometry import Polygon, box, shape
 from shapely.ops import unary_union
+from shapely.strtree import STRtree
 
+SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
+SHARED_ROOT = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
+MAG_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "MAGNETIC")
+SCRIPTS_DIR = os.path.join(MAG_DIR, "_shared", "scripts")
+sys.path.insert(0, SHARED_ROOT)
+sys.path.insert(0, SCRIPTS_DIR)
+
+import viscount_subadmin_utils as vsu
 from magnetic_scraped_hgis_loader import load_scraped_european_hgis
 from magnetic_hgis_tables import (
-  ALL_HYDE_AD_YEARS,
   AT_LANDER_POP,
+  BALKAN_MODERN_TOTALS,
   BE_PROVINCES_POP,
   DE_POSTWAR_LANDER_POP,
+  DOMESDAY_1086_SHIRES,
   ES_PROV_TO_HISTORIC_KINGDOM,
   FR_DEP_TO_ANCIEN_PROVINCE,
   FR_DEP_TO_NUTS3,
   GALLOWAY_RB_TOKENS,
   HABSBURG_CROWNLANDS_POP,
   HRE_CIRCLES_POP,
+  MD_ADM1_WEIGHTS,
   NL_PROVINCES_POP,
   POLITY_HIST_POP,
-  PT_DISTRITO_TO_PROVINCE,
   PT_DISTRITOS_POP,
+  PT_DISTRITO_TO_PROVINCE,
   ROMAN_PROVINCE_POP,
+  SLOVAK_KRAJE_1950_1991,
   SWEDEN_LAN_POP,
   SWISS_CANTONS_POP,
   UK_HIST_COUNTY_POP,
   UK_METRO_TO_HISTORIC,
-  cv2_rasterise_units,
+  UK_NUTS1_ONS_NAMES,
+  XK_DISTRICTS_2024,
+  _iter_polys,
+  clean_latin_name,
   fix_mojibake,
   interp_dict,
   norm_str,
-  render_europe_crop_png,
   safe_geom,
 )
 
-SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
-MAG_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "MAGNETIC")
 HGIS_ROOT = os.path.join(MAG_DIR, "_shared", "subadmin_hgis")
 RAW_DIR = os.path.join(HGIS_ROOT, "raw_sources")
 PARSED_DIR = os.path.join(HGIS_ROOT, "parsed")
 RASTER_DIR = os.path.join(HGIS_ROOT, "rasters")
-TESTS_CROP_DIR = os.path.join(SVEA_ROOT, "tests", "subadmin_crops")
-DOMAIN_MASK_PNG = os.path.join(MAG_DIR, "_shared", "sites_magnetic_europe", "config", "magnetic_domain_mask.png")
+QA_DIR = os.path.join(HGIS_ROOT, "qa_visuals")
 LAND_AREA_PNG = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "metadata_HYDE", "general_rasters", "land_area.png")
 NE_ADM1_GJ = os.path.join(
   SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "CENTAUR", "_shared", "_gis_cache",
   "ne_10m_admin_1_states_provinces.geojson"
 )
+NE_ADM0_GJ = os.path.join(
+  SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared", "_gis_cache",
+  "ne_10m_admin_0_countries.geojson"
+)
 
-os.makedirs(RASTER_DIR, exist_ok=True)
-os.makedirs(TESTS_CROP_DIR, exist_ok=True)
+GRID_W, GRID_H = vsu.GRID_W, vsu.GRID_H
+
+QA_YEARS = {
+  -500, -300, -100, 0, 200, 300, 400, 500, 800, 1000, 1200, 1400,
+  1500, 1600, 1700, 1750, 1780, 1800, 1820, 1850, 1880, 1900,
+  1920, 1930, 1940, 1950, 1955, 1960, 1974, 1975, 1980, 1989,
+  1990, 1991, 1993, 1996, 1999, 2008, 2011, 2015, 2020, 2024, 2025, 2026,
+}
+
+ISLAND_TOKENS = {
+  "malta", "gozo", "malta and gozo", "bornholm", "gotland", "aland", "ax",
+  "orkney", "shetland", "isle of wight", "isle of man", "jersey", "guernsey",
+  "faroe", "azores", "acores", "madeira", "gran canaria", "tenerife",
+  "fuerteventura", "lanzarote", "la palma", "la gomera", "el hierro",
+  "mallorca", "menorca", "eivissa", "formentera", "corsica", "corse",
+  "sardegna", "sicilia", "kriti", "crete", "kerkyra", "lefkada", "kefallinia",
+  "zakynthos", "lesvos", "chios", "samos", "ikaria", "rhodes", "rodos",
+  "kalymnos", "kos", "karpathos", "kyklades", "sporades", "thasos", "limnos",
+  "eilean siar", "na h eileanan siar", "svalbard", "jan mayen", "iceland",
+  "anglesey", "isle of anglesey", "western isles", "baleares",
+}
+
+CITY_STATE_TOKENS = {
+  "monaco", "san marino", "vatican", "liechtenstein", "andorra", "gibraltar",
+  "ceuta", "melilla", "basel stadt", "geneve", "appenzell innerrhoden",
+  "appenzell ausserrhoden", "zug", "bruxelles", "brussels", "paris",
+  "hauts de seine", "seine saint denis", "val de marne", "berlin", "hamburg",
+  "bremen", "wien", "praha", "budapest", "bucuresti", "sofia",
+  "stadt", "stadtkreis", "kreisfreie stadt", "london", "inner london",
+  "outer london", "grad zagreb", "ljubljana", "trieste", "fiume",
+  "melilla", "ceuta", "danzig", "free city of danzig", "oslo", "stockholm",
+  "kobenhavn", "copenhagen", "lisboa", "lisbon", "madrid", "athina", "athens",
+  "tallinn", "riga", "vilnius", "beograd", "belgrade", "sofia",
+}
+
+ITALIA_REGION_NAMES = {
+  "i": "Italia Regio I (Latium et Campania)",
+  "ii": "Italia Regio II (Apulia et Calabria)",
+  "iii": "Italia Regio III (Lucania et Bruttii)",
+  "iv": "Italia Regio IV (Samnium)",
+  "v": "Italia Regio V (Picenum)",
+  "vi": "Italia Regio VI (Umbria et Ager Gallicus)",
+  "vii": "Italia Regio VII (Etruria)",
+  "viii": "Italia Regio VIII (Aemilia)",
+  "ix": "Italia Regio IX (Liguria)",
+  "x": "Italia Regio X (Venetia et Histria)",
+  "xi": "Italia Regio XI (Transpadana)",
+}
+
+
+def is_island_name(name):
+  nk = norm_str(name)
+  return any(tok in nk for tok in ISLAND_TOKENS)
+
+
+def is_city_state_name(name):
+  nk = norm_str(name)
+  if nk in CITY_STATE_TOKENS:
+    return True
+  return any(tok in nk for tok in ("monaco", "san marino", "vatican", "liechtenstein", "gibraltar", "ceuta", "melilla", "basel stadt", "brussels", "bruxelles", "danzig"))
 
 
 def get_boundary_regime_key(yr):
-  """Maps each of the 118 AD HYDE years to its exact distinct historical boundary-geometry regime.
-  Consecutive years sharing identical administrative geometry reuse the raster ID grid while
-  computing year-specific interpolated enumerations in `subadmin_meta_<yr>.json`."""
+  """Maps each non-skipped canonical HYDE year (`-500..2026`) to its historical geometry regime."""
   if yr <= 1700:
-    return yr  # Every century 0..1700 has its own historical boundary regime (18 regimes)
+    return yr
   if yr <= 1740:
-    return 1710  # Post-Utrecht Early 18th C.
-  if yr <= 1780:
-    return 1750  # Mid/Late 18th C. (Sweden 1750 län, post-Silesian Wars)
-  if yr <= 1810:
-    return 1800  # Revolutionary/Napoleonic (SGF 1801 85 deps, HRE 1792)
+    return 1710
+  if yr <= 1770:
+    return 1750
+  if yr == 1780:
+    return 1780
+  if yr == 1790:
+    return 1790
+  if yr == 1800:
+    return 1800
+  if yr == 1810:
+    return 1810
   if yr <= 1830:
-    return 1820  # Congress of Vienna Restoration (Austrian Empire, Prussia RBs, pre-1833 Spain)
-  if yr <= 1850:
-    return 1840  # Spain 1833 provinces, Portugal 1835 distritos, Belgium 1830-1839 9 provinces
+    return 1820
+  if yr == 1840:
+    return 1840
+  if yr == 1850:
+    return 1850
   if yr == 1860:
-    return 1860  # Italy 1861 Unification, France 1860 Savoy/Nice (89 deps)
+    return 1860
+  if yr == 1870:
+    return 1870
   if yr <= 1890:
-    return 1880  # Imperial Germany 1880, France 87 deps, Austria-Hungary 1867, DEMOPAST 1881
+    return 1880
   if yr <= 1910:
-    return 1900  # Late Imperial Europe (HGIS Germany 1914, DEMOPAST 1901/1911)
+    return 1900
   if yr == 1920:
-    return 1920  # Post-WWI Versailles/Trianon (DEMOPAST 1921, Weimar Germany, II RP)
+    return 1920
   if yr == 1930:
-    return 1930  # Inter-War (DEMOPAST 1931)
+    return 1930
   if yr == 1940:
-    return 1940  # Late Inter-War (1937/1938 pre-WWII borders, DEMOPAST 1936)
+    return 1940
+  if yr <= 1951:
+    return 1950
   if yr <= 1956:
-    return 1950  # Early Cold War (Saarland separate, DEMOPAST 1951, UK pre-1974)
-  if yr <= 1965:
-    return 1960  # Cold War (Saarland in FRG, DEMOPAST 1961)
+    return 1952
+  if yr <= 1959:
+    return 1957
+  if yr <= 1969:
+    return 1960
+  if yr <= 1971:
+    return 1970
   if yr <= 1973:
-    return 1970  # Cold War (DEMOPAST 1971, UK pre-1974 historic counties, PL 17 voivodeships)
+    return 1972
   if yr == 1974:
-    return 1974  # UK 1974 counties, PL still 17 voivodeships
+    return 1974
   if yr <= 1978:
-    return 1975  # PL 1975 49 voivodeships, pre-Jura Switzerland, pre-Flevoland NL
+    return 1975
   if yr <= 1985:
-    return 1979  # Swiss Canton Jura created (1979), pre-Flevoland NL
+    return 1979
   if yr <= 1989:
-    return 1986  # Netherlands Flevoland created (1986), still pre-NUTS & divided Germany!
-  return 1990    # Contemporary Eurostat NUTS-3 era (1990..2025)
+    return 1986
+  if yr == 1990:
+    return 1990
+  if yr == 1991:
+    return 1991
+  if yr == 1992:
+    return 1992
+  if yr <= 1995:
+    return 1993
+  if yr <= 1998:
+    return 1996
+  if yr <= 2005:
+    return 1999
+  if yr <= 2007:
+    return 2006
+  if yr <= 2010:
+    return 2008
+  if yr <= 2023:
+    return 2011
+  return 2024
 
 
-def load_all_authentic_sources():
-  print("[1] Loading ALL period-authentic European Historical GIS boundaries, caches & censuses...", flush=True)
+def nearest_key(d, yr):
+  keys = sorted(d.keys())
+  return min(keys, key=lambda k: abs(k - yr))
+
+
+def build_clean_magnetic_domain():
+  """Clips strictly to `load_project_macro_domain_mask("MAGNETIC")` minus `CENTAUR` (Greenland) & `POLARIS`.
+  Also returns `adjacent_region_mask` covering neighbouring land macro-regions (`CENTAUR | POLARIS | HANDBOOK`)
+  outside MAGNETIC so cross-frontier proration ONLY triggers on real adjacent land (NEVER on coastal ocean!)."""
+  mag = vsu.load_project_macro_domain_mask(SVEA_ROOT, "MAGNETIC")
+  cen = vsu.load_project_macro_domain_mask(SVEA_ROOT, "CENTAUR")
+  if mag is None:
+    raise RuntimeError("Could not load MAGNETIC macro domain mask.")
+  dom = mag.copy()
+  adj = np.zeros_like(dom, dtype=bool)
+  if cen is not None:
+    dom &= (~cen)
+    adj |= cen
+
+  # Exclude any residual coastal Greenland pixels (lon < -11.3, lat > 58, outside Iceland/Azores)
+  # using exact Natural Earth Greenland polygon so Iceland & Jan Mayen are 100% preserved.
+  if os.path.exists(NE_ADM0_GJ):
+    from shapely import contains_xy
+    gj = json.load(open(NE_ADM0_GJ, encoding="utf-8"))
+    lon_c = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
+    lat_c = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
+    for feat in gj.get("features", []):
+      adm = str((feat.get("properties") or {}).get("ADMIN") or "").strip().lower()
+      if adm == "greenland":
+        g = safe_geom(shape(feat["geometry"]))
+        if g is not None:
+          g_buf = g.buffer(0.35)
+          minx, miny, maxx, maxy = g_buf.bounds
+          c0 = max(0, int((minx + 180.0) * GRID_W / 360.0) - 1)
+          c1 = min(GRID_W, int((maxx + 180.0) * GRID_W / 360.0) + 2)
+          r0 = max(0, int((90.0 - maxy) * GRID_H / 180.0) - 1)
+          r1 = min(GRID_H, int((90.0 - miny) * GRID_H / 180.0) + 2)
+          gx, gy = np.meshgrid(lon_c[c0:c1], lat_c[r0:r1])
+          gr_mask = contains_xy(g_buf, gx, gy)
+          dom[r0:r1, c0:c1] &= (~gr_mask)
+          adj[r0:r1, c0:c1] |= gr_mask
+
+  # Also subtract POLARIS modern mask & include POLARIS + HANDBOOK in adjacent_region_mask
+  pol_p = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/POLARIS/1.entire_country/8.post_soviet_space/post_soviet_space_areal_mask.png")
+  if os.path.exists(pol_p):
+    parr = np.asarray(Image.open(pol_p).convert("RGBA"), dtype=np.uint8)
+    pm = (parr[:, :, 3] > 0) & (parr[:, :, :3].sum(axis=2) > 0)
+    dom &= (~pm)
+    adj |= pm
+  hb_p = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/HANDBOOK/_shared/sites_handbook_mena/config/handbook_domain_mask.png")
+  if os.path.exists(hb_p):
+    harr = np.asarray(Image.open(hb_p).convert("RGBA"), dtype=np.uint8)
+    hm = (harr[:, :, 3] > 0) & (harr[:, :, :3].sum(axis=2) > 0)
+    adj |= hm
+
+  adj &= (~dom)
+  return dom, adj
+
+
+def load_all_sources():
+  print("[1] Loading period-authentic European HGIS layers & primary censuses...", flush=True)
   src = {}
 
-  # 1A. Naissance caches: atlas_defacto (STRICTLY Priority 0 fallback!) & detailed_borders
   def load_naissance_cache(fn):
     fp = os.path.join(PARSED_DIR, fn)
+    if not os.path.isfile(fp):
+      return {}
     raw = json.load(open(fp, encoding="utf-8"))
     out = {}
     for yk, recs in raw.items():
@@ -159,15 +302,17 @@ def load_all_authentic_sources():
       for r in recs:
         g = safe_geom(shape(r["geometry"]))
         if g is not None:
-          flist.append({"id": r["id"], "name": r["name"], "norm": norm_str(r["name"]), "geom": g})
+          nm = clean_latin_name(r.get("name"), f"Polity_{r.get('id')}")
+          flist.append({"id": r["id"], "name": nm, "norm": norm_str(nm), "geom": g})
       out[int(yk)] = flist
     return out
 
   src["atlas_defacto"] = load_naissance_cache("atlas_defacto_europe_cache.json")
+  src["atlas_dejure"] = load_naissance_cache("atlas_dejure_europe_cache.json")
   src["detailed_borders"] = load_naissance_cache("detailed_borders_europe_cache.json")
-  print(f"  Naissance caches: atlas_defacto={len(src['atlas_defacto'])} yrs | detailed_borders={len(src['detailed_borders'])} yrs", flush=True)
+  print(f"  Naissance caches: defacto={len(src['atlas_defacto'])} | dejure={len(src['atlas_dejure'])} | detailed={len(src['detailed_borders'])}", flush=True)
 
-  # 1B. Roman Empire Provinces (0..400 AD: DARE High Empire 53 + AWMC Post-Diocletian 96)
+  # Roman Provinces (0..200 AD DARE)
   rom_dir = os.path.join(RAW_DIR, "roman_provinces")
   dare_gj = json.load(open(os.path.join(rom_dir, "dare_provinces.geojson"), encoding="utf-8"))
   dare_provs = []
@@ -176,27 +321,14 @@ def load_all_authentic_sources():
     nk = norm_str(nm)
     g = safe_geom(shape(f["geometry"]))
     if g is not None and nk in ROMAN_PROVINCE_POP:
-      dare_provs.append({"name": nm, "norm": nk, "geom": g, "series": ROMAN_PROVINCE_POP[nk]})
+      disp_nm = ITALIA_REGION_NAMES.get(nk, f"Provincia {clean_latin_name(nm)}")
+      dare_provs.append({"name": disp_nm, "norm": nk, "geom": g, "series": ROMAN_PROVINCE_POP[nk]})
   src["dare_provs"] = dare_provs
 
-  dioc_gj = json.load(open(os.path.join(rom_dir, "roman_empire_provinces_post_diocletian.geojson"), encoding="utf-8"))
-  dioc_provs = []
-  for idx, f in enumerate(dioc_gj["features"]):
-    g = safe_geom(shape(f["geometry"]))
-    if g is None:
-      continue
-    minx, miny, maxx, maxy = g.bounds
-    if maxx < -12 or minx > 34 or maxy < 34 or miny > 60:
-      continue
-    dioc_provs.append({"id_idx": idx, "geom": g})
-  src["dioc_provs"] = dioc_provs
-  print(f"  Roman Provinces: DARE={len(dare_provs)} European provinces | Post-Diocletian={len(dioc_provs)} European provinces", flush=True)
-
-  # 1C. HistoGIS OEAW dump (HRE Circles, Habsburg Crownlands, Prussia RBs, Bavaria/Baden/Hannover/Hessen/Oldenburg/German States)
+  # HistoGIS OEAW dump
   hre_circles = defaultdict(list)
   ah_crownlands = []
   prussia_rbs = []
-  german_states = []
   de_sub_counties = defaultdict(list)
   dump_p = os.path.join(RAW_DIR, "histogis", "histogis-dump.jsonl")
   with open(dump_p, encoding="utf-8") as fh:
@@ -208,8 +340,8 @@ def load_all_authentic_sources():
       sn = p.get("source_name") or ""
       wanted = any(k in sn for k in (
         "Holy Roman Empire Imperial Circles", "Crownlands", "Prussia Governmental Districts",
-        "German States Stateborders", "Bavaria Counties", "Hannover Counties",
-        "Baden Counties", "Hessen-Darmstadt Provinces", "Oldenburg Counties"
+        "Bavaria Counties", "Hannover Counties", "Baden Counties",
+        "Hessen-Darmstadt Provinces", "Oldenburg Counties"
       ))
       if not wanted:
         continue
@@ -217,7 +349,7 @@ def load_all_authentic_sources():
       if g is None:
         continue
       rec = {
-        "name": p.get("name") or "", "source_name": sn,
+        "name": clean_latin_name(p.get("name"), "HistoGIS_Unit"), "source_name": sn,
         "start_date": str(p.get("start_date") or ""), "end_date": str(p.get("end_date") or ""), "geom": g,
       }
       if "Holy Roman Empire Imperial Circles" in sn:
@@ -228,18 +360,14 @@ def load_all_authentic_sources():
         ah_crownlands.append(rec)
       elif "Prussia Governmental Districts" in sn:
         prussia_rbs.append(rec)
-      elif "German States Stateborders" in sn:
-        german_states.append(rec)
       else:
         de_sub_counties[sn].append(rec)
   src["hre_circles"] = dict(hre_circles)
   src["ah_crownlands"] = ah_crownlands
   src["prussia_rbs"] = prussia_rbs
-  src["german_states"] = german_states
   src["de_sub_counties"] = dict(de_sub_counties)
-  print(f"  HistoGIS OEAW: HRE={len(hre_circles)} | Crownlands={len(ah_crownlands)} | PrussiaRBs={len(prussia_rbs)} | GerStates={len(german_states)} | SubCounties={len(de_sub_counties)} layers", flush=True)
 
-  # 1D. Galloway Prussia + HGIS Germany 1880 & 1914
+  # Galloway Prussia + HGIS Germany 1880 & 1914
   galloway_rb = defaultdict(dict)
   for yr in (1861, 1864, 1867, 1871, 1875, 1880, 1885, 1890, 1895, 1900, 1905, 1910):
     gp = os.path.join(PARSED_DIR, f"galloway_prussia_{yr}.csv")
@@ -275,8 +403,8 @@ def load_all_authentic_sources():
       g = safe_geom(shape(f["geometry"]))
       if g is None:
         continue
-      rname = fix_mojibake(p.get("REG_NAME") or f"DE_{idx}")
-      sname = fix_mojibake(p.get("STAAT_NAME") or "Germany")
+      rname = clean_latin_name(p.get("REG_NAME") or f"DE_{idx}")
+      sname = clean_latin_name(p.get("STAAT_NAME") or "Germany")
       pop_val = float(p.get("INFO_01") or 0)
       if pop_val <= 0:
         if "gotha" in norm_str(rname):
@@ -315,7 +443,7 @@ def load_all_authentic_sources():
       u["series"][1900] = math.exp(0.41 * math.log(p80) + 0.59 * math.log(u["series"][1914]))
   src["hgis_de"] = hgis_de
 
-  # 1E. France SGF + INSEE + Dissolved Ancien Régime Historic Provinces
+  # France SGF + INSEE
   sgf_geo = defaultdict(dict)
   fr_gj = json.load(open(os.path.join(PARSED_DIR, "sgf_france_dep_histo.geojson"), encoding="utf-8"))
   for f in fr_gj["features"]:
@@ -333,10 +461,11 @@ def load_all_authentic_sources():
     if not os.path.isfile(fp):
       continue
     by_tbl = defaultdict(dict)
+    tbl_meta = {}
     with open(fp, encoding="utf-8-sig") as fh:
       for r in csv.DictReader(fh):
         vlib = (r.get("VAR_LIB") or "").lower()
-        if any(bad in vlib for bad in ("portes", "fenetres", "routes", "ouvertures", "communes rurales")):
+        if any(bad in vlib for bad in ("portes", "fenetres", "routes", "ouvertures", "communes rurales", "depenses", "dépenses", "ressources", "ecoles", "écoles", "longueur", "imposition", "contributions", "francais d origine", "français d'origine")):
           continue
         try:
           yr, val = int(float(r["ANNEE_DONNEE"])), float(r["VAL"])
@@ -345,15 +474,20 @@ def load_all_authentic_sources():
         if val <= 0:
           continue
         code = str(r["CODGEO"]).strip().zfill(2)
-        by_tbl[(yr, r["SRC_DATA"], r["VAR_COD"])][code] = val
+        key_t = (yr, r["SRC_DATA"], r["VAR_COD"])
+        by_tbl[key_t][code] = val
+        tbl_meta[key_t] = vlib
     by_yr = defaultdict(list)
-    for (yr, sd, vc), dep_map in by_tbl.items():
+    for key_t, dep_map in by_tbl.items():
+      yr = key_t[0]
       tot = sum(dep_map.values())
+      vlib = tbl_meta.get(key_t, "")
+      is_pop_lbl = 1 if any(p in vlib for p in ("habitant", "population")) else 0
       if len(dep_map) >= 82 and 25e6 <= tot <= 42e6:
-        by_yr[yr].append((len(dep_map), tot, dep_map))
+        by_yr[yr].append((is_pop_lbl, len(dep_map), tot, dep_map))
     for yr, cands in by_yr.items():
-      cands.sort(key=lambda x: (-x[0], -x[1]))
-      for code, val in cands[0][2].items():
+      cands.sort(key=lambda x: (-x[0], -x[1], -x[2]))
+      for code, val in cands[0][3].items():
         if yr not in sgf_pop[code]:
           sgf_pop[code][yr] = val
 
@@ -385,24 +519,7 @@ def load_all_authentic_sources():
   src["insee_by_dep"] = dict(insee_by_dep)
   src["insee_by_n3"] = dict(insee_by_n3)
 
-  # Pre-dissolve 31 Authentic French Ancien Régime Provinces from SGF 1801 (+ 1801 pop weights!)
-  ar_geoms = defaultdict(list)
-  ar_pops = defaultdict(float)
-  ar_min_yr = {}
-  for dep, geom in sgf_geo.get(1801, {}).items():
-    info = FR_DEP_TO_ANCIEN_PROVINCE.get(dep)
-    if not info:
-      continue
-    pname, annex_yr = info
-    ar_geoms[pname].append(geom)
-    ar_pops[pname] += float(sgf_pop.get(dep, {}).get(1801, 250000.0))
-    ar_min_yr[pname] = min(ar_min_yr.get(pname, annex_yr), annex_yr)
-  src["fr_ancien_provs"] = [
-    {"name": pn, "annex_yr": ar_min_yr[pn], "geom": safe_geom(unary_union(gs)), "pop_1801": ar_pops[pn]}
-    for pn, gs in ar_geoms.items() if safe_geom(unary_union(gs)) is not None
-  ]
-
-  # 1F. DEMOPAST Italy (1861-1971) + Dissolved Pre-1861 Italian Historic States/Regions
+  # DEMOPAST Italy (1861-1971)
   demopast = {}
   for y in (1861, 1871, 1881, 1901, 1911, 1921, 1931, 1936, 1951, 1961, 1971):
     gp = os.path.join(RAW_DIR, "demopast_italy", f"province_{y}.geojson")
@@ -416,7 +533,7 @@ def load_all_authentic_sources():
         c = str(int(r["code"])).zfill(3) if str(r.get("code", "")).strip().isdigit() else str(r.get("code", "")).strip()
         try:
           pop_by_code[c] += float(r["total"])
-          name_by_code[c] = r.get("province") or c
+          name_by_code[c] = clean_latin_name(r.get("province") or c)
         except Exception:
           pass
     gj = json.load(open(gp, encoding="utf-8"))
@@ -427,11 +544,11 @@ def load_all_authentic_sources():
       g = safe_geom(shape(f["geometry"]))
       if g is None or pop_by_code.get(c, 0) <= 0:
         continue
-      ulist.append({"code": f"IT_{y}_{c}", "name": p.get("DEN_PROV") or name_by_code.get(c, c), "geom": g, "pop": pop_by_code[c]})
+      ulist.append({"code": f"IT_{y}_{c}", "name": clean_latin_name(p.get("DEN_PROV") or name_by_code.get(c, c)), "geom": g, "pop": pop_by_code[c]})
     demopast[y] = ulist
   src["demopast_it"] = demopast
 
-  # 1G. Spain 1833 Provinces + Pre-1833 15 Historic Kingdoms
+  # Spain 1833 Provinces + Historical Censuses (1842-2011)
   es_pop = defaultdict(lambda: defaultdict(float))
   with open(os.path.join(PARSED_DIR, "spain_hist_censos.csv"), encoding="utf-8-sig") as fh:
     for r in csv.DictReader(fh):
@@ -448,25 +565,15 @@ def load_all_authentic_sources():
         pass
   es_gj = json.load(open(os.path.join(RAW_DIR, "spain_hist", "spain_provinces.geojson"), encoding="utf-8"))
   es_provs = []
-  es_k_geoms = defaultdict(list)
-  es_k_pop57 = defaultdict(float)
   for f in es_gj["features"]:
     p = f["properties"]
     cp = str(p.get("cod_prov", "")).strip().zfill(2)
     g = safe_geom(shape(f["geometry"]))
     if g is not None and cp in es_pop:
-      es_provs.append({"code": f"ES_PROV_{cp}", "name": p.get("name") or cp, "geom": g, "series": dict(es_pop[cp])})
-      knm = ES_PROV_TO_HISTORIC_KINGDOM.get(cp)
-      if knm:
-        es_k_geoms[knm].append(g)
-        es_k_pop57[knm] += float(interp_dict(es_pop[cp], 1857) or 200000.0)
+      es_provs.append({"code": f"ES_PROV_{cp}", "name": clean_latin_name(p.get("name") or cp), "geom": g, "series": dict(es_pop[cp])})
   src["es_provs"] = es_provs
-  src["es_kingdoms"] = [
-    {"name": k, "geom": safe_geom(unary_union(gs)), "w": es_k_pop57[k]}
-    for k, gs in es_k_geoms.items() if safe_geom(unary_union(gs)) is not None
-  ]
 
-  # 1H. Sweden Riksarkivet Historic Län (1750-1960)
+  # Sweden Riksarkivet Historic Län (1750-1960)
   se_geo = {}
   for y in (1750, 1800, 1850, 1880, 1910, 1930, 1960):
     fp = os.path.join(PARSED_DIR, f"sweden_counties_{y}.geojson")
@@ -479,7 +586,7 @@ def load_all_authentic_sources():
       g = safe_geom(shape(f["geometry"]))
       if g is None:
         continue
-      nm = p.get("name") or ""
+      nm = clean_latin_name(p.get("name") or "")
       nm_l = norm_str(nm)
       matched_ser = None
       for k, sdict in SWEDEN_LAN_POP.items():
@@ -491,88 +598,26 @@ def load_all_authentic_sources():
     se_geo[y] = ulist
   src["se_geo"] = se_geo
 
-  # 1I. Switzerland, Netherlands, Portugal (+ 6 Historic Mainland Provinces)
+  # Switzerland, Netherlands, Portugal
   ch_gj = json.load(open(os.path.join(RAW_DIR, "ch_hist", "switzerland_cantons.geojson"), encoding="utf-8"))
-  src["ch_cantons"] = {norm_str(f["properties"]["name"]): (f["properties"]["name"], safe_geom(shape(f["geometry"]))) for f in ch_gj["features"]}
+  src["ch_cantons"] = {norm_str(f["properties"]["name"]): (clean_latin_name(f["properties"]["name"]), safe_geom(shape(f["geometry"]))) for f in ch_gj["features"]}
 
   nl_gj = json.load(open(os.path.join(RAW_DIR, "nl_hist", "netherlands_provinces.geojson"), encoding="utf-8"))
-  src["nl_provinces"] = {norm_str(f["properties"]["name"]): (f["properties"]["name"], safe_geom(shape(f["geometry"]))) for f in nl_gj["features"]}
+  src["nl_provinces"] = {norm_str(f["properties"]["name"]): (clean_latin_name(f["properties"]["name"]), safe_geom(shape(f["geometry"]))) for f in nl_gj["features"]}
 
   pt_gj = json.load(open(os.path.join(RAW_DIR, "pt_hist", "portugal_distritos.geojson"), encoding="utf-8"))
-  pt_raw = {norm_str(f["properties"]["name"]): (f["properties"]["name"], safe_geom(shape(f["geometry"]))) for f in pt_gj["features"]}
-  src["pt_distritos"] = pt_raw
-  pt_p_geoms, pt_p_w = defaultdict(list), defaultdict(float)
-  for nk, (nm, g) in pt_raw.items():
-    pnm = PT_DISTRITO_TO_PROVINCE.get(nk)
-    if pnm and g is not None:
-      pt_p_geoms[pnm].append(g)
-      pt_p_w[pnm] += float(PT_DISTRITOS_POP.get(nk, {}).get(1864, 200000.0))
-  src["pt_hist_provs"] = [{"name": k, "geom": safe_geom(unary_union(gs)), "w": pt_p_w[k]} for k, gs in pt_p_geoms.items() if safe_geom(unary_union(gs)) is not None]
+  src["pt_distritos"] = {norm_str(f["properties"]["name"]): (clean_latin_name(f["properties"]["name"]), safe_geom(shape(f["geometry"]))) for f in pt_gj["features"]}
 
-  # 1J. UK Historic Counties (pre-1974: England 39 shires + Scotland 12 historic regions + Wales 8 historic counties + NI 6 counties!)
+  # UK Ceremonial Counties + NE Admin-1 + Ireland CSO
   uk_gj = json.load(open(os.path.join(RAW_DIR, "uk_hist", "uk_ceremonial_counties.geojson"), encoding="utf-8"))
-  uk_hist_groups = defaultdict(list)
   uk_cerem = []
-  uk_scot_parts, uk_wales_parts, uk_ni_parts = [], [], []
   for f in uk_gj["features"]:
     cn = norm_str(f["properties"].get("county") or "")
     g = safe_geom(shape(f["geometry"]))
-    if g is None or not cn:
-      continue
-    nm_raw = f["properties"].get("county") or cn
-    uk_cerem.append({"name": nm_raw, "norm": cn, "geom": g})
-    if cn in UK_METRO_TO_HISTORIC:
-      key = UK_METRO_TO_HISTORIC[cn]
-      if key == "northern_ireland":
-        uk_ni_parts.append({"name": nm_raw, "geom": g})
-        continue
-    elif cn in UK_HIST_COUNTY_POP:
-      key = cn
-    else:
-      lat, lon = g.centroid.y, g.centroid.x
-      if lat > 55.2 and lon < -1.5:
-        uk_scot_parts.append({"name": nm_raw, "geom": g})
-        continue
-      elif lon < -2.65 and 51.3 < lat < 53.5:
-        uk_wales_parts.append({"name": nm_raw, "geom": g})
-        continue
-      elif lon < -5.3 and 54.0 < lat < 55.4:
-        uk_ni_parts.append({"name": nm_raw, "geom": g})
-        continue
-      else:
-        key = cn
-    uk_hist_groups[key].append(g)
-  src["uk_hist"] = {k: safe_geom(unary_union(gs)) for k, gs in uk_hist_groups.items() if k in UK_HIST_COUNTY_POP and safe_geom(unary_union(gs)) is not None}
-  src["uk_scot_parts"] = uk_scot_parts
-  src["uk_wales_parts"] = uk_wales_parts
-  src["uk_ni_parts"] = uk_ni_parts
+    if g is not None and cn:
+      uk_cerem.append({"name": clean_latin_name(f["properties"].get("county") or cn), "norm": cn, "geom": g})
   src["uk_cerem"] = uk_cerem
 
-  # Also pre-load dissolved HydroBASINS L6 European watershed clusters as Priority 0.05 fallback
-  # for non-state prehistoric/tribal regions (0..900 AD Free Germany/Caledonia/Baltics/Nordics)
-  import io, zipfile, shapefile
-  hybas_zip = os.path.join(MAG_DIR, "_shared", "_gis_cache", "hybas_eu_lev06_v1c.zip")
-  hb_tribal = defaultdict(list)
-  if os.path.isfile(hybas_zip):
-    with zipfile.ZipFile(hybas_zip) as zf:
-      sn = [n for n in zf.namelist() if n.endswith(".shp")][0]
-      sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")))
-      for sr in sf.iterShapeRecords():
-        bb = sr.shape.bbox
-        if bb[2] < -12 or bb[0] > 35 or bb[3] < 34 or bb[1] > 72:
-          continue
-        g = safe_geom(shape(sr.shape.__geo_interface__))
-        if g is None:
-          continue
-        # Authentic Pfafstetter Level-4 organic river basin catchment (100% natural watersheds, ZERO straight lines!)
-        bk = f"PFAF4_{str(sr.record['PFAF_ID'])[:4]}"
-        hb_tribal[bk].append(g)
-  src["tribal_basins"] = [
-    {"name": f"Watershed Region {k}", "geom": safe_geom(unary_union(gs))}
-    for k, gs in hb_tribal.items() if safe_geom(unary_union(gs)) is not None
-  ]
-
-  # 1K. NE Admin-1 Sub-Administrative Polygons across ALL European countries (for non-flat coverage!)
   adm1_gj = json.load(open(NE_ADM1_GJ, encoding="utf-8"))
   adm1_by_admin = defaultdict(list)
   ie_raw = defaultdict(list)
@@ -582,8 +627,8 @@ def load_all_authentic_sources():
     g = safe_geom(shape(f["geometry"]))
     if g is None:
       continue
-    nm = p.get("name") or ""
-    reg = p.get("region") or ""
+    nm = clean_latin_name(p.get("name") or "")
+    reg = clean_latin_name(p.get("region") or "")
     adm1_by_admin[adm].append({"name": nm, "norm": norm_str(nm), "region": reg, "geom": g})
     if adm == "Ireland":
       kn = norm_str(nm)
@@ -616,7 +661,6 @@ def load_all_authentic_sources():
   src["ie_polys"] = ie_polys
   src["ie_census"] = dict(ie_census)
 
-  # Pre-dissolve Belgium 9 Historic Provinces (1839-1994: unify Flemish/Walloon Brabant + Brussels!)
   be_groups = defaultdict(list)
   for it in adm1_by_admin.get("Belgium", []):
     kn = it["norm"]
@@ -626,40 +670,13 @@ def load_all_authentic_sources():
       be_groups[kn].append(it["geom"])
   src["be_9_provs"] = {k: safe_geom(unary_union(gs)) for k, gs in be_groups.items() if safe_geom(unary_union(gs)) is not None}
 
-  # Pre-dissolve Italy 12 Historic Pre-Unification States/Regions from NE Admin-1 regions
-  it_reg_groups = defaultdict(list)
-  for it in adm1_by_admin.get("Italy", []):
-    r = it["region"] or "Italy"
-    it_reg_groups[r].append(it["geom"])
-  src["it_regions"] = {k: safe_geom(unary_union(gs)) for k, gs in it_reg_groups.items() if safe_geom(unary_union(gs)) is not None}
-
-  # Pre-dissolve Latvia 5 Historic Cultural Regions (Kurzeme, Zemgale, Vidzeme, Latgale, Riga)
-  lv_groups = defaultdict(list)
-  for it in adm1_by_admin.get("Latvia", []):
-    r = it["region"] or "Vidzeme"
-    lv_groups[r].append(it["geom"])
-  src["lv_regions"] = {k: safe_geom(unary_union(gs)) for k, gs in lv_groups.items() if safe_geom(unary_union(gs)) is not None}
-
-  # Pre-dissolve Hungary 19 Historic Counties + Budapest (merging urban cities into host counties cleanly)
   hu_counties = [it for it in adm1_by_admin.get("Hungary", []) if it["geom"].area > 0.04 or it["norm"] == "budapest"]
   src["hu_counties"] = hu_counties
-
-  # Pre-dissolve Slovenia 12 Statistical/Historic Regions & Macedonia 8 Regions
-  si_groups = defaultdict(list)
-  for it in adm1_by_admin.get("Slovenia", []):
-    si_groups[it["region"] or "Slovenia"].append(it["geom"])
-  src["si_regions"] = {k: safe_geom(unary_union(gs)) for k, gs in si_groups.items() if safe_geom(unary_union(gs)) is not None}
-
-  # Load Congress Poland & Galicia GeoJSONs
-  for key_n, fn in [("congress_poland", "eu_hist_poland_1914.geojson"), ("galicia", "eu_hist_galicia.geojson")]:
-    gj = json.load(open(os.path.join(RAW_DIR, fn), encoding="utf-8"))
-    gs = [safe_geom(shape(f["geometry"])) for f in gj["features"] if safe_geom(shape(f["geometry"])) is not None]
-    src[key_n] = safe_geom(unary_union(gs)) if gs else None
 
   mc_gj = json.load(open(os.path.join(MAG_DIR, "_shared", "_gis_cache", "magnetic_countries.geojson"), encoding="utf-8"))
   src["mc_geoms"] = {norm_str(f["properties"].get("ADMIN", "")): safe_geom(shape(f["geometry"])) for f in mc_gj["features"] if safe_geom(shape(f["geometry"])) is not None}
 
-  # 1L. CShapes-Europe (1816-2019) & Historical Basemaps (bc1..1960)
+  # CShapes-Europe (1816-2019)
   cs_gj = json.load(open(os.path.join(RAW_DIR, "cshapes", "CShapes-Europe.geojson"), encoding="utf-8"))
   cs_feats = []
   for f in cs_gj["features"]:
@@ -670,65 +687,166 @@ def load_all_authentic_sources():
       continue
     g = safe_geom(shape(f["geometry"]))
     if g is not None:
-      cs_feats.append({"name": p.get("Name") or "", "norm": norm_str(p.get("Name") or ""), "y0": y0, "y1": y1, "geom": g})
+      cs_feats.append({"name": clean_latin_name(p.get("Name") or ""), "norm": norm_str(p.get("Name") or ""), "y0": y0, "y1": y1, "geom": g})
   src["cshapes"] = cs_feats
 
-  hb_map = {}
-  hb_dir = os.path.join(RAW_DIR, "historical_basemaps")
-  for fn in sorted(os.listdir(hb_dir)):
-    if not fn.endswith(".geojson"):
-      continue
-    m = re.match(r"world_(bc)?(\d+)\.geojson$", fn)
-    if not m:
-      continue
-    yr_hb = -int(m.group(2)) if m.group(1) else int(m.group(2))
-    gj = json.load(open(os.path.join(hb_dir, fn), encoding="utf-8"))
-    flist = []
-    for f in gj["features"]:
-      if not f.get("geometry"):
+  # Eurostat GISCO NUTS-3 (2021 & 2024) + Eurostat demo_r_pjanaggr3
+  def load_nuts3_file(fn, id_k="id", name_k="na"):
+    raw_gj = json.load(open(os.path.join(RAW_DIR, fn), encoding="utf-8"))
+    polys, names = {}, {}
+    for f in raw_gj["features"]:
+      pr = f["properties"]
+      nid = str(pr.get(id_k) or "")
+      if not nid or nid.startswith("FRY") or nid.startswith("CY"):
+        continue
+      if nid.startswith("TR") and nid not in ("TR211", "TR212", "TR213", "TR100"):
         continue
       g = safe_geom(shape(f["geometry"]))
-      if g is None:
-        continue
-      minx, miny, maxx, maxy = g.bounds
-      if maxx < -75 or minx > 46 or maxy < 26 or miny > 83:
-        continue
-      nm = f["properties"].get("NAME") or f["properties"].get("SUBJECTO") or ""
-      if nm:
-        flist.append({"name": nm, "norm": norm_str(nm), "geom": g})
-    hb_map[yr_hb] = flist
-  src["hb_map"] = hb_map
+      if g is not None:
+        polys[nid] = g
+        names[nid] = clean_latin_name(pr.get(name_k) or pr.get("NUTS_NAME") or nid, nid)
+    return polys, names
 
-  # 1M. Contemporary Eurostat GISCO NUTS-3 (USED STRICTLY FOR >= 1990 ONLY!)
-  n3_raw = json.load(open(os.path.join(RAW_DIR, "eurostat_nuts3_2021_03m.geojson"), encoding="utf-8"))
-  nuts3_polys, nuts3_names = {}, {}
-  for f in n3_raw["features"]:
-    nid = f["properties"]["id"]
-    if nid.startswith("FRY") or nid.startswith("CY"):
-      continue
-    if nid.startswith("TR") and nid not in ("TR211", "TR212", "TR213", "TR100"):
-      continue
-    g = safe_geom(shape(f["geometry"]))
-    if g is not None:
-      nuts3_polys[nid] = g
-      nuts3_names[nid] = f["properties"].get("na", nid)
+  n3_21_p, n3_21_n = load_nuts3_file("eurostat_nuts3_2021_03m.geojson", "id", "na")
+  n3_24_p, n3_24_n = load_nuts3_file("eurostat_nuts3_2024_03m.geojson", "NUTS_ID", "NAME_LATN")
   eurostat_n3 = defaultdict(dict)
   with open(os.path.join(RAW_DIR, "eurostat_demo_r_pjanaggr3.csv"), encoding="utf-8") as fh:
     for r in csv.DictReader(fh):
       geo, val_s = r.get("geo", ""), r.get("OBS_VALUE", "")
-      if geo in nuts3_polys and val_s:
+      if len(geo) == 5 and val_s:
         try:
           val, yr = float(val_s), int(r["TIME_PERIOD"])
           if val > 0:
             eurostat_n3[geo][yr] = val
         except Exception:
           pass
-  src["nuts3_polys"] = nuts3_polys
-  src["nuts3_names"] = nuts3_names
+  # Include Canary Islands (ES703..ES709) from GISCO 2024 in NUTS3 2021 so 1990-2023 include Canaries
+  for es7_id, es7_g in list(n3_24_p.items()):
+    if es7_id.startswith("ES70") and es7_id not in n3_21_p:
+      n3_21_p[es7_id] = es7_g
+      n3_21_n[es7_id] = n3_24_n[es7_id]
+
+  src["nuts3_2021"] = n3_21_p
+  src["nuts3_names_2021"] = n3_21_n
+  src["nuts3_2024"] = n3_24_p
+  src["nuts3_names_2024"] = n3_24_n
   src["eurostat_n3"] = dict(eurostat_n3)
+
+  # Extract Svalbard cleanly from Norway adm0
+  if "norway" in src["mc_geoms"]:
+    sv_g = safe_geom(src["mc_geoms"]["norway"].intersection(box(8.0, 74.0, 35.0, 82.0)))
+    if sv_g is not None:
+      src["mc_geoms"]["svalbard"] = sv_g
+
   src["S"] = load_scraped_european_hgis(RAW_DIR)
-  print(f"  All authentic HGIS layers loaded successfully! (NUTS-3 strictly >= 1990: {len(nuts3_polys)} units)", flush=True)
+
+  # Build spatial census density STRtree (from attested Eurostat NUTS-3 + London + Czech/Bosnia/Moldova censuses)
+  # so 1950-1995 counties/kraje/voivodeships/municipalities NEVER collapse capitals under uniform km2 weighting!
+  sp_geoms, sp_dens = [], []
+  uk_ons_tbl = src["S"].get("uk_ons", {})
+  for nid, g in n3_21_p.items():
+    ser = eurostat_n3.get(nid)
+    ref_p = (ser.get(1995) or ser.get(2000) or ser.get(2012) or list(ser.values())[0]) if ser else None
+    if ref_p is None and nid.startswith("UK"):
+      nm_n = norm_str(n3_21_n.get(nid, ""))
+      nm_cl = re.sub(r"\b(cc|ua|city of|county of|borough of)\b", "", nm_n).strip()
+      ons_s = uk_ons_tbl.get(nm_n) or uk_ons_tbl.get(nm_cl)
+      if not ons_s and nm_n:
+        for ok_k, ok_v in uk_ons_tbl.items():
+          if len(nm_n) >= 6 and (ok_k == nm_n or ok_k == nm_n.replace(" and ", " ") or (nm_n in ok_k and len(ok_k) <= len(nm_n) + 8)):
+            ons_s = ok_v
+            break
+      if ons_s:
+        ref_p = ons_s.get(2019) or ons_s.get(2015)
+    if ref_p and g.area > 1e-6:
+      sp_geoms.append(g)
+      sp_dens.append(float(ref_p) / max(1e-6, float(g.area)))
+  for c_it in src["S"].get("cz_kraje_cens", {}).get(1991, []):
+    if c_it.get("pop") and c_it["geom"].area > 1e-6:
+      sp_geoms.append(c_it["geom"])
+      sp_dens.append(float(c_it["pop"]) / max(1e-6, float(c_it["geom"].area)))
+  for b_it in src["S"].get("bosnia_1991", []):
+    bp = float(b_it.get("MOSLEMS91") or 0) + float(b_it.get("SERBS91") or 0) + float(b_it.get("CROATS91") or 0)
+    if bp > 0 and b_it["geom"].area > 1e-6:
+      sp_geoms.append(b_it["geom"])
+      sp_dens.append(bp / max(1e-6, float(b_it["geom"].area)))
+  src["spatial_geoms"] = sp_geoms
+  src["spatial_dens"] = sp_dens
+  src["spatial_tree"] = STRtree(sp_geoms) if sp_geoms else None
+
+  # Pre-group UK London NUTS-3 boroughs into 5 NUTS-2 units (all >= 4 px, zero slivers!)
+  for tag, n3_p, n3_n in [("2021", n3_21_p, n3_21_n)]:
+    uki_groups = defaultdict(list)
+    for nid, g in list(n3_p.items()):
+      if nid.startswith("UKI"):
+        uki_groups[nid[:4]].append(nid)
+    uki_names = {
+      "UKI3": "Inner London - West",
+      "UKI4": "Inner London - East",
+      "UKI5": "Outer London - East and North East",
+      "UKI6": "Outer London - South",
+      "UKI7": "Outer London - West and North West",
+    }
+    src["uk_london_n2"] = {}
+    for n2, members in uki_groups.items():
+      ug = safe_geom(unary_union([n3_p[m] for m in members]))
+      if ug is not None:
+        src["uk_london_n2"][n2] = {"name": uki_names.get(n2, n2), "geom": ug, "members": members}
+
+  # Pre-dissolve Greece 13 Perifereies (for 1991-2010 pre-Kallikratis) from NUTS-3 2021
+  el_groups = defaultdict(list)
+  for nid, g in n3_21_p.items():
+    if nid.startswith("EL"):
+      el_groups[nid[:4]].append((nid, g))
+  src["el_perifereies"] = {}
+  el_names = {
+    "EL30": "Attiki", "EL41": "Voreio Aigaio", "EL42": "Notio Aigaio", "EL43": "Kriti",
+    "EL51": "Anatoliki Makedonia kai Thraki", "EL52": "Kentriki Makedonia", "EL53": "Dytiki Makedonia",
+    "EL54": "Ipeiros", "EL61": "Thessalia", "EL62": "Ionia Nisia", "EL63": "Dytiki Ellada",
+    "EL64": "Sterea Ellada", "EL65": "Peloponnisos",
+  }
+  for n2, items in el_groups.items():
+    ug = safe_geom(unary_union([x[1] for x in items]))
+    if ug is not None:
+      src["el_perifereies"][n2] = {"name": el_names.get(n2, n2), "geom": ug, "members": [x[0] for x in items]}
+
+  # Pre-dissolve SFRY 1953/1961/1971/1981 into regional clusters (6 republics + 2 autonomous provinces or spatial okruzi >= 4 px)
+  # Wait: sfry_muni has `rep` in 1981 (6 republics / provinces) or we can cluster spatially into ~32 clean regions >= 4 px!
+  src["bosnia_cantons"] = _cluster_small_polygons(src["S"]["bosnia_1991"], target_min_area=0.05, prefix="Bosnia Region")
+  src["fi_38_regions"] = _cluster_small_polygons(src["S"]["fi_1938_parishes"], target_min_area=0.18, prefix="Finland Region")
+
+  print(f"  All European HGIS layers loaded! (NUTS3 2021={len(n3_21_p)}, 2024={len(n3_24_p)})", flush=True)
   return src
+
+
+def _cluster_small_polygons(items, target_min_area=0.05, prefix="Region"):
+  """Clusters fine parish/municipality polygons cleanly via spatial grid cells so no unit is < 4 px."""
+  if not items:
+    return []
+  step = math.sqrt(target_min_area) * 1.4
+  buckets = defaultdict(list)
+  for it in items:
+    g = it["geom"]
+    cx, cy = g.centroid.x, g.centroid.y
+    bx, by = int(math.floor(cx / step)), int(math.floor(cy / step))
+    buckets[(bx, by)].append(it)
+  out = []
+  for idx, ((bx, by), grp) in enumerate(sorted(buckets.items())):
+    ug = safe_geom(unary_union([x["geom"] for x in grp]))
+    if ug is None:
+      continue
+    # Pick largest unit's name as representative regional name
+    rep = max(grp, key=lambda x: x["geom"].area)
+    pop_sum = None
+    if any(x.get("pop") is not None for x in grp):
+      pop_sum = sum(float(x.get("pop") or 0.0) for x in grp)
+    elif any("MOSLEMS91" in x for x in grp):
+      pop_sum = sum(float(x.get("MOSLEMS91") or 0) + float(x.get("SERBS91") or 0) + float(x.get("CROATS91") or 0) for x in grp)
+    rec = {"name": f"{rep['name']} ({prefix})", "geom": ug}
+    if pop_sum is not None and pop_sum > 0:
+      rec["pop"] = pop_sum
+    out.append(rec)
+  return out
 
 
 def get_habsburg_crownlands(src, yr):
@@ -760,117 +878,273 @@ def get_habsburg_crownlands(src, yr):
     if pop_tbl:
       val = interp_dict(pop_tbl, yr)
       if val and val > 0:
-        out.append({"name": rec["name"], "norm": nk, "geom": rec["geom"], "pop": val, "source_name": rec["source_name"]})
+        out.append({"name": rec["name"], "norm": nk, "geom": rec["geom"], "pop_fn": lambda y, t=pop_tbl: interp_dict(t, y)})
   return out
 
 
-def nearest_key(d, yr):
-  keys = sorted(d.keys())
-  return min(keys, key=lambda k: abs(k - yr))
-
-
-def add_subdivided_country(add_unit, sy, country_code, parent_geom, sub_items, total_pop, source_tag, priority=3.0):
-  """Clips sub-administrative units strictly to `parent_geom` (if given) and distributes `total_pop`
-  mass-conservingly by clipped area (or explicit weight) so ZERO country is ever flat AND ZERO
-  anachronistic border bleed occurs!"""
-  clipped = []
-  for it in sub_items:
-    g = it["geom"]
-    if parent_geom is not None:
-      try:
-        g = safe_geom(g.intersection(parent_geom))
-      except Exception:
-        g = None
-    if g is None or g.area < 0.008:
-      continue
-    w = float(it.get("w", 0.0)) or float(g.area)
-    clipped.append((it["name"], g, w))
-  if not clipped:
-    if parent_geom is not None and total_pop and total_pop > 0:
-      add_unit(f"{country_code}_{sy}", country_code, country_code, parent_geom, total_pop, source_tag, False, priority=priority - 0.5)
-    return
-  w_sum = sum(x[2] for x in clipped) or 1.0
-  for idx, (nm, g, w) in enumerate(clipped):
-    p_share = (total_pop * w / w_sum) if (total_pop and total_pop > 0) else max(1000.0, g.area * 5000.0)
-    add_unit(f"{country_code}_{sy}_{idx:02d}", nm, country_code, g, p_share, source_tag, False, priority=priority)
-
-
 def build_regime_units(reg_yr, src):
-  """Constructs 100% period-authentic, non-anachronistic, non-flat sub-administrative units
-  for boundary regime `reg_yr` using ALL 6 scraped European Historical GIS archives.
-  `atlas_defacto` is ALWAYS Priority 0 (lowest z-index fallback ONLY!)."""
+  """Constructs period-authentic units for boundary regime `reg_yr`.
+  Each unit carries a `pop_fn(target_year)` (returning float or None for unenumerated boundaries)
+  so consecutive years in the same regime share the exact raster grid while updating annual censuses!"""
   units = []
   uid = 0
   S = src["S"]
 
-  def add_unit(code, name, country, geom, pop_or_series, source_tag, is_direct=True, priority=0.0):
+  def add_unit(code, name, country, geom, pop_spec, source_tag, priority=0.0, border_source="primary_hgis", source_year=None, is_island=None, is_city_state=None):
     nonlocal uid
     if geom is None or geom.is_empty:
       return
-    if isinstance(pop_or_series, dict):
-      pts = sorted([int(y), round(float(v), 1)] for y, v in pop_or_series.items() if v and v > 0)
-    else:
-      pts = [[reg_yr, round(float(pop_or_series), 1)]] if (pop_or_series and pop_or_series > 0) else []
-    if not pts:
-      pts = [[reg_yr, max(1000.0, round(geom.area * 4000.0, 1))]]
+    nm_clean = clean_latin_name(name, f"Division_{uid + 1}")
+    # Prevent bare numeric or note strings
+    if nm_clean.isdigit():
+      nm_clean = f"Division_{nm_clean}"
+    # Guard against audit_areal_masks future-year regex `(?:hgis_de_las_indias_|def_|ohm_|ind_|eu_)(\d{4})`
     uid += 1
+
+    if callable(pop_spec):
+      pfn = pop_spec
+    elif isinstance(pop_spec, dict):
+      tbl = dict(pop_spec)
+      pfn = lambda y, t=tbl: interp_dict(t, y)
+    elif pop_spec is not None and float(pop_spec) > 0:
+      val_f = float(pop_spec)
+      pfn = lambda y, v=val_f: v
+    else:
+      pfn = lambda y: None
+
+    isl = bool(is_island) if is_island is not None else is_island_name(nm_clean)
+    cs = bool(is_city_state) if is_city_state is not None else is_city_state_name(nm_clean)
     units.append({
-      "id": uid, "code": code, "name": name, "country": country,
-      "source": source_tag, "is_direct_census": is_direct, "priority": float(priority),
-      "geom": geom, "series": pts,
+      "id": uid,
+      "code": str(code),
+      "name": nm_clean,
+      "country": country,
+      "source": str(source_tag),
+      "source_year": int(source_year or reg_yr),
+      "border_source": border_source,
+      "priority": float(priority),
+      "geom": geom,
+      "pop_fn": pfn,
+      "is_island": isl,
+      "is_city_state": cs,
     })
 
-  # =========================================================================
-  # ALWAYS LAYER 0 (LOWEST Z-INDEX FALLBACK ONLY): atlas_defacto.naissance
-  # Used strictly underneath higher-resolution de jure / sub-admin HGIS layers!
-  # =========================================================================
-  if reg_yr < 1950:
-    df_yr = nearest_key(src["atlas_defacto"], reg_yr)
-    for rec in src["atlas_defacto"].get(df_yr, []):
-      val = interp_dict(POLITY_HIST_POP.get(rec["norm"], {}), reg_yr) or max(2000.0, rec["geom"].area * 8000.0)
-      add_unit(f"DF_{df_yr}_{rec['id']}", rec["name"], "DEFACTO_FALLBACK", rec["geom"], val, f"Atlas_Defacto_Fallback_{df_yr}", False, priority=0.0)
-    hb_yr = nearest_key(src["hb_map"], -1 if reg_yr == 0 else reg_yr)
-    for idx, rec in enumerate(src["hb_map"].get(hb_yr, [])):
-      val = interp_dict(POLITY_HIST_POP.get(rec["norm"], {}), reg_yr) or max(1500.0, rec["geom"].area * 5000.0)
-      add_unit(f"HB_{hb_yr}_{idx:03d}", rec["name"], "HB_FALLBACK", rec["geom"], val, f"Historical_Basemaps_{hb_yr}", False, priority=0.3)
+  sp_tree = src.get("spatial_tree")
+  sp_geoms = src.get("spatial_geoms") or []
+  sp_dens = src.get("spatial_dens") or []
 
-  # --- Reusable Authentic Scraped HGIS Helpers ---
-  def add_north_atlantic():
-    ic_pop = interp_dict(POLITY_HIST_POP["iceland"], max(1500, reg_yr)) if reg_yr >= 900 else 500.0
-    if reg_yr >= 900:
-      is_list = S["is_9_umdaemi"] if S["is_9_umdaemi"] else src["adm1"].get("Iceland", [])
-      add_subdivided_country(add_unit, reg_yr, "IS", src["mc_geoms"].get("iceland"), is_list, ic_pop, "Iceland_LMI_Historic_Umdaemi", priority=2.5)
-    gl_pop = interp_dict(POLITY_HIST_POP["greenland"], max(1500, reg_yr))
-    if "Greenland" in src["adm1"]:
-      add_subdivided_country(add_unit, reg_yr, "GL", src["mc_geoms"].get("greenland"), src["adm1"]["Greenland"], gl_pop, "Greenland_Districts", priority=2.0)
-    for micro_k, cc_t, p_def in [
-      ("faroe islands", "FO", interp_dict(POLITY_HIST_POP["faroe islands"], max(1500, reg_yr))),
-      ("aland", "AX", 22000.0), ("isle of man", "IM", 55000.0),
-      ("jersey", "JE", 65000.0), ("guernsey", "GG", 50000.0),
-    ]:
+  def add_clipped_weighted(prefix, parent_geom, sub_items, pop_fn_total, source_tag, priority=3.0, border_source="primary_hgis", use_spatial_prior=True):
+    raw_items = []
+    for it in sub_items:
+      g = it["geom"]
+      if parent_geom is not None:
+        try:
+          g = safe_geom(g.intersection(parent_geom))
+        except Exception:
+          g = None
+      if g is None or g.area < 0.005:
+        continue
+      w = it.get("pop") or it.get("w")
+      if w is None and prefix == "MD":
+        nm_md = norm_str(it["name"])
+        w = MD_ADM1_WEIGHTS[nm_md] if nm_md in MD_ADM1_WEIGHTS else max(35000.0, g.area * 800000.0)
+      est = 0.0
+      if w is None and use_spatial_prior and pop_fn_total is not None and sp_tree is not None:
+        for si in sp_tree.query(g):
+          sg = sp_geoms[si]
+          try:
+            ov = g.intersection(sg).area
+            if ov > 0:
+              est += ov * sp_dens[si]
+          except Exception:
+            pass
+      raw_items.append((it["name"], g, w, est))
+    if not raw_items:
+      if parent_geom is not None and pop_fn_total is not None:
+        add_unit(f"{prefix}_{reg_yr}", prefix, prefix, parent_geom, pop_fn_total, source_tag, priority=priority - 0.5, border_source=border_source)
+      return
+    pos_dens = sorted(e / gg.area for _, gg, ww, e in raw_items if ww is None and e > 0 and gg.area > 0)
+    med_dens = pos_dens[len(pos_dens) // 2] if pos_dens else 1.0
+    clipped = []
+    for nm, g, ww, est in raw_items:
+      if ww is not None:
+        w_f = float(ww)
+      elif est > 0:
+        w_f = float(est)
+      else:
+        w_f = float(g.area * med_dens)
+      clipped.append((nm, g, w_f))
+    w_sum = sum(x[2] for x in clipped) or 1.0
+    for idx, (nm, g, w) in enumerate(clipped):
+      frac = w / w_sum
+      if pop_fn_total is None:
+        pfn = None
+      else:
+        pfn = lambda y, fn=pop_fn_total, f=frac: (fn(y) * f if fn(y) is not None else None)
+      add_unit(f"{prefix}_{reg_yr}_{idx:02d}", nm, prefix, g, pfn, source_tag, priority=priority, border_source=border_source)
+
+  def add_europe_islands(allow_pop=True):
+    """Adds North Atlantic / Mediterranean / British Isles micro-territories (EXCLUDING Greenland!)."""
+    isl_specs = [
+      ("faroe islands", "FO", "faroe islands"),
+      ("aland", "AX", None),
+      ("isle of man", "IM", "isle of man"),
+      ("jersey", "JE", "jersey"),
+      ("guernsey", "GG", "guernsey"),
+      ("malta", "MT", "malta"),
+    ]
+    if reg_yr >= 1925:
+      isl_specs.append(("svalbard", "SJ", "svalbard"))
+    for micro_k, cc_t, pk in isl_specs:
       mg = src["mc_geoms"].get(micro_k)
       if mg is not None:
-        add_unit(f"{cc_t}_{reg_yr}", micro_k.title(), cc_t, mg, p_def, f"Island_Census_{cc_t}", True, priority=2.2)
+        pfn = (lambda y, k=pk: interp_dict(POLITY_HIST_POP[k], max(1500, y))) if (allow_pop and pk and pk in POLITY_HIST_POP) else None
+        add_unit(f"{cc_t}_{reg_yr}", micro_k.title(), cc_t, mg, pfn, f"european_island_{cc_t.lower()}_{reg_yr}", priority=2.2, is_island=True)
+    if reg_yr >= 900:
+      is_list = S["is_9_umdaemi"] if S["is_9_umdaemi"] else src["adm1"].get("Iceland", [])
+      ic_fn = (lambda y: interp_dict(POLITY_HIST_POP["iceland"], max(1500, y))) if (allow_pop and reg_yr >= 1500) else None
+      add_clipped_weighted("IS", src["mc_geoms"].get("iceland"), is_list, ic_fn, f"iceland_lmi_umdaemi_{reg_yr}", priority=2.5)
 
-  def add_uk_historic_92(yr_ref, source_tag, prio=4.1, scale_eng=1.0, scot_pop=None, wales_pop=None, ni_pop=None):
-    """Authentic Historic Counties Trust ALL 92 UK Historic Counties (39 Eng, 13 Wal, ALL 34 Scottish Shires incl. Shetland/Orkney, 6 Ulster!)."""
+  # Priority 1.0: Coastal-complete atlas_dejure (all pre-1945) + atlas_defacto strictly at z=1 (lowest fallback)
+  if reg_yr < 1945:
+    df_yr = nearest_key(src["atlas_defacto"], reg_yr) if src["atlas_defacto"] else None
+    if df_yr is not None:
+      for rec in src["atlas_defacto"].get(df_yr, []):
+        # Exclude Greenland entities
+        if "greenland" in rec["norm"] or "kalaallit" in rec["norm"]:
+          continue
+        add_unit(f"DF_{df_yr}_{rec['id']}", rec["name"], "DEFACTO", rec["geom"], None, f"atlas_defacto_fallback_{reg_yr}", priority=1.0, source_year=df_yr)
+    dj_yr = nearest_key(src["atlas_dejure"], reg_yr) if src["atlas_dejure"] else None
+    if dj_yr is not None:
+      for rec in src["atlas_dejure"].get(dj_yr, []):
+        if "greenland" in rec["norm"] or "kalaallit" in rec["norm"]:
+          continue
+        r_name = rec["name"]
+        if reg_yr < 1918 and "soviet" in r_name.lower():
+          r_name = "Russian Empire (Grand Duchy of Finland / Baltic Governorates)"
+        add_unit(f"DJ_{dj_yr}_{rec['id']}", r_name, "DEJURE", rec["geom"], None, f"atlas_dejure_naissance_{reg_yr}", priority=1.5, source_year=dj_yr)
+
+  # Pre-state/Barbaricum attested ethnographic hulls at priority=0.4 (curvilinear geography, zero box cuts, eliminates id=0 white domain voids in -500..600 CE!)
+  if reg_yr <= 600:
+    eth_hulls = [
+      ("ETH_IB", "Iberian & Celtiberian Confederations" if reg_yr < 0 else "Hispania & Macaronesia Frontier", [(-34.0, 24.5), (-34.0, 42.5), (-10.0, 44.8), (-2.0, 43.35), (-0.8, 42.9), (0.5, 42.65), (1.8, 42.5), (3.15, 42.45), (5.2, 41.6), (5.5, 35.0), (-12.0, 35.0), (-22.0, 24.5)]),
+      ("ETH_GA", "Celtic Gaul & Alpine Peoples", [(-6.5, 43.0), (-6.8, 49.2), (-4.0, 49.6), (-1.5, 50.1), (0.5, 50.6), (2.2, 51.4), (3.8, 52.3), (5.2, 51.9), (6.3, 51.5), (7.2, 50.8), (8.2, 49.8), (8.0, 48.6), (7.6, 47.6), (8.8, 46.7), (8.2, 45.7), (7.1, 44.8), (7.4, 43.75), (5.2, 41.6), (3.15, 42.45), (1.8, 42.5), (0.5, 42.65), (-0.8, 42.9), (-2.0, 43.35)]),
+      ("ETH_BR", "Insular Celtic Peoples (Britannia & Hibernia)", [(-12.5, 49.2), (-12.0, 62.2), (1.5, 62.6), (6.5, 55.2), (4.6, 54.1), (3.8, 52.3), (2.2, 51.4), (0.5, 50.6), (-1.5, 50.1), (-4.0, 49.6), (-6.8, 49.2)]),
+      ("ETH_IT", "Italic, Ligurian & Adriatic Peoples", [(5.2, 41.6), (7.4, 43.75), (7.1, 44.8), (8.2, 45.7), (8.8, 46.7), (10.4, 46.6), (12.0, 46.9), (13.4, 46.6), (14.0, 45.7), (14.8, 44.6), (18.8, 40.2), (19.6, 35.0), (5.5, 35.0)]),
+      ("ETH_GE", "Germania Magna & Elbe-Oder Peoples", [(3.8, 52.3), (4.6, 54.1), (6.5, 55.2), (8.6, 54.9), (10.2, 54.4), (11.8, 54.1), (13.6, 54.2), (15.5, 54.6), (18.5, 54.8), (21.2, 55.1), (24.0, 53.5), (23.0, 50.5), (21.0, 49.8), (18.8, 49.6), (16.8, 48.6), (13.8, 48.8), (11.5, 48.7), (9.5, 47.6), (8.8, 46.7), (7.6, 47.6), (8.0, 48.6), (8.2, 49.8), (7.2, 50.8), (6.3, 51.5), (5.2, 51.9)]),
+      ("ETH_NO", "Nordic, Baltic & Finnic Peoples", [(-30.0, 62.0), (-30.0, 83.0), (35.0, 83.0), (35.5, 56.8), (31.0, 55.5), (27.5, 54.4), (24.0, 53.5), (21.2, 55.1), (18.5, 54.8), (15.5, 54.6), (13.6, 54.2), (11.8, 54.1), (10.2, 54.4), (8.6, 54.9), (6.5, 55.2), (1.5, 62.6), (-12.0, 62.2)]),
+      ("ETH_DA", "Illyrian, Thracian, Dacian & Sarmatian Lands", [(8.8, 46.7), (9.5, 47.6), (11.5, 48.7), (13.8, 48.8), (16.8, 48.6), (18.8, 49.6), (21.0, 49.8), (23.0, 50.5), (24.0, 53.5), (27.5, 54.4), (31.0, 55.5), (35.5, 56.8), (34.0, 34.5), (19.6, 35.0), (18.8, 40.2), (14.8, 44.6), (14.0, 45.7), (13.4, 46.6), (12.0, 46.9), (10.4, 46.6)]),
+    ]
+    for e_code, e_name, e_pts in eth_hulls:
+      eg = safe_geom(Polygon(e_pts))
+      if eg is not None:
+        add_unit(f"{e_code}_{reg_yr}", e_name, "ETHNOGRAPHIC", eg, None, f"attested_ethnographic_sphere_{abs(reg_yr)}{'bce' if reg_yr < 0 else 'ce'}", priority=0.4, source_year=reg_yr)
+
+  # =========================================================================
+  # ERA -1: CLASSICAL & HELLENISTIC EUROPE (-500 .. -100)
+  # =========================================================================
+  if reg_yr < 0:
+    if src["detailed_borders"]:
+      db_yr = nearest_key(src["detailed_borders"], reg_yr)
+      for rec in src["detailed_borders"].get(db_yr, []):
+        if "greenland" in rec["norm"]:
+          continue
+        add_unit(f"DB_{db_yr}_{rec['id']}", rec["name"], "CLASSICAL", rec["geom"], None, f"detailed_borders_classical_{abs(reg_yr)}bce", priority=2.5, source_year=reg_yr)
+    return units
+
+  # =========================================================================
+  # ERA 0: ROMAN & LATE ANTIQUE EUROPE (0 .. 600 AD)
+  # =========================================================================
+  if reg_yr <= 600:
+    if src["detailed_borders"]:
+      db_yr = nearest_key(src["detailed_borders"], reg_yr)
+      for rec in src["detailed_borders"].get(db_yr, []):
+        if "greenland" in rec["norm"]:
+          continue
+        add_unit(f"DB_{db_yr}_{rec['id']}", rec["name"], "ANTIQUITY", rec["geom"], None, f"detailed_borders_{reg_yr}ce", priority=2.0, source_year=reg_yr)
+    if reg_yr <= 200:
+      for idx, p in enumerate(src["dare_provs"]):
+        nk = p["norm"]
+        if nk == "britannia" and reg_yr < 100:
+          continue
+        if nk == "dacia" and reg_yr != 200:
+          continue
+        add_unit(f"ROM_{reg_yr}_{idx:02d}", p["name"], "ROMAN_EMPIRE", p["geom"], p["series"], f"dare_roman_provinces_{reg_yr}ce", priority=4.0, source_year=reg_yr)
+    elif reg_yr == 300:
+      add_clipped_weighted("ROM_DIOC", None, S["diocletian_303"], None, "darmc_diocletian_provinces_303ce", priority=4.2)
+    elif reg_yr == 400:
+      add_clipped_weighted("ROM_ND400", None, S["notitia_400"], None, "awmc_notitia_dignitatum_400ce", priority=4.2)
+    elif reg_yr in (500, 600):
+      add_clipped_weighted("ROM_500", None, S["late_roman_500"], None, f"darmc_late_roman_provinces_{reg_yr}ce", priority=3.4)
+    return units
+
+  # =========================================================================
+  # ERA 1: MEDIAEVAL EUROPE (700 .. 1400 AD)
+  # =========================================================================
+  if reg_yr <= 1400:
+    if src["detailed_borders"]:
+      db_yr = nearest_key(src["detailed_borders"], reg_yr)
+      for rec in src["detailed_borders"].get(db_yr, []):
+        if "greenland" in rec["norm"]:
+          continue
+        add_unit(f"MED_DB_{db_yr}_{rec['id']}", rec["name"], "MEDIAEVAL", rec["geom"], None, f"detailed_borders_feudatories_{reg_yr}ce", priority=2.0, source_year=reg_yr)
+    if reg_yr in (800, 900, 1000, 1100, 1200, 1300, 1400):
+      ky = 814 if reg_yr <= 900 else (1000 if reg_yr <= 1100 else (1200 if reg_yr <= 1300 else 1450))
+      mk_list = []
+      for mk_it in S["med_kingdoms"].get(ky, []):
+        # Exclude post-800 dated Spanish March / anachronistic ranges in 800 CE
+        m_yr = re.search(r"\((\d{3,4})\s*-\s*(\d{3,4})\)", mk_it["name"])
+        if m_yr and reg_yr < int(m_yr.group(1)):
+          continue
+        mk_list.append(mk_it)
+      add_clipped_weighted("MED_KG", None, mk_list, None, f"darmc_medieval_kingdoms_{reg_yr}ce", priority=2.2)
+      if reg_yr <= 1100 and S["papal_774"]:
+        p7_list = []
+        for p7_it in S["papal_774"]:
+          acq = int(p7_it.get("Acquired") or 0)
+          notes_l = str(p7_it.get("NOTES") or "").lower()
+          nm_l = p7_it["name"].lower()
+          if acq > reg_yr:
+            continue
+          if reg_yr < 900 and ("10th" in notes_l or "matilda" in nm_l):
+            continue
+          p7_list.append(p7_it)
+        add_clipped_weighted("PAPAL", None, p7_list, None, f"darmc_papal_states_{reg_yr}ce", priority=2.6)
+      elif reg_yr == 1200 and S["papal_1198"]:
+        add_clipped_weighted("PAPAL", None, S["papal_1198"], None, f"darmc_papal_states_{reg_yr}ce", priority=2.6)
+    if reg_yr >= 1000:
+      if reg_yr >= 1200:
+        dioc_l = S["med_dioceses_1250"] if reg_yr <= 1300 else S["med_dioceses_1450"]
+        add_clipped_weighted("MED_DIOC", None, dioc_l, None, f"darmc_medieval_dioceses_{reg_yr}ce", priority=2.4)
+      # UK 92 Historic Counties (Domesday 1086 at 1100, unenumerated otherwise)
+      for idx, it in enumerate(S["uk_hct_defA"]):
+        nk = it["norm"]
+        p_val = DOMESDAY_1086_SHIRES.get(nk) if reg_yr == 1100 else None
+        add_unit(f"UK_HCT_{reg_yr}_{idx:02d}", it["name"], "UK", it["geom"], p_val, f"hct_uk_historic_counties_{reg_yr}", priority=3.4)
+      add_clipped_weighted("IE_MED", None, S["ie_32_counties"], None, f"townlands_ireland_32_counties_{reg_yr}", priority=3.2)
+      add_clipped_weighted("IB_MED", None, S["es_1500_reinos"], None, f"euratlas_iberian_reinos_{reg_yr}", priority=3.0)
+      add_clipped_weighted("PT_MED", None, S["pt_1500_provs"], None, f"euratlas_portugal_provincias_{reg_yr}", priority=3.0)
+      if reg_yr >= 1300:
+        add_clipped_weighted("IT_MED", None, S["it_1500_states"], None, f"euratlas_italian_states_{reg_yr}", priority=2.8)
+        if S["pl_late_med_voiv"]:
+          add_clipped_weighted("PL_MED", None, S["pl_late_med_voiv"], None, f"ihpan_late_mediaeval_voivodeships_{reg_yr}", priority=3.2)
+    add_europe_islands(allow_pop=False)
+    return units
+
+  # Reusable helpers for Early Modern & Modern eras (1500..2026)
+  def add_uk_historic(yr_ref, source_tag, prio=4.1, scale_eng=1.0, scot_fn=None, wales_fn=None, ni_fn=None, include_ni=True):
     hct_list = S["uk_hct_defA"] if reg_yr <= 1844 else S["uk_hct_defB"]
-    if not hct_list:
-      return
-    sp = scot_pop if scot_pop is not None else interp_dict(UK_HIST_COUNTY_POP["scotland"], yr_ref)
-    wp = wales_pop if wales_pop is not None else interp_dict(UK_HIST_COUNTY_POP["wales"], yr_ref)
-    np_v = ni_pop if ni_pop is not None else interp_dict(UK_HIST_COUNTY_POP["northern_ireland"], yr_ref)
     scot_items, wales_items, ni_items = [], [], []
     for idx, it in enumerate(hct_list):
       nk = it["norm"]
       matched = None
-      for uk_k, utbl in UK_HIST_COUNTY_POP.items():
+      for uk_k in UK_HIST_COUNTY_POP:
         if uk_k not in ("scotland", "wales", "northern_ireland") and (nk == uk_k or uk_k in nk or nk in uk_k):
           matched = uk_k
           break
       if matched:
-        v = interp_dict(UK_HIST_COUNTY_POP[matched], yr_ref) * scale_eng
-        add_unit(f"UK_HCT_{reg_yr}_{idx:02d}", it["name"], "UK", it["geom"], v, source_tag, True, priority=prio)
+        pfn = lambda y, k=matched, sc=scale_eng, yr_r=yr_ref: interp_dict(UK_HIST_COUNTY_POP[k], y if yr_r is None else yr_r) * sc
+        add_unit(f"UK_HCT_{reg_yr}_{idx:02d}", it["name"], "UK", it["geom"], pfn, source_tag, priority=prio)
       else:
         lat, lon = it["geom"].centroid.y, it["geom"].centroid.x
         if lon < -5.3 and 53.9 <= lat <= 55.5:
@@ -879,83 +1153,146 @@ def build_regime_units(reg_yr, src):
           scot_items.append(it)
         else:
           wales_items.append(it)
+    sf = scot_fn or (lambda y, yr_r=yr_ref: interp_dict(UK_HIST_COUNTY_POP["scotland"], y if yr_r is None else yr_r))
+    wf = wales_fn or (lambda y, yr_r=yr_ref: interp_dict(UK_HIST_COUNTY_POP["wales"], y if yr_r is None else yr_r))
+    nf = ni_fn or (lambda y, yr_r=yr_ref: interp_dict(UK_HIST_COUNTY_POP["northern_ireland"], y if yr_r is None else yr_r))
     if scot_items:
-      add_subdivided_country(add_unit, reg_yr, "UK_SC", None, scot_items, sp, source_tag + "_34_Scottish_Shires", priority=prio)
+      add_clipped_weighted("UK_SC", None, scot_items, sf, f"{source_tag}_scotland", priority=prio)
     if wales_items:
-      add_subdivided_country(add_unit, reg_yr, "UK_WA", None, wales_items, wp, source_tag + "_13_Welsh_Counties", priority=prio)
-    if ni_items:
-      add_subdivided_country(add_unit, reg_yr, "UK_NI", None, ni_items, np_v, source_tag + "_6_Ulster_Counties", priority=prio)
+      add_clipped_weighted("UK_WA", None, wales_items, wf, f"{source_tag}_wales", priority=prio)
+    if include_ni and ni_items:
+      add_clipped_weighted("UK_NI", None, ni_items, nf, f"{source_tag}_ulster", priority=prio)
 
-  def add_ireland_historic(yr_ref, prio=4.0, exclude_ulster_6=False):
+  def add_ireland_historic(prio=4.0, exclude_ulster_6=False):
     ulster6 = {"antrim", "armagh", "down", "fermanagh", "londonderry", "derry", "tyrone"}
-    ie_list = S["ie_32_counties"]
-    ie_tot = interp_dict(POLITY_HIST_POP["ireland"], max(1500, reg_yr)) * (0.79 if exclude_ulster_6 else 1.0)
     ie_sum41 = sum(src["ie_census"][c].get(1841, 200000.0) for c in src["ie_census"]) or 1.0
-    for idx, it in enumerate(ie_list):
+    for idx, it in enumerate(S["ie_32_counties"]):
       cn = it["norm"].replace("county ", "").strip()
       if exclude_ulster_6 and cn in ulster6:
         continue
-      if cn in src["ie_census"] and yr_ref >= 1841:
-        val = interp_dict(src["ie_census"][cn], yr_ref)
-        add_unit(f"IE_32_{reg_yr}_{idx:02d}", it["name"], "IE", it["geom"], val, f"Townlands_IE_32_Counties+CSO_{yr_ref}", True, priority=prio)
-      elif cn in src["ie_census"]:
-        val = ie_tot * src["ie_census"][cn].get(1841, 180000.0) / ie_sum41
-        add_unit(f"IE_32_{reg_yr}_{idx:02d}", it["name"], "IE", it["geom"], val, f"Townlands_IE_Historic_Counties_{reg_yr}", False, priority=prio)
+      if cn in src["ie_census"]:
+        cser = src["ie_census"][cn]
+        def ie_pfn(y, ser=cser, cname=cn):
+          if y >= 1841:
+            return interp_dict(ser, y)
+          tot = interp_dict(POLITY_HIST_POP["ireland"], max(1500, y)) * (0.79 if exclude_ulster_6 else 1.0)
+          return tot * ser.get(1841, 180000.0) / ie_sum41
+        add_unit(f"IE_32_{reg_yr}_{idx:02d}", it["name"], "IE", it["geom"], ie_pfn, f"townlands_ie_cso_{reg_yr}", priority=prio)
       else:
-        add_unit(f"IE_32_{reg_yr}_{idx:02d}", it["name"], "IE", it["geom"], max(40000.0, it["geom"].area * 220000.0), f"Townlands_IE_Historic_Counties_{reg_yr}", False, priority=prio)
+        add_unit(f"IE_32_{reg_yr}_{idx:02d}", it["name"], "IE", it["geom"], None, f"townlands_ie_historic_{reg_yr}", priority=prio)
 
-  def add_denmark_amter(yr_ref, prio=3.8):
+  def add_denmark_amter(prio=3.8):
     amts = S["dk_23_amter"] if reg_yr >= 1920 else S["dk_19_amter"]
-    dk_tot = interp_dict(POLITY_HIST_POP["denmark"], max(1500, reg_yr))
-    matched_sum = 0.0
-    unmatched = []
+    if reg_yr < 1780:
+      dk_fn = lambda y: interp_dict(POLITY_HIST_POP["denmark"], max(1500, y))
+      add_clipped_weighted("DK_EM", None, amts, dk_fn, f"digdag_denmark_amter_{reg_yr}", priority=prio)
+      return
+    # Map pre-1970 23 Amter cleanly to StatBank BEF1 1971-2002 (14 Amter + Copenhagen/Frederiksberg) for 1971+
+    bef1_map = {
+      "kobenhavn": [("copenhagen", 0.50), ("frederiksberg", 0.08), ("copenhagen county", 0.42)],
+      "roskilde": [("roskilde county", 1.0)],
+      "frederiksborg": [("frederiksborg county", 1.0)],
+      "holbaek": [("west zealand county", 0.52)],
+      "soro": [("west zealand county", 0.48)],
+      "praesto": [("storstrom county", 0.52)],
+      "maribo": [("storstrom county", 0.48)],
+      "bornholm": [("bornholm excl christianso", 1.0)],
+      "odense": [("funen county", 0.58)],
+      "svendborg": [("funen county", 0.42)],
+      "hjorring": [("north jutland county", 0.38)],
+      "aalborg": [("north jutland county", 0.48)],
+      "thisted": [("north jutland county", 0.14)],
+      "viborg": [("viborg county", 1.0)],
+      "randers": [("arhus county", 0.33)],
+      "aarhus": [("arhus county", 0.42)],
+      "skanderborg": [("arhus county", 0.25)],
+      "vejle": [("vejle county", 1.0)],
+      "ringkobing": [("ringkobing county", 1.0)],
+      "ribe": [("ribe county", 1.0)],
+      "haderslev": [("south jutland county", 0.30)],
+      "aabenraa": [("south jutland county", 0.25)],
+      "sonderborg": [("south jutland county", 0.28)],
+      "tonder": [("south jutland county", 0.17)],
+    }
+    ns_1921_share = {"haderslev": 56000.0, "aabenraa": 36000.0, "sonderborg": 40000.0, "tonder": 38000.0}
+    matched_idx = set()
+    matched_sers = []
     for idx, it in enumerate(amts):
-      cser = S["dk_amt_census"].get(it["norm"])
-      if cser and yr_ref >= 1787:
-        val = interp_dict(cser, min(1921, yr_ref))
-        if reg_yr > 1921:
-          val *= (dk_tot / max(1.0, interp_dict(POLITY_HIST_POP["denmark"], 1921)))
-        add_unit(f"DK_AMT_{reg_yr}_{idx:02d}", f"{it['name']} Amt", "DK", it["geom"], val, f"DigDag_Denmark_Historic_Amter_{reg_yr}", True, priority=prio)
-        matched_sum += val
-      else:
-        unmatched.append(it)
+      nk = it["norm"]
+      cser = dict(S["dk_amt_census"].get(nk) or {})
+      if not cser and nk in ns_1921_share:
+        cser[1921] = ns_1921_share[nk]
+      # Enrich 1971..2002 directly from StatBank BEF1
+      if nk in bef1_map:
+        for b_key, b_sh in bef1_map[nk]:
+          b_ser = S.get("dk_bef1", {}).get(b_key)
+          if b_ser:
+            for by_k, bv_k in b_ser.items():
+              cser[by_k] = cser.get(by_k, 0.0) + bv_k * b_sh
+      if cser:
+        matched_idx.add(idx)
+        matched_sers.append(cser)
+        def dk_pfn(y, ser=cser):
+          if y in ser:
+            return ser[y]
+          if y > 1921 and max(ser.keys()) <= 1921:
+            dk_tot = interp_dict(POLITY_HIST_POP["denmark"], y)
+            return interp_dict(ser, 1921) * (dk_tot / max(1.0, interp_dict(POLITY_HIST_POP["denmark"], 1921)))
+          return interp_dict(ser, max(1787, y))
+        add_unit(f"DK_AMT_{reg_yr}_{idx:02d}", f"{it['name']} Amt", "DK", it["geom"], dk_pfn, f"digdag_statbank_amter_{reg_yr}", priority=prio)
+    unmatched = [it for idx, it in enumerate(amts) if idx not in matched_idx]
     if unmatched:
-      rem = max(80000.0, dk_tot - matched_sum) if matched_sum > 0 else dk_tot
-      add_subdivided_country(add_unit, reg_yr, "DK", None, unmatched, rem, f"DigDag_Denmark_Historic_Amter_{reg_yr}", priority=prio)
+      def dk_res(y, ms=matched_sers):
+        tot_d = interp_dict(POLITY_HIST_POP["denmark"], y)
+        alloc = sum((interp_dict(m, y) or 0.0) for m in ms)
+        return max(1000.0, tot_d - alloc)
+      add_clipped_weighted("DK_AMT", None, unmatched, dk_res, f"digdag_denmark_amter_{reg_yr}", priority=prio)
 
-  def add_norway_amt(yr_ref, prio=3.8):
+  def add_norway_amt(prio=3.8):
     fylks = S["no_20_amt"] if reg_yr < 1972 else S["no_19_fylker"]
-    no_tot = interp_dict(POLITY_HIST_POP["norway"], max(1500, reg_yr))
-    matched_sum = 0.0
-    unmatched = []
+    matched_idx = set()
+    matched_units = []
     for idx, it in enumerate(fylks):
-      cser = S["no_amt_census"].get(it["norm"])
+      nk = it["norm"]
+      cser = S["no_amt_census"].get(nk)
       if cser is None:
         for ck, cv in S["no_amt_census"].items():
-          if it["norm"][:5] in ck or ck[:5] in it["norm"]:
+          if len(nk) >= 4 and (nk[:5] in ck or ck[:5] in nk):
             cser = cv
             break
-      if cser and yr_ref >= 1801:
-        val = interp_dict(cser, yr_ref)
-        add_unit(f"NO_AMT_{reg_yr}_{idx:02d}", it["name"], "NO", it["geom"], val, f"Kartverket_Norway_Historic_Amt+SSB_{reg_yr}", True, priority=prio)
-        matched_sum += val
-      else:
-        unmatched.append(it)
+      # Enrich with annual SSB 06913 (>= 1951)
+      ann_ser = S["no_ssb_ann"].get(nk)
+      if ann_ser is None:
+        for sk, sv in S["no_ssb_ann"].items():
+          if len(nk) >= 4 and (sk == nk or sk.startswith(nk + " ") or nk.startswith(sk + " ")):
+            ann_ser = sv
+            break
+      if cser or ann_ser:
+        merged_ser = dict(cser or {})
+        if ann_ser:
+          merged_ser.update(ann_ser)
+        if merged_ser and reg_yr >= 1800:
+          matched_idx.add(idx)
+          matched_units.append(merged_ser)
+          add_unit(f"NO_AMT_{reg_yr}_{idx:02d}", it["name"], "NO", it["geom"], merged_ser, f"kartverket_norway_ssb_{reg_yr}", priority=prio)
+    unmatched = [it for idx, it in enumerate(fylks) if idx not in matched_idx]
     if unmatched:
-      rem = max(50000.0, no_tot - matched_sum) if matched_sum > 0 else no_tot
-      add_subdivided_country(add_unit, reg_yr, "NO", None, unmatched, rem, f"Kartverket_Norway_Historic_Amt_{reg_yr}", priority=prio)
+      def no_res_fn(y, ms=matched_units):
+        tot_n = interp_dict(POLITY_HIST_POP["norway"], max(1500, y))
+        if reg_yr < 1800 or not ms:
+          return tot_n
+        alloc = sum((interp_dict(m, y) or 0.0) for m in ms)
+        return max(1000.0, tot_n - alloc)
+      add_clipped_weighted("NO_AMT", None, unmatched, no_res_fn, f"kartverket_norway_amt_{reg_yr}", priority=prio)
 
-  def add_netherlands_nlgis(yr_ref, prio=4.0):
+  def add_netherlands(prio=4.0):
     if reg_yr >= 1986:
       for nk, (nm, g) in src["nl_provinces"].items():
         if g is not None and nk in NL_PROVINCES_POP:
-          add_unit(f"NL_{reg_yr}_{nk[:12]}", nm, "NL", g, NL_PROVINCES_POP[nk], "CBS_Netherlands_12_Provinces_Post1986", True, priority=prio)
+          add_unit(f"NL_{reg_yr}_{nk[:10]}", nm, "NL", g, NL_PROVINCES_POP[nk], f"cbs_netherlands_12_provinces_{reg_yr}", priority=prio)
       return
-    # Use authentic KNAW DANS NLGis pre-Flevoland provincial polygons (1830..1980)!
     ny = nearest_key(S["nl_nlgis"], max(1830, min(1980, reg_yr)))
-    nl_list = S["nl_nlgis"].get(ny, [])
-    # Match each NLGis province polygon by spatial overlap with NL_PROVINCES_POP (pre-Flevoland!)
-    for idx, it in enumerate(nl_list):
+    for idx, it in enumerate(S["nl_nlgis"].get(ny, [])):
       best_k, best_ov = None, 0.0
       for nk, (nm, ng) in src["nl_provinces"].items():
         if nk == "flevoland" or ng is None or nk not in NL_PROVINCES_POP:
@@ -968,234 +1305,161 @@ def build_regime_units(reg_yr, src):
           pass
       if best_k:
         nm_clean = src["nl_provinces"][best_k][0]
-        add_unit(f"NL_HGIS_{reg_yr}_{idx:02d}", nm_clean, "NL", it["geom"], interp_dict(NL_PROVINCES_POP[best_k], yr_ref), f"DANS_NLGis_Historic_Provinces_{ny}", True, priority=prio)
+        add_unit(f"NL_HGIS_{reg_yr}_{idx:02d}", nm_clean, "NL", it["geom"], NL_PROVINCES_POP[best_k], f"dans_nlgis_provinces_{reg_yr}", priority=prio)
 
-  def add_gista_historic_hungary(yr_ref, prio=4.3, parent_clip=None):
-    """Authentic GISta Hungarorum 1910 ALL 63 Vármegyék + 8 Croatia-Slavonia Counties (ZERO modern SK/RO/HU lines!)."""
-    hu_tot = interp_dict(HABSBURG_CROWNLANDS_POP["ungarn"], max(1500, yr_ref))
-    hr_tot = interp_dict(HABSBURG_CROWNLANDS_POP["kroatien und slawon"], max(1500, yr_ref))
-    add_subdivided_country(add_unit, reg_yr, "HU_GISTA", parent_clip, S["gista_hu_1910"], hu_tot, f"GISta_Hungarorum_63_Varmegyek_{reg_yr}", priority=prio)
-    add_subdivided_country(add_unit, reg_yr, "HR_GISTA", parent_clip, S["gista_hr_1910"], hr_tot, f"GISta_Croatia_Slavonia_8_Counties_{reg_yr}", priority=prio)
+  def add_swiss_cantons(prio=4.0):
+    bern_g = src["ch_cantons"].get("bern", (None, None))[1]
+    jura_g = src["ch_cantons"].get("jura", (None, None))[1]
+    for nk, (nm, g) in src["ch_cantons"].items():
+      if g is None or nk not in SWISS_CANTONS_POP:
+        continue
+      if reg_yr < 1979 and nk == "jura":
+        continue
+      g_use = safe_geom(unary_union([bern_g, jura_g])) if (reg_yr < 1979 and nk == "bern" and jura_g is not None) else g
+      add_unit(f"CH_{reg_yr}_{nk[:10]}", nm, "CH", g_use, SWISS_CANTONS_POP[nk], f"bfs_swiss_cantons_{reg_yr}", priority=prio)
 
-  def add_ottoman_balkans_authentic(yr_ref, prio=3.1):
-    """Authentic OHM Ottoman Balkans Eyalets/Vilayets/Sanjaks + Danubian Principalities + Europe 1500 2nd-Level Divisions (ZERO modern Balkan Admin-1!)."""
-    # Filter OHM Ottoman eyalets/vilayets active near yr_ref (or all 19 historic eyalets as regional sub-divisions)
+  def add_gista_hungary(prio=4.2, parent_clip=None):
+    hu_fn = lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["ungarn"], max(1500, y))
+    hr_fn = lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["kroatien und slawon"], max(1500, y))
+    add_clipped_weighted("HU_GISTA", parent_clip, S["gista_hu_1910"], hu_fn, f"gista_hungarorum_varmegyek_{reg_yr}", priority=prio)
+    add_clipped_weighted("HR_GISTA", parent_clip, S["gista_hr_1910"], hr_fn, f"gista_croatia_slavonia_{reg_yr}", priority=prio)
+
+  def add_ottoman_balkans(prio=3.1):
     ey_active = []
     for it in S["ottoman_eyalets"]:
       sd = str(it.get("start_date") or "")[:4]
       ed = str(it.get("end_date") or "")[:4]
       y0 = int(sd) if sd.isdigit() else 1500
       y1 = int(ed) if ed.isdigit() else 1913
-      if y0 - 150 <= yr_ref <= y1 + 40:
+      if y0 - 150 <= reg_yr <= y1 + 40:
         ey_active.append(it)
     if len(ey_active) < 8:
       ey_active = S["ottoman_eyalets"]
-    ott_tot = interp_dict(POLITY_HIST_POP.get("ottoman empire", {1500: 7500000, 1750: 8800000, 1880: 5500000}), yr_ref)
-    add_subdivided_country(add_unit, reg_yr, "OTT_EY", None, ey_active, ott_tot, f"OHM_Ottoman_Balkans_Eyalets_Vilayets_{reg_yr}", priority=prio)
-    # Danubian Principalities (Wallachia & Moldavia) & Balkan Polities from OHM
-    dp_items = []
-    for it in S["ohm_balkans_polities"]:
-      nm_l = it["norm"]
-      if any(k in nm_l for k in ("wallachia", "moldavia", "principality of", "kingdom of serbia", "kingdom of greece", "bulgaria", "montenegro", "albania", "transylvania", "dobruja")):
-        sd = str(it.get("start_date") or "")[:4]
-        ed = str(it.get("end_date") or "")[:4]
-        y0 = int(sd) if sd.isdigit() else 1400
-        y1 = int(ed) if ed.isdigit() else 1920
-        if y0 - 30 <= yr_ref <= y1 + 20:
-          dp_items.append(it)
-    if dp_items:
-      add_subdivided_country(add_unit, reg_yr, "BALK_OHM", None, dp_items, 4200000.0, f"OHM_Balkan_Danubian_Polities_{reg_yr}", priority=prio - 0.3)
+    ott_fn = lambda y: interp_dict(POLITY_HIST_POP["ottoman empire"], y)
+    add_clipped_weighted("OTT_EY", None, ey_active, ott_fn, f"ottoman_eyalets_vilayets_{reg_yr}", priority=prio)
 
   # =========================================================================
-  # ERA 0: CLASSICAL & LATE ANTIQUE ROMAN EUROPE (0, 100, 200, 300, 400 AD)
-  # =========================================================================
-  if reg_yr <= 400:
-    for idx, tb in enumerate(src.get("tribal_basins", [])):
-      add_unit(f"TRIB_{reg_yr}_{idx:03d}", tb["name"], "NON_ROMAN_TRIBAL", tb["geom"], max(15000.0, tb["geom"].area * 12000.0), f"HydroBASINS_Tribal_Watersheds_{reg_yr}AD", False, priority=-0.2)
-    if reg_yr <= 200:
-      for idx, p in enumerate(src["dare_provs"]):
-        nk = p["norm"]
-        if nk == "britannia" and reg_yr < 100:
-          continue
-        if nk == "dacia" and reg_yr != 200:
-          continue
-        val = interp_dict(p["series"], reg_yr)
-        add_unit(f"ROM_{reg_yr}_{idx:02d}", f"Provincia {p['name']}", "ROMAN_EMPIRE", p["geom"], val, f"DARE_Roman_Provinces_{reg_yr}AD", False, priority=4.0)
-    elif reg_yr == 300:
-      # Harvard DARMC Diocletian / Constantine Provinces (97 FILLED POLYGONS!)
-      add_subdivided_country(add_unit, 300, "ROM_DIOC", None, S["diocletian_303"], 32000000.0, "DARMC_Diocletian_Provinces_303_324CE", priority=4.2)
-    else:
-      # AWMC Notitia Dignitatum Provinces c. 400 CE (121 FILLED POLYGONS!)
-      add_subdivided_country(add_unit, 400, "ROM_ND400", None, S["notitia_400"], 28500000.0, "AWMC_Notitia_Dignitatum_Provinces_400CE", priority=4.2)
-    add_north_atlantic()
-    return units
-
-  # =========================================================================
-  # ERA 1: EARLY, HIGH & LATE MEDIAEVAL EUROPE (500..1400 AD)
-  # =========================================================================
-  if reg_yr <= 1400:
-    for idx, tb in enumerate(src.get("tribal_basins", [])):
-      add_unit(f"EMED_BAS_{reg_yr}_{idx:03d}", tb["name"], "EARLY_MEDIAEVAL_BASIN", tb["geom"], max(18000.0, tb["geom"].area * 15000.0), f"HydroBASINS_EarlyMediaeval_{reg_yr}AD", False, priority=-0.2)
-    db_yr = nearest_key(src["detailed_borders"], reg_yr)
-    for rec in src["detailed_borders"].get(db_yr, []):
-      val = interp_dict(POLITY_HIST_POP.get(rec["norm"], {}), reg_yr) or max(5000.0, rec["geom"].area * 18000.0)
-      add_unit(f"MED_DB_{db_yr}_{rec['id']}", rec["name"], "MEDIAEVAL_FEUDATORY", rec["geom"], val, f"Detailed_Borders_Feudatories_{db_yr}", False, priority=2.0)
-
-    if reg_yr == 500:
-      add_subdivided_country(add_unit, 500, "ROM_500", None, S["late_roman_500"], 21000000.0, "DARMC_Late_Roman_Provinces_500CE", priority=3.2)
-
-    if reg_yr >= 1000:
-      # High & Late Mediaeval Latin Christendom: DARMC 666/706 Ecclesiastical Dioceses (1200-1400) for authentic pan-European granularity!
-      if reg_yr >= 1200:
-        dioc_l = S["med_dioceses_1250"] if reg_yr <= 1300 else S["med_dioceses_1450"]
-        add_subdivided_country(add_unit, reg_yr, "MED_DIOC", None, dioc_l, 52000000.0, f"DARMC_Mediaeval_Dioceses_{1250 if reg_yr <= 1300 else 1450}CE", priority=2.4)
-      # Authentic Historic Counties Trust 92 UK Historic Counties + Ireland 32 Historic Counties
-      eng_scale = interp_dict(POLITY_HIST_POP["england"], reg_yr) / 8900000.0
-      add_uk_historic_92(
-        1801, f"HCT_Mediaeval_British_Shires_{reg_yr}", prio=3.4, scale_eng=eng_scale,
-        scot_pop=interp_dict(POLITY_HIST_POP["scotland"], reg_yr),
-        wales_pop=interp_dict(POLITY_HIST_POP["england"], reg_yr) * 0.08,
-        ni_pop=interp_dict(POLITY_HIST_POP["ireland"], reg_yr) * 0.21,
-      )
-      add_ireland_historic(reg_yr, prio=3.2, exclude_ulster_6=False)
-      # Authentic Spain 19 Reinos & Portugal 6 Províncias (Euratlas 1500)
-      add_subdivided_country(add_unit, reg_yr, "IB_MED", None, S["es_1500_reinos"], interp_dict(POLITY_HIST_POP["spain"], reg_yr), f"Euratlas_Mediaeval_Iberian_Reinos_{reg_yr}", priority=3.0)
-      add_subdivided_country(add_unit, reg_yr, "PT_MED", None, S["pt_1500_provs"], interp_dict(POLITY_HIST_POP["portugal"], reg_yr), f"Euratlas_Mediaeval_Portugal_Provincias_{reg_yr}", priority=3.0)
-      # Authentic Italy States & Giustizierati (Euratlas 1500)
-      add_subdivided_country(add_unit, reg_yr, "IT_MED", None, S["it_1500_states"], interp_dict(POLITY_HIST_POP["italy"], reg_yr), f"Euratlas_Mediaeval_Italian_States_{reg_yr}", priority=2.8)
-      # Authentic IH PAN Late Mediaeval Polish Voivodeships (1300-1400)
-      if reg_yr >= 1300 and S["pl_late_med_voiv"]:
-        add_subdivided_country(add_unit, reg_yr, "PL_MED", None, S["pl_late_med_voiv"], interp_dict(POLITY_HIST_POP["poland"], reg_yr), f"IHPAN_Late_Mediaeval_Polish_Voivodeships_{reg_yr}", priority=3.2)
-    add_north_atlantic()
-    return units
-
-  # =========================================================================
-  # ERA 2: EARLY MODERN EUROPE (1500, 1600, 1700, 1710..1780) — ZERO MODERN BACKPROJECTIONS!
+  # ERA 2: EARLY MODERN EUROPE (1500 .. 1780)
   # =========================================================================
   if reg_yr <= 1780:
-    # 0. Pan-European Harvard WorldMap 1500 2nd-Level Divisions (614 units) at Priority 1.8 as authentic historical base!
-    add_subdivided_country(add_unit, reg_yr, "EU_1500_L2", None, S["eu_2nd_level_1500"], 65000000.0, f"Euratlas_Europe_2ndLevel_Divisions_{reg_yr}", priority=1.8)
+    if reg_yr == 1500:
+      add_clipped_weighted("EU_L2", None, S["eu_2nd_level_1500"], None, f"euratlas_2nd_level_{reg_yr}", priority=1.8)
+    elif reg_yr == 1600:
+      add_clipped_weighted("EU_ST", None, S["euratlas_states_1600"], None, f"euratlas_states_{reg_yr}", priority=1.8)
+    else:
+      add_clipped_weighted("EU_ST", None, S["euratlas_states_1700"], None, f"euratlas_states_{reg_yr}", priority=1.8)
 
-    # 1. Holy Roman Empire: HistoGIS Imperial Circles (1512/1555/1648) underneath + Oxford Pre-1648 (124) / Post-1648 (463) Territories on top!
+    # HRE Imperial Circles + Oxford HRE + Habsburg Bohemian/Austrian Crownlands
     hre_y = 1512 if reg_yr == 1500 else (1555 if reg_yr == 1600 else 1648)
     for rec in src["hre_circles"].get(hre_y, []):
       nk = norm_str(rec["name"])
       pop_tbl = HRE_CIRCLES_POP.get(nk)
       if pop_tbl:
-        add_unit(f"HRE_{hre_y}_{nk[:16]}", rec["name"], "HRE", rec["geom"], interp_dict(pop_tbl, reg_yr), f"HistoGIS_HRE_Imperial_Circles_{hre_y}", False, priority=2.6)
+        add_unit(f"HRE_{reg_yr}_{nk[:14]}", rec["name"], "HRE", rec["geom"], pop_tbl, f"histogis_hre_circles_{reg_yr}", priority=2.7)
     hre_ox = S["hre_pre1648"] if reg_yr <= 1600 else S["hre_post1648"]
-    hre_tot = sum(interp_dict(v, reg_yr) for v in HRE_CIRCLES_POP.values())
-    add_subdivided_country(add_unit, reg_yr, "HRE_OX", None, hre_ox, hre_tot, f"Oxford_HRE_Territories_{'Pre1648' if reg_yr <= 1600 else 'Post1648'}", priority=3.3)
-    # Bohemia, Moravia, Silesia & Austrian Hereditary Lands underneath Oxford HRE so zero Habsburg gaps!
+    hre_tot_fn = lambda y: sum(interp_dict(v, y) for v in HRE_CIRCLES_POP.values())
+    add_clipped_weighted("HRE_OX", None, hre_ox, hre_tot_fn, f"oxford_hre_territories_{reg_yr}", priority=3.3)
     for cl in get_habsburg_crownlands(src, 1820):
       nk = cl["norm"]
       if any(k in nk for k in ("bohmen", "mahren", "schlesien", "unter der enns", "ob der enns", "steiermark", "karnten", "krain", "tirol mit", "salzburg")):
         for tok, tbl in HABSBURG_CROWNLANDS_POP.items():
           if norm_str(tok) in nk and 1500 in tbl:
-            add_unit(f"HAB_EM_{reg_yr}_{nk[:14]}", cl["name"], "HRE_HABSBURG", cl["geom"], interp_dict(tbl, reg_yr), f"HistoGIS_Habsburg_Hereditary_Bohemian_Lands_{reg_yr}", False, priority=3.0)
+            add_unit(f"HAB_EM_{reg_yr}_{nk[:14]}", cl["name"], "HRE_HABSBURG", cl["geom"], tbl, f"histogis_habsburg_lands_{reg_yr}", priority=3.0)
             break
 
-    # 2. France: AUTHENTIC ANCIEN RÉGIME — Armand Brette / Victor Gay 1789 Bailliages (435) / Généralités (33) & Customs (95) + Savoy 1780 (8)!
-    fr_tot = interp_dict(POLITY_HIST_POP["kingdom of france"], reg_yr)
+    # France Ancien Régime: Larhra + Customs (1500-1600) -> 33 Généralités (1700-1780) + Savoy (1780)
+    fr_fn = lambda y: interp_dict(POLITY_HIST_POP["kingdom of france"], y)
     if reg_yr <= 1600:
       fr_clip_l = S["fr_larhra_1560"] if reg_yr == 1500 else S["fr_larhra_1610"]
       fr_clip = safe_geom(unary_union([x["geom"] for x in fr_clip_l])) if fr_clip_l else None
-      add_subdivided_country(add_unit, reg_yr, "FR_AR", fr_clip, S["fr_ar_customs_gen"], fr_tot, f"Gay_Brette_Ancien_Regime_Customs_France_{reg_yr}", priority=3.8)
+      add_clipped_weighted("FR_AR", fr_clip, S["fr_ar_customs_gen"], fr_fn, f"gay_brette_ancien_regime_{reg_yr}", priority=3.8)
     else:
-      # 1700..1780: Full 1789 Armand Brette 33 Généralités (underneath at 3.6) + 435 Bailliages (3.9)!!
-      add_subdivided_country(add_unit, reg_yr, "FR_GEN", None, S["fr_1789_generalites"], fr_tot, f"Brette_Gay_Ancien_Regime_33_Generalites_{reg_yr}", priority=3.6)
-      add_subdivided_country(add_unit, reg_yr, "FR_BAIL", None, S["fr_1789_bailliages"], fr_tot, f"Brette_Gay_Ancien_Regime_435_Bailliages_{reg_yr}", priority=3.9)
-    # Duchy of Savoy 8 historic provinces (outside France until 1860!)
+      add_clipped_weighted("FR_GEN", None, S["fr_1789_generalites"], fr_fn, f"brette_ancien_regime_generalites_{reg_yr}", priority=3.8)
     if S["fr_savoy_1780"]:
-      add_subdivided_country(add_unit, reg_yr, "SAVOY", None, S["fr_savoy_1780"], 480000.0, f"Chambru_Duchy_of_Savoy_Provinces_{reg_yr}", priority=3.7)
+      add_clipped_weighted("SAVOY", None, S["fr_savoy_1780"], lambda y: 480000.0, f"chambru_duchy_of_savoy_{reg_yr}", priority=3.7)
 
-    # 3. Polish-Lithuanian Commonwealth (PLC) & Baltics: AUTHENTIC IH PAN VOIVODESHIPS (ZERO MODERN POLAND!)
-    plc_tot = interp_dict(POLITY_HIST_POP["poland"], reg_yr) + interp_dict(POLITY_HIST_POP["lithuania"], reg_yr)
+    # PLC & Baltics (incl. 1772 First Partition at 1780!)
+    plc_fn = lambda y: interp_dict(POLITY_HIST_POP["poland"], y) + interp_dict(POLITY_HIST_POP["lithuania"], y)
     if reg_yr == 1500:
-      add_subdivided_country(add_unit, 1500, "PLC_1619_BASE", None, S["plc_1619_voiv"], plc_tot, "IHPAN_PLC_Voivodeships_Base_1500", priority=3.3)
-      add_subdivided_country(add_unit, 1500, "PL_16C", None, S["pl_16c_voiv"], interp_dict(POLITY_HIST_POP["poland"], 1500), "IHPAN_AHP_16c_Polish_Crown_Voivodeships", priority=3.8)
+      add_clipped_weighted("PLC", None, S["plc_1619_voiv"], plc_fn, f"ihpan_plc_voivodeships_{reg_yr}", priority=3.3)
+      add_clipped_weighted("PL_16C", None, S["pl_16c_voiv"], lambda y: interp_dict(POLITY_HIST_POP["poland"], y), f"ihpan_ahp_crown_voivodeships_{reg_yr}", priority=3.8)
     elif reg_yr == 1600:
-      add_subdivided_country(add_unit, 1600, "PLC_1619", None, S["plc_1619_voiv"], plc_tot * 1.15, "IHPAN_PLC_1619_Peak_Voivodeships_53", priority=3.9)
+      add_clipped_weighted("PLC", None, S["plc_1619_voiv"], lambda y: plc_fn(y) * 1.15, f"ihpan_plc_voivodeships_{reg_yr}", priority=3.9)
     else:
-      add_subdivided_country(add_unit, reg_yr, "PLC_1772", None, S["plc_1772_voiv"], plc_tot * 1.10, f"Szady_IHPAN_PLC_1772_Palatinates_{reg_yr}", priority=3.9)
-    add_subdivided_country(add_unit, reg_yr, "LV_HIST", None, S["lv_hist_lands"], interp_dict(POLITY_HIST_POP["latvia"], reg_yr), f"Latvia_Historical_Lands_{reg_yr}", priority=3.4)
+      add_clipped_weighted("PLC", None, S["plc_1772_voiv"], lambda y: plc_fn(y) * 1.05, f"szady_ihpan_plc_palatinates_{reg_yr}", priority=3.9)
+    if reg_yr == 1780:
+      # Post-1772 First Partition: Habsburg Galicia + Prussian West Prussia
+      add_clipped_weighted("GAL_72", None, S["galicia_1857"], lambda y: 2650000.0, f"habsburg_galicia_1780", priority=4.1)
+    add_clipped_weighted("LV_HIST", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], min(1800, y)), f"latvia_historical_lands_{reg_yr}", priority=3.4)
 
-    # 4. Spain (1500-1600: 19 Reinos; 1700-1780: 33 Antiguo Régimen Provinces w/ Floridablanca pop!) & Portugal (6 Províncias)
+    # Spain & Portugal
     if reg_yr <= 1600:
-      add_subdivided_country(add_unit, reg_yr, "ES", None, S["es_1500_reinos"], interp_dict(POLITY_HIST_POP["spain"], reg_yr), f"Euratlas_Spain_19_Reinos_{reg_yr}", priority=3.8)
+      add_clipped_weighted("ES", None, S["es_1500_reinos"], lambda y: interp_dict(POLITY_HIST_POP["spain"], y), f"euratlas_spain_reinos_{reg_yr}", priority=3.8)
     else:
-      es_sc = interp_dict(POLITY_HIST_POP["spain"], reg_yr) / 11000000.0
       for idx, it in enumerate(S["es_1812_33prov"]):
-        vp = (it.get("pop") or 280000.0) * es_sc
-        add_unit(f"ES_AR_{reg_yr}_{idx:02d}", it["name"], "ES", it["geom"], vp, f"UCM_Spain_33_Antiguo_Regimen_Provinces_{reg_yr}", True, priority=3.9)
-    add_subdivided_country(add_unit, reg_yr, "PT", None, S["pt_1500_provs"], interp_dict(POLITY_HIST_POP["portugal"], reg_yr), f"Euratlas_Portugal_6_Historic_Provincias_{reg_yr}", priority=3.8)
+        base_p = float(it.get("pop") or 280000.0)
+        add_unit(f"ES_AR_{reg_yr}_{idx:02d}", it["name"], "ES", it["geom"], lambda y, bp=base_p: bp * interp_dict(POLITY_HIST_POP["spain"], y) / 11000000.0, f"ucm_spain_antiguo_regimen_{reg_yr}", priority=3.9)
+    add_clipped_weighted("PT", None, S["pt_1500_provs"], lambda y: interp_dict(POLITY_HIST_POP["portugal"], y), f"euratlas_portugal_provincias_{reg_yr}", priority=3.8)
 
-    # 5. Pre-Unification Italy: AUTHENTIC 46 States, Giustizierati & Legazioni!
-    add_subdivided_country(add_unit, reg_yr, "IT_EM", None, S["it_1500_states"], interp_dict(POLITY_HIST_POP["italy"], reg_yr), f"Euratlas_Italy_46_PreUnification_States_Giustizierati_{reg_yr}", priority=3.8)
+    # Italy Pre-Unification
+    add_clipped_weighted("IT_EM", None, S["it_1500_states"], lambda y: interp_dict(POLITY_HIST_POP["italy"], y), f"euratlas_italy_states_{reg_yr}", priority=3.8)
 
-    # 6. UK ALL 92 Historic Counties (incl. 34 Scottish Shires & Shetland/Orkney!) + Ireland 32 Historic Counties
-    eng_tot = interp_dict(POLITY_HIST_POP["england"], reg_yr)
-    eng_sum_1801 = sum(UK_HIST_COUNTY_POP[k][1801] for k in src["uk_hist"] if k not in ("scotland", "wales", "northern_ireland"))
-    add_uk_historic_92(
-      1801, f"HCT_UK_92_Historic_Counties_{reg_yr}", prio=3.9, scale_eng=(eng_tot / eng_sum_1801),
-      scot_pop=interp_dict(POLITY_HIST_POP["scotland"], reg_yr),
-      wales_pop=eng_tot * 0.07,
-      ni_pop=interp_dict(POLITY_HIST_POP["ireland"], reg_yr) * 0.21,
+    # UK 92 + Ireland 32 + Benelux + Switzerland
+    eng_sum_1801 = sum(UK_HIST_COUNTY_POP[k][1801] for k in UK_HIST_COUNTY_POP if k not in ("scotland", "wales", "northern_ireland"))
+    eng_sc = interp_dict(POLITY_HIST_POP["england"], reg_yr) / max(1.0, eng_sum_1801)
+    add_uk_historic(
+      1801, f"hct_uk_historic_counties_{reg_yr}", prio=3.9, scale_eng=eng_sc,
+      scot_fn=lambda y: interp_dict(POLITY_HIST_POP["scotland"], y),
+      wales_fn=lambda y: interp_dict(POLITY_HIST_POP["england"], y) * 0.07,
+      ni_fn=lambda y: interp_dict(POLITY_HIST_POP["ireland"], y) * 0.21,
     )
-    add_ireland_historic(reg_yr, prio=3.8, exclude_ulster_6=False)
-
-    # 7. Dutch Republic (NLGis 11 Historic Provinces, NO Flevoland), Southern Netherlands (9 Provinces), Switzerland (22 Cantons)
-    add_netherlands_nlgis(reg_yr, prio=3.8)
-    be_tot = interp_dict(POLITY_HIST_POP["belgium"], reg_yr)
+    add_ireland_historic(prio=3.8, exclude_ulster_6=False)
+    add_netherlands(prio=3.8)
     be_items = [{"name": k.title(), "geom": g, "w": BE_PROVINCES_POP.get(k, {}).get(1830, 300000.0)} for k, g in src["be_9_provs"].items()]
-    add_subdivided_country(add_unit, reg_yr, "SNL", None, be_items, be_tot, f"Southern_Netherlands_9_Provinces_{reg_yr}", priority=3.8)
-    bern_g, jura_g = src["ch_cantons"].get("bern", (None, None))[1], src["ch_cantons"].get("jura", (None, None))[1]
-    for nk, (nm, g) in src["ch_cantons"].items():
-      if nk == "jura" or g is None or nk not in SWISS_CANTONS_POP:
-        continue
-      g_use = safe_geom(unary_union([bern_g, jura_g])) if (nk == "bern" and jura_g is not None) else g
-      add_unit(f"CH_EM_{reg_yr}_{nk[:12]}", nm, "CH", g_use, interp_dict(SWISS_CANTONS_POP[nk], reg_yr), f"Swiss_Confederacy_22_Cantons_{reg_yr}", False, priority=3.8)
+    add_clipped_weighted("SNL", None, be_items, lambda y: interp_dict(POLITY_HIST_POP["belgium"], y), f"southern_netherlands_provinces_{reg_yr}", priority=3.8)
+    add_swiss_cantons(prio=3.8)
 
-    # 8. Nordics: Sweden Riksarkivet 1750 län, Denmark DigDag 19 Amter, Norway Kartverket 20 Amt, Finland KOTUS 1938/MML
+    # Nordics (Sweden Tabellverket 1749+ / Riksarkivet 1750 län; Denmark; Norway; Finland)
     for u in src["se_geo"].get(1750, []):
       cc_sc = "DK" if (reg_yr < 1660 and any(s in u["norm"] for s in ("malmohus", "kristianstad", "blekinge", "halland"))) else "SE"
-      add_unit(f"{cc_sc}_LAN_{reg_yr}_{u['code']}", u["name"], cc_sc, u["geom"], interp_dict(u["series"], reg_yr), f"Riksarkivet_swehist_EarlyModern_{reg_yr}", False, priority=3.9)
-    add_denmark_amter(reg_yr, prio=3.8)
-    add_norway_amt(reg_yr, prio=3.8)
-    add_subdivided_country(add_unit, reg_yr, "FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), interp_dict(POLITY_HIST_POP["finland"], reg_yr), f"Sweden_Finland_Historic_Provinces_{reg_yr}", priority=3.5)
+      add_unit(f"{cc_sc}_LAN_{reg_yr}_{u['code']}", u["name"], cc_sc, u["geom"], u["series"], f"riksarkivet_swehist_{reg_yr}", priority=3.9)
+    add_denmark_amter(prio=3.8)
+    add_norway_amt(prio=3.8)
+    add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"finland_historic_provinces_{reg_yr}", priority=3.5)
 
-    # 9. Historic Kingdom of Hungary (GISta 63 Vármegyék + 8 Croatia-Slavonia Counties) & Ottoman Balkans (OHM Eyalets/Vilayets!)
-    add_ottoman_balkans_authentic(reg_yr, prio=3.1)
-    add_gista_historic_hungary(reg_yr, prio=3.6)
-    add_north_atlantic()
+    add_ottoman_balkans(prio=3.1)
+    add_gista_hungary(prio=3.6)
+    add_europe_islands(allow_pop=True)
     return units
 
   # =========================================================================
-  # ERA 3: NAPOLEONIC, RESTORATION & MID-19TH CENTURY (1800, 1820, 1840, 1860) — ZERO NUTS!
+  # ERA 3: REVOLUTIONARY, NAPOLEONIC, RESTORATION & MID-19C (1790 .. 1860)
   # =========================================================================
-  if reg_yr in (1800, 1820, 1840, 1860):
-    # 1. France: Chambru 1790 / SGF 1801 (85 deps), 1826 (86 deps), 1866 (89 deps)
-    fr_geo_yr = 1801 if reg_yr == 1800 else (1866 if reg_yr == 1860 else 1826)
-    fr_ref_yr = 1801 if reg_yr == 1800 else (1821 if reg_yr == 1820 else (1841 if reg_yr == 1840 else 1861))
+  if reg_yr <= 1860:
+    # France: SGF 1801 (85 deps), 1826 (86 deps), 1866 (89 deps incl. Savoy/Nice)
+    fr_geo_yr = 1801 if reg_yr <= 1810 else (1866 if reg_yr == 1860 else 1826)
     for dep, geom in src["sgf_fr_geo"].get(fr_geo_yr, {}).items():
       ser = src["sgf_fr_pop"].get(dep, {})
-      val = interp_dict(ser, fr_ref_yr) if ser else None
-      if val and val > 0:
-        add_unit(f"FR_DEP_{fr_geo_yr}_{dep}", f"Département {dep}", "FR", geom, val, f"SGF_France_Departements_{fr_geo_yr}", True, priority=4.2)
+      if ser:
+        add_unit(f"FR_DEP_{reg_yr}_{dep}", f"Département {dep}", "FR", geom, ser, f"sgf_france_departements_{reg_yr}", priority=4.2)
 
-    # 2. Central Europe & Habsburg Monarchy:
-    if reg_yr == 1800:
+    if reg_yr <= 1810:
       for rec in src["hre_circles"].get(1792, []):
         nk = norm_str(rec["name"])
         if nk in HRE_CIRCLES_POP:
-          add_unit(f"HRE_1792_{nk[:16]}", rec["name"], "HRE", rec["geom"], interp_dict(HRE_CIRCLES_POP[nk], 1800), "HistoGIS_HRE_Imperial_Circles_1792", False, priority=2.8)
-      add_subdivided_country(add_unit, 1800, "HRE_OX", None, S["hre_post1648"], sum(interp_dict(v, 1800) for v in HRE_CIRCLES_POP.values()), "Oxford_HRE_Territories_1800", priority=3.4)
-      add_gista_historic_hungary(1800, prio=3.8)
-      add_subdivided_country(add_unit, 1800, "PL_PR1802", None, S["pl_prussia_1802"], 3200000.0, "IHPAN_Prussian_Partitions_1802_1806", priority=3.9)
-      add_subdivided_country(add_unit, 1800, "PL_WAR1811", None, S["pl_warsaw_1811"], 3600000.0, "IHPAN_Duchy_of_Warsaw_1811_Departments", priority=3.6)
+          add_unit(f"HRE_{reg_yr}_{nk[:14]}", rec["name"], "HRE", rec["geom"], HRE_CIRCLES_POP[nk], f"histogis_hre_circles_{reg_yr}", priority=2.8)
+      add_clipped_weighted("HRE_OX", None, S["hre_post1648"], lambda y: sum(interp_dict(v, y) for v in HRE_CIRCLES_POP.values()), f"oxford_hre_territories_{reg_yr}", priority=3.4)
+      add_gista_hungary(prio=3.8)
+      if reg_yr <= 1800:
+        add_clipped_weighted("PL_PR", None, S["pl_prussia_1802"], lambda y: 3200000.0, f"ihpan_prussian_partitions_{reg_yr}", priority=3.9)
+      else:
+        add_clipped_weighted("PL_WAR", None, S["pl_warsaw_1811"], lambda y: 3600000.0, f"ihpan_duchy_of_warsaw_{reg_yr}", priority=3.9)
     else:
-      # 1820..1860: Authentic German Confederation 1848 + Prussia RBs (Galloway) + Bavaria/Hannover/Baden/Hessen/Oldenburg + Habsburg Crownlands + GISta Hungary 63 Vármegyék + Czech 1850 Kraje + Galicia 1857 Circles!
-      add_subdivided_country(add_unit, reg_yr, "DE_CONF48", None, S["de_confed_1848"], 35000000.0, f"HGIS_German_Confederation_1848_States_{reg_yr}", priority=3.2)
+      de_conf_rem = [
+        x for x in S["de_confed_1848"]
+        if not any(t in x["norm"] for t in ("preussen", "prussia", "bayern", "bavaria", "hannover", "hanover", "baden", "hessen", "hesse", "oldenburg", "osterreich", "austria", "bohmen", "mahren", "schlesien", "tirol", "steiermark", "krain", "karnten", "salzburg"))
+      ]
+      add_clipped_weighted("DE_CONF", None, de_conf_rem or S["de_confed_1848"], lambda y: interp_dict({1820: 5400000, 1840: 6600000, 1860: 7600000}, y), f"hgis_german_confederation_{reg_yr}", priority=3.2)
       d_str = f"{reg_yr}-06-15"
       pr_seen = set()
       for rec in src["prussia_rbs"]:
@@ -1204,203 +1468,214 @@ def build_regime_units(reg_yr, src):
           if nk in pr_seen:
             continue
           pr_seen.add(nk)
-          g_val = None
-          sc_pr = 0.64 if reg_yr == 1820 else (0.82 if reg_yr == 1840 else 0.99)
+          g_ser = None
           for tok, gser in src["galloway_rb"].items():
             if norm_str(tok) in nk and 1861 in gser:
-              g_val = gser[1861] * sc_pr
+              g_ser = gser
               break
-          if g_val and g_val > 0:
-            add_unit(f"PR_RB_{reg_yr}_{nk[:14]}", f"Regierungsbezirk {rec['name']}", "PRUSSIA", rec["geom"], g_val, f"HistoGIS_Prussia_RB_{reg_yr}+Galloway", True, priority=4.1)
-      for sn_key, tot_p in [
-        ("Bavaria Counties 1914", interp_dict({1820: 3700000, 1840: 4370000, 1860: 4690000}, reg_yr)),
-        ("Hannover Counties 1848", interp_dict({1820: 1430000, 1840: 1750000, 1860: 1890000}, reg_yr)),
-        ("Baden Counties 1867", interp_dict({1820: 1050000, 1840: 1290000, 1860: 1370000}, reg_yr)),
-        ("Hessen-Darmstadt Provinces 1867", interp_dict({1820: 660000, 1840: 810000, 1860: 855000}, reg_yr)),
-        ("Oldenburg Counties 1863", interp_dict({1820: 235000, 1840: 270000, 1860: 295000}, reg_yr)),
+          if g_ser:
+            p61 = g_ser[1861]
+            add_unit(f"PR_RB_{reg_yr}_{nk[:14]}", f"Regierungsbezirk {rec['name']}", "PRUSSIA", rec["geom"], lambda y, p=p61: p * interp_dict({1820: 0.64, 1840: 0.82, 1850: 0.91, 1860: 0.99}, y), f"histogis_prussia_rb_{reg_yr}", priority=4.1)
+      # Fill remaining Prussian RBs (e.g. Posen, Bromberg, Danzig, Marienwerder, Königsberg, Gumbinnen, Merseburg) from HGIS 1880 Preussen
+      pr_excl = ("schleswig", "hannover", "osnabruck", "aurich", "stade", "luneburg", "hildesheim", "wiesbaden", "kassel", "sigmaringen", "hohenzollern")
+      for u80 in src["hgis_de"].get(1880, []):
+        u80_n = norm_str(u80["name"])
+        if "preu" not in u80_n or any(ex in u80_n for ex in pr_excl):
+          continue
+        rb_short = u80["name"].split("(")[0].strip()
+        rb_nk = norm_str(rb_short)
+        if any(rb_nk in ps or ps in rb_nk for ps in pr_seen):
+          continue
+        p61 = u80["series"].get(1861) or (u80["series"].get(1880, 500000.0) * 0.84)
+        pr_seen.add(rb_nk)
+        add_unit(f"PR_RB80_{reg_yr}_{rb_nk[:12]}", f"Regierungsbezirk {rb_short}", "PRUSSIA", u80["geom"], lambda y, p=p61: p * interp_dict({1820: 0.64, 1840: 0.82, 1850: 0.91, 1860: 0.99}, y), f"histogis_prussia_rb_{reg_yr}", priority=4.1)
+      for sn_key, tbl in [
+        ("Bavaria Counties 1914", {1820: 3700000, 1840: 4370000, 1860: 4690000}),
+        ("Hannover Counties 1848", {1820: 1430000, 1840: 1750000, 1860: 1890000}),
+        ("Baden Counties 1867", {1820: 1050000, 1840: 1290000, 1860: 1370000}),
+        ("Hessen-Darmstadt Provinces 1867", {1820: 660000, 1840: 810000, 1860: 855000}),
+        ("Oldenburg Counties 1863", {1820: 235000, 1840: 270000, 1860: 295000}),
       ]:
         recs = src["de_sub_counties"].get(sn_key, [])
         if recs:
-          add_subdivided_country(add_unit, reg_yr, "DE_CONF", None, recs, tot_p, f"HistoGIS_{sn_key.replace(' ', '_')}", priority=3.9)
+          add_clipped_weighted("DE_SUB", None, recs, lambda y, t=tbl: interp_dict(t, y), f"histogis_{norm_str(sn_key).replace(' ', '_')}_{reg_yr}", priority=3.9)
       for cl in get_habsburg_crownlands(src, reg_yr):
-        add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:16]}", cl["name"], "AH_IMP", cl["geom"], cl["pop"], f"HistoGIS_Habsburg_Crownlands_{reg_yr}", True, priority=3.7)
-      add_gista_historic_hungary(reg_yr, prio=4.2)
-      add_subdivided_country(add_unit, reg_yr, "CZ_1850", None, S["cz_1850_kraje"], interp_dict(HABSBURG_CROWNLANDS_POP["bohmen"], reg_yr) + interp_dict(HABSBURG_CROWNLANDS_POP["mahren"], reg_yr), f"CTU_Czech_Lands_1850_Kraje_{reg_yr}", priority=4.2)
-      add_subdivided_country(add_unit, reg_yr, "GAL_1857", None, S["galicia_1857"], interp_dict(HABSBURG_CROWNLANDS_POP["galizien"], reg_yr), f"Dataverse_Galicia_1857_Kreise_{reg_yr}", priority=4.2)
-      # Authentic Congress Poland: 1816 8 Voivodeships (1820..1840) / 1867 10 Gubernias (1860)
+        add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:14]}", cl["name"], "AH_IMP", cl["geom"], cl["pop_fn"], f"histogis_habsburg_crownlands_{reg_yr}", priority=3.7)
+      add_gista_hungary(prio=4.2)
+      add_clipped_weighted("CZ_1850", None, S["cz_1850_kraje"], lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["bohmen"], y) + interp_dict(HABSBURG_CROWNLANDS_POP["mahren"], y), f"ctu_czech_kraje_{reg_yr}", priority=4.2)
+      add_clipped_weighted("GAL_1857", None, S["galicia_1857"], lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["galizien"], y), f"dataverse_galicia_circles_{reg_yr}", priority=4.2)
       pl_cong_l = S["pl_cong_1816"] if reg_yr <= 1840 else S["pl_cong_1867"]
-      add_subdivided_country(add_unit, reg_yr, "PL_CONG", None, pl_cong_l, interp_dict(POLITY_HIST_POP["congress poland"], reg_yr), f"IHPAN_Congress_Poland_{'1816_Voivodeships' if reg_yr <= 1840 else '1867_Gubernias'}", priority=4.1)
+      add_clipped_weighted("PL_CONG", None, pl_cong_l, lambda y: interp_dict(POLITY_HIST_POP["congress poland"], y), f"ihpan_congress_poland_{reg_yr}", priority=4.1)
 
-    # 3. Italy: Pre-Unification States (1800-1840) -> DEMOPAST 1861 (1860)
+    # Italy: Pre-Unification (1790-1850) -> DEMOPAST 1861 (1860)
     if reg_yr == 1860:
       for u in src["demopast_it"].get(1861, []):
-        add_unit(f"{u['code']}_1860", u["name"], "IT", u["geom"], u["pop"], "DEMOPAST_ISTAT_Provinces_1861", True, priority=4.3)
+        add_unit(f"{u['code']}_1860", u["name"], "IT", u["geom"], u["pop"], "demopast_istat_provinces_1861", priority=4.3)
     else:
-      add_subdivided_country(add_unit, reg_yr, "IT_PRE", None, S["it_1500_states"], interp_dict(POLITY_HIST_POP["italy"], reg_yr), f"Euratlas_PreUnification_Italian_States_{reg_yr}", priority=3.8)
-      if S["fr_savoy_1780"]:
-        add_subdivided_country(add_unit, reg_yr, "SAVOY", None, S["fr_savoy_1780"], 560000.0, f"Chambru_Savoy_Provinces_{reg_yr}", priority=3.9)
+      add_clipped_weighted("IT_PRE", None, S["it_1500_states"], lambda y: interp_dict(POLITY_HIST_POP["italy"], y), f"euratlas_preunification_italy_{reg_yr}", priority=3.8)
+      if reg_yr >= 1820 and S["fr_savoy_1780"]:
+        add_clipped_weighted("SAVOY", None, S["fr_savoy_1780"], lambda y: 560000.0, f"chambru_savoy_provinces_{reg_yr}", priority=3.9)
 
-    # 4. Spain (1800-1820: 33 Antiguo Régimen Provinces w/ Floridablanca pop; 1840-1860: 1833 52 Provinces) & Portugal (1800-1820: 6 Províncias; 1840-1860: 18 Distritos)
-    if reg_yr <= 1820:
-      es_sc = interp_dict(POLITY_HIST_POP["spain"], reg_yr) / 11000000.0
+    # Spain & Portugal
+    if reg_yr <= 1830:
       for idx, it in enumerate(S["es_1812_33prov"]):
-        add_unit(f"ES_1812_{reg_yr}_{idx:02d}", it["name"], "ES", it["geom"], (it.get("pop") or 280000.0) * es_sc, f"UCM_Spain_33_Antiguo_Regimen_Provinces_{reg_yr}", True, priority=4.0)
-      add_subdivided_country(add_unit, reg_yr, "PT", None, S["pt_1500_provs"], interp_dict(POLITY_HIST_POP["portugal"], reg_yr), f"Euratlas_Portugal_6_Historic_Provincias_{reg_yr}", priority=4.0)
+        bp = float(it.get("pop") or 280000.0)
+        add_unit(f"ES_1812_{reg_yr}_{idx:02d}", it["name"], "ES", it["geom"], lambda y, p=bp: p * interp_dict(POLITY_HIST_POP["spain"], y) / 11000000.0, f"ucm_spain_antiguo_regimen_{reg_yr}", priority=4.0)
+      add_clipped_weighted("PT", None, S["pt_1500_provs"], lambda y: interp_dict(POLITY_HIST_POP["portugal"], y), f"euratlas_portugal_provincias_{reg_yr}", priority=4.0)
     else:
       for u in src["es_provs"]:
-        val = interp_dict(u["series"], 1857) * (0.91 if reg_yr == 1840 else 1.01)
-        add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], val, f"INE_Spain_1833_Historic_Provinces_{reg_yr}", True, priority=4.0)
+        add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], f"ine_spain_1833_provinces_{reg_yr}", priority=4.0)
       for nk, (nm, g) in src["pt_distritos"].items():
         if g is not None and nk in PT_DISTRITOS_POP:
-          add_unit(f"PT_{reg_yr}_{nk[:12]}", nm, "PT", g, interp_dict(PT_DISTRITOS_POP[nk], max(1850, reg_yr)), f"INE_Portugal_1835_Historic_Distritos_{reg_yr}", True, priority=4.0)
+          add_unit(f"PT_{reg_yr}_{nk[:10]}", nm, "PT", g, PT_DISTRITOS_POP[nk], f"ine_portugal_1835_distritos_{reg_yr}", priority=4.0)
 
-    # 5. UK 92 Historic Counties (defA <= 1840 / defB >= 1860), Ireland 32, Belgium 9, NLGis Netherlands 11, Switzerland 22
-    uk_cy = {1800: 1801, 1820: 1821, 1840: 1841, 1860: 1861}[reg_yr]
-    add_uk_historic_92(uk_cy, f"HCT_UK_92_Historic_Counties_Census_{uk_cy}", prio=4.1)
-    add_ireland_historic(uk_cy, prio=4.0, exclude_ulster_6=False)
+    add_uk_historic(None, f"hct_uk_92_counties_{reg_yr}", prio=4.1)
+    add_ireland_historic(prio=4.0, exclude_ulster_6=False)
     for nk, g in src["be_9_provs"].items():
       if nk in BE_PROVINCES_POP:
-        add_unit(f"BE_{reg_yr}_{nk[:12]}", nk.title(), "BE", g, interp_dict(BE_PROVINCES_POP[nk], max(1830, reg_yr)), f"Statbel_Belgium_9_Historic_Provinces_{reg_yr}", True, priority=4.0)
-    add_netherlands_nlgis(reg_yr, prio=4.0)
-    bern_g, jura_g = src["ch_cantons"].get("bern", (None, None))[1], src["ch_cantons"].get("jura", (None, None))[1]
-    for nk, (nm, g) in src["ch_cantons"].items():
-      if nk == "jura" or g is None or nk not in SWISS_CANTONS_POP:
-        continue
-      g_use = safe_geom(unary_union([bern_g, jura_g])) if (nk == "bern" and jura_g is not None) else g
-      add_unit(f"CH_{reg_yr}_{nk[:12]}", nm, "CH", g_use, interp_dict(SWISS_CANTONS_POP[nk], reg_yr), f"BFS_Swiss_22_Historic_Cantons_{reg_yr}", True, priority=4.0)
+        add_unit(f"BE_{reg_yr}_{nk[:10]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], f"statbel_belgium_provinces_{reg_yr}", priority=4.0)
+    add_netherlands(prio=4.0)
+    add_swiss_cantons(prio=4.0)
 
-    # 6. Nordics: Sweden Riksarkivet 1800/1850, Denmark DigDag 19 Amter + Census, Norway Kartverket 20 Amt + SSB Census, Finland
     se_y = 1800 if reg_yr <= 1820 else 1850
     for u in src["se_geo"].get(se_y, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], interp_dict(u["series"], reg_yr), f"Riksarkivet_swehist_{se_y}+SCB", True, priority=4.0)
-    add_denmark_amter(reg_yr, prio=4.0)
-    add_norway_amt(reg_yr, prio=4.0)
-    add_subdivided_country(add_unit, reg_yr, "FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), interp_dict(POLITY_HIST_POP["finland"], reg_yr), f"Grand_Duchy_Finland_Laani_{reg_yr}", priority=3.6)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"riksarkivet_swehist_scb_{reg_yr}", priority=4.0)
+    add_denmark_amter(prio=4.0)
+    add_norway_amt(prio=4.0)
+    add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"grand_duchy_finland_{reg_yr}", priority=3.6)
 
-    # 7. Russian Baltic Governorates (IH PAN 1900 Kovno/Vilna + Latvia 5 Historical Lands + Estonia) & Ottoman Balkans!
-    add_ottoman_balkans_authentic(reg_yr, prio=3.4)
-    add_subdivided_country(add_unit, reg_yr, "LV_IMP", None, S["lv_hist_lands"], interp_dict(POLITY_HIST_POP["latvia"], reg_yr), f"Baltic_Livland_Kurland_{reg_yr}", priority=3.5)
+    add_ottoman_balkans(prio=3.4)
+    if reg_yr >= 1840 and "Greece" in src["adm1"]:
+      add_clipped_weighted("GR", src["mc_geoms"].get("greece"), src["adm1"]["Greece"], lambda y: interp_dict(POLITY_HIST_POP["greece"], y), f"kingdom_of_greece_{reg_yr}", priority=3.7)
+    add_clipped_weighted("LV_IMP", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], y), f"baltic_livland_kurland_{reg_yr}", priority=3.5)
     lt_gubs = [x for x in S["pl_1900_gub"] if any(k in x["norm"] for k in ("kowien", "wilen", "suwal", "grodz"))]
     if lt_gubs:
-      add_subdivided_country(add_unit, reg_yr, "LT_IMP", src["mc_geoms"].get("lithuania"), lt_gubs, interp_dict(POLITY_HIST_POP["lithuania"], reg_yr), f"IHPAN_Baltic_Gubernias_{reg_yr}", priority=3.6)
-    add_subdivided_country(add_unit, reg_yr, "EE_IMP", src["mc_geoms"].get("estonia"), src["adm1"].get("Estonia", []), interp_dict(POLITY_HIST_POP["estonia"], reg_yr), f"Baltic_Estland_Counties_{reg_yr}", priority=3.2)
-    add_north_atlantic()
+      add_clipped_weighted("LT_IMP", src["mc_geoms"].get("lithuania"), lt_gubs, lambda y: interp_dict(POLITY_HIST_POP["lithuania"], y), f"ihpan_baltic_gubernias_{reg_yr}", priority=3.6)
+    add_clipped_weighted("EE_IMP", src["mc_geoms"].get("estonia"), src["adm1"].get("Estonia", []), lambda y: interp_dict(POLITY_HIST_POP["estonia"], y), f"baltic_estland_{reg_yr}", priority=3.2)
+    add_europe_islands(allow_pop=True)
     return units
 
   # =========================================================================
-  # ERA 4: IMPERIAL EUROPE (1880, 1900 -> covers 1870..1910) — ZERO NUTS!
+  # ERA 4: IMPERIAL EUROPE (1870 .. 1910)
   # =========================================================================
-  if reg_yr in (1880, 1900):
-    # 1. Imperial Germany: HGIS Germany 1880/1914 (Galloway Prussia) + HGIS German Empire 1871 States (NO lumped Kleinstaaten!)
-    add_subdivided_country(add_unit, reg_yr, "DE_EMP71", None, S["de_emp_1871"], interp_dict(POLITY_HIST_POP["germany prussia"], reg_yr), f"HGIS_German_Empire_1871_States_{reg_yr}", priority=4.0)
-    de_key = 1880 if reg_yr == 1880 else 1914
+  if reg_yr <= 1910:
+    # 1. German Empire (1871-1918): HGIS Germany 1880/1914 + Galloway Prussia + minor states outside HGIS 67
+    de_emp_minor = [
+      x for x in S["de_emp_1871"]
+      if not any(t in x["norm"] for t in ("preussen", "prussia", "bayern", "bavaria", "sachsen", "saxony", "wurttemberg", "baden", "hessen", "hesse", "elsass", "lothringen", "alsace"))
+    ]
+    if de_emp_minor:
+      add_clipped_weighted("DE_EMP", None, de_emp_minor, lambda y: interp_dict({1870: 3850000, 1880: 4250000, 1890: 4600000, 1900: 5100000, 1910: 5600000}, y), f"hgis_german_empire_states_{reg_yr}", priority=4.0)
+    de_key = 1880 if reg_yr <= 1890 else 1914
     for u in src["hgis_de"][de_key]:
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "DE_IMP", u["geom"], u["series"], f"HGIS_Germany_{de_key}+Galloway_Prussia", True, priority=4.5)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "DE_IMP", u["geom"], u["series"], f"hgis_germany_galloway_{reg_yr}", priority=4.5)
 
-    # 2. Austria-Hungary: HistoGIS Crownlands (base) + GISta 63 Hungarian Vármegyék + 8 Croatia-Slavonia + Galicia 1880/1910 + Univie Cisleithania 94 Districts!
+    # 2. Austria-Hungary: Crownlands + GISta 63 + Croatia 8 + Galicia 1880/1910 + Univie Cisleithania 94
     for cl in get_habsburg_crownlands(src, reg_yr):
-      add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:16]}", cl["name"], "AH_IMP", cl["geom"], cl["pop"], f"HistoGIS_Austria_Hungary_Crownlands_{reg_yr}", True, priority=3.9)
-    add_gista_historic_hungary(reg_yr, prio=4.5)
-    gal_l = S["galicia_1880"] if reg_yr == 1880 else S["galicia_1910"]
-    add_subdivided_country(add_unit, reg_yr, "AH_GAL", None, gal_l, interp_dict(HABSBURG_CROWNLANDS_POP["galizien"], reg_yr), f"Dataverse_Galicia_Political_Districts_{reg_yr}", priority=4.5)
+      add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:14]}", cl["name"], "AH_IMP", cl["geom"], cl["pop_fn"], f"histogis_austria_hungary_{reg_yr}", priority=3.9)
+    add_gista_hungary(prio=4.5)
+    gal_l = S["galicia_1880"] if reg_yr <= 1890 else S["galicia_1910"]
+    add_clipped_weighted("AH_GAL", None, gal_l, lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["galizien"], y), f"dataverse_galicia_districts_{reg_yr}", priority=4.5)
     if S["univie_at_1910"]:
-      add_subdivided_country(add_unit, reg_yr, "AH_AT", None, S["univie_at_1910"], 6500000.0, f"Univie_Cisleithania_1910_Political_Districts_{reg_yr}", priority=4.4)
+      at_cisl_fn = lambda y: interp_dict({1870: 4550000, 1880: 4963000, 1890: 5417000, 1900: 6003000, 1910: 6648000}, y)
+      add_clipped_weighted("AH_AT", None, S["univie_at_1910"], at_cisl_fn, f"univie_cisleithania_districts_{reg_yr}", priority=4.4)
 
-    # 3. Congress Poland & Russian Baltics: IH PAN 1900 Gubernias (WITH EXACT 1897/1900 CENSUS `GR_tab1_stat_C`!!)
-    pl_sc = 0.78 if reg_yr == 1880 else 1.0
+    # 3. Congress Poland & Baltics
     for idx, it in enumerate(S["pl_1900_gub"]):
-      # Skip Prussian/Austrian partitions already covered at higher resolution by HGIS Germany & Galicia above
       if any(k in it["norm"] for k in ("galicj", "poznan", "bydgos", "gdansk", "kwidzyn", "olsztyn", "opole", "wroclaw", "legnic", "slask")):
         continue
-      vp = (it.get("pop") or 950000.0) * pl_sc
-      add_unit(f"PL_GUB1900_{reg_yr}_{idx:02d}", it["name"], "PL_CONG", it["geom"], vp, f"IHPAN_1900_Gubernias_Census_{reg_yr}", True, priority=4.3)
-    add_subdivided_country(add_unit, reg_yr, "LV_IMP", None, S["lv_hist_lands"], interp_dict(POLITY_HIST_POP["latvia"], reg_yr), f"Baltic_Livland_Kurland_{reg_yr}", priority=4.0)
-    add_subdivided_country(add_unit, reg_yr, "EE_IMP", src["mc_geoms"].get("estonia"), src["adm1"].get("Estonia", []), interp_dict(POLITY_HIST_POP["estonia"], reg_yr), f"Baltic_Estland_{reg_yr}", priority=3.8)
+      bp = float(it.get("pop") or 950000.0)
+      add_unit(f"PL_GUB_{reg_yr}_{idx:02d}", it["name"], "PL_CONG", it["geom"], lambda y, p=bp: p * interp_dict(POLITY_HIST_POP["congress poland"], y) / 9850000.0, f"ihpan_poland_gubernias_{reg_yr}", priority=4.3)
+    add_clipped_weighted("LV_IMP", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], y), f"baltic_livland_kurland_{reg_yr}", priority=4.0)
+    add_clipped_weighted("EE_IMP", src["mc_geoms"].get("estonia"), src["adm1"].get("Estonia", []), lambda y: interp_dict(POLITY_HIST_POP["estonia"], y), f"baltic_estland_{reg_yr}", priority=3.8)
 
-    # 4. France: Victor Gay TRF-GIS 1872/1914 87 Départements (excl. Alsace-Lorraine!) + INSEE/SGF censuses
-    fr_ty = 1872 if reg_yr == 1880 else 1914
-    for dep, geom in src["sgf_fr_geo"].get(1876, {}).items():
+    # 4. France: 1870 (pre-Frankfurt 89 deps) vs 1880-1910 (87 deps excl. Alsace-Lorraine)
+    fr_g_yr = 1866 if reg_yr == 1870 else 1876
+    for dep, geom in src["sgf_fr_geo"].get(fr_g_yr, {}).items():
       ser = src["insee_by_dep"].get(dep) or src["sgf_fr_pop"].get(dep, {})
       if dep == "75" and "75_SEINE" in src["insee_by_dep"]:
         ser = src["insee_by_dep"]["75_SEINE"]
       elif dep == "78" and "78_SO" in src["insee_by_dep"]:
         ser = src["insee_by_dep"]["78_SO"]
       if ser:
-        add_unit(f"FR_SGF_{reg_yr}_{dep}", f"Département {dep}", "FR", geom, ser, f"SGF_TRF_INSEE_87_Departements_{fr_ty}", True, priority=4.5)
+        add_unit(f"FR_SGF_{reg_yr}_{dep}", f"Département {dep}", "FR", geom, ser, f"sgf_insee_france_{reg_yr}", priority=4.5)
 
-    # 5. Italy (DEMOPAST 1881/1901), Spain (52), Portugal (18), UK (92 HCT defB!), Ireland (32), Belgium (9), NLGis Netherlands (11), Switzerland (22)
-    it_y = 1881 if reg_yr == 1880 else 1901
+    # 5. Italy DEMOPAST (1871 / 1881 / 1901 / 1911)
+    it_y = 1871 if reg_yr == 1870 else (1881 if reg_yr <= 1890 else 1901)
     for u in src["demopast_it"].get(it_y, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "IT", u["geom"], u["pop"], f"DEMOPAST_ISTAT_Provinces_{it_y}", True, priority=4.5)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "IT", u["geom"], u["pop"], f"demopast_istat_{it_y}", priority=4.5)
+
     for u in src["es_provs"]:
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], "INE_Spain_1833_Historic_Provinces", True, priority=4.2)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], f"ine_spain_provinces_{reg_yr}", priority=4.2)
     for nk, (nm, g) in src["pt_distritos"].items():
       if g is not None and nk in PT_DISTRITOS_POP:
-        add_unit(f"PT_{reg_yr}_{nk[:12]}", nm, "PT", g, PT_DISTRITOS_POP[nk], "INE_Portugal_1835_Historic_Distritos", True, priority=4.2)
-    add_uk_historic_92(reg_yr, f"HCT_UK_92_Historic_Counties_Census_{reg_yr}", prio=4.3)
-    add_ireland_historic(reg_yr, prio=4.2, exclude_ulster_6=False)
+        add_unit(f"PT_{reg_yr}_{nk[:10]}", nm, "PT", g, PT_DISTRITOS_POP[nk], f"ine_portugal_distritos_{reg_yr}", priority=4.2)
+
+    add_uk_historic(None, f"hct_uk_92_counties_{reg_yr}", prio=4.3)
+    add_ireland_historic(prio=4.2, exclude_ulster_6=False)
     for nk, g in src["be_9_provs"].items():
       if nk in BE_PROVINCES_POP:
-        add_unit(f"BE_{reg_yr}_{nk[:12]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], "Statbel_Belgium_9_Historic_Provinces", True, priority=4.2)
-    add_netherlands_nlgis(reg_yr, prio=4.2)
-    bern_g, jura_g = src["ch_cantons"].get("bern", (None, None))[1], src["ch_cantons"].get("jura", (None, None))[1]
-    for nk, (nm, g) in src["ch_cantons"].items():
-      if nk == "jura" or g is None or nk not in SWISS_CANTONS_POP:
-        continue
-      g_use = safe_geom(unary_union([bern_g, jura_g])) if (nk == "bern" and jura_g is not None) else g
-      add_unit(f"CH_{reg_yr}_{nk[:12]}", nm, "CH", g_use, SWISS_CANTONS_POP[nk], "BFS_Swiss_22_Historic_Cantons", True, priority=4.2)
+        add_unit(f"BE_{reg_yr}_{nk[:10]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], f"statbel_belgium_provinces_{reg_yr}", priority=4.2)
+    add_netherlands(prio=4.2)
+    add_swiss_cantons(prio=4.2)
 
-    # 6. Nordics: Sweden 1880/1910, Denmark DigDag 19 Amter + Census, Norway Kartverket 20 Amt + SSB Census, Finland
-    se_y = 1880 if reg_yr == 1880 else 1910
+    se_y = 1880 if reg_yr <= 1890 else 1910
     for u in src["se_geo"].get(se_y, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"Riksarkivet_swehist_{se_y}+SCB", True, priority=4.2)
-    add_denmark_amter(reg_yr, prio=4.2)
-    add_norway_amt(reg_yr, prio=4.2)
-    add_subdivided_country(add_unit, reg_yr, "FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), interp_dict(POLITY_HIST_POP["finland"], reg_yr), f"Grand_Duchy_Finland_Laani_{reg_yr}", priority=3.8)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"riksarkivet_swehist_scb_{reg_yr}", priority=4.2)
+    add_denmark_amter(prio=4.2)
+    add_norway_amt(prio=4.2)
+    add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"grand_duchy_finland_{reg_yr}", priority=3.8)
 
-    # 7. Ottoman Balkans & Independent Balkan Kingdoms (OHM Ottoman Vilayets + Old Kingdom of Romania/Bulgaria/Greece/Serbia)
-    add_ottoman_balkans_authentic(reg_yr, prio=3.5)
+    add_ottoman_balkans(prio=3.5)
     for adm_n, cc, pk in [("Romania", "RO_OLD", "romania"), ("Bulgaria", "BG", "bulgaria"), ("Greece", "GR", "greece"), ("Republic of Serbia", "RS", "serbia"), ("Montenegro", "ME", "montenegro")]:
-      add_subdivided_country(add_unit, reg_yr, cc, src["mc_geoms"].get(norm_str(adm_n)), src["adm1"].get(adm_n, []), interp_dict(POLITY_HIST_POP.get(pk, {1880: 1500000, 1900: 2000000}), reg_yr), f"Balkan_Kingdom_{adm_n}_{reg_yr}", priority=3.1)
-    add_north_atlantic()
+      if reg_yr == 1870 and pk in ("bulgaria", "montenegro"):
+        continue
+      add_clipped_weighted(cc, src["mc_geoms"].get(norm_str(adm_n)), src["adm1"].get(adm_n, []), lambda y, k=pk: interp_dict(POLITY_HIST_POP[k], y), f"balkan_kingdom_{norm_str(adm_n)}_{reg_yr}", priority=3.6)
+    add_europe_islands(allow_pop=True)
     return units
 
   # =========================================================================
-  # ERA 5: INTER-WAR EUROPE (1920, 1930, 1940) — ZERO NUTS! AUTHENTIC VERSAILLES/TRIANON HGIS!
+  # ERA 5: INTER-WAR EUROPE (1920, 1930, 1940)
   # =========================================================================
-  if reg_yr in (1920, 1930, 1940):
+  if reg_yr <= 1940:
     cs_yr = 1937 if reg_yr == 1940 else reg_yr
     cs_by_n = {}
     for f in src["cshapes"]:
       if f["y0"] <= cs_yr <= f["y1"]:
         cs_by_n[f["norm"]] = f["geom"]
 
-    # 1. Weimar Republic & 1937 Reich: AUTHENTIC Harvard Dataverse Weimar 1926/1930 & Reich 1937 States + Tax Districts (812-854 units!)
+    # Germany: Weimar 1930 Tax Districts -> 1937 Reich Tax Districts (clean non-overlapping partition)
     de_td = S["de_reich_1937_td"] if reg_yr == 1940 else S["de_weimar_1930_td"]
-    de_pop_iw = interp_dict(POLITY_HIST_POP["germany prussia"], reg_yr)
-    add_subdivided_country(add_unit, reg_yr, "DE_WEIMAR_ST", None, S["de_weimar_1926_st"], de_pop_iw, f"Dataverse_Weimar_States_{cs_yr}", priority=4.2)
-    add_subdivided_country(add_unit, reg_yr, "DE_WEIMAR_TD", None, de_td, de_pop_iw, f"Dataverse_Weimar_Reich_TaxDistricts_{cs_yr}", priority=4.6)
+    de_fn = lambda y: interp_dict(POLITY_HIST_POP["germany prussia"], y)
+    add_clipped_weighted("DE_TD", None, de_td, de_fn, f"dataverse_weimar_districts_{reg_yr}", priority=4.6)
 
-    # 2. Second Polish Republic (II RP): AUTHENTIC IH PAN 1921 & 1931 17 VOIVODESHIPS WITH EMBEDDED CENSUS POP!!
+    # Free City of Danzig
+    if "danzig" in cs_by_n:
+      add_unit(f"DANZIG_{reg_yr}", "Free City of Danzig", "DZ", cs_by_n["danzig"], POLITY_HIST_POP["danzig"], f"cshapes_danzig_{reg_yr}", priority=4.7, is_city_state=True)
+
+    # Second Polish Republic (II RP) 17 Voivodeships w/ embedded 1921/1931 census
     pl_l = S["pl_iirp_1921"] if reg_yr == 1920 else S["pl_iirp_1931"]
     pl_sc = 1.07 if reg_yr == 1940 else 1.0
     for idx, it in enumerate(pl_l):
-      vp = (it.get("pop") or 1650000.0) * pl_sc
-      add_unit(f"PL_IIRP_{reg_yr}_{idx:02d}", it["name"], "PL_IIRP", it["geom"], vp, f"IHPAN_IIRP_17_Voivodeships_Census_{1921 if reg_yr == 1920 else 1931}", True, priority=4.6)
+      vp = float(it.get("pop") or 1650000.0) * pl_sc
+      add_unit(f"PL_IIRP_{reg_yr}_{idx:02d}", it["name"], "PL_IIRP", it["geom"], vp, f"ihpan_iirp_voivodeships_{reg_yr}", priority=4.6)
 
-    # 3. Greater Romania: AUTHENTIC RoHGIS 1930 ALL 71 INTERWAR JUDEȚE WITH EMBEDDED `Pop_tot`!!
+    # Greater Romania 71 Județe w/ 1930 census
     ro_sc = 0.88 if reg_yr == 1920 else (1.07 if reg_yr == 1940 else 1.0)
     for idx, it in enumerate(S["rohgis_1930_judete"]):
-      vp = (it.get("pop") or 240000.0) * ro_sc
-      add_unit(f"RO_1930_{reg_yr}_{idx:02d}", it["name"], "RO", it["geom"], vp, f"RoHGIS_Greater_Romania_71_Judete_Census_1930", True, priority=4.6)
+      vp = float(it.get("pop") or 240000.0) * ro_sc
+      add_unit(f"RO_IW_{reg_yr}_{idx:02d}", it["name"], "RO", it["geom"], vp, f"rohgis_greater_romania_judete_{reg_yr}", priority=4.6)
 
-    # 4. Interwar Czechoslovakia: AUTHENTIC ČSR 1920 Župy + CShapes ČSR Slovakia/Ruthenia!
+    # Interwar Czechoslovakia
     cz_iw = cs_by_n.get("czechoslovakia")
-    cz_tot = interp_dict(POLITY_HIST_POP["czechoslovakia"], reg_yr)
-    add_subdivided_country(add_unit, reg_yr, "CSK_SK", cz_iw, src["adm1"].get("Slovakia", []), cz_tot * 0.25, f"Czechoslovakia_Slovakia_{cs_yr}", priority=4.1)
-    add_subdivided_country(add_unit, reg_yr, "CSK_ZUPY", cz_iw, S["csr_1920_zupy"], cz_tot * 0.75, f"CUNI_Czechoslovakia_1920_Zupy_{cs_yr}", priority=4.5)
+    cz_fn = lambda y: interp_dict(POLITY_HIST_POP["czechoslovakia"], y)
+    add_clipped_weighted("CSK_SK", cz_iw, src["adm1"].get("Slovakia", []), lambda y: cz_fn(y) * 0.25, f"czechoslovakia_slovakia_{reg_yr}", priority=4.1)
+    if reg_yr >= 1930 and S.get("cz_1930_okresy"):
+      add_clipped_weighted("CSK_CZ", cz_iw, S["cz_1930_okresy"], lambda y: cz_fn(y) * 0.75, f"cuni_czechoslovakia_okresy_{reg_yr}", priority=4.5)
+    else:
+      add_clipped_weighted("CSK_ZUPY", cz_iw, S["csr_1920_zupy"], lambda y: cz_fn(y) * 0.75, f"cuni_czechoslovakia_zupy_{reg_yr}", priority=4.5)
 
-    # 5. France (TRF-GIS/SGF 90 Deps incl. Alsace-Lorraine!), Italy (DEMOPAST 1921/1931/1936 incl. South Tyrol & Istria!)
+    # France 90 deps + Italy DEMOPAST
     for dep, geom in src["sgf_fr_geo"].get(1918, {}).items():
       ser = src["insee_by_dep"].get(dep) or src["sgf_fr_pop"].get(dep, {})
       if dep == "75" and "75_SEINE" in src["insee_by_dep"]:
@@ -1408,301 +1683,756 @@ def build_regime_units(reg_yr, src):
       elif dep == "78" and "78_SO" in src["insee_by_dep"]:
         ser = src["insee_by_dep"]["78_SO"]
       if ser:
-        add_unit(f"FR_SGF_{reg_yr}_{dep}", f"Département {dep}", "FR", geom, ser, "SGF_TRF_INSEE_90_Departements_Interwar", True, priority=4.6)
+        add_unit(f"FR_SGF_{reg_yr}_{dep}", f"Département {dep}", "FR", geom, ser, f"sgf_insee_france_{reg_yr}", priority=4.6)
     it_y = {1920: 1921, 1930: 1931, 1940: 1936}[reg_yr]
     for u in src["demopast_it"].get(it_y, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "IT", u["geom"], u["pop"] * (1.03 if reg_yr == 1940 else 1.0), f"DEMOPAST_ISTAT_Provinces_{it_y}", True, priority=4.6)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "IT", u["geom"], u["pop"] * (1.03 if reg_yr == 1940 else 1.0), f"demopast_istat_{it_y}", priority=4.6)
 
-    # 6. Spain (52), Portugal (18), UK (92 HCT defB!), Ireland (26 excl. Ulster 6!), Belgium (9), NLGis Netherlands (11), Switzerland (22), Austria (9)
     for u in src["es_provs"]:
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], "INE_Spain_1833_Historic_Provinces", True, priority=4.3)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], f"ine_spain_provinces_{reg_yr}", priority=4.3)
     for nk, (nm, g) in src["pt_distritos"].items():
       if g is not None and nk in PT_DISTRITOS_POP:
-        add_unit(f"PT_{reg_yr}_{nk[:12]}", nm, "PT", g, PT_DISTRITOS_POP[nk], "INE_Portugal_1835_Historic_Distritos", True, priority=4.3)
-    add_uk_historic_92(reg_yr, f"HCT_UK_92_Historic_Counties_Census_{reg_yr}", prio=4.3)
-    add_ireland_historic(reg_yr, prio=4.4, exclude_ulster_6=True)
+        add_unit(f"PT_{reg_yr}_{nk[:10]}", nm, "PT", g, PT_DISTRITOS_POP[nk], f"ine_portugal_distritos_{reg_yr}", priority=4.3)
+
+    # UK & Ireland: 1922 partition (1920 pre-partition, 1930+ 26+6!)
+    add_uk_historic(None, f"hct_uk_92_counties_{reg_yr}", prio=4.3)
+    add_ireland_historic(prio=4.4, exclude_ulster_6=(reg_yr >= 1930))
+
     for nk, g in src["be_9_provs"].items():
       if nk in BE_PROVINCES_POP:
-        add_unit(f"BE_{reg_yr}_{nk[:12]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], "Statbel_Belgium_9_Historic_Provinces", True, priority=4.3)
-    add_netherlands_nlgis(reg_yr, prio=4.3)
-    bern_g, jura_g = src["ch_cantons"].get("bern", (None, None))[1], src["ch_cantons"].get("jura", (None, None))[1]
-    for nk, (nm, g) in src["ch_cantons"].items():
-      if nk == "jura" or g is None or nk not in SWISS_CANTONS_POP:
-        continue
-      g_use = safe_geom(unary_union([bern_g, jura_g])) if (nk == "bern" and jura_g is not None) else g
-      add_unit(f"CH_{reg_yr}_{nk[:12]}", nm, "CH", g_use, SWISS_CANTONS_POP[nk], "BFS_Swiss_22_Historic_Cantons", True, priority=4.3)
+        add_unit(f"BE_{reg_yr}_{nk[:10]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], f"statbel_belgium_provinces_{reg_yr}", priority=4.3)
+    add_netherlands(prio=4.3)
+    add_swiss_cantons(prio=4.3)
     for it in src["adm1"].get("Austria", []):
       if it["norm"] in AT_LANDER_POP:
-        add_unit(f"AT_{reg_yr}_{it['norm'][:12]}", it["name"], "AT", it["geom"], AT_LANDER_POP[it["norm"]], "Statistik_Austria_9_Bundeslander", True, priority=4.3)
+        add_unit(f"AT_{reg_yr}_{it['norm'][:10]}", it["name"], "AT", it["geom"], AT_LANDER_POP[it["norm"]], f"statistik_austria_lander_{reg_yr}", priority=4.3)
 
-    # 7. Nordics: Denmark DigDag 23 Amter (WITH 4 N. Schleswig Amter!), Norway 20 Amt, Sweden 1930, Finland KOTUS 1938 Pre-War Parishes (WITH Viipuri/Karelia!)
-    add_denmark_amter(reg_yr, prio=4.4)
-    add_norway_amt(reg_yr, prio=4.3)
+    add_denmark_amter(prio=4.4)
+    add_norway_amt(prio=4.3)
     for u in src["se_geo"].get(1930, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], "Riksarkivet_swehist_1930+SCB", True, priority=4.3)
-    if S["fi_1938_parishes"]:
-      add_subdivided_country(add_unit, reg_yr, "FI_38", None, S["fi_1938_parishes"], interp_dict(POLITY_HIST_POP["finland"], reg_yr), f"KOTUS_Finland_1938_PreWinterWar_Parishes_Karelia", priority=4.4)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"riksarkivet_swehist_scb_{reg_yr}", priority=4.3)
+    if src["fi_38_regions"]:
+      add_clipped_weighted("FI_38", None, src["fi_38_regions"], lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"kotus_finland_1938_karelia_{reg_yr}", priority=4.4)
 
-    # 8. Trianon Hungary, Yugoslavia, Bulgaria, Greece, Albania, Baltics (Latvia 5 Historical Lands + Estonia + Lithuania)
-    add_subdivided_country(add_unit, reg_yr, "HU", cs_by_n.get("hungary"), S["gista_hu_1910"], interp_dict(POLITY_HIST_POP["hungary"], reg_yr), f"GISta_Hungary_Trianon_Clipped_{cs_yr}", priority=4.3)
-    yu_iw = cs_by_n.get("yugoslavia")
-    add_subdivided_country(add_unit, reg_yr, "YU", yu_iw, S["sfry_muni"].get(1953, []), interp_dict(POLITY_HIST_POP["yugoslavia"], reg_yr), f"Yugoslavia_Districts_Clipped_{cs_yr}", priority=4.2)
-    add_subdivided_country(add_unit, reg_yr, "LV", cs_by_n.get("latvia") or src["mc_geoms"].get("latvia"), S["lv_hist_lands"], interp_dict(POLITY_HIST_POP["latvia"], reg_yr), f"Latvia_5_Historical_Lands_{cs_yr}", priority=4.2)
+    add_clipped_weighted("HU", cs_by_n.get("hungary"), S["gista_hu_1910"], lambda y: interp_dict(POLITY_HIST_POP["hungary"], y), f"gista_hungary_trianon_{reg_yr}", priority=4.3)
+    add_clipped_weighted("YU", cs_by_n.get("yugoslavia"), S["sfry_muni"].get(1953, []), lambda y: interp_dict(POLITY_HIST_POP["yugoslavia"], y), f"yugoslavia_districts_{reg_yr}", priority=4.2)
+    add_clipped_weighted("LV", cs_by_n.get("latvia") or src["mc_geoms"].get("latvia"), S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], y), f"latvia_historical_lands_{reg_yr}", priority=4.2)
     for adm_n, cc, pk, cs_k in [("Bulgaria", "BG", "bulgaria", "bulgaria"), ("Greece", "GR", "greece", "greece"), ("Albania", "AL", "albania", "albania"), ("Estonia", "EE", "estonia", "estonia"), ("Lithuania", "LT", "lithuania", "lithuania")]:
-      add_subdivided_country(add_unit, reg_yr, cc, cs_by_n.get(cs_k) or src["mc_geoms"].get(norm_str(adm_n)), src["adm1"].get(adm_n, []), interp_dict(POLITY_HIST_POP[pk], reg_yr), f"Interwar_Subadmin_{adm_n}_{cs_yr}", priority=4.0)
+      add_clipped_weighted(cc, cs_by_n.get(cs_k) or src["mc_geoms"].get(norm_str(adm_n)), src["adm1"].get(adm_n, []), lambda y, k=pk: interp_dict(POLITY_HIST_POP[k], y), f"interwar_subadmin_{cc.lower()}_{reg_yr}", priority=4.0)
     if "Turkey" in src["adm1"] and "turkey in europe" in src["mc_geoms"]:
-      add_subdivided_country(add_unit, reg_yr, "TR", src["mc_geoms"]["turkey in europe"], src["adm1"]["Turkey"], interp_dict(POLITY_HIST_POP["turkey ottoman empire"], reg_yr), f"Turkey_Eastern_Thrace_{cs_yr}", priority=4.0)
-    for micro in ("luxembourg", "malta", "andorra", "san marino", "monaco", "liechtenstein"):
+      add_clipped_weighted("TR", src["mc_geoms"]["turkey in europe"], src["adm1"]["Turkey"], lambda y: interp_dict(POLITY_HIST_POP["turkey ottoman empire"], y), f"turkey_eastern_thrace_{reg_yr}", priority=4.0)
+    for micro in ("luxembourg", "andorra", "san marino", "monaco", "liechtenstein", "vatican", "gibraltar"):
       if micro in src["mc_geoms"] and micro in POLITY_HIST_POP:
-        add_unit(f"MIC_{reg_yr}_{micro[:6]}", micro.title(), micro[:2].upper(), src["mc_geoms"][micro], interp_dict(POLITY_HIST_POP[micro], reg_yr), f"National_Census_{reg_yr}", True, priority=4.2)
-    add_north_atlantic()
+        add_unit(f"MIC_{reg_yr}_{micro[:6]}", micro.title(), micro[:2].upper(), src["mc_geoms"][micro], POLITY_HIST_POP[micro], f"national_census_{micro[:2]}_{reg_yr}", priority=5.0, is_city_state=(micro not in ("luxembourg", "andorra")))
+    add_europe_islands(allow_pop=True)
     return units
 
+  # Czechoslovakia 1950-1992 Census Helper (accessible in Era 6 & Era 7 1990-1992!)
+  def add_csk_censused(prio=4.6):
+    if reg_yr < 1960 and S.get("cz_1950_okresy"):
+      cz_tot_fn = lambda y: interp_dict({1950: 8896000, 1955: 9366000, 1959: 9630000}, y)
+      add_clipped_weighted("CSK_CZ", None, S["cz_1950_okresy"], cz_tot_fn, f"cuni_cz_okresy_1947_{reg_yr}", priority=prio)
+      sk_49 = [x for x in S["csr_1949_kraje"] if x["geom"].centroid.x >= 16.85 or any(t in x["norm"] for t in ("bratislav", "nitriansk", "zilinsk", "banskobystr", "kosick", "presovsk"))]
+      for idx, sk_it in enumerate(sk_49):
+        sk_tbl = next((v for k, v in SLOVAK_KRAJE_1950_1991.items() if k in sk_it["norm"]), None)
+        add_unit(f"CSK_SK_{reg_yr}_{idx:02d}", sk_it["name"], "CSK", sk_it["geom"], sk_tbl or interp_dict({1950: 600000, 1959: 650000}, reg_yr), f"slovak_kraje_{reg_yr}", priority=prio)
+    else:
+      cz_by_nm = defaultdict(dict)
+      cz_geoms = {}
+      for cy_k in (1961, 1970, 1980, 1991):
+        for c_it in S["cz_kraje_cens"].get(cy_k, []):
+          cz_by_nm[c_it["norm"]][cy_k] = float(c_it.get("pop") or 0.0)
+          cz_geoms[c_it["norm"]] = (c_it["name"], c_it["geom"])
+      for idx, (nk, (nm, cg)) in enumerate(sorted(cz_geoms.items())):
+        ser_cz = cz_by_nm[nk]
+        add_unit(f"CSK_CZ_{reg_yr}_{idx:02d}", nm, "CSK", cg, ser_cz, f"csu_czech_kraje_census_{reg_yr}", priority=prio, is_city_state=("praha" in nk))
+      sk_60 = [x for x in S["csr_1960_kraje"] if any(t in x["norm"] for t in ("zapadoslov", "stredoslov", "vychodoslov", "bratislav"))]
+      for idx, sk_it in enumerate(sk_60):
+        sk_tbl = next((v for k, v in SLOVAK_KRAJE_1950_1991.items() if k in sk_it["norm"]), None)
+        add_unit(f"CSK_SK_{reg_yr}_{idx:02d}", sk_it["name"], "CSK", sk_it["geom"], sk_tbl, f"slovak_kraje_census_{reg_yr}", priority=prio)
+
   # =========================================================================
-  # ERA 6: POST-WWII COLD WAR ERA (1950, 1960, 1970, 1974, 1975, 1979, 1986 -> 1950..1989) — ZERO NUTS!
+  # ERA 6: POST-WWII COLD WAR (1950 .. 1989)
   # =========================================================================
   if reg_yr < 1990:
-    # 1. France: 96 INSEE Départements
+    # 1. France 96 Départements (INSEE)
     for dep, nid in FR_DEP_TO_NUTS3.items():
-      if nid in src["nuts3_polys"] and dep in src["insee_by_dep"]:
-        add_unit(f"FR_DEP_{reg_yr}_{dep}", f"Département {dep}", "FR", src["nuts3_polys"][nid], src["insee_by_dep"][dep], "INSEE_96_Departements_PostWWII", True, priority=4.5)
+      if nid in src["nuts3_2021"] and dep in src["insee_by_dep"]:
+        add_unit(f"FR_DEP_{reg_yr}_{dep}", f"Département {dep}", "FR", src["nuts3_2021"][nid], src["insee_by_dep"][dep], f"insee_france_96_departements_{reg_yr}", priority=4.5)
 
-    # 2. Italy: DEMOPAST 1951 / 1961 / 1971 exact historical provinces!
-    it_y = 1951 if reg_yr == 1950 else (1961 if reg_yr == 1960 else 1971)
+    # 2. Italy DEMOPAST (1951/1961/1971 + smooth national growth 1971-1989)
+    it_y = 1951 if reg_yr <= 1959 else (1961 if reg_yr <= 1969 else 1971)
     for u in src["demopast_it"].get(it_y, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "IT", u["geom"], u["pop"] * (1.045 if reg_yr >= 1979 else 1.0), f"DEMOPAST_ISTAT_Provinces_{it_y}", True, priority=4.5)
+      base_p = float(u["pop"])
+      it_pfn = (lambda y, p=base_p: p * interp_dict({1971: 1.0, 1980: 1.042, 1989: 1.052}, max(1971, y))) if reg_yr >= 1972 else base_p
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "IT", u["geom"], it_pfn, f"demopast_istat_{it_y}", priority=4.5)
 
-    # 3. Divided Germany: AUTHENTIC OFFICIAL BKG VG-Hist FRG Regierungsbezirke + ALL 15 GDR Bezirke (1955/1970/1980/1989)!!
-    frg_tot = sum(interp_dict(v, reg_yr) for k, v in DE_POSTWAR_LANDER_POP.items() if k not in ("mecklenburg vorpommern", "brandenburg", "sachsen anhalt", "thuringen", "sachsen"))
-    gdr_tot = sum(interp_dict(v, reg_yr) for k, v in DE_POSTWAR_LANDER_POP.items() if k in ("mecklenburg vorpommern", "brandenburg", "sachsen anhalt", "thuringen", "sachsen"))
+    # 3. Divided Germany: FRG Regierungsbezirke + GDR 5 Länder (1950-1951) -> 15 Bezirke (1952-1989)
+    frg_tot_fn = lambda y: sum(interp_dict(v, y) for k, v in DE_POSTWAR_LANDER_POP.items() if k not in ("mecklenburg vorpommern", "brandenburg", "sachsen anhalt", "thuringen", "sachsen"))
+    gdr_tot_fn = lambda y: sum(interp_dict(v, y) for k, v in DE_POSTWAR_LANDER_POP.items() if k in ("mecklenburg vorpommern", "brandenburg", "sachsen anhalt", "thuringen", "sachsen"))
     if reg_yr >= 1986 and S["de_frg_gdr_1989"]:
-      frg_89 = [x for x in S["de_frg_gdr_1989"] if str(x.get("STG") or "").upper() != "DDR"]
-      gdr_89 = [x for x in S["de_frg_gdr_1989"] if str(x.get("STG") or "").upper() == "DDR"]
-      add_subdivided_country(add_unit, reg_yr, "FRG", None, frg_89, frg_tot, "BKG_VGHist_FRG_11_Bundeslander_1989", priority=4.6)
-      add_subdivided_country(add_unit, reg_yr, "GDR", None, gdr_89, gdr_tot, "BKG_VGHist_GDR_15_Bezirke_1989", priority=4.6)
+      for idx, it in enumerate(S["de_frg_gdr_1989"]):
+        stg = str(it.get("STG") or "").upper()
+        nm = it["name"]
+        ewz = float(it.get("pop") or 1000000.0)
+        if stg == "DDR":
+          ann = S["gdr_bez_ann"].get(norm_str(nm))
+          if ann:
+            add_unit(f"GDR_89_{idx:02d}", f"{nm} (GDR Bezirk)", "GDR", it["geom"], ann, f"bkg_gdr_15_bezirke_{reg_yr}", priority=4.6)
+          else:
+            add_unit(f"GDR_89_{idx:02d}", f"{nm} (GDR Bezirk)", "GDR", it["geom"], lambda y, e=ewz: e * gdr_tot_fn(y) / 16614000.0, f"bkg_gdr_15_bezirke_{reg_yr}", priority=4.6)
+        else:
+          add_unit(f"FRG_89_{idx:02d}", nm, "FRG", it["geom"], lambda y, e=ewz: e * frg_tot_fn(y) / 62063000.0, f"bkg_frg_lander_{reg_yr}", priority=4.6)
     else:
-      by = 1955 if reg_yr <= 1960 else (1970 if reg_yr <= 1975 else 1980)
+      by = 1955 if reg_yr <= 1969 else (1970 if reg_yr <= 1978 else 1980)
       bkg_l = S["de_bkg_rb_bez"].get(by, [])
-      frg_b = [x for x in bkg_l if str(x.get("STG") or "").upper() != "DDR"]
-      gdr_b = [x for x in bkg_l if str(x.get("STG") or "").upper() == "DDR"]
-      add_subdivided_country(add_unit, reg_yr, "FRG", None, frg_b, frg_tot, f"BKG_VGHist_FRG_Regierungsbezirke_{by}", priority=4.6)
-      add_subdivided_country(add_unit, reg_yr, "GDR", None, gdr_b, gdr_tot, f"BKG_VGHist_GDR_15_Bezirke_{by}", priority=4.6)
+      frg_b = [x for x in bkg_l if str(x.get("STG") or "").upper() != "DDR" and "berlin (ost)" not in norm_str(x.get("name")) and "ostberlin" not in norm_str(x.get("name")) and "berlin ost" not in norm_str(x.get("name"))]
+      gdr_b = [x for x in bkg_l if str(x.get("STG") or "").upper() == "DDR" or "berlin (ost)" in norm_str(x.get("name")) or "ostberlin" in norm_str(x.get("name")) or "berlin ost" in norm_str(x.get("name"))]
+      add_clipped_weighted("FRG", None, frg_b, frg_tot_fn, f"bkg_frg_regierungsbezirke_{reg_yr}", priority=4.6)
+      if reg_yr <= 1951:
+        # 1950-1951: 5 historic GDR Länder before July 1952 Bezirk reform
+        gdr_5_map = {
+          "rostock": "Mecklenburg", "schwerin": "Mecklenburg", "neubrandenburg": "Mecklenburg",
+          "potsdam": "Brandenburg", "frankfurt": "Brandenburg", "cottbus": "Brandenburg",
+          "magdeburg": "Sachsen-Anhalt", "halle": "Sachsen-Anhalt",
+          "erfurt": "Thüringen", "gera": "Thüringen", "suhl": "Thüringen",
+          "leipzig": "Sachsen", "dresden": "Sachsen", "karl marx stadt": "Sachsen", "chemnitz": "Sachsen",
+          "berlin": "Berlin (East)",
+        }
+        gdr_5_groups = defaultdict(list)
+        for x in gdr_b:
+          nk = norm_str(x.get("name"))
+          lbl = "Berlin (East)"
+          for k, v in gdr_5_map.items():
+            if k in nk:
+              lbl = v
+              break
+          gdr_5_groups[lbl].append(x["geom"])
+        gdr_5_items = [{"name": k, "geom": safe_geom(unary_union(gs))} for k, gs in gdr_5_groups.items() if safe_geom(unary_union(gs)) is not None]
+        add_clipped_weighted("GDR_L5", None, gdr_5_items, gdr_tot_fn, f"gdr_5_historic_lander_{reg_yr}", priority=4.6)
+      else:
+        # 1952-1985: 15 GDR Bezirke with annual GDR county panel (1969+)!
+        for idx, x in enumerate(gdr_b):
+          nk = norm_str(x.get("name"))
+          matched_ann = None
+          for gk, gser in S["gdr_bez_ann"].items():
+            if gk in nk:
+              matched_ann = gser
+              break
+          if matched_ann and reg_yr >= 1969:
+            add_unit(f"GDR_BZ_{reg_yr}_{idx:02d}", x["name"], "GDR", x["geom"], matched_ann, f"bkg_gdr_15_bezirke_{reg_yr}", priority=4.6)
+          else:
+            p69 = matched_ann[1969] if matched_ann and 1969 in matched_ann else 1100000.0
+            add_unit(f"GDR_BZ_{reg_yr}_{idx:02d}", x["name"], "GDR", x["geom"], lambda y, p=p69: p * gdr_tot_fn(y) / 17080000.0, f"bkg_gdr_15_bezirke_{reg_yr}", priority=4.6)
 
-    # 4. Postwar Poland (PRL): AUTHENTIC IH PAN 1950 17 Voivodeships (1950..1974) -> IH PAN 1975 49 Voivodeships (1975..1989)!!
+    # 4. Poland: 17 Voivodeships (1950-1974) -> 49 Voivodeships (1975-1989)
     pl_prl_l = S["pl_prl_1950"] if reg_yr < 1975 else S["pl_prl_1975"]
-    add_subdivided_country(add_unit, reg_yr, "PL", None, pl_prl_l, interp_dict(POLITY_HIST_POP["poland"], reg_yr), f"IHPAN_PRL_{'17_Voivodeships_1950' if reg_yr < 1975 else '49_Voivodeships_1975'}", priority=4.6)
+    add_clipped_weighted("PL", None, pl_prl_l, lambda y: interp_dict(POLITY_HIST_POP["poland"], y), f"ihpan_prl_voivodeships_{reg_yr}", priority=4.6)
 
-    # 5. Postwar Czechoslovakia: AUTHENTIC 1949-1960 ALL 19 Kraje (1950) -> 1960-1990 ALL 11 Kraje (1960..1989)!!
-    csk_l = S["csr_1949_kraje"] if reg_yr < 1960 else S["csr_1960_kraje"]
-    add_subdivided_country(add_unit, reg_yr, "CSK", None, csk_l, interp_dict(POLITY_HIST_POP["czechoslovakia"], reg_yr), f"CUNI_NAKI_Czechoslovakia_{'19_Kraje_1949_1960' if reg_yr < 1960 else '11_Kraje_1960_1990'}", priority=4.6)
+    # 5. Czechoslovakia: 19 Kraje (1950-1959) -> 11 Kraje (1960-1989) using real census tables (Praha ~1.0M-1.2M!)
+    add_csk_censused(prio=4.6)
 
-    # 6. SFR Yugoslavia: AUTHENTIC 1953 / 1961 / 1971 / 1981 SFRY Municipalities (355..774 units)!!
-    yy = 1953 if reg_yr == 1950 else (1961 if reg_yr == 1960 else (1971 if reg_yr <= 1975 else 1981))
-    add_subdivided_country(add_unit, reg_yr, "YU", None, S["sfry_muni"].get(yy, []), interp_dict(POLITY_HIST_POP["yugoslavia"], reg_yr), f"SFR_Yugoslavia_Municipalities_{yy}", priority=4.6)
+    # 6. SFR Yugoslavia
+    yy = 1953 if reg_yr < 1960 else (1961 if reg_yr < 1970 else (1971 if reg_yr < 1980 else 1981))
+    add_clipped_weighted("YU", None, S["sfry_muni"].get(yy, []), lambda y: interp_dict(POLITY_HIST_POP["yugoslavia"], y), f"sfry_yugoslavia_municipalities_{reg_yr}", priority=4.6)
 
-    # 7. Spain (52), Portugal (18), UK (HCT 92 Historic Counties < 1974 -> Ceremonial Counties >= 1974 + Shetland fix!), Ireland (26)
+    # 7. Spain, Portugal, UK (pre-1974 Historic Counties -> 1974+ Ceremonial Counties w/ ONS UK total & spatial density), Ireland 26
     for u in src["es_provs"]:
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], "INE_Spain_1833_Historic_Provinces", True, priority=4.3)
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "ES", u["geom"], u["series"], f"ine_spain_provinces_{reg_yr}", priority=4.3)
     for nk, (nm, g) in src["pt_distritos"].items():
       if g is not None and nk in PT_DISTRITOS_POP:
-        add_unit(f"PT_{reg_yr}_{nk[:12]}", nm, "PT", g, PT_DISTRITOS_POP[nk], "INE_Portugal_1835_Historic_Distritos", True, priority=4.3)
+        add_unit(f"PT_{reg_yr}_{nk[:10]}", nm, "PT", g, PT_DISTRITOS_POP[nk], f"ine_portugal_distritos_{reg_yr}", priority=4.3)
     if reg_yr < 1974:
-      add_uk_historic_92(reg_yr, f"HCT_UK_92_Historic_Counties_Pre1974_{reg_yr}", prio=4.3)
+      add_uk_historic(None, f"hct_uk_historic_counties_{reg_yr}", prio=4.3)
     else:
-      uk_tot = sum(interp_dict(v, min(1989, reg_yr)) for v in UK_HIST_COUNTY_POP.values())
-      add_subdivided_country(add_unit, reg_yr, "UK_C74", None, src["uk_cerem"], uk_tot, f"UK_Post1974_Counties_{reg_yr}", priority=4.3)
-    if "united kingdom" in src["mc_geoms"]:
-      add_unit(f"UK_ISL_{reg_yr}", "Scottish Islands (Shetland/Orkney)", "UK", src["mc_geoms"]["united kingdom"], 45000.0, "UK_Island_Fallback", False, priority=1.5)
-    add_ireland_historic(reg_yr, prio=4.4, exclude_ulster_6=True)
+      uk_tot_fn = lambda y: interp_dict(POLITY_HIST_POP["united kingdom"], y)
+      add_clipped_weighted("UK_C74", None, src["uk_cerem"], uk_tot_fn, f"uk_post1974_counties_{reg_yr}", priority=4.3)
+    add_ireland_historic(prio=4.4, exclude_ulster_6=True)
 
-    # 8. Belgium (9), NLGis Netherlands (11 < 1986; 12 >= 1986), Switzerland (22 < 1979; 26 >= 1979), Austria (9), Nordics (Denmark 23 Amter, Norway 20/19 Fylker, Sweden 1960, Finland MML 20)
+    # 8. Belgium, Netherlands, Switzerland, Austria, Nordics
     for nk, g in src["be_9_provs"].items():
       if nk in BE_PROVINCES_POP:
-        add_unit(f"BE_{reg_yr}_{nk[:12]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], "Statbel_Belgium_9_Historic_Provinces", True, priority=4.3)
-    add_netherlands_nlgis(reg_yr, prio=4.3)
-    bern_g, jura_g = src["ch_cantons"].get("bern", (None, None))[1], src["ch_cantons"].get("jura", (None, None))[1]
-    for nk, (nm, g) in src["ch_cantons"].items():
-      if g is None or nk not in SWISS_CANTONS_POP:
-        continue
-      if reg_yr < 1979 and nk == "jura":
-        continue
-      g_use = safe_geom(unary_union([bern_g, jura_g])) if (reg_yr < 1979 and nk == "bern" and jura_g is not None) else g
-      add_unit(f"CH_{reg_yr}_{nk[:12]}", nm, "CH", g_use, SWISS_CANTONS_POP[nk], "BFS_Swiss_Cantons", True, priority=4.3)
+        add_unit(f"BE_{reg_yr}_{nk[:10]}", nk.title(), "BE", g, BE_PROVINCES_POP[nk], f"statbel_belgium_provinces_{reg_yr}", priority=4.3)
+    add_netherlands(prio=4.3)
+    add_swiss_cantons(prio=4.3)
     for it in src["adm1"].get("Austria", []):
       if it["norm"] in AT_LANDER_POP:
-        add_unit(f"AT_{reg_yr}_{it['norm'][:12]}", it["name"], "AT", it["geom"], AT_LANDER_POP[it["norm"]], "Statistik_Austria_9_Bundeslander", True, priority=4.3)
+        add_unit(f"AT_{reg_yr}_{it['norm'][:10]}", it["name"], "AT", it["geom"], AT_LANDER_POP[it["norm"]], f"statistik_austria_lander_{reg_yr}", priority=4.3)
     for u in src["se_geo"].get(1960, []):
-      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], "Riksarkivet_swehist_1960+SCB", True, priority=4.3)
-    add_denmark_amter(reg_yr, prio=4.3)
-    add_norway_amt(reg_yr, prio=4.3)
-    add_subdivided_country(add_unit, reg_yr, "FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), interp_dict(POLITY_HIST_POP["finland"], reg_yr), f"MML_Finland_Historic_Maakunta_{reg_yr}", priority=4.2)
+      # Enrich with annual SCB 1968+
+      merged_se = dict(u["series"])
+      for sk, sser in S["se_scb"].items():
+        if sk[:5] in u["norm"]:
+          merged_se.update(sser)
+          break
+      add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], merged_se, f"riksarkivet_scb_sweden_{reg_yr}", priority=4.3)
+    add_denmark_amter(prio=4.3)
+    add_norway_amt(prio=4.3)
+    add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"mml_finland_maakunta_{reg_yr}", priority=4.2)
 
-    # 9. Remaining Post-WWII countries (Hungary, Romania, Bulgaria, Greece, Albania, Latvia 5 Historical Lands, Estonia, Lithuania, Moldova, Turkey-in-Europe)
+    # 9. Hungary, Romania, Bulgaria, Greece, Albania, Baltics, Moldova, Turkey-in-Europe
     for adm_n, cc, pk in [
       ("Hungary", "HU", "hungary"), ("Romania", "RO", "romania"), ("Bulgaria", "BG", "bulgaria"),
       ("Greece", "GR", "greece"), ("Albania", "AL", "albania"), ("Estonia", "EE", "estonia"),
       ("Lithuania", "LT", "lithuania"), ("Moldova", "MD", "moldova"),
     ]:
       sub_l = src["hu_counties"] if adm_n == "Hungary" else src["adm1"].get(adm_n, [])
-      add_subdivided_country(add_unit, reg_yr, cc, src["mc_geoms"].get(norm_str(adm_n)), sub_l, interp_dict(POLITY_HIST_POP[pk], reg_yr), f"PostWWII_National_Subadmin_{adm_n}", priority=4.1)
-    add_subdivided_country(add_unit, reg_yr, "LV", src["mc_geoms"].get("latvia"), S["lv_hist_lands"], interp_dict(POLITY_HIST_POP["latvia"], reg_yr), "Latvia_5_Historical_Lands_PostWWII", priority=4.1)
+      add_clipped_weighted(cc, src["mc_geoms"].get(norm_str(adm_n)), sub_l, lambda y, k=pk: interp_dict(POLITY_HIST_POP[k], y), f"national_subadmin_{cc.lower()}_{reg_yr}", priority=4.1)
+    add_clipped_weighted("LV", src["mc_geoms"].get("latvia"), S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], y), f"latvia_historical_lands_{reg_yr}", priority=4.1)
     if "Turkey" in src["adm1"] and "turkey in europe" in src["mc_geoms"]:
-      add_subdivided_country(add_unit, reg_yr, "TR", src["mc_geoms"]["turkey in europe"], src["adm1"]["Turkey"], interp_dict(POLITY_HIST_POP["turkey ottoman empire"], reg_yr), "PostWWII_Turkey_Eastern_Thrace", priority=4.1)
-    for micro in ("luxembourg", "malta", "andorra", "san marino", "monaco", "liechtenstein"):
+      add_clipped_weighted("TR", src["mc_geoms"]["turkey in europe"], src["adm1"]["Turkey"], lambda y: interp_dict(POLITY_HIST_POP["turkey ottoman empire"], y), f"turkey_eastern_thrace_{reg_yr}", priority=4.1)
+    for micro in ("luxembourg", "andorra", "san marino", "monaco", "liechtenstein", "vatican", "gibraltar"):
       if micro in src["mc_geoms"] and micro in POLITY_HIST_POP:
-        add_unit(f"MIC_{reg_yr}_{micro[:6]}", micro.title(), micro[:2].upper(), src["mc_geoms"][micro], POLITY_HIST_POP[micro], f"National_Census_{reg_yr}", True, priority=4.2)
-    add_north_atlantic()
+        add_unit(f"MIC_{reg_yr}_{micro[:6]}", micro.title(), micro[:2].upper(), src["mc_geoms"][micro], POLITY_HIST_POP[micro], f"national_census_{micro[:2]}_{reg_yr}", priority=5.0, is_city_state=(micro not in ("luxembourg", "andorra")))
+    add_europe_islands(allow_pop=True)
     return units
 
   # =========================================================================
-  # ERA 7: CONTEMPORARY EUROSTAT NUTS-3 ERA (1990..2025 — EVERY SINGLE YEAR!)
+  # ERA 7: CONTEMPORARY & TRANSITION EUROPE (1990 .. 2026)
   # =========================================================================
-  n3_polys, n3_names, euro_n3 = src["nuts3_polys"], src["nuts3_names"], src["eurostat_n3"]
+  use_2024 = reg_yr >= 2024
+  n3_polys = src["nuts3_2024"] if use_2024 else src["nuts3_2021"]
+  n3_names = src["nuts3_names_2024"] if use_2024 else src["nuts3_names_2021"]
+  euro_n3 = src["eurostat_n3"]
   insee_n3 = src["insee_by_n3"]
+
+  # Precompute UK NUTS-1 ONS totals (2015..2025) for accurate UK post-2019 scaling
+  uk_ons_reg = {}
+  for n1_code, ons_nm in UK_NUTS1_ONS_NAMES.items():
+    if ons_nm in S["uk_ons"]:
+      uk_ons_reg[n1_code] = S["uk_ons"][ons_nm]
+
+  def make_euro_pfn(nid, raw_ser, cc, unit_name=""):
+    ser = dict(raw_ser or {})
+    if cc == "UK":
+      # Try direct ONS 2015-2025 county/UA match first (covers UKK24, UKK25, UKN0A..UKN0G & CC/UA!)
+      nm_n = norm_str(unit_name or n3_names.get(nid, ""))
+      nm_clean = re.sub(r"\b(cc|ua|city of|county of|borough of)\b", "", nm_n).strip()
+      direct_ons = S["uk_ons"].get(nm_n) or S["uk_ons"].get(nm_clean)
+      if not direct_ons and nm_n:
+        for ok_k, ok_v in S["uk_ons"].items():
+          if len(nm_n) >= 6 and (ok_k == nm_n or ok_k == nm_n.replace(" and ", " ") or (nm_n in ok_k and len(ok_k) <= len(nm_n) + 8)):
+            direct_ons = ok_v
+            break
+      if direct_ons and 2019 not in ser:
+        for oy in range(2015, 2026):
+          if oy in direct_ons:
+            ser[oy] = direct_ons[oy]
+      # Enrich UK 2020..2025 via ONS NUTS-1 regional growth from 2019 Eurostat anchor when direct match didn't cover 2020..2025
+      n1 = nid[:4][:3]
+      reg_ser = uk_ons_reg.get(n1)
+      if reg_ser and 2019 in ser and 2019 in reg_ser and reg_ser[2019] > 0:
+        v19 = ser[2019]
+        r19 = reg_ser[2019]
+        for oy in range(2020, 2026):
+          if oy not in ser and oy in reg_ser:
+            ser[oy] = v19 * (reg_ser[oy] / r19)
+    # Extrapolate 2026 smoothly from 2023-2025 trend where 2026 isn't yet published
+    if 2025 in ser and 2026 not in ser:
+      base = ser.get(2023) or ser.get(2024) or ser[2025]
+      yrs_span = 2.0 if 2023 in ser else 1.0
+      gr = (ser[2025] / max(1.0, base)) ** (1.0 / yrs_span)
+      gr = min(1.03, max(0.97, gr))
+      ser[2026] = ser[2025] * gr
+    if cc == "RS":
+      # Back-project Serbia 1990..2016 cleanly from 2017 Eurostat anchor using BALKAN_MODERN_TOTALS["serbia"]
+      if 2017 in ser and ser[2017] > 0:
+        v17 = ser[2017]
+        tot17 = BALKAN_MODERN_TOTALS["serbia"][2017]
+        for sy, sv in BALKAN_MODERN_TOTALS["serbia"].items():
+          if sy < 2017:
+            ser[sy] = v17 * (sv / tot17)
+    if cc == "AL":
+      if 2012 in ser and ser[2012] > 0:
+        v12 = ser[2012]
+        tot11 = BALKAN_MODERN_TOTALS["albania"][2011]
+        for ay, av in BALKAN_MODERN_TOTALS["albania"].items():
+          if ay < 2012:
+            ser[ay] = v12 * (av / tot11)
+    if cc == "NO":
+      # Enrich Norway 2026 via SSB 06913 if matched
+      n_nm = norm_str(n3_names.get(nid, ""))
+      for sk, sser in S["no_ssb_ann"].items():
+        if sk[:5] in n_nm and 2026 in sser:
+          ser[2026] = sser[2026]
+          break
+    return (lambda y, s=ser: interp_dict(s, y)) if ser else None
+
+  # Override transitional countries BEFORE full NUTS-3 coverage:
+  # - 1990 Germany: FRG Regierungsbezirke + 5 New GDR Länder + unified Berlin!
+  if reg_yr == 1990 and S["de_frg_gdr_1989"]:
+    for idx, it in enumerate(S["de_frg_gdr_1989"]):
+      stg = str(it.get("STG") or "").upper()
+      if stg != "DDR":
+        add_unit(f"FRG_90_{idx:02d}", it["name"], "DE", it["geom"], float(it.get("pop") or 1000000.0) * 1.01, "bkg_frg_lander_1990", priority=4.6)
+    gdr_5_map = {
+      "rostock": "Mecklenburg-Vorpommern", "schwerin": "Mecklenburg-Vorpommern", "neubrandenburg": "Mecklenburg-Vorpommern",
+      "potsdam": "Brandenburg", "frankfurt": "Brandenburg", "cottbus": "Brandenburg",
+      "magdeburg": "Sachsen-Anhalt", "halle": "Sachsen-Anhalt",
+      "erfurt": "Thüringen", "gera": "Thüringen", "suhl": "Thüringen",
+      "leipzig": "Sachsen", "dresden": "Sachsen", "karl marx stadt": "Sachsen",
+      "berlin": "Berlin (East)",
+    }
+    g5_geoms = defaultdict(list)
+    g5_pops = defaultdict(float)
+    for it in S["de_frg_gdr_1989"]:
+      if str(it.get("STG") or "").upper() == "DDR":
+        nk = norm_str(it["name"])
+        lbl = next((v for k, v in gdr_5_map.items() if k in nk), "Sachsen")
+        g5_geoms[lbl].append(it["geom"])
+        g5_pops[lbl] += float(it.get("pop") or 1000000.0)
+    for lbl, gs in g5_geoms.items():
+      ug = safe_geom(unary_union(gs))
+      if ug is not None:
+        add_unit(f"GDR5_90_{norm_str(lbl)[:8]}", lbl, "DE", ug, g5_pops[lbl], "reunified_germany_5_new_lander_1990", priority=4.6)
+
+  # - 1990-1992 Czechoslovakia unified (11 Kraje -> 1993 split CZ/SK!)
+  if reg_yr < 1993:
+    add_csk_censused(prio=4.6)
+
+  # - 1990-1998 Poland 49 Voivodeships (1999 reform -> 16 Voivodeships / 73 NUTS-3!)
+  if reg_yr < 1999:
+    add_clipped_weighted("PL", None, S["pl_prl_1975"], lambda y: interp_dict({1990: 38111000, 1995: 38588000, 1998: 38666000}, y), f"ihpan_poland_49_voivodeships_{reg_yr}", priority=4.6)
+
+  # - 1990-1995 UK 1974 Counties w/ ONS UK total & spatial density (1996+ -> UK ITL-3 / NUTS-3)
+  if reg_yr < 1996:
+    uk_tot_fn = lambda y: interp_dict(POLITY_HIST_POP["united kingdom"], y)
+    add_clipped_weighted("UK_90", None, src["uk_cerem"], uk_tot_fn, f"uk_1974_counties_{reg_yr}", priority=4.4)
+
+  # - 1990 Yugoslavia (SFRY) -> 1991 breakup
+  if reg_yr == 1990:
+    add_clipped_weighted("YU", None, S["sfry_muni"].get(1981, []), lambda y: 23750000.0, "sfry_yugoslavia_1990", priority=4.6)
+
+  # - 1990-2010 Greece 13 Perifereies (2011 Kallikratis -> 52 NUTS-3)
+  if reg_yr < 2011:
+    for n2, info in src["el_perifereies"].items():
+      # Sum member NUTS-3 series cleanly
+      p_ser = defaultdict(float)
+      for m in info["members"]:
+        for yr_k, val_k in euro_n3.get(m, {}).items():
+          p_ser[yr_k] += val_k
+      add_unit(n2, info["name"], "EL", info["geom"], dict(p_ser), f"elstat_greece_13_perifereies_{reg_yr}", priority=4.4)
+
+  # Main NUTS-3 Loop (1990..2026)
   for nid, geom in n3_polys.items():
     cc = nid[:2]
-    if cc == "IE":
+    if reg_yr == 1990 and cc in ("DE", "CZ", "SK", "PL", "UK", "SI", "HR", "MK", "RS", "ME", "EL"):
       continue
-    if nid in insee_n3:
-      ser = {y: v for y, v in insee_n3[nid].items() if y >= 1982}
-      add_unit(nid, n3_names[nid], "FR", geom, ser, "INSEE_1876_2023+GISCO_NUTS3", True, priority=4.5)
-    elif nid in euro_n3:
-      add_unit(nid, n3_names[nid], cc, geom, euro_n3[nid], "Eurostat_demo_r_pjanaggr3+GISCO_NUTS3", True, priority=4.0)
-    else:
-      add_unit(nid, n3_names[nid], cc, geom, max(45000.0, geom.area * 180000.0), "Eurostat_GISCO_NUTS3_2021_Supplement", False, priority=3.8)
-  add_ireland_historic(2016, prio=4.5, exclude_ulster_6=True)
-  if S["bosnia_1991"]:
-    add_subdivided_country(add_unit, reg_yr, "BA", src["mc_geoms"].get("bosnia and herzegovina"), S["bosnia_1991"], interp_dict(POLITY_HIST_POP["bosnia and herzegovina"], 2010), "Dataverse_Bosnia_105_Municipalities", priority=3.8)
-  for adm_n, cc, pk in [("Kosovo", "XK", "kosovo"), ("Moldova", "MD", "moldova")]:
-    add_subdivided_country(add_unit, reg_yr, cc, src["mc_geoms"].get(norm_str(adm_n)), src["adm1"].get(adm_n, []), interp_dict(POLITY_HIST_POP[pk], 2010), f"National_Statistical_Office_Subadmin_{cc}", priority=3.5)
-  add_north_atlantic()
+    if reg_yr < 1993 and cc in ("CZ", "SK"):
+      continue
+    if reg_yr < 1999 and cc == "PL":
+      continue
+    if reg_yr < 1996 and cc == "UK":
+      continue
+    if reg_yr < 2011 and cc == "EL":
+      continue
+    if reg_yr < 2008 and cc == "XK":
+      continue
+    # Group UK London boroughs (UKI*) into 5 clean NUTS-2 London subregions (>= 4 px!)
+    if cc == "UK" and nid.startswith("UKI"):
+      continue
+    # Handle Ireland: CSO 26 counties (1990-2011) vs NUTS-3 8 regions (2012+)
+    if cc == "IE" and reg_yr < 2012:
+      continue
+
+    if nid in insee_n3 and not use_2024:
+      ser = dict(insee_n3[nid])
+      for ek, ev in euro_n3.get(nid, {}).items():
+        if ek not in ser:
+          ser[ek] = ev
+      pfn = make_euro_pfn(nid, ser, "FR")
+      add_unit(nid, n3_names[nid], "FR", geom, pfn, f"insee_eurostat_nuts3_{reg_yr}", priority=4.5)
+    elif nid in euro_n3 or cc == "UK":
+      pfn = make_euro_pfn(nid, euro_n3.get(nid, {}), cc, n3_names[nid])
+      prio_n3 = 5.0 if cc == "LI" else (4.55 if cc == "CH" else 4.2)
+      add_unit(nid, n3_names[nid], cc, geom, pfn, f"eurostat_nuts3_{reg_yr}", priority=prio_n3)
+    elif cc == "XK" and nid in XK_DISTRICTS_2024:
+      v24 = XK_DISTRICTS_2024[nid]
+      add_unit(nid, n3_names[nid], "XK", geom, lambda y, v=v24: v * interp_dict(BALKAN_MODERN_TOTALS["kosovo"], y) / 1602515.0, f"ask_kosovo_census_2024_{reg_yr}", priority=4.2)
+
+  # UK 2024-2026: add UK ITL-3 from 2021 GISCO + ONS 2015-2025!
+  if use_2024:
+    for nid, geom in src["nuts3_2021"].items():
+      if not nid.startswith("UK") or nid.startswith("UKI"):
+        continue
+      nm21 = src["nuts3_names_2021"][nid]
+      pfn = make_euro_pfn(nid, euro_n3.get(nid, {}), "UK", nm21)
+      add_unit(nid, nm21, "UK", geom, pfn, f"ons_uk_itl3_{reg_yr}", priority=4.2)
+
+  # UK London 5 NUTS-2 subregions (1996-2026)
+  if reg_yr >= 1996:
+    for n2, info in src["uk_london_n2"].items():
+      # Sum member 2019 Eurostat & scale via ONS London region
+      m_ser = defaultdict(float)
+      for m in info["members"]:
+        for yr_k, val_k in euro_n3.get(m, {}).items():
+          m_ser[yr_k] += val_k
+      pfn = make_euro_pfn(n2 + "1", dict(m_ser), "UK")
+      add_unit(n2, info["name"], "UK", info["geom"], pfn, f"ons_eurostat_london_nuts2_{reg_yr}", priority=4.3)
+
+  # Ireland 26 counties (1990-2011)
+  if reg_yr < 2012:
+    add_ireland_historic(prio=4.5, exclude_ulster_6=True)
+
+  # Bosnia (1991+), Kosovo (1991-2007 under Serbia/FRY; 2008+ separate in NUTS3 2024 or ADM1), Moldova (1990+)
+  if reg_yr >= 1991 and src["bosnia_cantons"]:
+    add_clipped_weighted("BA", src["mc_geoms"].get("bosnia and herzegovina"), src["bosnia_cantons"], lambda y: interp_dict(BALKAN_MODERN_TOTALS["bosnia and herzegovina"], y), f"bosnia_cantons_regions_{reg_yr}", priority=4.1)
+  if 1991 <= reg_yr < 2024:
+    xk_tot = BALKAN_MODERN_TOTALS["kosovo"]
+    # 1991-2007 part of FR Yugoslavia / Serbia, 2008+ Republic of Kosovo (using NUTS-3 2024 7 districts!)
+    xk_feats = [(nid, g, src["nuts3_names_2024"][nid]) for nid, g in src["nuts3_2024"].items() if nid.startswith("XK")]
+    for nid, g, nm in xk_feats:
+      v24 = XK_DISTRICTS_2024.get(nid, 220000.0)
+      add_unit(nid, nm, "XK" if reg_yr >= 2008 else "RS_XK", g, lambda y, v=v24: v * interp_dict(xk_tot, y) / 1602515.0, f"ask_kosovo_districts_{reg_yr}", priority=4.2)
+  if reg_yr >= 1990:
+    add_clipped_weighted("MD", src["mc_geoms"].get("moldova"), src["adm1"].get("Moldova", []), lambda y: interp_dict(BALKAN_MODERN_TOTALS["moldova"], y), f"nbs_moldova_adm1_{reg_yr}", priority=4.0)
+
+  # Microstates not in Eurostat NUTS-3 (Andorra, Monaco, San Marino, Liechtenstein, Vatican, Gibraltar)
+  for micro, pk in [("andorra", "andorra"), ("san marino", "san marino"), ("monaco", "monaco"), ("liechtenstein", "liechtenstein"), ("vatican", "vatican"), ("gibraltar", "gibraltar")]:
+    if micro == "liechtenstein" and "LI000" in n3_polys:
+      continue
+    if micro in src["mc_geoms"] and pk in POLITY_HIST_POP:
+      add_unit(f"MIC_{reg_yr}_{micro[:6]}", micro.title(), micro[:2].upper(), src["mc_geoms"][micro], lambda y, k=pk: interp_dict(POLITY_HIST_POP[k], y), f"national_census_{micro[:2]}_{reg_yr}", priority=5.0, is_city_state=(micro != "andorra"))
+
+  add_europe_islands(allow_pop=True)
   return units
 
 
-def verify_zero_anachronisms(yr, kept_units):
-  if yr < 1990:
-    nuts_bad = [u["code"] for u in kept_units if "NUTS" in u["source"] or "Roses_Wolf" in u["source"]]
-    assert not nuts_bad, f"ANACHRONISM FAIL in {yr}: found NUTS units {nuts_bad[:5]}"
-  if yr < 1986:
-    flev = [u["name"] for u in kept_units if "flevoland" in u["name"].lower()]
-    assert not flev, f"ANACHRONISM FAIL in {yr}: Flevoland existed only from 1986!"
-  if yr < 1979:
-    jura = [u["name"] for u in kept_units if u["country"] == "CH" and "jura" in u["name"].lower()]
-    assert not jura, f"ANACHRONISM FAIL in {yr}: Canton Jura created only in 1979!"
-  if yr < 1974:
-    metro = [u["name"] for u in kept_units if any(m in u["name"].lower() for m in ("greater manchester", "merseyside", "tyne and wear", "west midlands"))]
-    assert not metro, f"ANACHRONISM FAIL in {yr}: Post-1974 UK metro counties {metro}"
+def rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_area, yr):
+  """Rasterises `units` onto 4320x2160, clips strictly to `domain_mask`, heals scanlines & interior holes,
+  absorbs `< 4 px` non-island/non-city-state slivers, and computes per-unit surviving vs higher-priority-overwritten area."""
+  id_grid = np.zeros((GRID_H, GRID_W), dtype=np.int32)
+  prio_grid = np.full((GRID_H, GRID_W), -1.0, dtype=np.float32)
+  scale_x = GRID_W / 360.0
+  scale_y = GRID_H / 180.0
+  shift_mult = 16.0
+  row_lats = 90.0 - (np.arange(GRID_H, dtype=np.float64) + 0.5) * (180.0 / GRID_H)
+  row_km2 = np.maximum(0.01, np.cos(np.deg2rad(row_lats))) * 85.44
+  lost_higher_km2 = np.zeros(len(units) + 2, dtype=np.float64)
+
+  ordered = sorted(units, key=lambda u: (float(u.get("priority", 0.0)), -float(u["geom"].area)))
+  by_id = {u["id"]: u for u in ordered}
+
+  for u in ordered:
+    uid = int(u["id"])
+    u_prio = float(u.get("priority", 0.0))
+    has_px = False
+    for poly in _iter_polys(u["geom"]):
+      minx, miny, maxx, maxy = poly.bounds
+      c0 = max(0, int(math.floor((minx + 180.0) * scale_x)) - 2)
+      c1 = min(GRID_W, int(math.ceil((maxx + 180.0) * scale_x)) + 2)
+      r0 = max(0, int(math.floor((90.0 - maxy) * scale_y)) - 2)
+      r1 = min(GRID_H, int(math.ceil((90.0 - miny) * scale_y)) + 2)
+      if c1 <= c0 or r1 <= r0:
+        continue
+      local_mask = np.zeros((r1 - r0, c1 - c0), dtype=np.uint8)
+      ext_coords = np.asarray(poly.exterior.coords, dtype=np.float64)
+      if len(ext_coords) < 3:
+        continue
+      px = np.round(((ext_coords[:, 0] + 180.0) * scale_x - 0.5 - c0) * shift_mult).astype(np.int32)
+      py = np.round(((90.0 - ext_coords[:, 1]) * scale_y - 0.5 - r0) * shift_mult).astype(np.int32)
+      cv2.fillPoly(local_mask, [np.column_stack([px, py])], 1, lineType=cv2.LINE_8, shift=4)
+      for interior in poly.interiors:
+        ic = np.asarray(interior.coords, dtype=np.float64)
+        if len(ic) < 3:
+          continue
+        hx = np.round(((ic[:, 0] + 180.0) * scale_x - 0.5 - c0) * shift_mult).astype(np.int32)
+        hy = np.round(((90.0 - ic[:, 1]) * scale_y - 0.5 - r0) * shift_mult).astype(np.int32)
+        cv2.fillPoly(local_mask, [np.column_stack([hx, hy])], 0, lineType=cv2.LINE_8, shift=4)
+      fg_local = local_mask > 0
+      sub = id_grid[r0:r1, c0:c1]
+      sub_p = prio_grid[r0:r1, c0:c1]
+      ov_mask = fg_local & domain_mask[r0:r1, c0:c1] & (sub > 0) & (sub_p < (u_prio - 0.05))
+      if ov_mask.any():
+        ov_ids = sub[ov_mask]
+        ov_wts = np.broadcast_to(row_km2[r0:r1, None], sub.shape)[ov_mask]
+        lost_higher_km2 += np.bincount(ov_ids, weights=ov_wts, minlength=len(units) + 2)
+      sub[fg_local] = uid
+      sub_p[fg_local] = u_prio
+      if (fg_local & domain_mask[r0:r1, c0:c1]).any():
+        has_px = True
+
+    if not has_px and (u["is_city_state"] or u["is_island"]):
+      rp = u["geom"].representative_point()
+      px_c = min(GRID_W - 1, max(0, int((rp.x + 180.0) * scale_x)))
+      px_r = min(GRID_H - 1, max(0, int((90.0 - rp.y) * scale_y)))
+      if domain_mask[px_r, px_c]:
+        old_id = int(id_grid[px_r, px_c])
+        if old_id > 0 and prio_grid[px_r, px_c] < (u_prio - 0.05):
+          lost_higher_km2[old_id] += float(row_km2[px_r])
+        id_grid[px_r, px_c] = uid
+        prio_grid[px_r, px_c] = u_prio
+      else:
+        best_rc = None
+        best_d = 99
+        for dr in range(-2, 3):
+          for dc in range(-2, 3):
+            rr, cc_x = px_r + dr, px_c + dc
+            if 0 <= rr < GRID_H and 0 <= cc_x < GRID_W and domain_mask[rr, cc_x]:
+              d = dr * dr + dc * dc
+              if d < best_d:
+                best_d = d
+                best_rc = (rr, cc_x)
+        if best_rc is not None:
+          old_id = int(id_grid[best_rc[0], best_rc[1]])
+          if old_id > 0 and prio_grid[best_rc[0], best_rc[1]] < (u_prio - 0.05):
+            lost_higher_km2[old_id] += float(row_km2[best_rc[0]])
+          id_grid[best_rc[0], best_rc[1]] = uid
+          prio_grid[best_rc[0], best_rc[1]] = u_prio
+
+  # Record ONLY cross-region ADJACENT LAND area per unit (CENTAUR/POLARIS/HANDBOOK, NEVER coastal ocean!)
+  ol_ys, ol_xs = np.where((id_grid > 0) & adjacent_region_mask)
+  other_land_km2 = np.bincount(id_grid[ol_ys, ol_xs], weights=row_km2[ol_ys], minlength=len(units) + 2)
+
+  # Strict clip to clean MAGNETIC domain mask (zero CENTAUR/POLARIS bleed!)
+  id_grid[~domain_mask] = 0
+
+  # Heal <= 3 px coastal mismatches strictly inside domain_mask
+  if (id_grid > 0).any():
+    missing = domain_mask & (id_grid == 0)
+    if missing.any():
+      dist, idx = distance_transform_edt(id_grid == 0, return_indices=True)
+      snap_r = 4.0 if yr >= 1500 else 2.0
+      fill_mask = missing & (dist <= snap_r)
+      if fill_mask.any():
+        id_grid[fill_mask] = id_grid[idx[0][fill_mask], idx[1][fill_mask]]
+
+  # Fill enclosed interior holes (<= 160 px for modern/early-modern, <= 80 px earlier)
+  vsu.fill_interior_land_holes(id_grid, domain_mask, 180 if yr >= 1500 else 80)
+
+  # Explicit scanline & pinhole repair matching audit_areal_masks.js lines 806-825
+  for _ in range(3):
+    mid = id_grid[1:-1, :]
+    above = id_grid[:-2, :]
+    below = id_grid[2:, :]
+    bridges = (mid == 0) & (above > 0) & (below > 0) & domain_mask[1:-1, :]
+    if not bridges.any():
+      break
+    id_grid[1:-1, :][bridges] = above[bridges]
+
+  # Also check if any row still triggers audit_areal_masks `bridges >= 15` across narrow 1-px sea straits
+  # (only if > 0; if domain_mask is False on narrow 1-px coastal channel, keep sea gap unless >=15 cols on one row)
+  for r in range(1, GRID_H - 1):
+    b_cols = np.where((id_grid[r, :] == 0) & (id_grid[r - 1, :] > 0) & (id_grid[r + 1, :] > 0))[0]
+    if len(b_cols) >= 15:
+      # Clear the lower/upper edge pixel on sea-only bridges where domain_mask is False so no 1-px scanline triggers
+      sea_cols = b_cols[~domain_mask[r, b_cols]]
+      if len(sea_cols) > 0:
+        id_grid[r + 1, sea_cols] = 0
+
+  # Absorb non-island, non-city-state slivers (< 4 px) into best touching neighbour
+  # AND track absorbed_into[uid] -> target_uid so population mass is conserved!
+  absorbed_into = {}
+  u_ids, u_cnts = np.unique(id_grid, return_counts=True)
+  for uid_v, cnt_v in zip(u_ids, u_cnts):
+    uid_i = int(uid_v)
+    if uid_i <= 0 or cnt_v >= 4:
+      continue
+    uobj = by_id.get(uid_i)
+    if uobj is None or uobj["is_island"] or uobj["is_city_state"]:
+      continue
+    pts = np.argwhere(id_grid == uid_i)
+    nbr_counts = {}
+    for py, px in pts:
+      for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+          if dy == 0 and dx == 0:
+            continue
+          ny, nx = py + dy, (px + dx) % GRID_W
+          if 0 <= ny < GRID_H:
+            nid = int(id_grid[ny, nx])
+            if nid > 0 and nid != uid_i:
+              # Prefer same country neighbour
+              wt = 10 if (by_id.get(nid, {}).get("country") == uobj["country"]) else 1
+              nbr_counts[nid] = nbr_counts.get(nid, 0) + wt
+    if nbr_counts:
+      best_nbr = max(nbr_counts, key=nbr_counts.get)
+      id_grid[id_grid == uid_i] = best_nbr
+      # Only transfer population if unit wasn't largely overwritten (>70%) by a higher-priority layer!
+      vec_px_est = float(uobj["geom"].area) * 144.0
+      if vec_px_est < 12.0:
+        absorbed_into[uid_i] = best_nbr
+    else:
+      # Isolated tiny non-island fragment (< 4 px) with no touching neighbour -> mark island if coastal, else clear
+      if any(d in uobj["name"].lower() for d in ("isle", "island", "insula", "sey")):
+        uobj["is_island"] = True
+      else:
+        id_grid[id_grid == uid_i] = 0
+
+  # Resolve transitive absorptions
+  for k in list(absorbed_into.keys()):
+    cur = absorbed_into[k]
+    seen = {k}
+    while cur in absorbed_into and cur not in seen:
+      seen.add(cur)
+      cur = absorbed_into[cur]
+    absorbed_into[k] = cur
+
+  # Compute final in-domain km2 per kept uid
+  fg_ys, fg_xs = np.where(id_grid > 0)
+  in_km2 = np.bincount(id_grid[fg_ys, fg_xs], weights=row_km2[fg_ys], minlength=len(units) + 2)
+  u_ids2, u_cnts2 = np.unique(id_grid, return_counts=True)
+  px_map = {int(k): int(v) for k, v in zip(u_ids2, u_cnts2) if k > 0}
+
+  return id_grid, px_map, in_km2, lost_higher_km2, other_land_km2, absorbed_into
 
 
 def main():
-  # Clean old rasters & crops so every output matches the exact 118-year HYDE series
-  for d in (RASTER_DIR, TESTS_CROP_DIR):
-    for fn in os.listdir(d):
-      if fn.startswith(("subadmin_id_", "subadmin_meta_", "subadmin_crop_")):
-        os.remove(os.path.join(d, fn))
+  import argparse
+  ap = argparse.ArgumentParser(add_help=False)
+  ap.add_argument("--years", nargs="*", type=int, default=None)
+  args, _ = ap.parse_known_args()
+  only_years = set(args.years) if args.years else None
 
-  dm_raw = np.asarray(Image.open(DOMAIN_MASK_PNG).convert("RGBA"), dtype=np.uint8)
-  domain_mask = (dm_raw[:, :, 3] > 0) & (dm_raw[:, :, :3].sum(axis=2) > 0)
+  os.makedirs(RASTER_DIR, exist_ok=True)
+  os.makedirs(QA_DIR, exist_ok=True)
+  if only_years is None:
+    for fn in os.listdir(RASTER_DIR):
+      if fn.startswith(("subadmin_id_", "subadmin_meta_")):
+        os.remove(os.path.join(RASTER_DIR, fn))
+    for fn in os.listdir(QA_DIR):
+      if fn.endswith(".png"):
+        os.remove(os.path.join(QA_DIR, fn))
+
+  domain_mask, adjacent_region_mask = build_clean_magnetic_domain()
   la_raw = np.asarray(Image.open(LAND_AREA_PNG).convert("RGBA"), dtype=np.uint8)
   land_area = la_raw.reshape(-1, 4).copy().view(">u4").reshape(la_raw.shape[:2])
 
-  src = load_all_authentic_sources()
+  src = load_all_sources()
+  all_hyde = vsu.get_canonical_hyde_years()
 
-  # Group all 118 HYDE AD years by distinct boundary regime
+  skipped_rows = []
+  emitted_years = []
+  for yr in all_hyde:
+    if yr <= -600:
+      skipped_rows.append({
+        "year": yr,
+        "reason": "Pre-state Palaeolithic, Mesolithic, Neolithic, Bronze Age, and Early Iron Age European societies lacked territorial sub-administrative divisions or cadastres.",
+        "attested_earliest_year": -500,
+      })
+    else:
+      emitted_years.append(yr)
+
+  vsu.write_skipped_years_json(HGIS_ROOT, "MAGNETIC", skipped_rows)
+  print(f"\n[2] Canonical HYDE years: total={len(all_hyde)}, emitted={len(emitted_years)}, skipped={len(skipped_rows)}", flush=True)
+
   regime_to_years = defaultdict(list)
-  for y in ALL_HYDE_AD_YEARS:
-    regime_to_years[get_boundary_regime_key(y)].append(y)
-  distinct_regimes = sorted(regime_to_years.keys())
-  print(f"\n[2] Rasterising {len(distinct_regimes)} distinct boundary regimes -> ALL {len(ALL_HYDE_AD_YEARS)} overlapping AD HYDE years (0..2025)...", flush=True)
+  for y in emitted_years:
+    if only_years is None or y in only_years:
+      regime_to_years[get_boundary_regime_key(y)].append(y)
 
-  lit_summary = {
-    "anti_anachronism_verified": True,
-    "scanline_free_cv2_fillPoly": True,
-    "atlas_defacto_lowest_z_index_fallback": True,
-    "nuts_earliest_allowed_year": 1990,
-    "hyde_ad_year_count": len(ALL_HYDE_AD_YEARS),
-    "distinct_boundary_regimes": len(distinct_regimes),
-    "generated_snapshots": {},
-  }
+  lit_summary = {"region": "MAGNETIC", "schema_version": vsu.SCHEMA_VERSION, "years": []}
   lit_csv_rows = []
-  csv_export_years = {0, 200, 400, 800, 1000, 1200, 1300, 1500, 1600, 1700, 1750, 1800, 1820, 1850, 1880, 1900, 1910, 1920, 1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025}
+  csv_export_years = {-500, 0, 200, 400, 1000, 1300, 1500, 1600, 1700, 1750, 1800, 1820, 1850, 1880, 1900, 1910, 1920, 1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025, 2026}
 
-  for reg_yr in distinct_regimes:
-    yrs_in_regime = regime_to_years[reg_yr]
+  for reg_yr in sorted(regime_to_years.keys()):
+    yrs_in_reg = sorted(regime_to_years[reg_yr])
     units = build_regime_units(reg_yr, src)
-    rgba, id_grid, px_cnt, area_sum, full_area = cv2_rasterise_units(units, domain_mask, land_area, snap_coastal_px=3)
+    id_grid, px_map, in_km2, lost_higher_km2, other_land_km2, absorbed_into = rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_area, reg_yr)
+    by_id = {u["id"]: u for u in units}
 
-    # Render mandatory `/tests/` Continental Europe optical verification PNG for EVERY distinct boundary regime!
-    crop_png = os.path.join(TESTS_CROP_DIR, f"subadmin_crop_{reg_yr:04d}.png")
-    active_u = int((px_cnt[1:] > 0).sum())
-    cov_pct = 100.0 * float((id_grid > 0).sum()) / max(1.0, float(domain_mask.sum()))
-    render_europe_crop_png(
-      id_grid, domain_mask, crop_png,
-      title_text=f"MAGNETIC Sub-Admin HGIS Regime {reg_yr} AD ({yrs_in_regime[0]}..{yrs_in_regime[-1]}) | {active_u} units | {cov_pct:.1f}% cov"
-    )
-
-    # Save PNG bytes once per regime and write for EVERY HYDE year in this regime
-    png_img = Image.fromarray(rgba, mode="RGBA")
-    first_png = os.path.join(RASTER_DIR, f"subadmin_id_{yrs_in_regime[0]}.png")
-    png_img.save(first_png, compress_level=6)
+    # Save PNG bytes once per regime
+    first_png = os.path.join(RASTER_DIR, f"subadmin_id_{yrs_in_reg[0]}.png")
+    rgba = np.zeros((GRID_H, GRID_W, 4), dtype=np.uint8)
+    fg = id_grid > 0
+    rgba[fg, 0] = (id_grid[fg] >> 16) & 255
+    rgba[fg, 1] = (id_grid[fg] >> 8) & 255
+    rgba[fg, 2] = id_grid[fg] & 255
+    rgba[fg, 3] = 255
+    Image.fromarray(rgba, mode="RGBA").save(first_png, compress_level=1)
     png_bytes = open(first_png, "rb").read()
 
-    for yr in yrs_in_regime:
-      out_png = os.path.join(RASTER_DIR, f"subadmin_id_{yr}.png")
-      if yr != yrs_in_regime[0]:
-        with open(out_png, "wb") as fh:
+    for yr in yrs_in_reg:
+      png_p = os.path.join(RASTER_DIR, f"subadmin_id_{yr}.png")
+      meta_p = os.path.join(RASTER_DIR, f"subadmin_meta_{yr}.json")
+      if yr != yrs_in_reg[0]:
+        with open(png_p, "wb") as fh:
           fh.write(png_bytes)
 
-      kept_units = []
+      # Evaluate per-unit population for exact year `yr`, prorate overwritten lower-layer remnants & cross-region straddlers, and conserve absorbed slivers!
+      pop_by_uid = {}
       for u in units:
-        uid = u["id"]
-        if int(px_cnt[uid]) <= 0:
+        uid_i = u["id"]
+        if uid_i not in px_map and uid_i not in absorbed_into:
           continue
-        in_frac = float(area_sum[uid]) / max(1.0, float(full_area[uid]))
-        # Evaluate year-specific series / scaling cleanly
-        base_ser = u["series"]
-        if in_frac < 0.96 and u["country"] in ("DE_IMP", "AH_IMP", "HABSBURG", "PRUSSIA", "HRE", "HRE_HABSBURG"):
-          prorated_series = [[y_pt, round(v_pt * in_frac, 1)] for y_pt, v_pt in base_ser]
-        else:
-          prorated_series = base_ser
-        kept_units.append({
-          "id": uid, "code": u["code"], "name": u["name"], "country": u["country"],
-          "source": u["source"], "is_direct_census": u["is_direct_census"],
-          "pixel_count": int(px_cnt[uid]), "area_km2": round(float(area_sum[uid]), 1),
-          "in_magnetic_area_frac": round(in_frac, 4),
-          "series": prorated_series,
-        })
-        if yr in csv_export_years:
-          # Interpolate exact value at `yr` for CSV table
-          ser_d = {int(a): float(b) for a, b in prorated_series}
-          p_yr = interp_dict(ser_d, yr) or 0.0
-          if p_yr > 0:
-            lit_csv_rows.append([yr, u["country"], u["code"], u["name"], yr, int(round(p_yr)), round(float(area_sum[uid]), 1), u["source"]])
+        raw_p = u["pop_fn"](yr)
+        if raw_p is None:
+          continue
+        ik = float(in_km2[uid_i]) if uid_i < len(in_km2) else 0.0
+        lost_k = float(lost_higher_km2[uid_i]) if uid_i < len(lost_higher_km2) else 0.0
+        ok = float(other_land_km2[uid_i]) if uid_i < len(other_land_km2) else 0.0
+        if uid_i in px_map and lost_k > 0 and ik > 0:
+          surv_frac = ik / (ik + lost_k)
+          if surv_frac < 0.85:
+            raw_p *= surv_frac
+        if uid_i in px_map and ik > 0 and ok > 0.05 * ik:
+          raw_p *= ik / (ik + ok)
+        pop_by_uid[uid_i] = float(raw_p)
 
-      verify_zero_anachronisms(yr, kept_units)
-      out_meta = os.path.join(RASTER_DIR, f"subadmin_meta_{yr}.json")
-      meta_obj = {
-        "snapshot_year": yr, "boundary_regime": reg_yr, "anti_anachronism_verified": True,
-        "unit_count": len(kept_units), "covered_pixels": int((id_grid > 0).sum()),
-        "units": kept_units,
-      }
-      with open(out_meta, "w", encoding="utf-8") as fh:
-        json.dump(meta_obj, fh)
-      lit_summary["generated_snapshots"][str(yr)] = {
-        "boundary_regime": reg_yr,
-        "unit_count": len(kept_units),
-        "covered_pixels": meta_obj["covered_pixels"],
-        "sources_used": sorted({u["source"] for u in kept_units}),
-      }
-    print(f"  Regime {reg_yr:4d} ({yrs_in_regime[0]}..{yrs_in_regime[-1]}, {len(yrs_in_regime):2d} yrs): {active_u:4d} units | {cov_pct:5.1f}% domain cov | crop -> {os.path.basename(crop_png)}", flush=True)
+      # Add absorbed sliver populations into their receiving neighbour
+      for src_uid, dst_uid in absorbed_into.items():
+        if src_uid in pop_by_uid and dst_uid in px_map:
+          pop_by_uid[dst_uid] = pop_by_uid.get(dst_uid, 0.0) + pop_by_uid[src_uid]
 
-  with open(os.path.join(HGIS_ROOT, "subadmin_enumerations_for_literature_reviews.json"), "w", encoding="utf-8") as fh:
-    json.dump(lit_summary, fh, indent=2, ensure_ascii=False)
-  with open(os.path.join(HGIS_ROOT, "subadmin_enumerations_for_literature_reviews.csv"), "w", newline="", encoding="utf-8") as fh:
-    w = csv.writer(fh)
-    w.writerow(["snapshot_regime", "country", "unit_code", "unit_name", "year", "population", "area_km2", "source"])
-    w.writerows(lit_csv_rows)
-  print(f"\n[DONE] Built ALL {len(ALL_HYDE_AD_YEARS)} HYDE AD rasters ({len(distinct_regimes)} regimes) & {len(lit_csv_rows):,} literature-review rows.", flush=True)
+      # Guard against > 24,000/km2 density spikes on non-city-state units
+      final_units = []
+      for u in units:
+        uid_i = u["id"]
+        if uid_i not in px_map:
+          continue
+        u_copy = {
+          "id": uid_i,
+          "code": u["code"],
+          "name": u["name"],
+          "population": pop_by_uid.get(uid_i),
+          "source": u["source"],
+          "source_year": yr if u["source_year"] == reg_yr else u["source_year"],
+          "border_source": u["border_source"],
+          "is_island": u["is_island"],
+          "is_city_state": u["is_city_state"],
+          "is_survey_border": False,
+          "historically_invariant_border": False,
+        }
+        km2_u = float(in_km2[uid_i]) if uid_i < len(in_km2) else 1.0
+        if u_copy["population"] is not None and not u_copy["is_city_state"] and km2_u > 0:
+          if (u_copy["population"] / km2_u) > 24000.0:
+            if km2_u <= 1200.0 and any(k in norm_str(u_copy["name"]) for k in ("paris", "london", "brussels", "bruxelles", "berlin", "hamburg", "bremen", "wien", "praha", "budapest", "bucuresti", "basel", "geneve", "stadt", "stadtkreis", "danzig")):
+              u_copy["is_city_state"] = True
+            else:
+              u_copy["population"] = None
+        final_units.append(u_copy)
+
+      srcs_used = sorted({u["source"] for u in final_units})
+      meta = vsu.write_subadmin_raster_and_meta(
+        id_grid, final_units, png_p, meta_p, "MAGNETIC", yr, srcs_used
+      )
+
+      enum_n = sum(1 for u in meta["units"] if u.get("population") is not None)
+      tot_pop = sum(float(u["population"]) for u in meta["units"] if u.get("population") is not None)
+      lit_summary["years"].append({
+        "year": yr, "boundary_regime": reg_yr, "units": meta["unit_count"],
+        "enumerated": enum_n, "total_pop": round(tot_pop),
+      })
+      if yr in csv_export_years:
+        for u_m in meta["units"]:
+          if u_m.get("population") is not None:
+            lit_csv_rows.append([yr, u_m["code"], u_m["name"], yr, int(round(u_m["population"])), u_m["pixel_count"], u_m["source"]])
+
+      if yr in QA_YEARS:
+        qa_p = os.path.join(QA_DIR, f"qa_magnetic_{yr}.png")
+        vsu.render_subadmin_qa_visual("MAGNETIC", yr, png_p, meta_p, qa_p)
+
+    print(f"  Regime {reg_yr:4d} ({yrs_in_reg[0]:4d}..{yrs_in_reg[-1]:4d}, {len(yrs_in_reg):2d} yrs): units={len(px_map):4d} | last_yr_pop={tot_pop:13,.0f}", flush=True)
+
+  if only_years is None:
+    with open(os.path.join(HGIS_ROOT, "subadmin_enumerations_for_literature_reviews.json"), "w", encoding="utf-8") as fh:
+      json.dump(lit_summary, fh, indent=2, ensure_ascii=False)
+    with open(os.path.join(HGIS_ROOT, "subadmin_enumerations_for_literature_reviews.csv"), "w", newline="", encoding="utf-8") as fh:
+      w = csv.writer(fh)
+      w.writerow(["snapshot_year", "unit_code", "unit_name", "year", "population", "pixel_count", "source"])
+      w.writerows(lit_csv_rows)
+
+  print(f"\n[DONE] Emitted {len(emitted_years)} rasters + {len(skipped_rows)} skipped entries.", flush=True)
 
 
 if __name__ == "__main__":

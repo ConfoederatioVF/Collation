@@ -291,6 +291,7 @@ def build_all ():
     "colonial_caribbean_bermuda_1655_1899": {},
     "mexico_republic_19c_1820_1889": {},
     "mexico_inegi_1895_2020": {},
+    "central_america_early_republic_1778_1940": {},
     "central_america_modern_1864_2024": {},
     "greater_antilles_historic_1899_1979": {},
     "greater_antilles_modern_1935_2023": {},
@@ -491,6 +492,17 @@ def build_all ():
   }
   inegi_census_years = {"1895", "1900", "1910", "1921", "1930", "1940", "1950", "1960", "1970", "1980", "1990", "1995", "2000", "2005", "2010"}
 
+  # Historical Distrito Federal / Ciudad de Mexico (1820-1884) from INEGI EHM 2014 Cuadro 1.54 (explicitly referenced by Cuadro 1.27 note a)
+  add_unit(mx_19c, "mx_distrito_federal",
+           "Ciudad de México / Distrito Federal (pre-1895 historical series)", "Mexico", "federal_district",
+           {
+             "1820": 179830, "1838": 205430, "1842": 200000, "1846": 200000,
+             "1852": 170000, "1856": 185000, "1857": 200000, "1862": 210327,
+             "1869": 230000, "1870": 225000, "1880": 250000, "1882": 338000,
+             "1884": 300000,
+           },
+           ["inegi_ehm_2014", "navarro_noriega_1820", "garcia_cubas_1884"])
+
   # Historical Territorio de Baja California (unified 1895, 1900, 1910 before 1917/1921 North/South split)
   add_unit(mx_mod, "mx_territorio_baja_california_unified",
            "Territorio de Baja California (Unified North + South, pre-1917)", "Mexico", "historical_territory",
@@ -646,6 +658,34 @@ def build_all ():
     add_unit(cam, "bz_" + slugify(nm), f"{nm} District", "Belize", "district", yrs, ["sib_belize_censuses"])
   add_unit(cam, "bz_colony_1901_1931", "British Honduras (Colony Total, pre-district series)", "Belize", "colony",
            {"1901": 37479, "1911": 40458, "1931": 51347}, ["sib_belize_censuses", "kuczynski_1953_west_indies"])
+
+  # 6h. Early Independence & Federal Republic National Benchmarks (1778 colonial base -> earliest verified national census)
+  ca_early_reg = data["central_america_early_republic_1778_1940"]
+  ca_early_specs = [
+    ("ca_early_guatemala", "State / Republic of Guatemala", "Guatemala",
+     {"1778": 398575, "1898": sum(u["years"]["1898"] for u in cam.values() if u["admin_country"] == "Guatemala" and "1898" in u["years"])},
+     ["juarros_1808_guatemala", "hall_perez_brignoli_2003", "ine_guatemala_censuses"]),
+    ("ca_early_el_salvador", "State / Republic of El Salvador", "El Salvador",
+     {"1778": 117436, "1930": sum(u["years"]["1930"] for u in cam.values() if u["admin_country"] == "El Salvador" and "1930" in u["years"])},
+     ["juarros_1808_guatemala", "hall_perez_brignoli_2003", "digestyc_bcr_elsalvador_censuses"]),
+    ("ca_early_honduras", "State / Republic of Honduras", "Honduras",
+     {"1778": 88143, "1881": sum(u["years"]["1881"] for u in cam.values() if u["admin_country"] == "Honduras" and "1881" in u["years"])},
+     ["juarros_1808_guatemala", "hall_perez_brignoli_2003", "ine_honduras_censuses"]),
+    ("ca_early_nicaragua", "State / Republic of Nicaragua", "Nicaragua",
+     {"1778": 117396, "1940": sum(u["years"]["1940"] for u in cam.values() if u["admin_country"] == "Nicaragua" and "1940" in u["years"])},
+     ["juarros_1808_guatemala", "hall_perez_brignoli_2003", "inide_nicaragua_censuses"]),
+    ("ca_early_costa_rica", "State / Republic of Costa Rica", "Costa Rica",
+     {"1778": 24536, "1864": sum(u["years"]["1864"] for u in cam.values() if u["admin_country"] == "Costa Rica" and "1864" in u["years"])},
+     ["juarros_1808_guatemala", "hall_perez_brignoli_2003", "inec_costarica_censuses"]),
+    ("ca_early_panama", "Departamento del Istmo (Panama)", "Panama",
+     {"1778": 59044, "1911": sum(u["years"]["1911"] for u in cam.values() if u["admin_country"] == "Panama" and "1911" in u["years"])},
+     ["jaen_suarez_1978_panama", "inec_panama_censuses"]),
+    ("ca_early_belize", "British Honduras Settlement", "Belize",
+     {"1790": 2493, "1816": 3824, "1861": 25635},
+     ["sib_belize_censuses", "kuczynski_1953_west_indies"]),
+  ]
+  for uk, nm, ac, yrs, srcs in ca_early_specs:
+    add_unit(ca_early_reg, uk, nm, ac, "state_or_colony", yrs, srcs)
 
   # =========================================================================
   # 7. GREATER ANTILLES HISTORIC REGIMES (1899–1979)
@@ -1089,6 +1129,14 @@ SOURCES_BIB = {
     "publisher": "F. Schoell, Paris",
     "url": "https://archive.org/details/essaipolitiquesu01humb",
     "coverage": "1803 estimated population of the 12 Intendancies and Provincias Internas of New Spain (total 5,837,100)"
+  },
+  "navarro_noriega_1820": {
+    "author": "Navarro y Noriega, Fernando",
+    "title": "Memoria sobre la población del Reino de Nueva España",
+    "year": 1820,
+    "publisher": "Oficina de Juan Bautista de Arizpe, México (compiled in INEGI EHM 2014 Cuadro 1.54)",
+    "url": "https://www.inegi.org.mx/contenidos/productos/prod_serv/contenidos/espanol/bvinegi/productos/nueva_estruc/HyM2014/1.%20Poblacion.pdf",
+    "coverage": "1820 late-colonial/early-independence Mexico City and New Spain population benchmark (179,830 for Ciudad de México)"
   },
   "busto_1880_estadistica": {
     "author": "Busto, Emiliano",

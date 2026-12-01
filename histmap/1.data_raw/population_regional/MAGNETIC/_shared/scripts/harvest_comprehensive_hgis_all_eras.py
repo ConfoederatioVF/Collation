@@ -131,13 +131,6 @@ def main():
   for url, rel in gh_files:
     download_file(url, rel)
 
-  print("\n=== 4. Historical Basemaps (1500-1994 Period-Authentic European Polity Borders) ===", flush=True)
-  hb_years = ["1500", "1600", "1700", "1783", "1800", "1815", "1880", "1900", "1914", "1920", "1930", "1938", "1945", "1960", "1994"]
-  for y in hb_years:
-    download_file(
-      f"https://raw.githubusercontent.com/aourednik/historical-basemaps/master/geojson/world_{y}.geojson",
-      f"historical_basemaps/world_{y}.geojson"
-    )
   print("\n[DONE] Comprehensive HGIS raw download pass complete.", flush=True)
 
 

@@ -407,20 +407,36 @@
         let src_path = fs.existsSync(dst_path) ? dst_path : (fs.existsSync(fallback_path) ? fallback_path : null);
         if (!src_path) continue;
 
+        let az_t = active_zones_series[t];
         let base_png = PNG.sync.read(fs.readFileSync(src_path));
         let base_dv = new DataView(base_png.data.buffer, base_png.data.byteOffset, base_png.data.byteLength);
         let cal_arr = temporally_smoothed[t];
         let comb_arr = new Float32Array(ctx.n_valid);
+        let has_legacy_pre_ad = false;
+        let legacy_az = (yr <= 0 && az_t) ? new Int32Array(ctx.n_valid).fill(-1) : null;
         let sum_val = 0;
         let u_arr = urban_series[t];
+        let zt_t = zone_targets_series[t] || [];
 
         for (let i = 0; i < ctx.n_valid; i++) {
           let r_v = (cal_arr[i] > 0) ? cal_arr[i] : 0;
+          let zid = (az_t) ? az_t[i] : -1;
+          let zt = (zid >= 0) ? zt_t[zid] : null;
 
-          comb_arr[i] = (yr <= 0) ? Math.max(r_v, u_arr[i]) : r_v;
+          if (zt && zt.is_subadmin) {
+            let u_sc = Number.isFinite(zt.settled_scale) ? zt.settled_scale : 1.0;
+
+            comb_arr[i] = (zt.target_pop === 0) ? 0 : ((yr >= 1975) ? r_v : (r_v + u_arr[i]*u_sc));
+          } else {
+            comb_arr[i] = (yr <= 0) ? Math.max(r_v, u_arr[i]) : r_v;
+            if (legacy_az && zid >= 0) {
+              legacy_az[i] = zid;
+              has_legacy_pre_ad = true;
+            }
+          }
         }
-        if (yr <= 0 && active_zones_series[t] && w_int_series[t])
-          global.ViscountSubstrataMosaic.conserveZoneTargetsInteriorPinned(comb_arr, active_zones_series[t], w_int_series[t], zone_targets_series[t]);
+        if (yr <= 0 && has_legacy_pre_ad && legacy_az && w_int_series[t])
+          global.ViscountSubstrataMosaic.conserveZoneTargetsInteriorPinned(comb_arr, legacy_az, w_int_series[t], zt_t);
 
         for (let i = 0; i < ctx.n_valid; i++) {
           let idx = ctx.valid_indices[i];

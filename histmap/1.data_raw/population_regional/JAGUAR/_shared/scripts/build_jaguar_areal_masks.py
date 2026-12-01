@@ -666,7 +666,7 @@ def main ():
   # =========================================================================
   ch8_zones = [
     {"id": "british_honduras_settlement", "name": "British Honduras Logwood Settlement", "geom": bh_col, "source_hgis": "OHM_Settlement_British_Honduras_1841", "population": {"1524": 15000, "1650": 8000, "1750": 4500, "1790": 3800, "1821": 5200}},
-    {"id": "mosquitia_coast", "name": "Mosquitia Coast (Mosquito Kingdom)", "geom": mosq_col, "source_hgis": "HGIS_Indias_Taguzgalpa_Tologalpa+HydroBASINS_L6", "population": {"1524": 160000, "1650": 48000, "1750": 42000, "1790": 46000, "1821": 52000}},
+    {"id": "mosquitia_coast", "name": "Mosquitia Coast (Mosquito Kingdom)", "geom": mosq_col, "source_hgis": "HGIS_Indias_Taguzgalpa_Tologalpa+OHM_Mosquito_Kingdom", "population": {"1524": 160000, "1650": 48000, "1750": 42000, "1790": 46000, "1821": 52000}},
     {"id": "cgg_ciudad_real_chiapas", "name": "Intendencia de Ciudad Real de Chiapas (Guatemala until 1824)", "geom": chiapas_col, "source_hgis": "HGIS_Indias_PRGUCH00", "population": {"1524": 390000, "1650": 92000, "1778": 69253, "1800": 98000, "1821": 118000}},
     {"id": "cgg_guatemala_verapaz", "name": "Provincia de Guatemala Core & Verapaz", "geom": guat_peten_col, "source_hgis": "HGIS_Indias_PRGUGU00_FRGUMOCH", "population": {"1524": 1250000, "1650": 260000, "1778": 366000, "1800": 455000, "1821": 535000}},
     {"id": "cgg_san_salvador_sonsonate", "name": "Intendencia de San Salvador & Sonsonate", "geom": p90("PRGUSS00"), "source_hgis": "HGIS_Indias_PRGUSS00", "population": {"1524": 460000, "1650": 85000, "1778": 146684, "1800": 195000, "1821": 248000}},

@@ -557,12 +557,43 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       if (!audit_subadmin)
         return { missing_count: missing.length, present: true, raster_count: files.length, skipped_count: skipped_map.size };
 
-      //Validate QA visual PNGs directory and separate read-only auditor sign-off
+      //Validate QA visual PNGs directory, plot geometry/deadspace, and separate read-only auditor sign-off
       let qa_dir = path.join(sub_dir, "qa_visuals");
       let qa_pngs = fs.existsSync(qa_dir) ?
         fs.readdirSync(qa_dir).filter(function (arg0_f) { return /\.png$/i.test(arg0_f); }) : [];
       if (policy.require_subadmin_visual_qa_pngs !== false && yrs.size > 0 && qa_pngs.length === 0)
         errors.push(`[SUBADMIN_QA_PNG] Missing visual QA renders in ${qa_dir}.`);
+
+      let max_qa_aspect = Number(policy.max_qa_aspect_ratio || 3.0);
+      let max_qa_white = Number(policy.max_qa_white_deadspace_ratio || 0.72);
+      let min_qa_long = Number(policy.min_qa_long_edge_px || 900);
+      let min_qa_short = Number(policy.min_qa_short_edge_px || 420);
+      for (let q = 0; q < qa_pngs.length; q++) {
+        let qp = path.join(qa_dir, qa_pngs[q]);
+        try {
+          let qraw = await sharp(qp).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+          let qw = qraw.info.width;
+          let qh = qraw.info.height;
+          let qbuf = qraw.data;
+          let q_long = Math.max(qw, qh);
+          let q_short = Math.min(qw, qh);
+          let q_aspect = q_long/Math.max(1, q_short);
+          let white_px = 0;
+          let total_qpx = qw*qh;
+          for (let p = 0; p < total_qpx; p++) {
+            let off = p*3;
+            if (qbuf[off] >= 250 && qbuf[off + 1] >= 250 && qbuf[off + 2] >= 250) white_px++;
+          }
+          let white_ratio = white_px/Math.max(1, total_qpx);
+          if (q_long < min_qa_long || q_short < min_qa_short || q_aspect > max_qa_aspect || white_ratio > max_qa_white) {
+            errors.push(
+              `[SUBADMIN_QA_DISTORTED] QA visual ${qa_pngs[q]} failed clarity check (${qw}x${qh}, aspect=${q_aspect.toFixed(2)}, white=${(white_ratio*100).toFixed(1)}%).`
+            );
+          }
+        } catch (err) {
+          errors.push(`[SUBADMIN_QA_DISTORTED] Failed reading QA visual ${qa_pngs[q]}: ${err.message}`);
+        }
+      }
 
       let signoff_path = path.join(sub_dir, "subadmin_audit_signoff.json");
       if (options.require_subadmin_signoff) {
@@ -592,10 +623,14 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       }
 
       //Inspect every non-skipped year metadata + paired PNG raster
+      let domain_grid = this.buildProjectDomainGrid(project_dir, viscount_audit_utils.findSveaRoot(project_dir));
       let sorted_yrs = Array.from(yrs).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
       let kiepert_cutoff = Number(policy.forbid_cross_era_kiepert_after_year || 650);
+      let max_box_fill = Number(policy.max_subadmin_unit_bbox_fill || 0.94);
       let max_dup_pop = Number(policy.max_duplicate_identical_pop_units || 3);
       let max_density = Number(policy.max_sliver_pop_density_per_km2 || 25000);
+      let max_outside_leak = Number(policy.max_outside_domain_leak_ratio || 0.35);
+      let min_modern_enum = Number(policy.min_modern_enumerated_unit_ratio || 0.50);
       let min_non_island_px = Number(policy.min_non_island_unit_px || 4);
       let max_border_iou = Number(policy.max_modern_border_edge_iou_pre1945 || 0.62);
       let scanline_err_count = 0;
@@ -639,6 +674,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         }
 
         let anach_reported = 0;
+        let enumerated_units = 0;
         let nonlatin_reported = 0;
         for (let u = 0; u < units.length; u++) {
           let unit = units[u] || {};
@@ -675,11 +711,21 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
             }
           }
 
-          let upop = Number(unit.population !== undefined ? unit.population : (unit.pop !== undefined ? unit.pop : unit.target_pop));
-          if (Number.isFinite(upop) && upop >= 1000 && Math.round(upop) % 1000 === 0) {
-            let pk = Math.round(upop);
-            pop_hist.set(pk, (pop_hist.get(pk) || 0) + 1);
+          let raw_upop = unit.population !== undefined ? unit.population : (unit.pop !== undefined ? unit.pop : unit.target_pop);
+          if (raw_upop !== null && raw_upop !== undefined && Number.isFinite(Number(raw_upop))) {
+            enumerated_units++;
+            let upop = Number(raw_upop);
+            if (upop >= 1000 && Math.round(upop) % 1000 === 0) {
+              let pk = Math.round(upop);
+              pop_hist.set(pk, (pop_hist.get(pk) || 0) + 1);
+            }
           }
+        }
+
+        if (yr >= 1900 && (enumerated_units/units.length) < min_modern_enum) {
+          errors.push(`[SUBADMIN_UNPOPULATED_MODERN] Modern year ${yr} has only ${enumerated_units}/${units.length} enumerated units (< ${(min_modern_enum*100).toFixed(0)}%).`);
+        } else if (yr >= 1700 && yr < 1900 && enumerated_units === 0) {
+          warnings.push(`[SUBADMIN_UNPOPULATED_EARLY_MODERN] Year ${yr} has 0/${units.length} enumerated units; verify no contemporaneous census/revision exists.`);
         }
 
         pop_hist.forEach(function (arg0_cnt, arg1_val) {
@@ -698,6 +744,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         }
 
         let px_counts = new Map();
+        let unit_bounds = new Map();
         let area_km2_map = new Map();
         let row_cos_table = new Float64Array(h);
         for (let r = 0; r < h; r++) {
@@ -710,6 +757,8 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         let max_r = -1;
         let min_c = w;
         let max_c = -1;
+        let outside_dom_px = 0;
+        let total_fg_px = 0;
         for (let r = 0; r < h; r++) {
           let row_off = r*w;
           let cell_km2 = row_cos_table[r];
@@ -720,12 +769,23 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
             let uid = (buf[p4] << 16) | (buf[p4 + 1] << 8) | buf[p4 + 2];
             if (uid === 0) continue;
             id_grid[idx] = uid;
+            total_fg_px++;
+            if (domain_grid && domain_grid[idx] === 0) outside_dom_px++;
             if (r < min_r) min_r = r;
             if (r > max_r) max_r = r;
             if (c < min_c) min_c = c;
             if (c > max_c) max_c = c;
             px_counts.set(uid, (px_counts.get(uid) || 0) + 1);
             area_km2_map.set(uid, (area_km2_map.get(uid) || 0) + cell_km2);
+            let ub = unit_bounds.get(uid);
+            if (!ub) {
+              unit_bounds.set(uid, [r, r, c, c]);
+            } else {
+              if (r < ub[0]) ub[0] = r;
+              if (r > ub[1]) ub[1] = r;
+              if (c < ub[2]) ub[2] = c;
+              if (c > ub[3]) ub[3] = c;
+            }
           }
         }
 
@@ -734,14 +794,25 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           continue;
         }
 
-        //Check horizontal single-row interior scanline gaps
+        if (domain_grid && total_fg_px >= 100 && (outside_dom_px/total_fg_px) > max_outside_leak) {
+          errors.push(
+            `[SUBADMIN_DOMAIN_LEAK] Year ${yr} spills ${((outside_dom_px/total_fg_px)*100).toFixed(1)}% of pixels outside regional domain mask (> ${(max_outside_leak*100).toFixed(0)}%).`
+          );
+        }
+
+        //Check horizontal single-row interior scanline gaps & isolated enclosed pinholes
+        let pinhole_count = 0;
         let scanline_gaps = 0;
         for (let r = min_r + 1; r < max_r; r++) {
           let row_off = r*w;
           let bridges = 0;
           for (let c = min_c; c <= max_c; c++) {
-            if (id_grid[row_off + c] === 0 && id_grid[row_off - w + c] !== 0 && id_grid[row_off + w + c] !== 0)
+            let idx = row_off + c;
+            if (id_grid[idx] === 0 && id_grid[idx - w] !== 0 && id_grid[idx + w] !== 0) {
               bridges++;
+              if (c > 0 && c + 1 < w && id_grid[idx - 1] !== 0 && id_grid[idx + 1] !== 0)
+                pinhole_count++;
+            }
           }
           if (bridges >= 15) scanline_gaps++;
         }
@@ -749,8 +820,12 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           scanline_err_count++;
           errors.push(`[SUBADMIN_SCANLINE] Year ${yr} subadmin_id_${yr}.png exhibits ${scanline_gaps} horizontal scanline gap row(s).`);
         }
+        if (pinhole_count > 12) {
+          errors.push(`[SUBADMIN_HOLE] Year ${yr} subadmin_id_${yr}.png contains ${pinhole_count} enclosed interior pinhole gaps (> 12).`);
+        }
 
-        //Check sliver sizes, density explosions, and unmapped pixel IDs
+        //Check sliver sizes, synthetic bounding-box divisions, density explosions, and unmapped pixel IDs
+        let box_errs = 0;
         let sliver_errs = 0;
         let density_errs = 0;
         px_counts.forEach(function (arg0_px, arg1_uid) {
@@ -763,6 +838,18 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           if (!uobj.is_island && !uobj.is_city_state && arg0_px < min_non_island_px) {
             if (sliver_errs++ < 3)
               errors.push(`[SUBADMIN_SLIVER] Year ${yr} non-island unit "${uobj.name || arg1_uid}" is only ${arg0_px} px (< ${min_non_island_px}).`);
+          }
+          if (arg0_px >= 80 && !uobj.is_island && !uobj.is_city_state && !uobj.is_survey_border && !uobj.historically_invariant_border) {
+            let ub = unit_bounds.get(arg1_uid);
+            if (ub) {
+              let span_c = ub[3] - ub[2] + 1;
+              if (span_c < w*0.5) {
+                let bfill = arg0_px/Math.max(1, (ub[1] - ub[0] + 1)*span_c);
+                if (bfill > max_box_fill && box_errs++ < 3) {
+                  errors.push(`[SUBADMIN_BOX_CUT] Year ${yr} unit "${uobj.name || arg1_uid}" has rectangular bbox fill ${bfill.toFixed(3)} (> ${max_box_fill}).`);
+                }
+              }
+            }
           }
           let upop = Number(uobj.population !== undefined ? uobj.population : (uobj.pop !== undefined ? uobj.pop : uobj.target_pop));
           let km2 = area_km2_map.get(arg1_uid) || 1;
@@ -814,6 +901,67 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         scanline_err_count: scanline_err_count,
         skipped_count: skipped_map.size
       };
+    },
+
+    /**
+     * Builds a `4320x2160` boolean grid of the project's unioned `domain_mask_png` (or `macro_mask`).
+     * @alias areal_masks_auditor.buildProjectDomainGrid
+     *
+     * @param {string} arg0_project_dir
+     * @param {string} arg1_svea_root
+     *
+     * @returns {Uint8Array|null}
+     */
+    buildProjectDomainGrid (arg0_project_dir, arg1_svea_root) {
+      //Convert from parameters
+      let project_dir = arg0_project_dir;
+      let svea_root = arg1_svea_root;
+
+      //Guard clauses
+      if (!project_dir || !fs.existsSync(project_dir)) return null;
+
+      //Declare local instance variables
+      let files = fs.readdirSync(project_dir).sort();
+      let manifest_path = "";
+
+      //Function body
+      for (let i = 0; i < files.length; i++)
+        if (/areal_masks.*\.json5?$/i.test(files[i])) {
+          manifest_path = path.join(project_dir, files[i]);
+          break;
+        }
+      if (!manifest_path) return null;
+
+      let data = viscount_audit_utils.loadJsonOrJson5(manifest_path);
+      let mask_paths = [];
+      let srcs = data.substrata_sources || {};
+      let skeys = Object.keys(srcs);
+      for (let i = 0; i < skeys.length; i++) {
+        let s = srcs[skeys[i]];
+        if (s && s.domain_mask_png) mask_paths.push(s.domain_mask_png);
+      }
+      if (mask_paths.length === 0 && data.macro_mask && data.macro_mask.mask_path)
+        mask_paths.push(data.macro_mask.mask_path);
+      if (mask_paths.length === 0) return null;
+
+      let grid = new Uint8Array(4320*2160);
+      let loaded_any = false;
+      for (let i = 0; i < mask_paths.length; i++) {
+        let rel = mask_paths[i];
+        let abs_p = path.isAbsolute(rel) ? rel : (svea_root ? path.join(svea_root, rel) : path.join(project_dir, rel));
+        if (!fs.existsSync(abs_p)) continue;
+        let png = viscount_audit_utils.decodeRgbaPng(abs_p);
+        if (png.width !== 4320 || png.height !== 2160) continue;
+        loaded_any = true;
+        for (let px = 0; px < 4320*2160; px++) {
+          let p4 = px*4;
+          if (png.data[p4 + 3] > 0 && (png.data[p4] | png.data[p4 + 1] | png.data[p4 + 2]) !== 0)
+            grid[px] = 1;
+        }
+      }
+
+      //Return statement
+      return loaded_any ? grid : null;
     },
 
     /**

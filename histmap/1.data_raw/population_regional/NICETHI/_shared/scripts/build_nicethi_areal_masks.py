@@ -854,22 +854,9 @@ def main():
         out[best_k] = u_union(out[best_k], p)
     return out
 
-  # Load Nunn-Murdock 1959 Ethnographic Atlas (844 ethnic/cultural polygons)
-  murdock_raw = load_gj(os.path.join(SCRAPED_DIR, "precolonial_ethnographic", "nunn_murdock_1959_ethnographic_atlas.geojson"))
+  # Historical ethno-regional fallback helpers (stubbed to None; OHM + atlas_dejure supersede)
   murdock_by_cg = defaultdict(list)
   murdock_by_nm = defaultdict(list)
-  for pr, g in murdock_raw:
-    if not g.intersects(full_land):
-      continue
-    gc = safe_geom(g.intersection(full_land))
-    if gc is None:
-      continue
-    cg = norm_str(pr.get("CultureGrp") or pr.get("Cultgrp_30")).lower()
-    nm = norm_str(pr.get("NAME") or pr.get("Name_Displ")).lower()
-    if cg:
-      murdock_by_cg[cg].append(gc)
-    if nm:
-      murdock_by_nm[nm].append(gc)
 
   def M_cg(*kws):
     gs = []

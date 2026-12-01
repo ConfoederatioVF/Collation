@@ -180,7 +180,18 @@
 
       //Function body
       let is_ghsl_era = Boolean(options.is_ghsl_era !== undefined ? options.is_ghsl_era : (year >= 1975));
+      let orig_len = Array.isArray(zone_targets_by_id) ? zone_targets_by_id.length : 0;
+      let orig_rural = new Float64Array(orig_len);
+      let orig_total = new Float64Array(orig_len);
+      let claimed_rural = new Float64Array(orig_len);
+      let claimed_total = new Float64Array(orig_len);
       let scaled_units = 0;
+
+      for (let z = 0; z < orig_len; z++) {
+        let zt = zone_targets_by_id[z] || {};
+        orig_rural[z] = Number.isFinite(Number(zt.rural_target_pop)) ? Number(zt.rural_target_pop) : 0;
+        orig_total[z] = Number.isFinite(Number(zt.target_pop)) ? Number(zt.target_pop) : 0;
+      }
 
       snap.unit_pixels.forEach(function (arg0_pixels, arg1_uid) {
         let u = snap.unit_by_id.get(arg1_uid);
@@ -225,15 +236,20 @@
         if (active_zone_of_v && zone_targets_by_id) {
           let z_id = zone_targets_by_id.length;
           zone_targets_by_id.push({
+            is_subadmin: true,
             rural_target_pop: rural_target_pop,
             settled_scale: settled_scale,
             target_pop: target_pop
           });
+          let per_px_rural = rural_target_pop/dom_v.length;
+          let per_px_total = target_pop/dom_v.length;
           for (let i = 0; i < dom_v.length; i++) {
             let v_idx = dom_v[i];
             let prev_z = active_zone_of_v[v_idx];
-            if (prev_z >= 0 && zone_targets_by_id[prev_z] && zone_targets_by_id[prev_z].target_pop > 0 && dom_v.length > 0)
-              zone_targets_by_id[prev_z].target_pop = Math.max(0, zone_targets_by_id[prev_z].target_pop - target_pop/dom_v.length);
+            if (prev_z >= 0 && prev_z < orig_len) {
+              claimed_rural[prev_z] += per_px_rural;
+              claimed_total[prev_z] += per_px_total;
+            }
             active_zone_of_v[v_idx] = z_id;
           }
         }
@@ -270,6 +286,16 @@
         }
         scaled_units++;
       });
+
+      for (let z = 0; z < orig_len; z++) {
+        if (claimed_total[z] <= 0 && claimed_rural[z] <= 0) continue;
+        let zt = zone_targets_by_id[z];
+        if (!zt) continue;
+        if (orig_rural[z] > 0)
+          zt.rural_target_pop = (orig_rural[z] > claimed_rural[z]) ? (orig_rural[z] - claimed_rural[z]) : -1;
+        if (orig_total[z] > 0)
+          zt.target_pop = Math.max(1e-3, orig_total[z] - claimed_total[z]);
+      }
 
       //Return statement
       return { applied: scaled_units > 0, scaled_units: scaled_units };
