@@ -12,6 +12,7 @@
    * @class StadesterPartitionIO
    */
   global.StadesterPartitionIO = class {
+    static _cached_andean_amazon_split = null;
     static _cached_registry = null;
     static _cached_registry_path = "";
 
@@ -22,13 +23,16 @@
      * @param {Object} arg0_city
      * @param {string} [arg1_city_key]
      * @param {Object} [arg2_registry]
+     * @param {Object} [arg3_options]
+     *  @param {boolean} [arg3_options.enforce_geographic_rescope=false]
      *
      * @returns {Object} Registry project descriptor `{ order, z_priority, key, slug, shard_prefix, shard_file }`
      */
-    static assignCityToViscountRegion (arg0_city, arg1_city_key, arg2_registry) {
+    static assignCityToViscountRegion (arg0_city, arg1_city_key, arg2_registry, arg3_options) {
       //Convert from parameters
       let city = arg0_city;
       let city_key = (arg1_city_key) ? String(arg1_city_key) : "";
+      let options = (arg3_options) ? arg3_options : {};
       let registry = (arg2_registry) ? arg2_registry : this.loadPrecedenceRegistry();
 
       //Declare local instance variables
@@ -47,18 +51,6 @@
       }
 
       //Function body
-      //1. Explicit Viscount regional tag assigned during gazetteer loading (respects z_priority)
-      if (city && city.viscount_project) {
-        let proj_key = String(city.viscount_project).toUpperCase();
-        if (by_key[proj_key])
-          return by_key[proj_key];
-      }
-
-      //2. Key-specific overrides for uncoordinated entries lacking ISO/country suffix
-      explicit_key = (city && city.key) ? String(city.key) : city_key;
-      if (explicit_key && explicit_overrides[explicit_key] && by_key[explicit_overrides[explicit_key]])
-        return by_key[explicit_overrides[explicit_key]];
-
       let lookupCountryToken = function (arg0_norm_token) {
         if (!arg0_norm_token) return null;
         if (arg0_norm_token === "georgia" && city && Array.isArray(city.coords) && city.coords.length >= 2) {
@@ -73,6 +65,11 @@
           if (Number.isFinite(lat) && Number.isFinite(lng) && lng >= 134.5 && lat <= 1.0 && by_key.AUSTRAL)
             return by_key.AUSTRAL;
         }
+        if (arg0_norm_token === "bolivia" || arg0_norm_token === "peru") {
+          let coords = (city && Array.isArray(city.coords) && city.coords.length >= 2) ? city.coords : null;
+          let target_key = StadesterPartitionIO.resolveAndeanAmazonRegion(arg0_norm_token, coords);
+          if (by_key[target_key]) return by_key[target_key];
+        }
         for (let i = 0; i < prefixes.length; i++)
           if (arg0_norm_token.startsWith(prefixes[i].prefix) && by_key[prefixes[i].key])
             return by_key[prefixes[i].key];
@@ -81,7 +78,19 @@
         return null;
       };
 
-      //3. Normalised country field lookup (including Georgia and New Guinea geographic splits)
+      //1. Explicit Viscount regional tag assigned during gazetteer loading (bypassed if enforce_geographic_rescope is set)
+      if (!options.enforce_geographic_rescope && city && city.viscount_project) {
+        let proj_key = String(city.viscount_project).toUpperCase();
+        if (by_key[proj_key])
+          return by_key[proj_key];
+      }
+
+      //2. Key-specific overrides for uncoordinated entries lacking ISO/country suffix
+      explicit_key = (city && city.key) ? String(city.key) : city_key;
+      if (explicit_key && explicit_overrides[explicit_key] && by_key[explicit_overrides[explicit_key]])
+        return by_key[explicit_overrides[explicit_key]];
+
+      //3. Normalised country field lookup (including Georgia, New Guinea, and Andean/Amazonian Bolivia & Peru splits)
       if (city && city.country) {
         norm_country = this.normaliseCountryString(city.country);
         let resolved_proj = lookupCountryToken(norm_country);
@@ -181,6 +190,147 @@
 
       //Return statement
       return Boolean(this.resolveDatasetTarget(path_or_dir));
+    }
+
+
+    /**
+     * Loads and caches `histmap/2.data_cleaning/population_Stadester/config/andean_amazon_split.json`.
+     * @alias StadesterPartitionIO.loadAndeanAmazonSplit
+     *
+     * @param {string} [arg0_split_path]
+     *
+     * @returns {Object|null}
+     */
+    static loadAndeanAmazonSplit (arg0_split_path) {
+      //Convert from parameters
+      let split_path = arg0_split_path;
+
+      //Guard clauses
+      if (this._cached_andean_amazon_split && !split_path)
+        return this._cached_andean_amazon_split;
+
+      //Declare local instance variables
+      let candidate_paths = [];
+      let resolved_path = "";
+
+      //Function body
+      if (split_path && fs.existsSync(split_path)) {
+        resolved_path = path.resolve(split_path);
+      } else {
+        candidate_paths = [
+          path.join(__dirname, "config", "andean_amazon_split.json"),
+          path.resolve("./histmap/2.data_cleaning/population_Stadester/config/andean_amazon_split.json")
+        ];
+        if (typeof global.h2 !== "undefined")
+          candidate_paths.unshift(path.resolve(`${global.h2}/population_Stadester/config/andean_amazon_split.json`));
+        for (let i = 0; i < candidate_paths.length; i++)
+          if (fs.existsSync(candidate_paths[i])) {
+            resolved_path = candidate_paths[i];
+            break;
+          }
+      }
+
+      if (!resolved_path) return null;
+
+      try {
+        let parsed = JSON.parse(fs.readFileSync(resolved_path, "utf8"));
+        if (!split_path) this._cached_andean_amazon_split = parsed;
+
+        //Return statement
+        return parsed;
+      } catch (e) {
+        console.error(`[StadesterPartitionIO] Failed to parse ${resolved_path}:`, e);
+
+        //Return statement
+        return null;
+      }
+    }
+
+
+    /**
+     * Resolves whether a Bolivia or Peru settlement belongs to `PRETA` (Amazonian) or `QUIPU` (Andean/Coastal).
+     * @alias StadesterPartitionIO.resolveAndeanAmazonRegion
+     *
+     * @param {string} arg0_country_norm
+     * @param {Array<number>|null} arg1_coords
+     *
+     * @returns {string}
+     */
+    static resolveAndeanAmazonRegion (arg0_country_norm, arg1_coords) {
+      //Convert from parameters
+      let coords = Array.isArray(arg1_coords) && arg1_coords.length >= 2 ? arg1_coords : null;
+      let country_norm = String(arg0_country_norm || "").trim().toLowerCase();
+
+      //Declare local instance variables
+      let amz_key = (country_norm === "peru") ? "peru_amazon" : "bolivia_amazon";
+      let and_key = (country_norm === "peru") ? "peru_andean" : "bolivia_andean";
+      let split_data = this.loadAndeanAmazonSplit();
+
+      //Guard clauses
+      if (!coords || !Number.isFinite(Number(coords[0])) || !Number.isFinite(Number(coords[1])))
+        return "QUIPU";
+      if (!split_data || !split_data.polygons)
+        return "QUIPU";
+
+      //Function body
+      let lat = Number(coords[0]);
+      let lng = Number(coords[1]);
+      let pointInRing = function (arg0_lng, arg1_lat, arg2_ring) {
+        let inside = false;
+        for (let i = 0, j = arg2_ring.length - 1; i < arg2_ring.length; j = i++) {
+          let xi = arg2_ring[i][0];
+          let xj = arg2_ring[j][0];
+          let yi = arg2_ring[i][1];
+          let yj = arg2_ring[j][1];
+          if (((yi > arg1_lat) !== (yj > arg1_lat)) && (arg0_lng < ((xj - xi)*(arg1_lat - yi)/(yj - yi + 1e-18) + xi)))
+            inside = !inside;
+        }
+        return inside;
+      };
+      let pointInGeom = function (arg0_lng, arg1_lat, arg2_geom) {
+        if (!arg2_geom) return false;
+        if (arg2_geom.type === "Polygon") {
+          if (!pointInRing(arg0_lng, arg1_lat, arg2_geom.coordinates[0])) return false;
+          for (let h = 1; h < arg2_geom.coordinates.length; h++)
+            if (pointInRing(arg0_lng, arg1_lat, arg2_geom.coordinates[h])) return false;
+          return true;
+        }
+        if (arg2_geom.type === "MultiPolygon") {
+          for (let p = 0; p < arg2_geom.coordinates.length; p++) {
+            let rings = arg2_geom.coordinates[p];
+            if (!pointInRing(arg0_lng, arg1_lat, rings[0])) continue;
+            let in_hole = false;
+            for (let h = 1; h < rings.length; h++)
+              if (pointInRing(arg0_lng, arg1_lat, rings[h])) { in_hole = true; break; }
+            if (!in_hole) return true;
+          }
+        }
+        return false;
+      };
+      let minDistSq = function (arg0_lng, arg1_lat, arg2_geom) {
+        let best = 1e18;
+        let scanRing = function (arg0_ring) {
+          for (let i = 0; i < arg0_ring.length; i++) {
+            let dx = arg0_ring[i][0] - arg0_lng;
+            let dy = arg0_ring[i][1] - arg1_lat;
+            let d2 = dx*dx + dy*dy;
+            if (d2 < best) best = d2;
+          }
+        };
+        if (arg2_geom && arg2_geom.type === "Polygon") scanRing(arg2_geom.coordinates[0]);
+        else if (arg2_geom && arg2_geom.type === "MultiPolygon") {
+          for (let p = 0; p < arg2_geom.coordinates.length; p++) scanRing(arg2_geom.coordinates[p][0]);
+        }
+        return best;
+      };
+
+      let amz_geom = split_data.polygons[amz_key];
+      let and_geom = split_data.polygons[and_key];
+      if (pointInGeom(lng, lat, amz_geom)) return "PRETA";
+      if (pointInGeom(lng, lat, and_geom)) return "QUIPU";
+
+      //Return statement
+      return (minDistSq(lng, lat, amz_geom) < minDistSq(lng, lat, and_geom)) ? "PRETA" : "QUIPU";
     }
 
 

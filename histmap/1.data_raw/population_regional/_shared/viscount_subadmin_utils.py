@@ -31,6 +31,10 @@ GRID_W = 4320
 GRID_H = 2160
 SCHEMA_VERSION = "3.0_attested_subadmin"
 ENCODING = "rgb24_big_endian"
+AHISTORICAL_FRONTIER_RE = re.compile(
+  r"\b(unadministered|sertoes\s+interiores|terra\s+das\s+amazonas|wild\s+coast|epi-jomon|ezochi|jurchen\s+frontier|tupi-tapuia\s+frontier|frontier\s+sphere|tribal\s+interior|no\s+man'?s\s+land|terras\s+nao\s+distribuidas|terra\s+incognita)\b",
+  re.IGNORECASE,
+)
 
 
 def _strip_json5_comments(arg0_text):
@@ -197,12 +201,14 @@ def load_project_macro_domain_mask(arg0_svea_root, arg1_region):
 
 
 def fill_interior_land_holes(arg0_id_grid, arg1_land_mask=None, arg2_max_hole_px=80):
-  """Fills enclosed zero-ID interior pinholes/slivers (<= `arg2_max_hole_px`) using nearest valid neighbour."""
+  """Fills enclosed zero-ID interior land pinholes/slivers (<= `arg2_max_hole_px`) using nearest valid neighbour."""
   fg = arg0_id_grid > 0
   if not np.any(fg):
     return arg0_id_grid
   filled = ndimage.binary_fill_holes(fg)
   enclosed = filled & (~fg)
+  if arg1_land_mask is not None:
+    enclosed = enclosed & arg1_land_mask
   if not np.any(enclosed):
     return arg0_id_grid
 
@@ -226,21 +232,229 @@ def fill_interior_land_holes(arg0_id_grid, arg1_land_mask=None, arg2_max_hole_px
   return arg0_id_grid
 
 
-def rasterise_geometries_vectorised(arg0_units, arg1_land_mask=None, arg2_min_non_island_px=4, arg3_max_hole_px=80):
+def absorb_inland_exclaves(arg0_id_grid, arg1_uid_to_unit=None, arg2_max_exclave_px=35, arg3_land_ratio=0.70):
+  """Absorbs unattested inland detached unit fragments (<= `arg2_max_exclave_px`) into highest-contact neighbours."""
+  fg = arg0_id_grid > 0
+  if not np.any(fg):
+    return arg0_id_grid
+  ys, xs = np.where(fg)
+  r0 = max(0, int(ys.min()) - 1)
+  r1 = min(GRID_H, int(ys.max()) + 2)
+  c0 = max(0, int(xs.min()) - 1)
+  c1 = min(GRID_W, int(xs.max()) + 2)
+  sub = arg0_id_grid[r0:r1, c0:c1]
+  sh, sw = sub.shape
+  uid_meta = arg1_uid_to_unit if isinstance(arg1_uid_to_unit, dict) else {}
+
+  uids = np.unique(sub)
+  uids = uids[uids > 0]
+  for uid in uids:
+    u = uid_meta.get(int(uid), {})
+    if u.get("is_attested_exclave") or u.get("is_island"):
+      continue
+    mask = (sub == uid)
+    lbl, n_comp = ndimage.label(mask)
+    if n_comp <= 1:
+      continue
+    sizes = np.bincount(lbl.ravel())
+    main_cid = int(np.argmax(sizes[1:])) + 1
+    slices = ndimage.find_objects(lbl)
+    for cid in range(1, n_comp + 1):
+      if cid == main_cid:
+        continue
+      csz = int(sizes[cid])
+      if csz > int(arg2_max_exclave_px):
+        continue
+      sl = slices[cid - 1]
+      if sl is None:
+        continue
+      sr0, sr1 = max(0, sl[0].start - 1), min(sh, sl[0].stop + 1)
+      sc0, sc1 = max(0, sl[1].start - 1), min(sw, sl[1].stop + 1)
+      win_lbl = lbl[sr0:sr1, sc0:sc1]
+      win_ids = sub[sr0:sr1, sc0:sc1]
+      cm = (win_lbl == cid)
+      pts = np.argwhere(cm)
+      nbr_counts = {}
+      nbr_zero = 0
+      nbr_other = 0
+      for py, px in pts:
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+          ny, nx = py + dy, px + dx
+          if 0 <= ny < win_ids.shape[0] and 0 <= nx < win_ids.shape[1]:
+            if cm[ny, nx]:
+              continue
+            nid = int(win_ids[ny, nx])
+            if nid == 0:
+              nbr_zero += 1
+            elif nid != int(uid):
+              nbr_other += 1
+              nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+      tot_b = nbr_other + nbr_zero
+      if tot_b > 0 and (nbr_other / float(tot_b)) >= float(arg3_land_ratio) and nbr_counts:
+        best_nbr = max(nbr_counts, key=nbr_counts.get)
+        sub[lbl == cid] = best_nbr
+
+  return arg0_id_grid
+
+
+def is_ahistorical_frontier_unit(arg0_unit):
+  """Returns True iff unit is an unadministered frontier placeholder rather than an attested polity."""
+  if not isinstance(arg0_unit, dict):
+    return False
+  if arg0_unit.get("is_unadministered") or arg0_unit.get("is_ahistorical") or arg0_unit.get("is_unadministered_frontier"):
+    return True
+  if arg0_unit.get("is_recognised_tribal_polity") or arg0_unit.get("is_attested_frontier_province"):
+    return False
+  nm = str(arg0_unit.get("name") or arg0_unit.get("unit_name") or "")
+  return bool(AHISTORICAL_FRONTIER_RE.search(nm))
+
+
+def _unit_sort_key(arg0_indexed_unit):
+  """Compositing order key ensuring traced historical plates always paint above fallback pools."""
+  orig_idx, u = arg0_indexed_unit
+  bsrc = str(u.get("border_source") or "primary_hgis").strip().lower()
+  if bsrc == "plate_traced":
+    tier = 2
+  elif bsrc in ("primary_hgis", "attested_hgis", "ohm_hgis", "census_adm1"):
+    tier = 1
+  else:
+    tier = 0
+  return (tier, float(u.get("priority", 0.0)), orig_idx)
+
+
+def _dom_nonzero_label(arg0_arr):
+  """Returns dominant positive ID inside `arg0_arr`, or 0."""
+  pos = arg0_arr[arg0_arr > 0]
+  if len(pos) == 0:
+    return 0
+  vals, cnts = np.unique(pos, return_counts=True)
+  return int(vals[int(np.argmax(cnts))])
+
+
+def snap_id_grid_survey_lines(arg0_id_grid, arg1_land_mask, arg2_survey_lines):
+  """Straightens pixels within `tol_deg` of declared canonical survey meridians/parallels on `4320x2160` ID grid."""
+  if not arg2_survey_lines:
+    return arg0_id_grid
+  for sl in arg2_survey_lines:
+    axis = str(sl.get("axis") or "").strip().lower()
+    val = float(sl["value"])
+    tol_deg = float(sl.get("tol_deg", 0.45))
+    if axis == "lon":
+      c_line = int(round((val + 180.0) * (GRID_W / 360.0)))
+      tol_px = max(1, int(round(tol_deg * (GRID_W / 360.0))))
+      if not (1 <= c_line < GRID_W - 1):
+        continue
+      lat_rng = sl.get("lat_range") or [-90.0, 90.0]
+      ra = max(0, min(GRID_H, int(math.floor((90.0 - max(lat_rng)) * (GRID_H / 180.0)))))
+      rb = max(0, min(GRID_H, int(math.ceil((90.0 - min(lat_rng)) * (GRID_H / 180.0)))))
+      wa, wb = max(0, c_line - tol_px - 4), max(0, c_line - tol_px)
+      ea, eb = min(GRID_W, c_line + tol_px), min(GRID_W, c_line + tol_px + 4)
+      ba, bb = max(0, c_line - tol_px), min(GRID_W, c_line + tol_px)
+      for r in range(ra, rb):
+        r0w, r1w = max(ra, r - 2), min(rb, r + 3)
+        w_lbl = _dom_nonzero_label(arg0_id_grid[r0w:r1w, wa:wb])
+        e_lbl = _dom_nonzero_label(arg0_id_grid[r0w:r1w, ea:eb])
+        if w_lbl > 0 and e_lbl > 0 and w_lbl != e_lbl:
+          for c in range(ba, c_line):
+            if (arg1_land_mask is None or arg1_land_mask[r, c]) and arg0_id_grid[r, c] > 0:
+              arg0_id_grid[r, c] = w_lbl
+          for c in range(c_line, bb):
+            if (arg1_land_mask is None or arg1_land_mask[r, c]) and arg0_id_grid[r, c] > 0:
+              arg0_id_grid[r, c] = e_lbl
+    elif axis == "lat":
+      r_line = int(round((90.0 - val) * (GRID_H / 180.0)))
+      tol_px = max(1, int(round(tol_deg * (GRID_H / 180.0))))
+      if not (1 <= r_line < GRID_H - 1):
+        continue
+      lon_rng = sl.get("lon_range") or [-180.0, 180.0]
+      ca = max(0, min(GRID_W, int(math.floor((min(lon_rng) + 180.0) * (GRID_W / 360.0)))))
+      cb = max(0, min(GRID_W, int(math.ceil((max(lon_rng) + 180.0) * (GRID_W / 360.0)))))
+      na, nb = max(0, r_line - tol_px - 4), max(0, r_line - tol_px)
+      sa, sb = min(GRID_H, r_line + tol_px), min(GRID_H, r_line + tol_px + 4)
+      ra_b, rb_b = max(0, r_line - tol_px), min(GRID_H, r_line + tol_px)
+      for c in range(ca, cb):
+        c0w, c1w = max(ca, c - 2), min(cb, c + 3)
+        n_lbl = _dom_nonzero_label(arg0_id_grid[na:nb, c0w:c1w])
+        s_lbl = _dom_nonzero_label(arg0_id_grid[sa:sb, c0w:c1w])
+        if n_lbl > 0 and s_lbl > 0 and n_lbl != s_lbl:
+          for r in range(ra_b, r_line):
+            if (arg1_land_mask is None or arg1_land_mask[r, c]) and arg0_id_grid[r, c] > 0:
+              arg0_id_grid[r, c] = n_lbl
+          for r in range(r_line, rb_b):
+            if (arg1_land_mask is None or arg1_land_mask[r, c]) and arg0_id_grid[r, c] > 0:
+              arg0_id_grid[r, c] = s_lbl
+  return arg0_id_grid
+
+
+def clean_survey_edge_teeth(arg0_id_grid, arg1_uid_to_unit):
+  """Heals 1-px orthogonal corner-bleed teeth along boundaries of units marked `is_survey_border`."""
+  survey_uids = {
+    int(uid) for uid, u in (arg1_uid_to_unit or {}).items()
+    if u and (u.get("is_survey_border") or u.get("is_historically_straight_parallel"))
+  }
+  if not survey_uids:
+    return arg0_id_grid
+  ys_fg, xs_fg = np.where(arg0_id_grid > 0)
+  if len(ys_fg) == 0:
+    return arg0_id_grid
+  r0 = max(1, int(ys_fg.min()))
+  r1 = min(GRID_H - 1, int(ys_fg.max()) + 1)
+  c0 = max(1, int(xs_fg.min()))
+  c1 = min(GRID_W - 1, int(xs_fg.max()) + 1)
+  sub = arg0_id_grid[r0 - 1:r1 + 1, c0 - 1:c1 + 1]
+  for _ in range(2):
+    ctr = sub[1:-1, 1:-1]
+    up = sub[:-2, 1:-1]
+    dn = sub[2:, 1:-1]
+    lt = sub[1:-1, :-2]
+    rt = sub[1:-1, 2:]
+    v_pinch = (ctr > 0) & (up > 0) & (up == dn) & (up != ctr)
+    h_pinch = (ctr > 0) & (lt > 0) & (lt == rt) & (lt != ctr)
+    if not (np.any(v_pinch) or np.any(h_pinch)):
+      break
+    vy, vx = np.where(v_pinch)
+    for y, x in zip(vy, vx):
+      u_cur = int(ctr[y, x])
+      u_nbr = int(up[y, x])
+      if (u_cur in survey_uids or u_nbr in survey_uids) and (lt[y, x] == u_nbr or rt[y, x] == u_nbr):
+        ctr[y, x] = u_nbr
+    hy, hx = np.where(h_pinch)
+    for y, x in zip(hy, hx):
+      u_cur = int(ctr[y, x])
+      u_nbr = int(lt[y, x])
+      if (u_cur in survey_uids or u_nbr in survey_uids) and (up[y, x] == u_nbr or dn[y, x] == u_nbr):
+        ctr[y, x] = u_nbr
+  return arg0_id_grid
+
+
+def rasterise_geometries_vectorised(
+  arg0_units,
+  arg1_land_mask=None,
+  arg2_min_non_island_px=4,
+  arg3_max_hole_px=80,
+  arg4_survey_lines=None,
+):
   """Rasterises sorted `units` (with `.geometry`) onto 4320x2160 `int32` ID grid cleanly.
 
-  Repairs invalid geometries, skips scanline artefacts via center-pixel containment on
-  per-geometry bounding boxes, clips to land mask if supplied, fills enclosed interior
-  holes (`<= arg3_max_hole_px`), and absorbs mainland sliver units smaller than
-  `arg2_min_non_island_px` into their highest-contact valid neighbour.
+  Drops fabricated ahistorical/unadministered frontier units so unadministered regions stay `0`,
+  sorts lower-priority fallback layers below `primary_hgis` and `plate_traced`, repairs invalid
+  geometries, snaps canonical survey borders, heals corner bleed teeth, fills enclosed interior
+  holes (`<= arg3_max_hole_px`), and absorbs mainland slivers `< arg2_min_non_island_px`.
   """
   id_grid = np.zeros((GRID_H, GRID_W), dtype=np.int32)
   lon_centers = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
   lat_centers = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
 
-  uid_to_unit = {}
+  kept_indexed = []
   for idx, u in enumerate(arg0_units):
-    uid = int(u.get("id") or (idx + 1))
+    if is_ahistorical_frontier_unit(u):
+      continue
+    kept_indexed.append((idx, u))
+  kept_indexed.sort(key=_unit_sort_key)
+
+  uid_to_unit = {}
+  for seq_idx, (_, u) in enumerate(kept_indexed):
+    uid = int(u.get("id") or (seq_idx + 1))
     u["id"] = uid
     uid_to_unit[uid] = u
     g = repair_polygon_geometry(u.get("geometry"))
@@ -278,6 +492,13 @@ def rasterise_geometries_vectorised(arg0_units, arg1_land_mask=None, arg2_min_no
   #Fill enclosed interior pinholes/sliver gaps (<= arg3_max_hole_px)
   if arg3_max_hole_px > 0:
     fill_interior_land_holes(id_grid, arg1_land_mask, arg3_max_hole_px)
+
+  #Absorb unattested detached inland exclaves into highest-contact neighbours
+  absorb_inland_exclaves(id_grid, uid_to_unit)
+
+  if arg4_survey_lines:
+    snap_id_grid_survey_lines(id_grid, arg1_land_mask, arg4_survey_lines)
+  clean_survey_edge_teeth(id_grid, uid_to_unit)
 
   #Absorb tiny non-island/non-city-state slivers (< min_non_island_px) into touching neighbours
   if arg2_min_non_island_px > 1:
@@ -333,7 +554,7 @@ def write_subadmin_raster_and_meta(
     pc = px_map.get(uid, 0)
     if pc == 0:
       continue
-    clean_units.append({
+    unit_rec = {
       "id": uid,
       "code": str(u.get("code") or uid),
       "name": sanitize_latin_name(u.get("name") or f"Unit_{uid}"),
@@ -346,7 +567,20 @@ def write_subadmin_raster_and_meta(
       "is_survey_border": bool(u.get("is_survey_border", False)),
       "historically_invariant_border": bool(u.get("historically_invariant_border", False)),
       "pixel_count": pc,
-    })
+    }
+    for opt_k in (
+      "is_attested_exclave",
+      "is_historically_straight_parallel",
+      "is_recognised_tribal_polity",
+      "linked_entity_id",
+      "split_across_regions",
+      "split_share",
+      "full_entity_population",
+      "plate_source_id",
+    ):
+      if opt_k in u and u[opt_k] is not None:
+        unit_rec[opt_k] = u[opt_k]
+    clean_units.append(unit_rec)
 
   meta = {
     "schema_version": SCHEMA_VERSION,
@@ -379,11 +613,11 @@ def write_skipped_years_json(arg0_sub_dir, arg1_region, arg2_skipped_rows):
   return out_path
 
 
-def _unwrap_antimeridian_grid(arg0_id_grid):
-  """Rolls an antimeridian-crossing 2160x4320 grid horizontally so landmasses are contiguous."""
+def _compute_antimeridian_shift(arg0_id_grid):
+  """Returns horizontal roll offset for an antimeridian-crossing 2160x4320 grid, or 0."""
   col_active = np.any(arg0_id_grid > 0, axis=0)
   if not (np.any(col_active[:180]) and np.any(col_active[-180:])):
-    return arg0_id_grid
+    return 0
   best_len = 0
   best_end = 0
   cur_len = 0
@@ -396,8 +630,14 @@ def _unwrap_antimeridian_grid(arg0_id_grid):
     else:
       cur_len = 0
   if best_len < 360:
-    return arg0_id_grid
-  return np.roll(arg0_id_grid, -best_end, axis=1)
+    return 0
+  return -best_end
+
+
+def _unwrap_antimeridian_grid(arg0_id_grid):
+  """Rolls an antimeridian-crossing 2160x4320 grid horizontally so landmasses are contiguous."""
+  sh = _compute_antimeridian_shift(arg0_id_grid)
+  return np.roll(arg0_id_grid, sh, axis=1) if sh != 0 else arg0_id_grid
 
 
 def _compute_core_and_outlier_bboxes(arg0_id_grid, arg1_pad=10):
@@ -482,9 +722,10 @@ def _compute_core_and_outlier_bboxes(arg0_id_grid, arg1_pad=10):
   return core_padded, out_padded
 
 
-def _build_panel_rgb(arg0_crop_ids, arg1_dens_by_id, arg2_vmin, arg3_vmax, arg4_palette):
-  """Builds crisp RGBA-derived RGB panels with 1px boundaries and distinct grey null-pop tint."""
+def _build_panel_rgb(arg0_crop_ids, arg1_dens_by_id, arg2_vmin, arg3_vmax, arg4_palette, arg5_unassigned_land=None):
+  """Builds crisp RGBA-derived RGB panels with 1px boundaries, distinct grey null-pop & muted unadministered sand tint."""
   ocean_rgb = np.array([0.933, 0.945, 0.965], dtype=np.float32)
+  sand_rgb = np.array([0.918, 0.902, 0.875], dtype=np.float32)
   null_rgb = np.array([0.78, 0.78, 0.78], dtype=np.float32)
   border_rgb = np.array([0.20, 0.20, 0.22], dtype=np.float32)
 
@@ -492,6 +733,8 @@ def _build_panel_rgb(arg0_crop_ids, arg1_dens_by_id, arg2_vmin, arg3_vmax, arg4_
   mapped = np.where(arg0_crop_ids > 0, (arg0_crop_ids % (len(arg4_palette) - 1)) + 1, 0)
   panel0 = arg4_palette[mapped].copy()
   panel0[arg0_crop_ids == 0] = ocean_rgb
+  if arg5_unassigned_land is not None:
+    panel0[arg5_unassigned_land & (arg0_crop_ids == 0)] = sand_rgb
 
   #Crisp 1-px inter-unit boundaries inside foreground
   diff_r = (arg0_crop_ids[:, :-1] > 0) & (arg0_crop_ids[:, 1:] > 0) & (arg0_crop_ids[:, :-1] != arg0_crop_ids[:, 1:])
@@ -529,13 +772,25 @@ def render_subadmin_qa_visual(arg0_region, arg1_year, arg2_png_path, arg3_meta_p
   if not np.any(id_grid > 0):
     return None
 
-  id_grid = _unwrap_antimeridian_grid(id_grid)
+  shift_cols = _compute_antimeridian_shift(id_grid)
+  if shift_cols != 0:
+    id_grid = np.roll(id_grid, shift_cols, axis=1)
   (r0, r1, c0, c1), outlier_boxes = _compute_core_and_outlier_bboxes(id_grid, arg1_pad=10)
   crop_ids = id_grid[r0:r1, c0:c1]
 
   with open(arg3_meta_path, "r", encoding="utf-8") as fh:
     meta = json.load(fh)
   units = meta.get("units", [])
+  unassigned_land_crop = None
+  if meta.get("has_unadministered_interior"):
+    svea_root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../../.."))
+    dom_m = load_project_macro_domain_mask(svea_root, arg0_region)
+    land_m = load_domain_land_mask(svea_root)
+    if dom_m is not None and land_m is not None:
+      dl = dom_m & land_m
+      if shift_cols != 0:
+        dl = np.roll(dl, shift_cols, axis=1)
+      unassigned_land_crop = dl[r0:r1, c0:c1]
 
   full_lat_rows = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
   full_row_km2 = np.maximum(0.01, np.cos(np.deg2rad(full_lat_rows))) * 85.44
@@ -583,7 +838,7 @@ def render_subadmin_qa_visual(arg0_region, arg1_year, arg2_png_path, arg3_meta_p
     vmax += 0.5
 
   palette = np.array([[0.933, 0.945, 0.965]] + [plt.cm.tab20(i % 20)[:3] for i in range(max(24, int(id_grid.max()) + 1))], dtype=np.float32)
-  panel0, panel1 = _build_panel_rgb(crop_ids, dens_by_id, vmin, vmax, palette)
+  panel0, panel1 = _build_panel_rgb(crop_ids, dens_by_id, vmin, vmax, palette, unassigned_land_crop)
 
   crop_h, crop_w = crop_ids.shape
   panel_ratio = crop_w / max(1.0, crop_h * px_aspect)
@@ -673,8 +928,8 @@ def render_subadmin_qa_visual(arg0_region, arg1_year, arg2_png_path, arg3_meta_p
   return arg4_out_png
 
 
-def load_atlas_border_pool(arg0_svea_root, arg1_pool_name="atlas_dejure"):
-  """Loads canonical coastal-complete border-pool partitions (`atlas_dejure` or `atlas_defacto` fallback)."""
+def load_atlas_border_pool(arg0_svea_root, arg1_pool_name="atlas_defacto"):
+  """Loads canonical coastal-complete outer polity border-pool partitions (`atlas_defacto` fallback)."""
   cache_dir = os.path.join(arg0_svea_root, "saves/.cache", arg1_pool_name)
   feats = []
   if not os.path.isdir(cache_dir):

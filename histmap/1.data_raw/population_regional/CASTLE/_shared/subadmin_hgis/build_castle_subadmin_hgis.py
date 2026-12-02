@@ -25,7 +25,7 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt
+from scipy.ndimage import binary_closing, label
 import shapefile
 from shapely.geometry import MultiPolygon, Polygon, box, shape
 from shapely.ops import unary_union
@@ -43,6 +43,7 @@ import viscount_subadmin_utils as V
 RAW_DIR = SCRIPT_DIR / "raw_sources"
 OHM_CACHE = SCRIPT_DIR / "ohm_cache"
 ENUM_DIR = SCRIPT_DIR / "enumerations"
+GEOREF_DIR = SCRIPT_DIR / "georef"
 RASTERS_DIR = SCRIPT_DIR / "rasters"
 QA_DIR = SCRIPT_DIR / "qa_visuals"
 
@@ -104,12 +105,27 @@ class CastleDataPool:
     self.hybas_kr = self._load_hybas_korea()
 
     self.tokugawa_kuni = json.loads((ENUM_DIR / "jp_tokugawa_kuni_1721_1873.json").read_text(encoding="utf-8"))
+    self.tokugawa_1600_1700 = json.loads((ENUM_DIR / "jp_tokugawa_kuni_1600_1700.json").read_text(encoding="utf-8"))
     self.jp_prefs = json.loads((ENUM_DIR / "jp_prefectures_1873_2025.json").read_text(encoding="utf-8"))
     self.jp_1880 = json.loads((ENUM_DIR / "jp_1880_transitional.json").read_text(encoding="utf-8"))
     self.kr_kp_enums = json.loads((ENUM_DIR / "kr_kp_enumerations_1789_2025.json").read_text(encoding="utf-8"))
+    self.traced = self._load_traced_geojsons()
 
     self._build_premodern_korea_anchors()
     self._build_modern_japan_1880_geoms()
+
+  def _load_traced_geojsons(self):
+    out = {}
+    for p in GEOREF_DIR.glob("traced_*.geojson"):
+      gj = json.loads(p.read_text(encoding="utf-8"))
+      tag = p.stem.replace("traced_", "")
+      out[tag] = []
+      for ft in gj.get("features", []):
+        props = ft.get("properties") or {}
+        g = repair(shape(ft["geometry"]))
+        if g is not None and not g.is_empty:
+          out[tag].append({"name": props.get("name", ""), "source": props.get("source", f"georef_{tag}"), "is_island": bool(props.get("is_island", False)), "geometry": g})
+    return out
 
   def _load_ne1(self):
     ne1 = json.loads((JADE_GIS / "ne_10m_admin_1_states_provinces.geojson").read_text(encoding="utf-8"))
@@ -366,17 +382,26 @@ class CastleDataPool:
         ("Tokai_Owari", "Owari-Nobi-Tokai", ["Owari", "Mikawa", "Ise", "Shima", "Mino", "Hida", "Totomi", "Suruga", "Izu"], False),
         ("Keno_Azuma", "Keno-Musashi (Eastern Wa)" if y == 200 else "Keno-Musashi (Eastern Yamato)", ["Musashi", "Sagami", "Kai", "Shinano", "Kozuke", "Shimotsuke", "Hitachi", "Shimosa", "Kazusa", "Awa (Kanto)"], False),
         ("Koshi", "Koshi (Hokuriku)", ["Wakasa", "Echizen", "Kaga", "Noto", "Etchu", "Echigo", "Sado"], False),
-        ("Emishi", "Emishi Frontier (Mutsu-Dewa)", ["Mutsu", "Dewa"], False),
+        ("Emishi", "Emishi Polities (Northern Tohoku)", ["Mutsu", "Dewa"], False),
       ]
+      emishi_map = {u["name"]: u["geometry"] for u in self.traced.get("jp_emishi", [])}
+      emishi_500 = emishi_map.get("Emishi Frontier (500-600)")
       for code, nm, klist, isl in groups:
         g = union_clean([self.kuni[k] for k in klist if k in self.kuni])
+        if code == "Keno_Azuma" and y >= 400 and emishi_500 is not None and g is not None:
+          tohoku_u = union_clean([self.kuni[k] for k in ("Mutsu", "Dewa") if k in self.kuni])
+          if tohoku_u is not None:
+            g = union_clean([g, diff_clean(tohoku_u, emishi_500)])
+        elif code == "Emishi" and y >= 400 and emishi_500 is not None and g is not None:
+          g = repair(g.intersection(emishi_500))
         if y == 200 and code == "Tsukushi" and g is not None:
           excl = union_clean([self.ohm[oid][1] for oid in (2805382, 2805383) if oid in self.ohm])
           if excl is not None:
             g = diff_clean(g, excl)
-        if g is not None:
-          units.append({"code": f"JP_YAMATO_{code}", "name": nm, "geometry": g, "population": None, "source": "chgis_tokugawa_kuni_grouped_weizhi" if y == 200 else "chgis_tokugawa_kuni_grouped_yamato", "source_year": y, "border_source": "border_pool_reconstructed", "is_island": isl})
-      units.append({"code": "JP_EZO", "name": "Ezochi (Epi-Jomon and Okhotsk)", "geometry": self.ezochi, "population": None, "source": "chgis_ezochi", "source_year": y, "border_source": "primary_hgis", "is_island": True})
+        if g is not None and not g.is_empty:
+          src_tag = "chgis_tokugawa_kuni_grouped_weizhi" if y == 200 else ("georef_jp_ryoseikoku_kofun" if code == "Emishi" and y >= 400 else "chgis_tokugawa_kuni_grouped_yamato")
+          units.append({"code": f"JP_YAMATO_{code}", "name": nm, "geometry": g, "population": None, "source": src_tag, "source_year": y, "border_source": "border_pool_reconstructed", "is_island": isl, "is_recognised_tribal_polity": code == "Emishi"})
+      # Pre-Edo Hokkaido left unadministered (uid=0) so kriged substrata pass through unmodified
       ryu_pre = union_clean([self.jp_adm1["Okinawa"], self.amami_geom]) if self.amami_geom else self.jp_adm1["Okinawa"]
       units.append({"code": "JP_RYUKYU", "name": "Ryukyu Shellmound Arc", "geometry": ryu_pre, "population": None, "source": "ryukyu_archipelago", "source_year": y, "border_source": "border_pool_reconstructed", "is_island": True})
       if y == 200:
@@ -404,12 +429,43 @@ class CastleDataPool:
           k_geoms[dst_k] = union_clean([k_geoms[dst_k], k_geoms[src_k]])
           del k_geoms[src_k]
 
+      # Progressive Yamato-Emishi northern Tohoku frontier (700..1000 AD) traced from Ryoseikoku plate
+      emishi_map = {u["name"]: u["geometry"] for u in self.traced.get("jp_emishi", [])}
+      emishi_key = "Emishi Frontier (700)" if y == 700 else ("Emishi Frontier (800)" if y == 800 else ("Emishi Frontier (900-1000)" if y in (900, 1000) else None))
+      if emishi_key and emishi_key in emishi_map:
+        emishi_clip = emishi_map[emishi_key]
+        tohoku_pool = [k_geoms[k] for k in ("Mutsu", "Dewa", "Echigo") if k in k_geoms]
+        emishi_geom = repair(union_clean(tohoku_pool).intersection(emishi_clip)) if tohoku_pool else None
+        for k_sub in ("Mutsu", "Dewa", "Echigo"):
+          if k_sub in k_geoms:
+            k_geoms[k_sub] = diff_clean(k_geoms[k_sub], emishi_clip)
+        if emishi_geom is not None and not emishi_geom.is_empty:
+          units.append({
+            "code": "JP_EMISHI",
+            "name": "Emishi Polities (Northern Tohoku)",
+            "geometry": emishi_geom,
+            "population": None,
+            "source": f"georef_jp_ryoseikoku_{y}",
+            "source_year": y,
+            "border_source": "primary_hgis",
+            "is_island": False,
+            "is_recognised_tribal_polity": True,
+          })
+
       ISLAND_KUNI = {"Iki", "Tsushima", "Awaji", "Sado", "Oki"}
       for nm in sorted(k_geoms.keys()):
         g = k_geoms[nm]
+        if g is None or g.is_empty:
+          continue
         pop, sy = None, y
         src = "chgis_tokugawa_kuni_1828"
-        if 1720 <= y <= 1850:
+        if y in (1600, 1700):
+          rec16 = self.tokugawa_1600_1700.get(nm, {})
+          if str(y) in rec16:
+            pop = rec16[str(y)]
+            sy = y
+            src = "taiko_kenchi_1598_kito_calibrated" if y == 1600 else "genroku_gocho_1697_kito_calibrated"
+        elif 1720 <= y <= 1850:
           rec = self.tokugawa_kuni.get(nm, {})
           # Restrict Tokugawa interpolation strictly to 1721..1846
           rec_edo = {k: v for k, v in rec.items() if int(k) <= 1846}
@@ -442,84 +498,101 @@ class CastleDataPool:
           "is_island": nm in ISLAND_KUNI,
         })
 
-      # Ezochi / Hokkaido
-      ezo_pop, ezo_sy = None, y
-      ezo_src = "chgis_ezochi"
-      if 1720 <= y <= 1850:
-        rec_e = {k: v for k, v in self.tokugawa_kuni.get("Ezochi", {}).items() if int(k) <= 1846}
-        if y == 1720 and "1721" in rec_e:
-          ezo_pop, ezo_sy = rec_e["1721"], 1721
-        elif y == 1850 and "1846" in rec_e:
-          ezo_pop, ezo_sy = rec_e["1846"], 1846
+      # Hokkaido: pre-1590 unadministered (uid=0); 1600-1790 attested Matsumae Domain on Oshima Peninsula (northern Ezo uid=0); 1800-1860 Bakufu Ezo Magistracy; 1870 Kaitakushi
+      if y >= 1600:
+        ezo_pop, ezo_sy = None, y
+        ezo_src = "chgis_matsumae_wajinchi" if y <= 1790 else "chgis_ezo_magistracy"
+        if y in (1600, 1700):
+          ezo_pop = self.tokugawa_1600_1700.get("Ezochi", {}).get(str(y))
+          ezo_sy = y
+          ezo_src = "tokugawa_matsumae_1600_1700"
+        elif 1720 <= y <= 1850:
+          rec_e = {k: v for k, v in self.tokugawa_kuni.get("Ezochi", {}).items() if int(k) <= 1846}
+          if y == 1720 and "1721" in rec_e:
+            ezo_pop, ezo_sy = rec_e["1721"], 1721
+          elif y == 1850 and "1846" in rec_e:
+            ezo_pop, ezo_sy = rec_e["1846"], 1846
+          else:
+            ezo_pop, ezo_sy = self._interp_series(rec_e, y)
+          ezo_src = f"tokugawa_matsumae_ezo_{ezo_sy}"
+        elif y == 1860:
+          rec_e = {k: v for k, v in self.tokugawa_kuni.get("Ezochi", {}).items() if k in ("1846", "1872")}
+          ezo_pop, ezo_sy = self._interp_series(rec_e, 1860)
+          if ezo_pop is not None:
+            ezo_src = "matsumae_kaitakushi_bridge_1846_1872"
+        elif y == 1870:
+          ezo_pop, ezo_sy = self.tokugawa_kuni.get("Ezochi", {}).get("1872"), 1872
+          ezo_src = "meiji_kaitakushi_1872"
+        if y <= 1790:
+          wajinchi_poly = Polygon([(139.0, 41.30), (141.35, 41.30), (141.35, 42.18), (140.45, 42.08), (139.85, 42.18), (139.0, 42.18)])
+          ezo_g = repair(self.ezochi.intersection(wajinchi_poly))
+          units.append({
+            "code": "JP_MATSUMAE",
+            "name": "Matsumae Domain (Oshima)",
+            "geometry": ezo_g,
+            "population": ezo_pop,
+            "source": ezo_src,
+            "source_year": ezo_sy,
+            "border_source": "primary_hgis",
+            "is_island": True,
+          })
         else:
-          ezo_pop, ezo_sy = self._interp_series(rec_e, y)
-        ezo_src = f"tokugawa_matsumae_ezo_{ezo_sy}"
+          units.append({
+            "code": "JP_EZOCHI",
+            "name": "Hokkaido (Kaitakushi)" if y == 1870 else "Ezo Magistracy (Bakufu)",
+            "geometry": self.ezochi,
+            "population": ezo_pop,
+            "source": ezo_src,
+            "source_year": ezo_sy,
+            "border_source": "primary_hgis",
+            "is_island": True,
+          })
+
+      # Ryukyu (canonical single Ryukyu unit across all centuries; pre-1609 includes Amami; 1610-1878 Okinawa + Sakishima only)
+      ryu_base = self.ohm[2890079][1] if (y >= 1500 and 2890079 in self.ohm) else self.jp_adm1["Okinawa"]
+      if y <= 1600:
+        ryu_g = union_clean([ryu_base, self.amami_geom]) if self.amami_geom else ryu_base
+      else:
+        # 1610-1878: strictly Okinawa + Sakishima (Miyako & Yaeyama); Amami goes to Satsuma Province
+        is_amami = lambda p: p.centroid.y >= 27.15 or (p.centroid.y >= 27.0 and p.centroid.x >= 128.2)
+        ryu_parts = [p for p in (ryu_base.geoms if hasattr(ryu_base, "geoms") else [ryu_base]) if not is_amami(p)]
+        ryu_g = union_clean(ryu_parts) if ryu_parts else self.jp_adm1["Okinawa"]
+      ryu_pop, ryu_sy = None, y
+      ryu_src = "ohm_ryukyu" if y >= 1500 else "ryukyu_archipelago"
+      if y in (1600, 1700):
+        ryu_pop = self.tokugawa_1600_1700.get("Ryukyu", {}).get(str(y))
+        ryu_sy = 1699 if y == 1700 else 1600
+        ryu_src = f"satsuma_ryukyu_survey_{ryu_sy}"
+      elif 1720 <= y <= 1850:
+        rec_r = {k: v for k, v in self.tokugawa_kuni.get("Ryukyu", {}).items() if int(k) <= 1852}
+        if y == 1720 and "1721" in rec_r:
+          ryu_pop, ryu_sy = rec_r["1721"], 1721
+        else:
+          ryu_pop, ryu_sy = self._interp_series(rec_r, y)
+        if ryu_pop is not None:
+          ryu_src = f"satsuma_honryukyu_survey_{ryu_sy}"
       elif y == 1860:
-        rec_e = {k: v for k, v in self.tokugawa_kuni.get("Ezochi", {}).items() if k in ("1846", "1872")}
-        ezo_pop, ezo_sy = self._interp_series(rec_e, 1860)
-        if ezo_pop is not None:
-          ezo_src = "matsumae_kaitakushi_bridge_1846_1872"
+        rec_r = {k: v for k, v in self.tokugawa_kuni.get("Ryukyu", {}).items() if k in ("1852", "1872")}
+        ryu_pop, ryu_sy = self._interp_series(rec_r, 1860)
+        if ryu_pop is not None:
+          ryu_src = "ryukyu_meiji_bridge_1852_1872"
       elif y == 1870:
-        ezo_pop, ezo_sy = self.tokugawa_kuni.get("Ezochi", {}).get("1872"), 1872
-        ezo_src = "meiji_kaitakushi_1872"
+        ryu_pop, ryu_sy = self.tokugawa_kuni.get("Ryukyu", {}).get("1872"), 1872
+        ryu_src = "meiji_ryukyu_1872"
       units.append({
-        "code": "JP_EZOCHI",
-        "name": "Hokkaido (Kaitakushi)" if y == 1870 else "Ezochi",
-        "geometry": self.ezochi,
-        "population": ezo_pop,
-        "source": ezo_src,
-        "source_year": ezo_sy,
+        "code": "JP_RYUKYU",
+        "name": "Ryukyu Kingdom" if y >= 1430 else "Ryukyu Islands",
+        "geometry": ryu_g,
+        "population": ryu_pop,
+        "source": ryu_src,
+        "source_year": ryu_sy,
         "border_source": "primary_hgis",
         "is_island": True,
       })
-
-      # Ryukyu (pre-1609 includes Amami; 1610-1878 Okinawa + Sakishima only; Amami annexed by Satsuma 1609)
-      if y in (1300, 1400) and all(oid in self.ohm for oid in (2890086, 2890087, 2890085)):
-        for oid, rnm in [(2890087, "Hokuzan Kingdom"), (2890086, "Chuzan Kingdom"), (2890085, "Nanzan Kingdom")]:
-          g_r = union_clean([self.ohm[oid][1], self.amami_geom]) if (oid == 2890087 and self.amami_geom) else self.ohm[oid][1]
-          units.append({
-            "code": f"JP_RYUKYU_{oid}", "name": rnm, "geometry": g_r,
-            "population": None, "source": f"ohm_{y}", "source_year": y, "border_source": "primary_hgis", "is_island": True,
-          })
-      else:
-        ryu_base = self.ohm[2890079][1] if (y >= 1500 and 2890079 in self.ohm) else self.jp_adm1["Okinawa"]
-        if y <= 1600:
-          ryu_g = union_clean([ryu_base, self.amami_geom]) if self.amami_geom else ryu_base
-        else:
-          # 1610-1878: strictly Okinawa + Sakishima (Miyako & Yaeyama); Amami goes to Satsuma Province
-          is_amami = lambda p: p.centroid.y >= 27.15 or (p.centroid.y >= 27.0 and p.centroid.x >= 128.2)
-          ryu_parts = [p for p in (ryu_base.geoms if hasattr(ryu_base, "geoms") else [ryu_base]) if not is_amami(p)]
-          ryu_g = union_clean(ryu_parts) if ryu_parts else self.jp_adm1["Okinawa"]
-        ryu_pop, ryu_sy = None, y
-        ryu_src = "ohm_ryukyu" if y >= 1500 else "ryukyu_archipelago"
-        if 1720 <= y <= 1850:
-          rec_r = {k: v for k, v in self.tokugawa_kuni.get("Ryukyu", {}).items() if int(k) <= 1852}
-          if y == 1720 and "1721" in rec_r:
-            ryu_pop, ryu_sy = rec_r["1721"], 1721
-          else:
-            ryu_pop, ryu_sy = self._interp_series(rec_r, y)
-          if ryu_pop is not None:
-            ryu_src = f"satsuma_honryukyu_survey_{ryu_sy}"
-        elif y == 1860:
-          rec_r = {k: v for k, v in self.tokugawa_kuni.get("Ryukyu", {}).items() if k in ("1852", "1872")}
-          ryu_pop, ryu_sy = self._interp_series(rec_r, 1860)
-          if ryu_pop is not None:
-            ryu_src = "ryukyu_meiji_bridge_1852_1872"
-        elif y == 1870:
-          ryu_pop, ryu_sy = self.tokugawa_kuni.get("Ryukyu", {}).get("1872"), 1872
-          ryu_src = "meiji_ryukyu_1872"
-        units.append({
-          "code": "JP_RYUKYU",
-          "name": "Ryukyu Kingdom" if y >= 1430 else "Ryukyu Islands",
-          "geometry": ryu_g,
-          "population": ryu_pop,
-          "source": ryu_src,
-          "source_year": ryu_sy,
-          "border_source": "primary_hgis",
-          "is_island": True,
-        })
       sources = ["harvard_chgis_tokugawa_kuni_1828", "ohm_japan_kuni"]
-      if 1720 <= y <= 1850:
+      if y in (1600, 1700):
+        sources.append("taiko_kenchi_genroku_kokudaka_kito_calibrated")
+      elif 1720 <= y <= 1850:
         sources.append("tokugawa_bakufu_kunibetsu_1721_1846")
       elif y == 1860:
         sources.extend(["tokugawa_bakufu_kunibetsu_1846", "meiji_jinshin_koseki_1872"])
@@ -599,162 +672,112 @@ class CastleDataPool:
     sources = []
 
     if y == -100:
-      # Four Commanderies of Han (-108 BC) + Buyeo + Samhan (Mahan, Jinhan, Byeonhan) + Tamna
-      cmd_ids = [(2889901, "Lelang Commandery"), (2889923, "Xuantu Commandery"), (2889902, "Lintun Commandery"), (2890027, "Zhenfan Commandery"), (2890714, "Buyeo")]
-      taken = []
-      for oid, nm in cmd_ids:
-        if oid in o:
-          g = repair(o[oid][1].intersection(self.korea_full_union))
-          if g and not g.is_empty:
-            units.append({"code": f"KR_{oid}", "name": nm, "geometry": g, "population": None, "source": "ohm_han_commanderies", "source_year": -100, "border_source": "primary_hgis"})
-            taken.append(g)
-      tamna = o[2859641][1] if 2859641 in o else self.kr_adm1["Jeju"]
-      units.append({"code": "KR_TAMNA", "name": "Tamna (Jeju)", "geometry": tamna, "population": None, "source": "ohm_tamna", "source_year": -100, "border_source": "primary_hgis", "is_island": True})
-      taken.append(tamna)
-      rem = diff_clean(self.korea_full_union, union_clean(taken))
-      if rem:
-        samhan = self._kr_watershed_partition([
-          ("MAHAN", "Mahan Confederacy", lambda x, y_: x < 127.7),
-          ("JINHAN", "Jinhan Confederacy", lambda x, y_: x >= 127.7 and y_ >= 35.65),
-          ("BYEONHAN", "Byeonhan Confederacy", lambda x, y_: x >= 127.7 and y_ < 35.65),
-        ], rem)
-        for zc, (zn, zg) in samhan.items():
-          units.append({"code": f"KR_{zc}", "name": zn, "geometry": zg, "population": None, "source": "samhan_watershed_reconstructed", "source_year": -100, "border_source": "border_pool_reconstructed"})
-      return units, ["ohm_han_commanderies_-107", "samhan_hydrobasins_reconstructed"]
+      for ft in self.traced.get("kr_m100", []):
+        g = repair(ft["geometry"].intersection(self.korea_full_union))
+        if g and not g.is_empty:
+          units.append({
+            "code": f"KR_M100_{ft['name'].upper().replace(' ', '_').replace('(', '').replace(')', '')}",
+            "name": ft["name"], "geometry": g, "population": None,
+            "source": ft["source"], "source_year": -100, "border_source": "primary_hgis",
+            "is_island": ft["is_island"],
+          })
+      return units, ["georef_four_commanderies_of_han", "han_four_commanderies_samhan"]
 
     if y in (0, 100):
-      # Lelang (Hanshu 2 AD pop 406,748), Xuantu, Goguryeo, Okjeo-Dongye, Mahan/Early Baekje, Jinhan/Saro, Byeonhan/Gaya, Tamna, Usanguk
-      lelang = repair(o[2889904 if y == 0 else 2889905][1].intersection(self.korea_full_union))
-      xuantu = repair(o[2889924 if y == 0 else 2889925][1].intersection(self.korea_full_union))
-      taken = []
-      if lelang:
-        units.append({"code": "KR_LELANG", "name": "Lelang Commandery", "geometry": lelang, "population": 406748 if y == 0 else None, "source": "hanshu_dili_2ad" if y == 0 else "ohm_100", "source_year": 2 if y == 0 else 100, "border_source": "primary_hgis"})
-        taken.append(lelang)
-      if xuantu:
-        units.append({"code": "KR_XUANTU", "name": "Xuantu Commandery", "geometry": xuantu, "population": None, "source": "ohm_xuantu", "source_year": y, "border_source": "primary_hgis"})
-        taken.append(xuantu)
-      tamna = o[2859641][1]
-      usanguk = o[2879779][1]
-      units.append({"code": "KR_TAMNA", "name": "Tamna (Jeju)", "geometry": tamna, "population": None, "source": "ohm_tamna", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      units.append({"code": "KR_USANGUK", "name": "Usanguk (Ulleungdo)", "geometry": usanguk, "population": None, "source": "ohm_usanguk", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      taken.extend([tamna, usanguk])
-      rem = diff_clean(self.korea_full_union, union_clean(taken))
-      if rem:
-        parts = self._kr_watershed_partition([
-          ("GOGURYEO", "Goguryeo", lambda x, y_: y_ >= 39.2 and x < 127.8),
-          ("OKJEO_DONGYE", "Okjeo and Dongye", lambda x, y_: y_ >= 37.5 and x >= 127.8),
-          ("MAHAN_BAEKJE", "Mahan and Early Baekje", lambda x, y_: y_ < 39.2 and x < 127.7),
-          ("JINHAN_SILLA", "Jinhan and Saro (Early Silla)", lambda x, y_: y_ < 37.5 and x >= 127.7 and y_ >= 35.65),
-          ("BYEONHAN_GAYA", "Byeonhan and Early Gaya", lambda x, y_: y_ < 35.65 and x >= 127.7),
-        ], rem)
-        for zc, (zn, zg) in parts.items():
-          units.append({"code": f"KR_{zc}", "name": zn, "geometry": zg, "population": None, "source": "proto_three_kingdoms_reconstructed", "source_year": y, "border_source": "border_pool_reconstructed"})
-      return units, ["ohm_han_commanderies", "hanshu_dili_2ad", "proto_three_kingdoms_watersheds"]
+      for ft in self.traced.get("kr_001", []):
+        g = repair(ft["geometry"].intersection(self.korea_full_union))
+        if g and not g.is_empty:
+          is_lelang = (ft["name"] == "Lelang Commandery")
+          pop_val = 406748 if (y == 0 and is_lelang) else None
+          src_val = "hanshu_dili_2ad" if (y == 0 and is_lelang) else ft["source"]
+          sy_val = 2 if (y == 0 and is_lelang) else y
+          units.append({
+            "code": f"KR_{y}_{ft['name'].upper().replace(' ', '_').replace('(', '').replace(')', '')}",
+            "name": ft["name"], "geometry": g, "population": pop_val,
+            "source": src_val, "source_year": sy_val, "border_source": "primary_hgis",
+            "is_island": ft["is_island"],
+          })
+      return units, ["georef_history_of_korea_001", "hanshu_dili_2ad"]
 
     if y in (200, 300):
-      lelang = repair(o[2889906][1].intersection(self.korea_full_union))
-      daifang = repair(o[2889908][1].intersection(self.korea_full_union))
-      tamna, usanguk = o[2859641][1], o[2879779][1]
-      taken = [tamna, usanguk]
-      if y == 200 and lelang:
-        units.append({"code": "KR_LELANG", "name": "Lelang Commandery", "geometry": lelang, "population": None, "source": "ohm_200", "source_year": 200, "border_source": "primary_hgis"})
-        taken.append(lelang)
-      if y == 200 and daifang:
-        units.append({"code": "KR_DAIFANG", "name": "Daifang Commandery", "geometry": daifang, "population": None, "source": "ohm_200", "source_year": 200, "border_source": "primary_hgis"})
-        taken.append(daifang)
-      units.append({"code": "KR_TAMNA", "name": "Tamna (Jeju)", "geometry": tamna, "population": None, "source": "ohm_tamna", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      units.append({"code": "KR_USANGUK", "name": "Usanguk (Ulleungdo)", "geometry": usanguk, "population": None, "source": "ohm_usanguk", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      rem = diff_clean(self.korea_full_union, union_clean(taken))
-      if rem:
-        parts = self._kr_watershed_partition([
-          ("GOGURYEO", "Goguryeo", lambda x, y_: y_ >= 38.2),
-          ("BAEKJE", "Baekje", lambda x, y_: y_ < 38.2 and x < 127.7),
-          ("SILLA", "Silla", lambda x, y_: y_ < 38.2 and x >= 127.7 and y_ >= 35.65),
-          ("GAYA", "Gaya Confederacy", lambda x, y_: y_ < 35.65 and x >= 127.7),
-        ], rem)
-        for zc, (zn, zg) in parts.items():
-          units.append({"code": f"KR_{zc}", "name": zn, "geometry": zg, "population": None, "source": "three_kingdoms_watersheds", "source_year": y, "border_source": "border_pool_reconstructed"})
-      return units, ["ohm_lelang_daifang", "three_kingdoms_watersheds"]
+      for ft in self.traced.get("kr_300", []):
+        g = repair(ft["geometry"].intersection(self.korea_full_union))
+        if g and not g.is_empty:
+          units.append({
+            "code": f"KR_{y}_{ft['name'].upper().replace(' ', '_').replace('(', '').replace(')', '')}",
+            "name": ft["name"], "geometry": g, "population": None,
+            "source": ft["source"], "source_year": y, "border_source": "primary_hgis",
+            "is_island": ft["is_island"],
+          })
+      return units, ["georef_history_of_korea_300"]
 
     if y in (400, 500, 600):
-      # Three Kingdoms of Korea (Goguryeo, Baekje, Silla, Gaya through 562, Tamna, Usanguk)
-      tamna = o[2859641][1]
-      usanguk = o[2879779 if y <= 500 else 2879780][1]
-      taken = [tamna, usanguk]
-      units.append({"code": "KR_TAMNA", "name": "Tamna (Jeju)", "geometry": tamna, "population": None, "source": "ohm_tamna", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      units.append({"code": "KR_USANGUK", "name": "Usanguk (Ulleungdo)", "geometry": usanguk, "population": None, "source": "ohm_usanguk", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      rem = diff_clean(self.korea_full_union, union_clean(taken))
-      if y == 400:
-        specs = [
-          ("GOGURYEO", "Goguryeo", lambda x, y_: y_ >= 37.9),
-          ("BAEKJE", "Baekje", lambda x, y_: y_ < 37.9 and x < 127.65),
-          ("SILLA", "Silla", lambda x, y_: y_ < 37.9 and x >= 127.65 and y_ >= 35.65),
-          ("GAYA", "Gaya Confederacy", lambda x, y_: y_ < 35.65 and x >= 127.65),
-        ]
-      elif y == 500:
-        # Goguryeo took Han River valley in 475 AD
-        specs = [
-          ("GOGURYEO", "Goguryeo", lambda x, y_: y_ >= 36.85),
-          ("BAEKJE", "Baekje", lambda x, y_: y_ < 36.85 and x < 127.65),
-          ("SILLA", "Silla", lambda x, y_: y_ < 36.85 and x >= 127.65 and y_ >= 35.65),
-          ("GAYA", "Gaya Confederacy", lambda x, y_: y_ < 35.65 and x >= 127.65),
-        ]
-      else:  # 600 AD: Silla took Han River valley (553) and annexed Gaya (562)
-        specs = [
-          ("GOGURYEO", "Goguryeo", lambda x, y_: y_ >= 38.35 or (y_ >= 37.8 and x < 126.8)),
-          ("BAEKJE", "Baekje", lambda x, y_: y_ < 36.85 and x < 127.55),
-          ("SILLA", "Silla", lambda x, y_: not (y_ >= 38.35 or (y_ >= 37.8 and x < 126.8)) and not (y_ < 36.85 and x < 127.55)),
-        ]
-      for zc, (zn, zg) in self._kr_watershed_partition(specs, rem).items():
-        units.append({"code": f"KR_{zc}", "name": zn, "geometry": zg, "population": None, "source": "three_kingdoms_watersheds", "source_year": y, "border_source": "border_pool_reconstructed"})
-      return units, ["ohm_three_kingdoms", "samguk_sagi_watershed_reconstruction"]
+      tag = f"kr_{y}"
+      for ft in self.traced.get(tag, []):
+        g = repair(ft["geometry"].intersection(self.korea_full_union))
+        if g and not g.is_empty:
+          units.append({
+            "code": f"KR_{y}_{ft['name'].upper().replace(' ', '_').replace('(', '').replace(')', '')}",
+            "name": ft["name"], "geometry": g, "population": None,
+            "source": ft["source"], "source_year": y, "border_source": "primary_hgis",
+            "is_island": ft["is_island"],
+          })
+      return units, [f"georef_history_of_korea_{476 if y <= 500 else 576}"]
 
     if y in (700, 800):
-      # Unified Silla 9 Provinces (9-ju) south of Paegang/Wonsan line + Balhae in north + Tamna + Usanguk
-      tamna, usanguk = o[2859641][1], o[2879780][1]
-      units.append({"code": "KR_TAMNA", "name": "Tamna (Jeju)", "geometry": tamna, "population": None, "source": "ohm_tamna", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      units.append({"code": "KR_USANGUK", "name": "Usanguk (Ulleungdo)", "geometry": usanguk, "population": None, "source": "ohm_usanguk", "source_year": y, "border_source": "primary_hgis", "is_island": True})
-      rem = diff_clean(self.korea_full_union, union_clean([tamna, usanguk]))
-      specs = [
-        ("BALHAE", "Balhae (Southern Provinces)", lambda x, y_: y_ >= 39.15),
-        ("HANJU", "Hanju Province (Unified Silla)", lambda x, y_: 36.9 <= y_ < 39.15 and x < 127.45),
-        ("SAKJU", "Sakju Province (Unified Silla)", lambda x, y_: 37.1 <= y_ < 39.15 and 127.45 <= x < 128.45),
-        ("MYEONGJU", "Myeongju Province (Unified Silla)", lambda x, y_: 36.9 <= y_ < 39.15 and x >= 128.45),
-        ("UNGJU", "Ungju Province (Unified Silla)", lambda x, y_: 35.95 <= y_ < 36.9 and x < 127.7),
-        ("JEONJU", "Jeonju Province (Unified Silla)", lambda x, y_: 35.2 <= y_ < 35.95 and x < 127.55),
-        ("MUJU", "Muju Province (Unified Silla)", lambda x, y_: y_ < 35.2 and x < 127.55),
-        ("SANGJU", "Sangju Province (Unified Silla)", lambda x, y_: 35.95 <= y_ < 37.1 and x >= 127.7),
-        ("YANGJU", "Yangju Province (Unified Silla)", lambda x, y_: 35.25 <= y_ < 35.95 and x >= 127.55),
-        ("GANGJU", "Gangju Province (Unified Silla)", lambda x, y_: y_ < 35.25 and x >= 127.55),
-      ]
-      for zc, (zn, zg) in self._kr_watershed_partition(specs, rem).items():
-        units.append({"code": f"KR_{zc}", "name": zn, "geometry": zg, "population": None, "source": "unified_silla_9ju_reconstructed", "source_year": y, "border_source": "border_pool_reconstructed"})
-      return units, ["unified_silla_9ju_reconstructed", "ohm_tamna_usanguk"]
+      for ft in self.traced.get("kr_700", []):
+        g = repair(ft["geometry"].intersection(self.korea_full_union))
+        if g and not g.is_empty:
+          units.append({
+            "code": f"KR_{y}_{ft['name'].upper().replace(' ', '_').replace('(', '').replace(')', '')}",
+            "name": ft["name"], "geometry": g, "population": None,
+            "source": ft["source"], "source_year": y, "border_source": "primary_hgis",
+            "is_island": ft["is_island"],
+          })
+      return units, ["georef_unified_silla_9ju_balhae"]
 
     if y == 900:
-      # Later Three Kingdoms (OHM Later Baekje + Later Goguryeo/Taebong + Silla + Balhae + Tamna + Usanguk)
+      # Later Three Kingdoms (OHM Later Baekje + Later Goguryeo/Taebong + Yeongnam Silla + Balhae + Tamna + Usanguk)
       tamna, usanguk = o[2859641][1], o[2879780][1]
-      l_baekje = repair(o[2861534][1].intersection(self.korea_full_union))
-      l_gog = repair(o[2861506][1].intersection(self.korea_full_union)) if 2861506 in o else repair(o[2861505][1].intersection(self.korea_full_union))
+      isl_excl = union_clean([tamna, usanguk])
+      l_baekje = diff_clean(repair(o[2861534][1].intersection(self.korea_full_union)), isl_excl)
+      l_gog = diff_clean(repair((o[2861506][1] if 2861506 in o else o[2861505][1]).intersection(self.korea_full_union)), isl_excl)
       taken = [tamna, usanguk, l_baekje, l_gog]
       units.append({"code": "KR_TAMNA", "name": "Tamna (Jeju)", "geometry": tamna, "population": None, "source": "ohm_tamna", "source_year": 900, "border_source": "primary_hgis", "is_island": True})
       units.append({"code": "KR_USANGUK", "name": "Usanguk (Ulleungdo)", "geometry": usanguk, "population": None, "source": "ohm_usanguk", "source_year": 900, "border_source": "primary_hgis", "is_island": True})
+      rem = diff_clean(self.korea_full_union, union_clean(taken))
+      balhae_parts, silla_parts, taebong_ext = [], [], []
+      if rem:
+        geoms_r = list(rem.geoms) if hasattr(rem, "geoms") else [rem]
+        for gp in geoms_r:
+          if gp.is_empty:
+            continue
+          rp = gp.representative_point()
+          if rp.y >= 38.0:
+            balhae_parts.append(gp)
+          elif rp.x >= 127.6 and rp.y < 37.5:
+            silla_parts.append(gp)
+          else:
+            taebong_ext.append(gp)
+      if taebong_ext:
+        l_gog = union_clean([l_gog] + taebong_ext)
       if l_baekje:
         units.append({"code": "KR_LATER_BAEKJE", "name": "Later Baekje", "geometry": l_baekje, "population": None, "source": "ohm_900", "source_year": 900, "border_source": "primary_hgis"})
       if l_gog:
         units.append({"code": "KR_TAEBONG", "name": "Later Goguryeo (Taebong)", "geometry": l_gog, "population": None, "source": "ohm_900", "source_year": 900, "border_source": "primary_hgis"})
-      rem = diff_clean(self.korea_full_union, union_clean(taken))
-      if rem:
-        for zc, (zn, zg) in self._kr_watershed_partition([
-          ("BALHAE", "Balhae (Northern Korea)", lambda x, y_: y_ >= 38.5),
-          ("SILLA", "Silla Kingdom", lambda x, y_: y_ < 38.5),
-        ], rem).items():
-          units.append({"code": f"KR_{zc}", "name": zn, "geometry": zg, "population": None, "source": "ohm_later_three_kingdoms", "source_year": 900, "border_source": "border_pool_reconstructed"})
+      balhae_g = union_clean(balhae_parts)
+      silla_g = union_clean(silla_parts)
+      if balhae_g:
+        units.append({"code": "KR_BALHAE", "name": "Balhae (Northern Korea)", "geometry": balhae_g, "population": None, "source": "ohm_later_three_kingdoms", "source_year": 900, "border_source": "border_pool_reconstructed"})
+      if silla_g:
+        units.append({"code": "KR_SILLA", "name": "Silla Kingdom", "geometry": silla_g, "population": None, "source": "ohm_later_three_kingdoms", "source_year": 900, "border_source": "primary_hgis"})
       return units, ["ohm_later_three_kingdoms_900"]
 
     if 1000 <= y <= 1300:
-      # Goryeo Odo Yanggye (5 Provinces + 2 Border Regions + Gyeonggi + Tamna + Usanguk)
-      goryeo_bound = o[2861414][1] if y <= 1200 else o[2861421][1]
+      # Goryeo Odo Yanggye (5 Provinces + 2 Border Regions + Gyeonggi + Tamna) with georeferenced northern border
+      fr_list = self.traced.get("kr_1000_frontier" if y <= 1100 else "kr_1200_frontier", [])
+      frontier_traced = next((ft["geometry"] for ft in fr_list if "Jurchen" in ft["name"]), None)
+      goryeo_bound = diff_clean(self.korea_full_union, frontier_traced) if frontier_traced is not None else (o[2861414][1] if y <= 1200 else o[2861421][1])
       jeolla_g = repair(o[2958607][1].intersection(goryeo_bound))
       gyeongsang_g = repair(self.gyeongsang_hist.intersection(goryeo_bound))
       yanggwang_g = repair(self.chungcheong_hist.intersection(goryeo_bound))
@@ -763,8 +786,15 @@ class CastleDataPool:
       gyeonggi_g = repair(self.gyeonggi_hist.intersection(goryeo_bound))
       bukgye_g = repair(self.pyongan_hist.intersection(goryeo_bound))
       donggye_g = repair(self.hamgyong_hist.intersection(goryeo_bound))
+      # Keep strictly main contiguous mainland components for northern frontier provinces (eliminates detached Jurchen-border slivers)
+      if bukgye_g is not None and hasattr(bukgye_g, "geoms"):
+        b_keep = [p for p in bukgye_g.geoms if p.area >= 0.08]
+        bukgye_g = union_clean(b_keep) if b_keep else max(bukgye_g.geoms, key=lambda p: p.area)
+      if donggye_g is not None and hasattr(donggye_g, "geoms"):
+        d_keep = [p for p in donggye_g.geoms if p.area >= 0.08]
+        donggye_g = union_clean(d_keep) if d_keep else max(donggye_g.geoms, key=lambda p: p.area)
       # Northern frontier outside Goryeo (Jurchen / Dongbuk frontier)
-      frontier_g = diff_clean(self.korea_full_union, goryeo_bound)
+      frontier_g = repair(self.korea_full_union.intersection(frontier_traced)) if frontier_traced is not None else diff_clean(self.korea_full_union, goryeo_bound)
       if y <= 1000 and 2859642 in o:
         jeolla_g = diff_clean(jeolla_g, o[2859642][1])
         units.append({"code": "KR_TAMNA", "name": "Tamna Kingdom", "geometry": o[2859642][1], "population": None, "source": "ohm_tamna", "source_year": y, "border_source": "primary_hgis", "is_island": True})
@@ -780,8 +810,7 @@ class CastleDataPool:
       ]:
         if g is not None and not g.is_empty:
           units.append({"code": f"KR_GORYEO_{code}", "name": nm, "geometry": g, "population": None, "source": "ohm_goryeo_provinces", "source_year": y, "border_source": "border_pool_reconstructed"})
-      if frontier_g is not None and not frontier_g.is_empty and frontier_g.area > 0.05:
-        units.append({"code": "KR_NORTH_FRONTIER", "name": "Amnok-Tumen Jurchen Frontier", "geometry": frontier_g, "population": None, "source": "ohm_goryeo_frontier", "source_year": y, "border_source": "border_pool_reconstructed"})
+      # Unadministered northern Jurchen area outside Goryeo Cheonri Jangseong remains uid=0
       return units, ["ohm_goryeo", "goryeo_odo_yanggye_reconstructed"]
 
     if 1400 <= y <= 1890:
@@ -1314,47 +1343,95 @@ class CastleDataPool:
     return units, kr_out_srcs
 
 
+def _find_unit_id(arg0_units, arg1_prefixes=None, arg2_codes=None):
+  if arg2_codes:
+    for u in arg0_units:
+      if u.get("code") in arg2_codes:
+        return int(u["id"])
+  if arg1_prefixes:
+    for pref in arg1_prefixes:
+      for u in arg0_units:
+        if str(u.get("name", "")).lower().startswith(pref.lower()):
+          return int(u["id"])
+  return None
+
+
 def snap_coastal_fringes(arg0_id_grid, arg1_country_mask, arg2_units_list, arg3_year=None, arg4_pool=None):
-  """Fills coastal/island pixels inside arg1_country_mask without bleeding across countries."""
+  """Fills coastal/island pixels inside arg1_country_mask cleanly without Voronoi/KDTree/distance_transform_edt."""
   sub_mask = arg1_country_mask
   unclaimed = sub_mask & (arg0_id_grid == 0)
   if not unclaimed.any() or not (arg0_id_grid[sub_mask] > 0).any():
     return arg0_id_grid
 
-  # Pre-1609: Amami Islands (27.0..28.7 N, 128..131 E incl. Kikaijima) belong to Ryukyu (not Osumi)
-  # Between 1609 (Shimazu conquest) and 1878, Amami & Tokara (27.0..29.9 N, >=128.1 E) were directly ruled by Satsuma,
-  # while Okinawa + Sakishima (<= 27.05 N, <128.1 E) remained Ryukyu Kingdom.
-  if arg3_year is not None and 200 <= arg3_year <= 1600:
-    ryu_id = next((u["id"] for u in arg2_units_list if u.get("code") in ("JP_RYUKYU", "JP_RYUKYU_2890087")), None)
-    if ryu_id is not None:
-      lats = 90.0 - (np.arange(GRID_H) + 0.5) / 12.0
-      lons = -180.0 + (np.arange(GRID_W) + 0.5) / 12.0
-      amami_rows = (lats >= 27.0) & (lats <= 28.7)
-      amami_cols = (lons >= 128.0) & (lons <= 131.0)
-      amami_box = np.outer(amami_rows, amami_cols) & unclaimed
-      if amami_box.any():
-        arg0_id_grid[amami_box] = ryu_id
-        unclaimed = sub_mask & (arg0_id_grid == 0)
-        if not unclaimed.any():
-          return arg0_id_grid
-  elif arg3_year is not None and 1610 <= arg3_year <= 1878:
-    satsuma_id = next((u["id"] for u in arg2_units_list if u.get("code") == "JP_KUNI_SATSUMA" or str(u.get("name", "")).startswith("Satsuma")), None)
-    if satsuma_id is not None:
-      lats = 90.0 - (np.arange(GRID_H) + 0.5) / 12.0
-      lons = -180.0 + (np.arange(GRID_W) + 0.5) / 12.0
-      amami_mask = np.outer((lats >= 27.15) & (lats <= 29.9), (lons >= 128.0) & (lons <= 131.0))
-      yoron_mask = np.outer((lats >= 27.0) & (lats < 27.15), (lons >= 128.2) & (lons <= 131.0))
-      amami_box = (amami_mask | yoron_mask) & unclaimed
-      if amami_box.any():
-        arg0_id_grid[amami_box] = satsuma_id
-        unclaimed = sub_mask & (arg0_id_grid == 0)
-        if not unclaimed.any():
-          return arg0_id_grid
+  lats = 90.0 - (np.arange(GRID_H) + 0.5) / 12.0
+  lons = -180.0 + (np.arange(GRID_W) + 0.5) / 12.0
 
-  # Only use pixels already assigned inside sub_mask as nearest donors
-  donor_grid = np.where(sub_mask, arg0_id_grid, 0)
-  _dists, inds = distance_transform_edt(donor_grid == 0, return_indices=True)
-  arg0_id_grid[unclaimed] = donor_grid[inds[0][unclaimed], inds[1][unclaimed]]
+  def _fill_box(lat0, lat1, lon0, lon1, uid):
+    nonlocal unclaimed
+    if uid is None or not unclaimed.any():
+      return
+    m = np.outer((lats >= lat0) & (lats <= lat1), (lons >= lon0) & (lons <= lon1)) & unclaimed
+    if m.any():
+      arg0_id_grid[m] = uid
+      unclaimed = sub_mask & (arg0_id_grid == 0)
+
+  # Explicit archipelagic island attributions so distant oceanic islands never depend on coastal dilation
+  ryu_id = _find_unit_id(arg2_units_list, ["Ryukyu", "Okinawa"], ["JP_RYUKYU"])
+  sat_id = _find_unit_id(arg2_units_list, ["Satsuma", "Kagoshima", "Kumaso"], ["JP_KUNI_SATSUMA"])
+  ezo_id = _find_unit_id(arg2_units_list, ["Ezo Magistracy", "Hokkaido"], ["JP_EZOCHI", "JP_EZO"])
+  izu_id = _find_unit_id(arg2_units_list, ["Izu Province", "Tokyo", "Owari-Nobi"], ["JP_KUNI_IZU"])
+  oki_id = _find_unit_id(arg2_units_list, ["Oki Province", "Shimane", "Izumo"], ["JP_KUNI_OKI"])
+  sado_id = _find_unit_id(arg2_units_list, ["Sado Province", "Niigata", "Koshi"], ["JP_KUNI_SADO"])
+  tsu_id = _find_unit_id(arg2_units_list, ["Tsushima", "Nagasaki", "Tsukushi"], ["JP_KUNI_TSUSHIMA"])
+  iki_id = _find_unit_id(arg2_units_list, ["Iki Province", "Nagasaki", "Tsukushi"], ["JP_KUNI_IKI"])
+  hyu_id = _find_unit_id(arg2_units_list, ["Osumi", "Hyuga", "Kagoshima", "Kumaso"], ["JP_KUNI_OSUMI", "JP_KUNI_HYUGA"])
+
+  if arg3_year is not None and arg3_year <= 1600:
+    _fill_box(27.0, 29.5, 128.0, 131.0, ryu_id)
+  elif arg3_year is not None and 1610 <= arg3_year <= 1878:
+    _fill_box(27.15, 29.9, 128.0, 131.0, sat_id)
+    _fill_box(27.0, 27.15, 128.2, 131.0, sat_id)
+  else:
+    _fill_box(27.0, 29.9, 128.0, 131.0, sat_id)
+
+  _fill_box(23.5, 27.15, 122.0, 132.0, ryu_id)
+  _fill_box(24.0, 34.8, 138.8, 143.5, izu_id)
+  _fill_box(35.8, 36.6, 132.8, 133.6, oki_id)
+  _fill_box(37.6, 38.5, 138.1, 138.8, sado_id)
+  _fill_box(34.0, 34.8, 129.0, 129.7, tsu_id)
+  _fill_box(33.6, 34.0, 129.5, 130.0, iki_id)
+  _fill_box(30.1, 31.0, 130.0, 131.2, hyu_id)
+  _fill_box(42.5, 46.0, 144.5, 149.5, ezo_id)
+
+  # Korea distant islands (Jeju/Chuja & Ulleungdo/Dokdo)
+  jeju_id = _find_unit_id(arg2_units_list, ["Tamna", "Jeju", "Jeolla-do", "South Jeolla"], ["KR_TAMNA"])
+  ulleung_id = _find_unit_id(arg2_units_list, ["Usanguk", "Myeongju", "Gyoju-do", "Gangwon", "North Gyeongsang", "Goguryeo", "Silla", "Dongye", "Lintun"])
+  _fill_box(33.0, 34.0, 125.8, 127.3, jeju_id)
+  _fill_box(37.0, 37.8, 130.4, 132.2, ulleung_id)
+
+  # Iterative 8-neighbour morphological propagation inside sub_mask (no Voronoi / no EDT)
+  if unclaimed.any():
+    shifts = [(-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)]
+    work = np.where(sub_mask, arg0_id_grid, 0)
+    for _it in range(36):
+      target = sub_mask & (work == 0)
+      if not target.any():
+        break
+      nxt = work.copy()
+      for dr, dc in shifts:
+        src = np.zeros_like(work)
+        r_src_0, r_src_1 = max(0, -dr), GRID_H - max(0, dr)
+        r_dst_0, r_dst_1 = max(0, dr), GRID_H - max(0, -dr)
+        c_src_0, c_src_1 = max(0, -dc), GRID_W - max(0, dc)
+        c_dst_0, c_dst_1 = max(0, dc), GRID_W - max(0, -dc)
+        src[r_dst_0:r_dst_1, c_dst_0:c_dst_1] = work[r_src_0:r_src_1, c_src_0:c_src_1]
+        fill_m = target & (nxt == 0) & (src > 0)
+        if fill_m.any():
+          nxt[fill_m] = src[fill_m]
+      if np.array_equal(nxt, work):
+        break
+      work = nxt
+    arg0_id_grid[sub_mask] = work[sub_mask]
   return arg0_id_grid
 
 
@@ -1416,9 +1493,10 @@ def main():
   built_years = []
 
   QA_ANCHORS = {
-    -100, 0, 200, 400, 600, 700, 900, 1100, 1400, 1500, 1600,
-    1700, 1750, 1790, 1840, 1860, 1870, 1880, 1900, 1910, 1920, 1930, 1940,
-    1950, 1953, 1955, 1963, 1981, 1985, 1995, 2012, 2020, 2026,
+    -100, 0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
+    1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870,
+    1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950,
+    1953, 1955, 1963, 1981, 1985, 1995, 2012, 2020, 2026,
   }
 
   for y in all_hyde:
@@ -1455,32 +1533,110 @@ def main():
       combined.append(u)
       uid += 1
 
-    # Rasterise Japan & Korea separately on their respective country masks so coastlines never cross-bleed!
+    def _geom_mask(arg_poly):
+      m = np.zeros((GRID_H, GRID_W), dtype=bool)
+      if arg_poly is None or arg_poly.is_empty:
+        return m
+      minx, miny, maxx, maxy = arg_poly.bounds
+      c0 = max(0, int(math.floor((minx + 180.0) * GRID_W / 360.0)) - 1)
+      c1 = min(GRID_W, int(math.ceil((maxx + 180.0) * GRID_W / 360.0)) + 1)
+      r0 = max(0, int(math.floor((90.0 - maxy) * GRID_H / 180.0)) - 1)
+      r1 = min(GRID_H, int(math.ceil((90.0 - miny) * GRID_H / 180.0)) + 1)
+      if c1 > c0 and r1 > r0:
+        lon_c = -180.0 + (np.arange(c0, c1) + 0.5) * (360.0 / GRID_W)
+        lat_c = 90.0 - (np.arange(r0, r1) + 0.5) * (180.0 / GRID_H)
+        gx, gy = np.meshgrid(lon_c, lat_c)
+        m[r0:r1, c0:c1] = V.contains_xy(arg_poly, gx, gy)
+      return m
+
+    # Compute administered submasks so unadministered pre-Edo Hokkaido and northern Jurchen frontier remain strictly uid=0
+    jp_admin_mask = pool.jpn_mask
+    kr_admin_mask = pool.korea_mask
+    has_unadmin = False
+    unadmin_notes = []
+    if 200 <= y <= 1500:
+      # Exclude all of Hokkaido & Kurils (pre-1590 Wajinchi)
+      lats_1d = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
+      lons_1d = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
+      ezo_m = _geom_mask(pool.ezochi) | np.outer(lats_1d >= 41.40, lons_1d >= 139.0)
+      jp_admin_mask = pool.jpn_mask & (~ezo_m)
+      has_unadmin = True
+      unadmin_notes.append("Pre-Edo Hokkaido remains unadministered (uid=0) prior to Matsumae Domain")
+    elif 1600 <= y <= 1790:
+      wajinchi_poly = Polygon([(139.0, 41.30), (141.35, 41.30), (141.35, 42.18), (140.45, 42.08), (139.85, 42.18), (139.0, 42.18)])
+      north_ezo_poly = diff_clean(pool.ezochi, wajinchi_poly)
+      lats_1d = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
+      lons_1d = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
+      kuril_m = np.outer(lats_1d >= 42.18, lons_1d >= 139.0)
+      ezo_north_m = _geom_mask(north_ezo_poly) | kuril_m
+      jp_admin_mask = pool.jpn_mask & (~ezo_north_m)
+      has_unadmin = True
+      unadmin_notes.append("Northern and eastern Hokkaido outside Matsumae Wajinchi remain unadministered prior to the 1799 Bakufu Ezo Magistracy (uid=0)")
+    if 1000 <= y <= 1300:
+      fr_list = pool.traced.get("kr_1000_frontier" if y <= 1100 else "kr_1200_frontier", [])
+      frontier_traced = next((ft["geometry"] for ft in fr_list if "Jurchen" in ft["name"]), None)
+      if frontier_traced is not None:
+        kr_admin_mask = pool.korea_mask & (~_geom_mask(frontier_traced))
+        has_unadmin = True
+        unadmin_notes.append("Northern Amnok-Tumen lands outside Goryeo Cheonri Jangseong remain unadministered (uid=0)")
+
+    # Rasterise Japan & Korea separately on their respective administered masks so coastlines never cross-bleed!
     id_grid = np.zeros((GRID_H, GRID_W), dtype=np.int32)
     if jp_units:
       jp_list = [u for u in combined if u["id"] in jp_ids]
-      g_jp = V.rasterise_geometries_vectorised(jp_list, pool.jpn_mask, arg2_min_non_island_px=4)
-      g_jp = snap_coastal_fringes(g_jp, pool.jpn_mask, jp_list, y)
-      id_grid = np.where(pool.jpn_mask & (g_jp > 0), g_jp, id_grid)
+      jp_map = {int(u["id"]): u for u in jp_list}
+      g_jp = V.rasterise_geometries_vectorised(jp_list, jp_admin_mask, arg2_min_non_island_px=4)
+      g_jp = snap_coastal_fringes(g_jp, jp_admin_mask, jp_list, y)
+      g_jp = V.absorb_inland_exclaves(g_jp, jp_map, arg2_max_exclave_px=35, arg3_land_ratio=0.72)
+      g_jp = V.fill_interior_land_holes(g_jp, jp_admin_mask)
+      id_grid = np.where(jp_admin_mask & (g_jp > 0), g_jp, id_grid)
     if kr_units:
       kr_list = [u for u in combined if u["id"] in kr_ids]
-      g_kr = V.rasterise_geometries_vectorised(kr_list, pool.korea_mask, arg2_min_non_island_px=4)
-      g_kr = snap_coastal_fringes(g_kr, pool.korea_mask, kr_list)
-      id_grid = np.where(pool.korea_mask & (g_kr > 0), g_kr, id_grid)
+      kr_map = {int(u["id"]): u for u in kr_list}
+      g_kr = V.rasterise_geometries_vectorised(kr_list, kr_admin_mask, arg2_min_non_island_px=4)
+      g_kr = snap_coastal_fringes(g_kr, kr_admin_mask, kr_list, y)
+      if y >= 2023:
+        daegu_uid = next((int(u["id"]) for u in kr_list if u.get("name") == "Daegu"), None)
+        if daegu_uid is not None:
+          closed_dg = binary_closing(g_kr == daegu_uid, structure=np.ones((3, 3), dtype=bool))
+          bridge_dg = closed_dg & (g_kr > 0) & (g_kr != daegu_uid)
+          if 0 < int(bridge_dg.sum()) <= 4:
+            g_kr[bridge_dg] = daegu_uid
+      g_kr = V.absorb_inland_exclaves(g_kr, kr_map, arg2_max_exclave_px=35, arg3_land_ratio=0.72)
+      g_kr = V.fill_interior_land_holes(g_kr, kr_admin_mask)
+      if 1000 <= y <= 1300:
+        for u_f in kr_list:
+          if u_f.get("code") in ("KR_GORYEO_BUKGYE", "KR_GORYEO_DONGGYE"):
+            uid_f = int(u_f["id"])
+            lbl_f, nf = label(g_kr == uid_f, structure=np.ones((3, 3), dtype=bool))
+            if nf > 1:
+              areas_f = np.bincount(lbl_f.ravel())
+              keep_c = int(np.argmax(areas_f[1:]) + 1)
+              for ci in range(1, nf + 1):
+                if ci != keep_c and areas_f[ci] < 15:
+                  g_kr[lbl_f == ci] = 0
+      id_grid = np.where(kr_admin_mask & (g_kr > 0), g_kr, id_grid)
 
-    # Repair any 1-row scanline gaps after coastal snap
+    # Repair any 1-row scanline gaps strictly inside administered masks
+    admin_union = (jp_admin_mask if jp_units else False) | (kr_admin_mask if kr_units else False)
     gap_rows = (id_grid[1:-1, :] == 0) & (id_grid[:-2, :] > 0) & (id_grid[2:, :] > 0) & (id_grid[:-2, :] == id_grid[2:, :])
     if np.any(gap_rows):
       ys, xs = np.where(gap_rows)
       for ry, rx in zip(ys, xs):
-        if pool.castle_mask[ry + 1, rx]:
+        if admin_union[ry + 1, rx]:
           id_grid[ry + 1, rx] = id_grid[ry, rx]
 
     png_path = RASTERS_DIR / f"subadmin_id_{y}.png"
     meta_path = RASTERS_DIR / f"subadmin_meta_{y}.json"
     all_srcs = sorted(set(jp_srcs + kr_srcs))
+    extra_meta = None
+    if has_unadmin:
+      extra_meta = {
+        "has_unadministered_interior": True,
+        "unadministered_interior_note": "; ".join(unadmin_notes) + ".",
+      }
     meta = V.write_subadmin_raster_and_meta(
-      id_grid, combined, str(png_path), str(meta_path), "CASTLE", y, all_srcs
+      id_grid, combined, str(png_path), str(meta_path), "CASTLE", y, all_srcs, arg7_extra=extra_meta
     )
     built_years.append(y)
 

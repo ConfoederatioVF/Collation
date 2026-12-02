@@ -5,6 +5,12 @@ let path = require("node:path");
 //Initialise functions
 {
   let HOOKS_DIR = path.resolve(__dirname, "../../tests/subadmin_stop_hooks");
+  let WORKER_ACTIVE_STATES = new Set([
+    "CURATING_SOURCES",
+    "GCP_ALIGNMENT",
+    "TRACING_AND_BUILD",
+    "WORKER_SCRAPE_AND_BUILD"
+  ]);
   let TERMINAL_REASONS = new Set([
     "USER_CANCELED",
     "ERROR",
@@ -53,23 +59,29 @@ let path = require("node:path");
             if (lock.waiting_for_subagents === true) return { decision: "stop" };
             let regions = lock.regions || {};
             let rkeys = Object.keys(regions);
-            let pending = rkeys.filter(function (arg0_k) { return regions[arg0_k] !== "APPROVED"; });
+            let pending = rkeys.filter(function (arg0_k) { return regions[arg0_k] !== "ORCHESTRATOR_APPROVED"; });
+            if (lock.swarm_stop_order === true || lock.harbinger_v7_converged !== true || Number(lock.harbinger_v7_gt_score || 0) < 0.95) {
+              return {
+                decision: "continue",
+                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK: STOP ORDER / >=95% GT GATE ACTIVE. Streamline and train Harbinger-Next across >=24 diverse ground-truth samples (>=0.95) + naive blind blended-overlay visual audit, then run --record-harbinger-converged before resuming regional swarms."
+              };
+            }
             if (pending.length > 0) {
               return {
                 decision: "continue",
-                reason: `VISCOUNT SUBADMIN MASTER STOP HOOK: ${pending.length} region(s) remain unapproved (${pending.slice(0, 6).join(", ")}). Complete linear n=3 batches (or set --set-waiting true before ending turn for reactive wakeup).`
+                reason: `VISCOUNT SUBADMIN MASTER STOP HOOK: ${pending.length} region(s) remain below ORCHESTRATOR_APPROVED (${pending.slice(0, 6).join(", ")}). Enforce peer-to-peer (Worker, Auditor) swarms via send_message (native --trace-scale 0 + naive blind_blend visual audit FIRST) and MASTER_ORCHESTRATOR.lock.json regional_scope_invariants (or set --set-waiting true while waiting reactively).`
               };
             }
             if (!lock.final_audit_passed) {
               return {
                 decision: "continue",
-                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK: All 14 regions approved; complete Step 3 final visual & gatekeeper audit and run viscount_subadmin_controller.js --record-final-audit --passed=true."
+                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK: All 14 regions ORCHESTRATOR_APPROVED; run audit_areal_masks.js --require-auditor-signoff --audit-subadmin --require-subadmin-signoff on all 14 and record --record-final-audit --passed=true."
               };
             }
             if (!lock.nwm_verified) {
               return {
                 decision: "continue",
-                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK: Verify NWM Stage A/B compositing (1 -> 2 -> 3) in Step 4 and run viscount_subadmin_controller.js --record-nwm-verify --passed=true."
+                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK: Verify NWM Stage A/B mass conservation (<= 1e-4) and compositing (1 -> 2 -> 3), then run --record-nwm-verify --passed=true."
               };
             }
             return {
@@ -82,16 +94,16 @@ let path = require("node:path");
 
         let findings_str = Array.isArray(lock.findings) && lock.findings.length > 0 ?
           ` Open findings: ${lock.findings.slice(0, 3).join("; ")}` : "";
-        if (lock.worker_id === conv_id && lock.state === "WORKER_SCRAPE_AND_BUILD") {
+        if (lock.worker_id === conv_id && WORKER_ACTIVE_STATES.has(lock.state)) {
           return {
             decision: "continue",
-            reason: `VISCOUNT SUBADMIN WORKER STOP HOOK (${lock.region}, round=${lock.round || 1}): Complete contemporaneous OHM/HGIS scraping, render rasters + qa_visuals PNGs, and run viscount_subadmin_controller.js --submit-for-audit ${lock.region}.${findings_str}`
+            reason: `VISCOUNT SUBADMIN WORKER STOP HOOK (${lock.region}, state=${lock.state}, round=${lock.round || 1}): Warp at native resolution (--trace-scale 0), send *_blind_blend.png FIRST to peer auditor ${lock.auditor_id || ""} via send_message until >=92% F1 & blind PASS, build rasters + qa_visuals PNGs, pass audit_areal_masks.js --audit-subadmin, and run --submit-for-audit ${lock.region}.${findings_str}`
           };
         }
         if (lock.auditor_id === conv_id && lock.state === "AUDITOR_INSPECT") {
           return {
             decision: "continue",
-            reason: `VISCOUNT SUBADMIN AUDITOR STOP HOOK (${lock.region}, round=${lock.round || 1}): Inspect qa_visuals PNGs via read_file + audit_areal_masks.js --audit-subadmin, then run --reject ${lock.region} or --approve ${lock.region}.`
+            reason: `VISCOUNT SUBADMIN AUDITOR STOP HOOK (${lock.region}, round=${lock.round || 1}): Perform naive blind visual audit on *_blind_blend.png FIRST via read_file before 4-panel diagnostics + audit_areal_masks.js --audit-subadmin, then reply directly to worker ${lock.worker_id || ""} via send_message or run --approve/--reject ${lock.region}.`
           };
         }
       }

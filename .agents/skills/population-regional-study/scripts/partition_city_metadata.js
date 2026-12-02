@@ -405,10 +405,27 @@ let stadester_name_normaliser = fs.existsSync(normaliser_path) ? require(normali
       if (lng <= -30) {
         if (lat >= 32.5 || (lat >= 18 && lng <= -150)) return { country: "", region_key: "CENTAUR" };
         if (lat >= 7.0) return { country: "", region_key: "JAGUAR" };
+        let split_mod = (global.StadesterPartitionIO) ? global.StadesterPartitionIO : null;
+        if (!split_mod) {
+          try {
+            require(path.resolve(__dirname, "../../../../histmap/2.data_cleaning/population_Stadester/StadesterPartitionIO.js"));
+            split_mod = global.StadesterPartitionIO;
+          } catch (e) {}
+        }
+        if (split_mod && typeof split_mod.resolveAndeanAmazonRegion === "function" && lng >= -82 && lng <= -57 && lat >= -23 && lat <= 1) {
+          if (lat >= -10 && lng <= -70) {
+            return { country: "", region_key: split_mod.resolveAndeanAmazonRegion("peru", [lat, lng]) };
+          }
+          if (lat <= -9.5 && lng >= -70 && lng <= -57.4) {
+            return { country: "", region_key: split_mod.resolveAndeanAmazonRegion("bolivia", [lat, lng]) };
+          }
+        }
         if (lng <= -68.0 || lat <= -34.0) return { country: "", region_key: "QUIPU" };
         return { country: "", region_key: "PRETA" };
       }
       if (lng >= 110 && lat <= 0) return { country: "", region_key: "AUSTRAL" };
+      if (lat >= 29.3 && lat <= 55.4 && lng >= 60.5 && lng <= 75.0) return { country: "", region_key: "SARAY" };
+      if (lat >= 12.0 && lat <= 38.0 && lng >= -18.0 && lng <= 60.5) return { country: "", region_key: "HANDBOOK" };
       if (lat <= 20 && lng >= -25 && lng <= 55) return { country: "", region_key: "NICETHI" };
       if (lat >= 35 && lng >= -25 && lng <= 28) return { country: "", region_key: "MAGNETIC" };
       if (lat >= 44 && lng > 28 && lng <= 180) return { country: "", region_key: "POLARIS" };

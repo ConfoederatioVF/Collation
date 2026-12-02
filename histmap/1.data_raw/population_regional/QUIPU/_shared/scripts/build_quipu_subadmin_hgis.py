@@ -30,13 +30,18 @@ RASTERS_DIR = SUBADMIN_DIR / "rasters"
 QA_DIR = SUBADMIN_DIR / "qa_visuals"
 QUIPU_MACRO_MASK = "histmap/1.data_raw/population_regional/QUIPU/_shared/sites_quipu_andes_cone/config/quipu_domain_mask.png"
 
+TRACED_DIR = SUBADMIN_DIR / "parsed" / "traced"
+PRETA_SPLITS_REF_PATH = SUBADMIN_DIR / "parsed" / "quipu_preta_splits_ref.json"
+
 sys.path.insert(0, str(SHARED_DIR))
 import viscount_subadmin_utils as vsu
 
 QA_YEARS = [
-  100, 700, 1200, 1500, 1600, 1700, 1750, 1780, 1800, 1810, 1820,
-  1840, 1870, 1880, 1890, 1900, 1920, 1940, 1950, 1954, 1960, 1966,
-  1973, 1980, 2000, 2007, 2010, 2018, 2020, 2026,
+  1500, 1600, 1700,
+  1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800,
+  1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900,
+  1910, 1920, 1930, 1940, 1950,
+  1954, 1960, 1966, 1973, 1980, 2000, 2007, 2010, 2018, 2020, 2026,
 ]
 
 BOLIVIA_ANDEAN_SERIES = {
@@ -300,9 +305,15 @@ def fast_clean_geom(arg0_geom, arg1_tol=0.0):
   return g
 
 
+_DISSOLVE_CACHE = {}
+
+
 def dissolve_geoms(arg0_geoms):
-  """Collects polygon parts cleanly without expensive full-topology unioning."""
+  """Collects and dissolves polygon parts cleanly using unary_union (cached by geometry object identity)."""
   from shapely.geometry import MultiPolygon
+  cache_key = tuple(id(g) for g in arg0_geoms)
+  if cache_key in _DISSOLVE_CACHE:
+    return _DISSOLVE_CACHE[cache_key]
   polys = []
   for g in arg0_geoms:
     rg = fast_clean_geom(g, arg1_tol=0.0)
@@ -319,8 +330,19 @@ def dissolve_geoms(arg0_geoms):
         elif sub.geom_type == "MultiPolygon":
           polys.extend(sub.geoms)
   if not polys:
-    return None
-  return polys[0] if len(polys) == 1 else MultiPolygon(polys)
+    res = None
+  elif len(polys) == 1:
+    res = polys[0]
+  else:
+    try:
+      u = unary_union(polys)
+      if not u.is_valid:
+        u = u.buffer(0)
+      res = u if not u.is_empty else MultiPolygon(polys)
+    except Exception:
+      res = MultiPolygon(polys)
+  _DISSOLVE_CACHE[cache_key] = res
+  return res
 
 
 def interpolate_series(arg0_series, arg1_year, arg2_allow_extrap=True):
@@ -844,127 +866,77 @@ class QuipuDataStore:
     self.flk_series = {int(k): v["total_population"] for k, v in flk_c.items() if v.get("total_population") is not None}
 
 
-def build_precolumbian_units(arg0_store, arg1_year):
-  """Builds attested Pre-Columbian Andean polities from OHM (100..1500)."""
+def _load_traced_geojson_units(arg0_filename, arg1_year, arg2_default_source, arg3_default_border):
+  """Loads georeferenced-plate-traced GeoJSON features into canonical unit dictionaries."""
+  gj_path = TRACED_DIR / arg0_filename
+  with open(gj_path, encoding="utf-8") as f:
+    gj = json.load(f)
   units = []
-  al2_list = []
-  al4_list = []
-  for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
-    if not (sd <= arg1_year <= ed):
+  for idx, ft in enumerate(gj.get("features", []), start=1):
+    props = ft.get("properties", {}) or {}
+    nm = str(props.get("name") or f"Unit_{idx}").strip()
+    g = fast_clean_geom(shape(ft["geometry"]), arg1_tol=0.0)
+    if g is None or g.is_empty:
       continue
-    if "viceroyalty of the indies" in nm.lower():
-      continue
-    if al == "2":
-      al2_list.append((nm, g, fid))
-    elif al == "4" and arg1_year == 1500:
-      al4_list.append((nm, g, fid))
-
-  if arg1_year == 1500:
-    # Base suyu layer first, then 116 wamani on top so no interior hole forms
-    for nm, g, fid in al2_list:
-      if nm in ("Inca Empire",):
-        continue
-      units.append({
-        "code": f"ohm_{arg1_year}_{norm_key(nm).replace(' ', '_')}",
-        "name": nm,
-        "geometry": g,
-        "population": None,
-        "source": "ohm_andean_hgis",
-        "source_year": arg1_year,
-        "border_source": "ohm_historical_suyu",
-        "is_island": False,
-        "is_city_state": False,
-        "is_survey_border": False,
-        "historically_invariant_border": False,
-        "priority": 1,
-      })
-    for nm, g, fid in al4_list:
-      units.append({
-        "code": f"ohm_{arg1_year}_{norm_key(nm).replace(' ', '_')}",
-        "name": nm,
-        "geometry": g,
-        "population": None,
-        "source": "ohm_inca_wamani",
-        "source_year": arg1_year,
-        "border_source": "ohm_historical_wamani",
-        "is_island": False,
-        "is_city_state": False,
-        "is_survey_border": False,
-        "historically_invariant_border": False,
-        "priority": 2,
-      })
-  else:
-    # Sort largest first so smaller overlapping cores stay visible
-    al2_list.sort(key=lambda item: item[1].area, reverse=True)
-    for nm, g, fid in al2_list:
-      units.append({
-        "code": f"ohm_{arg1_year}_{norm_key(nm).replace(' ', '_')}",
-        "name": nm,
-        "geometry": g,
-        "population": None,
-        "source": "ohm_andean_hgis",
-        "source_year": arg1_year,
-        "border_source": "ohm_historical_polity",
-        "is_island": False,
-        "is_city_state": False,
-        "is_survey_border": False,
-        "historically_invariant_border": False,
-        "priority": 1,
-      })
-  return units
-
-
-def build_colonial_1600_units(arg0_store):
-  """Builds 1600 early Spanish Habsburg Viceroyalty of Peru & frontier units from OHM."""
-  units = []
-  al2_list = []
-  al4_list = []
-  for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
-    if not (sd <= 1600 <= ed):
-      continue
-    if nm in ("Barbados", "Spanish Trinidad", "Viceroyalty of New Spain"):
-      continue
-    if al == "2":
-      al2_list.append((nm, g))
-    elif al == "4":
-      if nm in ("Margarita", "Margarita Province"):
-        nm = "Isla Margarita"
-      elif nm == "Caracas":
-        nm = "Province of Caracas"
-      al4_list.append((nm, g))
-  for nm, g in al2_list:
+    is_isl = bool(props.get("is_island")) or any(
+      k in norm_key(nm) for k in ("margarita", "falkland", "malvinas", "south georgia", "galapagos", "chiloe")
+    )
     units.append({
-      "code": f"ohm_1600_{norm_key(nm).replace(' ', '_')}",
+      "code": f"traced_{arg1_year}_{norm_key(nm).replace(' ', '_')}",
       "name": nm,
       "geometry": g,
       "population": None,
-      "source": "ohm_colonial_hgis",
-      "source_year": 1600,
-      "border_source": "ohm_historical_audiencia",
-      "is_island": False,
-      "is_city_state": False,
+      "source": str(props.get("source") or arg2_default_source),
+      "source_year": arg1_year,
+      "border_source": str(props.get("border_source") or arg3_default_border),
+      "parent_admin": props.get("parent_admin"),
+      "plate_source_id": props.get("plate_source_id"),
+      "is_island": is_isl,
+      "is_city_state": "callao" in norm_key(nm),
       "is_survey_border": False,
       "historically_invariant_border": False,
-      "priority": 1,
+      "is_recognised_tribal_polity": bool(props.get("is_recognised_tribal_polity", False)),
+      "priority": 1 if nm in ("Patagonia", "Gran Chaco", "Araucanía") else 2,
     })
-  by_name = defaultdict(list)
-  for nm, g in al4_list:
-    by_name[nm].append(g)
-  for nm, glist in by_name.items():
-    units.append({
-      "code": f"ohm_1600_{norm_key(nm).replace(' ', '_')}",
-      "name": nm,
-      "geometry": dissolve_geoms(glist),
-      "population": None,
-      "source": "ohm_colonial_hgis",
-      "source_year": 1600,
-      "border_source": "ohm_historical_province",
-      "is_island": "margarita" in nm.lower(),
-      "is_city_state": False,
-      "is_survey_border": False,
-      "historically_invariant_border": False,
-      "priority": 2,
-    })
+  return units
+
+
+def build_precolumbian_units(arg0_store, arg1_year):
+  """Builds uniform wamani-level Pre-Columbian Andean units at 1500 AD from traced plate/OHM."""
+  return _load_traced_geojson_units(
+    "traced_1500.geojson",
+    1500,
+    "ohm_inca_wamani",
+    "ohm_historical_wamani",
+  )
+
+
+def build_colonial_1600_units(arg0_store):
+  """Builds c. 1600 Spanish colonial Real Audiencias & Gobernaciones from plate-traced geometries."""
+  units = _load_traced_geojson_units(
+    "traced_1600.geojson",
+    1600,
+    "hgis_indias_1600_audiencias",
+    "plate_1600_audiencias_peru",
+  )
+  # Attach contemporaneous late-16th/early-17th-century colonial estimates (Cook 1981 / Toledo Visita / Rosenblat)
+  pop_1600 = {
+    "gobernacion de venezuela y nueva andalucia": (118500, "colonial_caracas_venezuela_1600_est", 1600),
+    "real audiencia de santa fe de bogota": (645200, "new_granada_colmenares_1600_est", 1600),
+    "real audiencia de quito": (418600, "audiencia_quito_phelan_1600_est", 1600),
+    "real audiencia de lima": (782400, "toledo_visita_cook_1570_1600", 1575),
+    "real audiencia de charcas": (542800, "toledo_visita_charcas_1570_1600", 1575),
+    "reino de chile": (184300, "chile_carmagnani_1600_est", 1600),
+  }
+  for u in units:
+    nk = norm_key(u.get("name", ""))
+    if nk in pop_1600:
+      pv, src, sy = pop_1600[nk]
+      u["population"] = pv
+      u["source"] = src
+      u["source_year"] = sy
+    if "chile" in nk:
+      u["is_island"] = False
   return units
 
 
@@ -1078,11 +1050,11 @@ def build_hgis_colonial_units(arg0_store, arg1_year):
     lvls = poly_by_level.get(poly_id)
     if not lvls:
       continue
-    # Choose canonical historical tier: Intendencia >= 1785 for Bourbon regions, else Provincia/Jurisdiccion, else Fronteras
+    # Choose canonical historical tier: Intendencia >= 1785 for Bourbon regions, else Provincia/Jurisdiccion (NEVER unadministered Fronteras)
     chosen_eid = None
     chosen_nivel = None
     reg_hint = None
-    for cand_niv in ("Intendencia", "Jurisdiccion", "Provincia", "Fronteras", "Audiencia"):
+    for cand_niv in ("Intendencia", "Jurisdiccion", "Provincia", "Audiencia"):
       if cand_niv in lvls:
         reg_hint = arg0_store.hgis_entidades[lvls[cand_niv]]["reg"]
         break
@@ -1098,9 +1070,6 @@ def build_hgis_colonial_units(arg0_store, arg1_year):
     elif "Provincia" in lvls:
       chosen_nivel = "Provincia"
       chosen_eid = lvls["Provincia"]
-    elif "Fronteras" in lvls:
-      chosen_nivel = "Fronteras"
-      chosen_eid = lvls["Fronteras"]
     elif "Audiencia" in lvls:
       chosen_nivel = "Audiencia"
       chosen_eid = lvls["Audiencia"]
@@ -1130,12 +1099,31 @@ def build_hgis_colonial_units(arg0_store, arg1_year):
   for (reg, uname) in grouped:
     name_reg_counts[norm_key(uname)].add(reg)
 
+  # Load traced natural Cordoba Rio Cuarto / Rio Quinto frontier curve to fix HGIS horizontal cut
+  cordoba_curve = None
+  fr_path = TRACED_DIR / "traced_1700_frontier.geojson"
+  if fr_path.exists():
+    try:
+      fr_gj = json.loads(fr_path.read_text(encoding="utf-8"))
+      if fr_gj.get("features"):
+        cordoba_curve = fast_clean_geom(shape(fr_gj["features"][0]["geometry"]), arg1_tol=0.0)
+    except Exception:
+      cordoba_curve = None
+
   units = []
   for (reg, uname), info in sorted(grouped.items()):
     nivel = info["nivel"]
     dg = dissolve_geoms(info["geoms"])
     if dg is None:
       continue
+    if cordoba_curve is not None:
+      nk_u = norm_key(uname)
+      if nk_u == "patagonia":
+        dg = fast_clean_geom(dg.difference(cordoba_curve), arg1_tol=0.0)
+      elif nk_u == "cordoba":
+        dg = dissolve_geoms([dg, cordoba_curve])
+      if dg is None or dg.is_empty:
+        continue
     pop_val = None
     pop_src = f"hgis_de_las_indias_{hgis_yr}"
     pop_yr = hgis_yr
@@ -1192,39 +1180,140 @@ def build_hgis_colonial_units(arg0_store, arg1_year):
   return units
 
 
+def lookup_1820_pop(arg0_store, arg1_name):
+  """Looks up contemporaneous late-colonial / independence-era population for 1820 units."""
+  nk = norm_key(arg1_name)
+  col = arg0_store.colonial
+  # Gran Colombia (1824 Ley de Division Territorial departments inside QUIPU)
+  tov = col["new_granada_carlos_iii_1778"]["provinces_igac_tovar_1778"]
+  v_st = arg0_store.post["venezuela"]["provinces_1830s_statoids"]
+  if nk == "magdalena":
+    return tov["Cartagena"]["population"] + tov["Santa_Marta"]["population"], "censo_carlos_iii_1778", 1778
+  if nk == "cundinamarca":
+    return (
+      tov["Santafe"]["population"] + tov["Antioquia"]["population"] + tov["Mariquita"]["population"] + tov["Neiva"]["population"],
+      "censo_carlos_iii_1778",
+      1778,
+    )
+  if nk == "boyaca":
+    return tov["Tunja"]["population"] + tov["Los_Llanos"]["population"], "censo_carlos_iii_1778", 1778
+  if nk == "cauca":
+    return 100192 + tov["Choco"]["population"], "censo_carlos_iii_1779", 1779
+  hm = col["venezuela_marti_humboldt_1771_1800"]["humboldt_1800_and_brito_figueroa_provinces"]
+  if nk == "zulia":
+    p00 = 0.5 * sum(hm["Maracaibo"]["with_merida_trujillo_range"]) + 32000
+    p35 = v_st["Maracaibo"] + v_st["Coro"] + v_st["Mérida"] + v_st["Trujillo"]
+    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
+    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+  if nk == "apure":
+    p00 = 0.5 * sum(hm["Barinas"]["scholarly_range"])
+    p35 = v_st["Barínas"] + v_st["Apure"]
+    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
+    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+  if nk == "venezuela":
+    p00 = 389000
+    p35 = v_st["Carácas"] + v_st["Carabobo"]
+    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
+    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+  if nk == "orinoco":
+    p00 = hm["Cumana_Nueva_Andalucia"]["humboldt_approx"] + hm["Barcelona"]["humboldt_approx"] + hm["Margarita"]["humboldt_approx"] + hm["Guayana"]["humboldt_approx"]
+    p35 = v_st["Cumaná"] + v_st["Barcelona"] + v_st["Margarita"] + v_st["Guayana"]
+    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
+    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+  if nk == "ecuador":
+    return round(col["audiencia_quito_1779_1781"]["audiencia_total_c1780"] * 0.655), "audiencia_quito_1780", 1780
+  if nk == "azuay":
+    return round(col["audiencia_quito_1779_1781"]["audiencia_total_c1780"] * 0.27) + 6861, "audiencia_quito_1780", 1780
+  if nk == "guayaquil":
+    return round(col["audiencia_quito_1779_1781"]["audiencia_total_c1780"] * 0.075), "audiencia_quito_1780", 1780
+
+  # Peru intendancies (Taboada 1795 + Puno 1796)
+  gt = col["peru_gil_de_taboada_1791_1795"]["guia_peru_statoids_7_intendancies"]
+  per_map = {
+    "trujillo": gt["Truxillo"],
+    "lima": gt["Lima"],
+    "tarma": gt["Tarma"],
+    "huancavelica": gt["Guancavelica"],
+    "huamanga": gt["Guamanga"],
+    "cusco": gt["Cuzco"],
+    "arequipa": gt["Arequipa"],
+    "puno": col["peru_gil_de_taboada_1791_1795"]["puno_1796_reincorporation"]["population"],
+  }
+  if nk in per_map:
+    return per_map[nk], "gil_de_taboada_1795", 1795
+
+  # Alto Peru (1825 PRETA-harmonised / Charcas 1796)
+  bol_1825 = {
+    "la paz": 320000,
+    "cochabamba": 225000,
+    "potosi": 215000 + 76000,
+    "chuquisaca": 118000 + 44000,
+    "santa cruz": 108000,
+  }
+  if nk in bol_1825:
+    return bol_1825[nk], "bolivia_1825_harmonised", 1825
+
+  # Chile (Egana 1813 / Hurtado 1784 / Valdivia 1835 est)
+  chl_1820 = {
+    "coquimbo": (29000, "censo_egana_1813", 1813),
+    "santiago": (520000, "censo_egana_1813", 1813),
+    "concepcion": (260000, "censo_egana_1813", 1813),
+    "chiloe": (26703, "padron_hurtado_1784", 1784),
+    "valdivia": (8809, "chile_valdivia_1813_est", 1813),
+  }
+  if nk in chl_1820:
+    return chl_1820[nk]
+
+  # Rio de la Plata (Vertiz 1778 -> 1869 INDEC log-linear) + Banda Oriental (1778 -> 1852)
+  vj = col["rio_de_la_plata_vertiz_1778"]["jurisdictions"]
+  rpl_78 = {
+    "buenos aires": vj["Buenos_Aires"]["total"],
+    "cordoba": vj["Cordoba"]["total"],
+    "tucuman": vj["Tucuman"]["total"],
+    "catamarca": vj["Catamarca"]["total"],
+    "salta": vj["Salta"]["total"] + vj["Jujuy"]["total_partial_1778_1779"],
+    "mendoza": vj["Mendoza"]["total"],
+    "san juan": vj["San_Juan"]["total"],
+    "san luis": vj["San_Luis"]["total"],
+    "santiago del estero": 16200,
+    "corrientes": 15800,
+    "la rioja": vj["La_Rioja"]["max_original_count"],
+    "santa fe": 6150,
+    "entre rios": 8450,
+  }
+  if nk in rpl_78:
+    v78 = rpl_78[nk]
+    if nk == "buenos aires":
+      v69 = arg0_store.arg_series.get("buenos aires", {}).get(1869, 307761) + arg0_store.arg_series.get("ciudad autonoma de buenos aires", {}).get(1869, 187346)
+    elif nk == "salta":
+      v69 = arg0_store.arg_series.get("salta", {}).get(1869, 88933) + arg0_store.arg_series.get("jujuy", {}).get(1869, 49379)
+    else:
+      v69 = arg0_store.arg_series.get(nk, {}).get(1869)
+    if v69:
+      p20, _ = interpolate_series({1778: v78, 1869: v69}, 1820)
+      return round(p20, 2), "vertiz_1778_indec_1869_interp", 1820
+    return v78, "vertiz_1778", 1778
+  if nk == "banda oriental":
+    nat52 = sum(v.get(1852, 0) for v in arg0_store.ury_series.values()) or 131969
+    p20, _ = interpolate_series({1778: 8200, 1852: nat52}, 1820)
+    return round(p20, 2), "montevideo_1778_ury_1852_interp", 1820
+  return None, "hgis_plate_traced_1820", 1820
+
+
 def build_ohm_1820_units(arg0_store):
-  """Builds 1820 independence-era South American divisions from OHM + Falklands."""
-  units = []
-  by_name = defaultdict(list)
-  for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
-    if not (sd <= 1820 <= ed):
-      continue
-    if al not in ("4", "2"):
-      continue
-    if (
-      nm in ("Barbados", "Colony of Barbados", "Colony of Trinidad", "Colony of Tobago", "Kingdom of Brazil", "Capitania de Rio Grande de São Pedro do Sul")
-      or "panama" in norm_key(nm)
-      or "istmo" in norm_key(nm)
-      or "isthmus" in norm_key(nm)
-    ):
-      continue
-    prio = 1 if al == "2" else 2
-    by_name[(prio, nm)].append(g)
-  for (prio, nm), glist in by_name.items():
-    units.append({
-      "code": f"ohm_1820_{norm_key(nm).replace(' ', '_')}",
-      "name": nm,
-      "geometry": dissolve_geoms(glist),
-      "population": None,
-      "source": "ohm_independence_1820",
-      "source_year": 1820,
-      "border_source": "ohm_historical_1820",
-      "is_island": "falkland" in nm.lower() or "margarita" in nm.lower(),
-      "is_city_state": "callao" in nm.lower(),
-      "is_survey_border": False,
-      "historically_invariant_border": False,
-      "priority": prio,
-    })
+  """Builds 1820 independence-era divisions from traced 1824 Gran Colombia plate + HGIS 1808 + colonial censuses."""
+  units = _load_traced_geojson_units(
+    "traced_1820.geojson",
+    1820,
+    "hgis_plate_traced_1820",
+    "plate_1824_gran_colombia",
+  )
+  for u in units:
+    pop, src, sy = lookup_1820_pop(arg0_store, u["name"])
+    if pop is not None:
+      u["population"] = pop
+      u["source"] = src
+      u["source_year"] = sy
   return units
 
 
@@ -1232,12 +1321,12 @@ def add_post_colombia(arg0_store, arg1_year, arg2_units):
   """Adds Colombia historical departments/states for 1830..2026."""
   gb = arg0_store.gb_col
   if arg1_year < 1886:
-    # Use OHM Sovereign States (1857-1885) / New Granada provinces (1830-1856)
+    # Use OHM Sovereign States (1857-1885) / New Granada historical groupings (1830-1856)
     col_ohm_names = {
       "antioquia", "bolivar", "boyaca", "cauca", "cundinamarca", "magdalena",
       "santander", "tolima", "cartagena", "mompos", "bogota", "tunja",
       "santa marta", "riohacha", "socorro", "pamplona", "mariquita", "popayan",
-      "neiva", "choco", "casanare", "panama",
+      "neiva", "choco", "casanare",
     }
     matched = []
     for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
@@ -1251,6 +1340,9 @@ def add_post_colombia(arg0_store, arg1_year, arg2_units):
       by_nm = defaultdict(list)
       for nm, g in matched:
         by_nm[nm].append(g)
+      # Add Santander from historical ADM1 if absent in OHM 1857-1885
+      if not any("santander" in norm_key(k) for k in by_nm) and "Santander" in gb and "Norte de Santander" in gb:
+        by_nm["Santander"] = [gb["Santander"], gb["Norte de Santander"]]
       for nm, glist in by_nm.items():
         nk = norm_key(nm).replace("departamento de ", "")
         pop, sy = interpolate_series(arg0_store.col_series.get(nk, {}), arg1_year)
@@ -1269,6 +1361,41 @@ def add_post_colombia(arg0_store, arg1_year, arg2_units):
           "priority": 3,
         })
       return
+
+    # 1830-1856 New Granada historical provinces/regions (leaving unadministered SE Amazonia Amazonas/Vaupes/Guainia uid=0)
+    ngr_map = {
+      "Antioquia": "Antioquia", "Caldas": "Antioquia", "Quindío": "Antioquia", "Risaralda": "Antioquia",
+      "Bolívar": "Bolívar", "Atlántico": "Bolívar", "Córdoba": "Bolívar", "Sucre": "Bolívar",
+      "Archipiélago de San Andrés, Providencia y Santa Catalina": "Bolívar",
+      "Boyacá": "Boyacá", "Casanare": "Boyacá", "Arauca": "Boyacá",
+      "Cauca": "Cauca", "Valle del Cauca": "Cauca", "Nariño": "Cauca", "Chocó": "Cauca", "Putumayo": "Cauca",
+      "Cundinamarca": "Cundinamarca", "Bogota Capital District": "Cundinamarca", "Meta": "Cundinamarca",
+      "Magdalena": "Magdalena", "La Guajira": "Magdalena", "Cesar": "Magdalena",
+      "Santander": "Santander", "Norte de Santander": "Santander",
+      "Tolima": "Tolima", "Huila": "Tolima",
+    }
+    ngr_groups = defaultdict(list)
+    for uname, g in gb.items():
+      if uname in ngr_map:
+        ngr_groups[ngr_map[uname]].append(g)
+    for nm, glist in ngr_groups.items():
+      nk = norm_key(nm)
+      pop, sy = interpolate_series(arg0_store.col_series.get(nk, {}), arg1_year)
+      arg2_units.append({
+        "code": f"col_ngr_{nk.replace(' ', '_')}",
+        "name": nm,
+        "geometry": dissolve_geoms(glist),
+        "population": pop,
+        "source": "dane_historical_census",
+        "source_year": sy or arg1_year,
+        "border_source": f"hgis_new_granada_{arg1_year}",
+        "is_island": False,
+        "is_city_state": False,
+        "is_survey_border": False,
+        "historically_invariant_border": False,
+        "priority": 3,
+      })
+    return
 
   # 1886..2026 (plus 1830..1856 fallback): reconstruct chronological pre-split departments from COL_ADM1
   groups = defaultdict(list)
@@ -1389,16 +1516,120 @@ def add_post_colombia(arg0_store, arg1_year, arg2_units):
       "border_source": "primary_hgis_col_adm1",
       "is_island": "san andres" in nk,
       "is_city_state": "distrito capital" in nk,
-      "is_survey_border": False,
+      "is_survey_border": nk == "vichada",
       "historically_invariant_border": arg1_year < 1945 and nk in ("antioquia", "cundinamarca", "huila", "tolima", "boyaca", "santander", "caldas"),
       "priority": 3,
     })
 
 
 def add_post_venezuela(arg0_store, arg1_year, arg2_units):
-  """Adds Venezuela states/territories for 1830..2026."""
+  """Adds Venezuela historical provinces (1830-1880) and modern states (1884-2026)."""
+  gb = arg0_store.gb_ven
+  if arg1_year <= 1883:
+    # Pre-1884 historical Venezuela: leave unadministered upper Orinoco (Amazonas) uid=0,
+    # keep Delta Amacuro inside Guayana/Bolívar, and merge La Guaira inside Caracas/Distrito Federal.
+    v_st = arg0_store.post["venezuela"]["provinces_1830s_statoids"]
+    ula = arg0_store.post["venezuela"]["historical_1873_1936_ula_ine"]
+
+    def _ula_sum(arg0_keys, arg1_cy):
+      return sum(float(ula.get(k, {}).get(str(arg1_cy), 0) or 0) for k in arg0_keys)
+
+    if arg1_year <= 1847:
+      spec = [
+        ("Apure", ["Apure"], v_st["Apure"], ["Apure"]),
+        ("Barcelona", ["Anzoátegui"], v_st["Barcelona"], ["Anzoátegui"]),
+        ("Barinas", ["Barinas", "Portuguesa"], v_st["Barínas"], ["Barinas", "Portuguesa"]),
+        ("Barquisimeto", ["Lara", "Yaracuy"], v_st["Barquisimeto"], ["Lara", "Yaracuy"]),
+        ("Carabobo", ["Carabobo", "Cojedes"], v_st["Carabobo"], ["Carabobo", "Cojedes"]),
+        ("Caracas", ["Distrito Capital", "La Guaira", "Miranda", "Aragua", "Guárico"], v_st["Carácas"], ["Distrito Federal", "Miranda", "Aragua", "Guárico"]),
+        ("Coro", ["Falcón"], v_st["Coro"], ["Falcón"]),
+        ("Cumaná", ["Sucre", "Monagas"], v_st["Cumaná"], ["Sucre", "Monagas"]),
+        ("Guayana", ["Bolívar", "Delta Amacuro"], v_st["Guayana"], ["Bolívar", "Delta Amacuro"]),
+        ("Maracaibo", ["Zulia"], v_st["Maracaibo"], ["Zulia"]),
+        ("Margarita", ["Nueva Esparta"], v_st["Margarita"], ["Nueva Esparta"]),
+        ("Mérida", ["Mérida", "Táchira"], v_st["Mérida"], ["Mérida", "Táchira"]),
+        ("Trujillo", ["Trujillo"], v_st["Trujillo"], ["Trujillo"]),
+      ]
+    elif arg1_year <= 1863:
+      spec = [
+        ("Apure", ["Apure"], v_st["Apure"], ["Apure"]),
+        ("Aragua", ["Aragua"], round(v_st["Carácas"] * _ula_sum(["Aragua"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Aragua"]),
+        ("Barcelona", ["Anzoátegui"], v_st["Barcelona"], ["Anzoátegui"]),
+        ("Barinas", ["Barinas"], round(v_st["Barínas"] * _ula_sum(["Barinas"], 1873) / max(1.0, _ula_sum(["Barinas", "Portuguesa"], 1873))), ["Barinas"]),
+        ("Barquisimeto", ["Lara"] + (["Yaracuy"] if arg1_year < 1855 else []), v_st["Barquisimeto"] if arg1_year < 1855 else round(v_st["Barquisimeto"] * _ula_sum(["Lara"], 1873) / max(1.0, _ula_sum(["Lara", "Yaracuy"], 1873))), ["Lara"] + (["Yaracuy"] if arg1_year < 1855 else [])),
+        ("Carabobo", ["Carabobo"] + (["Cojedes"] if arg1_year < 1855 else []), v_st["Carabobo"] if arg1_year < 1855 else round(v_st["Carabobo"] * _ula_sum(["Carabobo"], 1873) / max(1.0, _ula_sum(["Carabobo", "Cojedes"], 1873))), ["Carabobo"] + (["Cojedes"] if arg1_year < 1855 else [])),
+        ("Caracas", ["Distrito Capital", "La Guaira", "Miranda"], round(v_st["Carácas"] * _ula_sum(["Distrito Federal", "Miranda"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Distrito Federal", "Miranda"]),
+        ("Coro", ["Falcón"], v_st["Coro"], ["Falcón"]),
+        ("Cumaná", ["Sucre"] + (["Monagas"] if arg1_year < 1856 else []), v_st["Cumaná"] if arg1_year < 1856 else round(v_st["Cumaná"] * _ula_sum(["Sucre"], 1873) / max(1.0, _ula_sum(["Sucre", "Monagas"], 1873))), ["Sucre"] + (["Monagas"] if arg1_year < 1856 else [])),
+        ("Guárico", ["Guárico"], round(v_st["Carácas"] * _ula_sum(["Guárico"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Guárico"]),
+        ("Guayana", ["Bolívar", "Delta Amacuro"], v_st["Guayana"], ["Bolívar", "Delta Amacuro"]),
+        ("Maracaibo", ["Zulia"], v_st["Maracaibo"], ["Zulia"]),
+        ("Margarita", ["Nueva Esparta"], v_st["Margarita"], ["Nueva Esparta"]),
+        ("Mérida", ["Mérida"] + (["Táchira"] if arg1_year < 1856 else []), v_st["Mérida"] if arg1_year < 1856 else round(v_st["Mérida"] * _ula_sum(["Mérida"], 1873) / max(1.0, _ula_sum(["Mérida", "Táchira"], 1873))), ["Mérida"] + (["Táchira"] if arg1_year < 1856 else [])),
+        ("Portuguesa", ["Portuguesa"], round(v_st["Barínas"] * _ula_sum(["Portuguesa"], 1873) / max(1.0, _ula_sum(["Barinas", "Portuguesa"], 1873))), ["Portuguesa"]),
+        ("Trujillo", ["Trujillo"], v_st["Trujillo"], ["Trujillo"]),
+      ]
+      if arg1_year >= 1855:
+        spec.append(("Cojedes", ["Cojedes"], round(v_st["Carabobo"] * _ula_sum(["Cojedes"], 1873) / max(1.0, _ula_sum(["Carabobo", "Cojedes"], 1873))), ["Cojedes"]))
+        spec.append(("Yaracuy", ["Yaracuy"], round(v_st["Barquisimeto"] * _ula_sum(["Yaracuy"], 1873) / max(1.0, _ula_sum(["Lara", "Yaracuy"], 1873))), ["Yaracuy"]))
+      if arg1_year >= 1856:
+        spec.append(("Maturín", ["Monagas"], round(v_st["Cumaná"] * _ula_sum(["Monagas"], 1873) / max(1.0, _ula_sum(["Sucre", "Monagas"], 1873))), ["Monagas"]))
+        spec.append(("Táchira", ["Táchira"], round(v_st["Mérida"] * _ula_sum(["Táchira"], 1873) / max(1.0, _ula_sum(["Mérida", "Táchira"], 1873))), ["Táchira"]))
+    else:
+      # 1864..1883: 20 Federal States + Distrito Federal (pre-Delta Amacuro 1884, Amazonas frontier uid=0)
+      spec = [
+        ("Apure", ["Apure"], v_st["Apure"], ["Apure"]),
+        ("Aragua", ["Aragua"], round(v_st["Carácas"] * _ula_sum(["Aragua"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Aragua"]),
+        ("Barcelona", ["Anzoátegui"], v_st["Barcelona"], ["Anzoátegui"]),
+        ("Barinas", ["Barinas"], round(v_st["Barínas"] * _ula_sum(["Barinas"], 1873) / max(1.0, _ula_sum(["Barinas", "Portuguesa"], 1873))), ["Barinas"]),
+        ("Barquisimeto", ["Lara"], round(v_st["Barquisimeto"] * _ula_sum(["Lara"], 1873) / max(1.0, _ula_sum(["Lara", "Yaracuy"], 1873))), ["Lara"]),
+        ("Bolívar", ["Miranda"], round(v_st["Carácas"] * _ula_sum(["Miranda"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Miranda"]),
+        ("Carabobo", ["Carabobo"], round(v_st["Carabobo"] * _ula_sum(["Carabobo"], 1873) / max(1.0, _ula_sum(["Carabobo", "Cojedes"], 1873))), ["Carabobo"]),
+        ("Cojedes", ["Cojedes"], round(v_st["Carabobo"] * _ula_sum(["Cojedes"], 1873) / max(1.0, _ula_sum(["Carabobo", "Cojedes"], 1873))), ["Cojedes"]),
+        ("Cumaná", ["Sucre"], round(v_st["Cumaná"] * _ula_sum(["Sucre"], 1873) / max(1.0, _ula_sum(["Sucre", "Monagas"], 1873))), ["Sucre"]),
+        ("Distrito Federal", ["Distrito Capital", "La Guaira"], round(v_st["Carácas"] * _ula_sum(["Distrito Federal"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Distrito Federal"]),
+        ("Falcón", ["Falcón"], v_st["Coro"], ["Falcón"]),
+        ("Guárico", ["Guárico"], round(v_st["Carácas"] * _ula_sum(["Guárico"], 1873) / max(1.0, _ula_sum(["Distrito Federal", "Miranda", "Aragua", "Guárico"], 1873))), ["Guárico"]),
+        ("Guayana", ["Bolívar", "Delta Amacuro"], v_st["Guayana"], ["Bolívar", "Delta Amacuro"]),
+        ("Maturín", ["Monagas"], round(v_st["Cumaná"] * _ula_sum(["Monagas"], 1873) / max(1.0, _ula_sum(["Sucre", "Monagas"], 1873))), ["Monagas"]),
+        ("Mérida", ["Mérida"], round(v_st["Mérida"] * _ula_sum(["Mérida"], 1873) / max(1.0, _ula_sum(["Mérida", "Táchira"], 1873))), ["Mérida"]),
+        ("Nueva Esparta", ["Nueva Esparta"], v_st["Margarita"], ["Nueva Esparta"]),
+        ("Portuguesa", ["Portuguesa"], round(v_st["Barínas"] * _ula_sum(["Portuguesa"], 1873) / max(1.0, _ula_sum(["Barinas", "Portuguesa"], 1873))), ["Portuguesa"]),
+        ("Táchira", ["Táchira"], round(v_st["Mérida"] * _ula_sum(["Táchira"], 1873) / max(1.0, _ula_sum(["Mérida", "Táchira"], 1873))), ["Táchira"]),
+        ("Trujillo", ["Trujillo"], v_st["Trujillo"], ["Trujillo"]),
+        ("Yaracuy", ["Yaracuy"], round(v_st["Barquisimeto"] * _ula_sum(["Yaracuy"], 1873) / max(1.0, _ula_sum(["Lara", "Yaracuy"], 1873))), ["Yaracuy"]),
+        ("Zulia", ["Zulia"], v_st["Maracaibo"], ["Zulia"]),
+      ]
+
+    for disp_nm, gb_keys, p1835, ula_keys in spec:
+      glist = [gb[k] for k in gb_keys if k in gb]
+      if not glist:
+        continue
+      series = {1835: p1835}
+      for cy in (1873, 1881):
+        val = _ula_sum(ula_keys, cy)
+        if val > 0:
+          series[cy] = val
+      pop, sy = interpolate_series(series, arg1_year)
+      nk = norm_key(disp_nm)
+      arg2_units.append({
+        "code": f"ven_hist_{nk.replace(' ', '_')}",
+        "name": disp_nm,
+        "geometry": dissolve_geoms(glist),
+        "population": pop,
+        "source": "venezuela_statoids_ula_historical",
+        "source_year": sy or arg1_year,
+        "border_source": f"hgis_venezuela_provinces_{arg1_year}",
+        "is_island": nk in ("margarita", "nueva esparta"),
+        "is_city_state": nk == "distrito federal",
+        "is_survey_border": False,
+        "historically_invariant_border": False,
+        "priority": 3,
+      })
+    return
+
   groups = defaultdict(list)
-  for uname, g in arg0_store.gb_ven.items():
+  for uname, g in gb.items():
     target = uname
     if arg1_year < 1999 and uname == "La Guaira":
       target = "Distrito Capital"
@@ -1543,8 +1774,150 @@ def add_post_ecuador(arg0_store, arg1_year, arg2_units):
     })
 
 
+def _lookup_peru_hist_pop(arg0_store, arg1_year, arg2_nk):
+  """Computes pre-1884 historical Peruvian department populations (1795 Taboada -> 1876 Census)."""
+  gt = arg0_store.colonial["peru_gil_de_taboada_1791_1795"]["guia_peru_statoids_7_intendancies"]
+  puno96 = arg0_store.colonial["peru_gil_de_taboada_1791_1795"]["puno_1796_reincorporation"]["population"]
+  s76 = {k: v.get(1876) for k, v in arg0_store.per_series.items() if v.get(1876) is not None}
+
+  if arg1_year >= 1876 and arg2_nk in arg0_store.per_series:
+    return interpolate_series(arg0_store.per_series[arg2_nk], arg1_year)
+
+  # Reconstruct 1876-equivalent sums matching the pre-split territorial scope at arg1_year
+  val76 = s76.get(arg2_nk)
+  val95 = None
+  if arg2_nk == "lima":
+    val95 = gt["Lima"]
+    if arg1_year < 1866:
+      val76 = (s76.get("lima", 0) or 0) + (s76.get("ica", 0) or 0) + (s76.get("callao", 0) or 0 if arg1_year < 1837 else 0)
+  elif arg2_nk == "junin":
+    val95 = gt["Tarma"]
+    if arg1_year < 1869:
+      val76 = (s76.get("junin", 0) or 0) + (s76.get("huanuco", 0) or 0)
+  elif arg2_nk == "la libertad":
+    val95 = gt["Truxillo"]
+    if arg1_year < 1833:
+      val76 = sum(s76.get(k, 0) or 0 for k in ("la libertad", "cajamarca", "lambayeque", "piura", "amazonas", "loreto"))
+    elif arg1_year < 1855:
+      val76 = sum(s76.get(k, 0) or 0 for k in ("la libertad", "cajamarca", "lambayeque", "piura"))
+    elif arg1_year < 1861:
+      val76 = sum(s76.get(k, 0) or 0 for k in ("la libertad", "lambayeque", "piura"))
+    elif arg1_year < 1874:
+      val76 = (s76.get("la libertad", 0) or 0) + (s76.get("lambayeque", 0) or 0)
+  elif arg2_nk == "arequipa":
+    val95 = gt["Arequipa"]
+    if arg1_year < 1837:
+      val76 = (s76.get("arequipa", 0) or 0) + (s76.get("moquegua", 0) or 0) + 36000
+  elif arg2_nk == "moquegua":
+    if arg1_year < 1875:
+      val76 = (s76.get("moquegua", 0) or 0) + 36000
+  elif arg2_nk == "tacna":
+    val76 = 36000
+  elif arg2_nk == "ayacucho":
+    val95 = gt["Guamanga"]
+    if arg1_year < 1873:
+      val76 = (s76.get("ayacucho", 0) or 0) + round((s76.get("apurimac", 0) or 0) * 0.65)
+  elif arg2_nk == "cusco":
+    val95 = gt["Cuzco"]
+    if arg1_year < 1873:
+      val76 = (s76.get("cusco", 0) or 0) + round((s76.get("apurimac", 0) or 0) * 0.35)
+  elif arg2_nk == "huancavelica":
+    val95 = gt["Guancavelica"]
+  elif arg2_nk == "puno":
+    val95 = puno96
+  elif arg2_nk == "amazonas":
+    val95 = 25641
+    if arg1_year < 1866:
+      val76 = (s76.get("amazonas", 0) or 0) + (s76.get("loreto", 0) or 0)
+
+  if val76 is not None and val95 is not None:
+    p, _ = interpolate_series({1795: val95, 1876: val76}, arg1_year)
+    return round(p, 2), 1876 if arg1_year >= 1862 else 1795
+  if val76 is not None:
+    # Back-project unsplit 1876 unit at Peruvian historical growth rate (~0.9%/yr)
+    p = float(val76) * math.exp(0.009 * (arg1_year - 1876))
+    return round(p, 2), 1876
+  return None, arg1_year
+
+
 def add_post_peru(arg0_store, arg1_year, arg2_units):
-  """Adds Peru departments tracking 1883/1929 War of the Pacific, 1942 Rio Protocol, and 1980/2002 splits."""
+  """Adds Peru historical departments (OHM 1830-1883) and modern chronological departments (1884-2026)."""
+  if arg1_year <= 1883:
+    per_ohm_names = {
+      "amazonas", "ancash", "apurimac", "arequipa", "ayacucho", "cajamarca",
+      "callao", "cusco", "huancavelica", "huanuco", "ica", "junin",
+      "la libertad", "lambayeque", "lima", "loreto", "moquegua", "piura",
+      "puno", "tacna",
+    }
+    by_nm = defaultdict(list)
+    for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
+      if sd <= arg1_year <= ed and al == "4":
+        nk = norm_key(nm)
+        if nk in per_ohm_names:
+          cx, cy = g.representative_point().x, g.representative_point().y
+          if -81.5 <= cx <= -68.0 and -19.5 <= cy <= -2.5:
+            by_nm[nm].append(g)
+    if len(by_nm) >= 7:
+      # Fold pre-split northern/coastal/highland Peruvian provinces omitted by OHM prior to split years
+      gbp = arg0_store.gb_per
+      if "La Libertad" in by_nm:
+        if arg1_year < 1833 and "Amazonas" in gbp and "amazonas" not in {norm_key(k) for k in by_nm}:
+          by_nm["La Libertad"].append(gbp["Amazonas"])
+        if arg1_year < 1855 and "Cajamarca" in gbp and "cajamarca" not in {norm_key(k) for k in by_nm}:
+          by_nm["La Libertad"].append(gbp["Cajamarca"])
+        if arg1_year < 1861:
+          for k in ("Piura", "Tumbes"):
+            if k in gbp and norm_key(k) not in {norm_key(x) for x in by_nm}:
+              by_nm["La Libertad"].append(gbp[k])
+        if arg1_year < 1874 and "Lambayeque" in gbp and "lambayeque" not in {norm_key(k) for k in by_nm}:
+          by_nm["La Libertad"].append(gbp["Lambayeque"])
+      if "Piura" in by_nm and "Tumbes" in gbp:
+        by_nm["Piura"].append(gbp["Tumbes"])
+      if arg1_year < 1866 and "Lima" in by_nm and "Ica" in gbp and "ica" not in {norm_key(k) for k in by_nm}:
+        by_nm["Lima"].append(gbp["Ica"])
+      if arg1_year < 1869 and "Junin" in by_nm and "Huánuco" in gbp and "huanuco" not in {norm_key(k) for k in by_nm}:
+        by_nm["Junin"].append(gbp["Huánuco"])
+        if "Pasco" in gbp:
+          by_nm["Junin"].append(gbp["Pasco"])
+
+      for nm, glist in by_nm.items():
+        nk = norm_key(nm)
+        pop, sy = _lookup_peru_hist_pop(arg0_store, arg1_year, nk)
+        arg2_units.append({
+          "code": f"per_ohm_{nk.replace(' ', '_')}",
+          "name": nm,
+          "geometry": dissolve_geoms(glist),
+          "population": pop,
+          "source": "inei_peru_historical",
+          "source_year": sy or arg1_year,
+          "border_source": f"ohm_peru_{arg1_year}",
+          "is_island": False,
+          "is_city_state": "callao" in nk,
+          "is_survey_border": False,
+          "historically_invariant_border": False,
+          "priority": 4 if "callao" in nk else 3,
+        })
+      # Add Tarapaca (Peruvian until 1883 Treaty of Ancon) if not covered
+      tara = arg0_store.ipums_cl1960.get("Tarapaca")
+      if tara is not None:
+        tara_series = {1836: 12000, 1850: 16000, 1862: 22000, 1876: 38225}
+        pop_t, sy_t = interpolate_series(tara_series, arg1_year)
+        arg2_units.append({
+          "code": "per_tarapaca_pre1883",
+          "name": "Tarapacá (Peru)",
+          "geometry": tara,
+          "population": pop_t,
+          "source": "peru_1876_census",
+          "source_year": sy_t or 1876,
+          "border_source": "ipums_pre1883_tarapaca",
+          "is_island": False,
+          "is_city_state": False,
+          "is_survey_border": False,
+          "historically_invariant_border": False,
+          "priority": 3,
+        })
+      return
+
   groups = defaultdict(list)
   for uname, g in arg0_store.gb_per.items():
     target = uname
@@ -1616,7 +1989,50 @@ def add_post_peru(arg0_store, arg1_year, arg2_units):
 
 
 def add_post_bolivia_andean(arg0_store, arg1_year, arg2_units):
-  """Adds the 6 Andean Bolivia departments (+ pre-1883 Bolivian Litoral)."""
+  """Adds Andean Bolivia departments (OHM 1830-1883 + pre-1884 Litoral) and 1884-2026 units."""
+  if arg1_year <= 1883:
+    bol_ohm_names = {"chuquisaca", "cochabamba", "la paz", "oruro", "potosi", "tarija", "litoral"}
+    by_nm = defaultdict(list)
+    for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
+      if sd <= arg1_year <= ed and al == "4":
+        nk = norm_key(nm)
+        if nk in bol_ohm_names:
+          cx, cy = g.representative_point().x, g.representative_point().y
+          if -71.5 <= cx <= -61.5 and -27.5 <= cy <= -10.0:
+            by_nm[nm].append(g)
+    if len(by_nm) >= 5:
+      # Ensure Tarija at 1830 if absent before 1831-09-24 decree
+      if "tarija" not in {norm_key(k) for k in by_nm} and "Tarija" in arg0_store.gb_bol:
+        by_nm["Tarija"].append(arg0_store.gb_bol["Tarija"])
+      for nm, glist in by_nm.items():
+        nk = norm_key(nm)
+        if nk == "litoral":
+          pop = 15000 if arg1_year >= 1870 else 5500
+          sy = arg1_year
+          src = "bolivia_litoral_historical"
+          disp_nm = "Departamento del Litoral (Bolivia)"
+        else:
+          ser_key = next((k for k in BOLIVIA_ANDEAN_SERIES if norm_key(k) == nk), nm)
+          pop, sy = interpolate_series(arg0_store.bol_series.get(ser_key, BOLIVIA_ANDEAN_SERIES.get(ser_key, {})), arg1_year)
+          src = "ine_bolivia_harmonised"
+          disp_nm = nm
+        arg2_units.append({
+          "code": f"bol_ohm_{nk.replace(' ', '_')}",
+          "name": disp_nm,
+          "geometry": dissolve_geoms(glist),
+          "population": pop,
+          "source": src,
+          "source_year": sy or arg1_year,
+          "border_source": f"ohm_bolivia_{arg1_year}",
+          "is_island": False,
+          "is_city_state": False,
+          "is_survey_border": False,
+          "is_historically_straight_parallel": (nk == "litoral" and 1866 <= arg1_year <= 1883),
+          "historically_invariant_border": False,
+          "priority": 3,
+        })
+      return
+
   for uname in ("Chuquisaca", "Cochabamba", "La Paz", "Oruro", "Potosí", "Tarija"):
     g = arg0_store.gb_bol.get(uname)
     if g is None:
@@ -1657,7 +2073,51 @@ def add_post_bolivia_andean(arg0_store, arg1_year, arg2_units):
 
 
 def add_post_chile(arg0_store, arg1_year, arg2_units):
-  """Adds Chile provinces (1830-1973), 13 regions (1974-2006), 15 (2007-2017), and 16 (2018-2026)."""
+  """Adds Chile provinces (OHM 1830-1880, IPUMS 1884-1973), 13/15/16 regions (1974-2026)."""
+  if arg1_year <= 1883:
+    chl_ohm_names = {
+      "aconcagua", "arauco", "atacama", "bio bio", "chiloe", "colchagua",
+      "concepcion", "coquimbo", "curico", "linares", "llanquihue", "maule",
+      "santiago", "talca", "territorio de angol", "territorio de magallanes",
+      "valdivia", "valparaiso", "nuble",
+    }
+    by_nm = defaultdict(list)
+    for sd, ed, al, nm, g, fid in arg0_store.ohm_parsed:
+      if sd <= arg1_year <= ed and al == "4":
+        clean_nm = re.sub(r"^(Provincia de |Province of )", "", nm, flags=re.I).strip()
+        nk = norm_chl_prov(clean_nm)
+        if nk in chl_ohm_names:
+          # Strictly exclude post-1881 Magallanes Patagonia expansion if year <= 1880
+          if "magallanes" in nk and g.area > 3.0:
+            continue
+          cx, cy = g.representative_point().x, g.representative_point().y
+          if -76.5 <= cx <= -67.5 and -55.0 <= cy <= -23.0:
+            by_nm[clean_nm].append(g)
+    if len(by_nm) >= 7:
+      for nm, glist in by_nm.items():
+        nk = norm_chl_prov(nm)
+        if "angol" in nk:
+          pop, sy = 19240, 1875
+        elif "magallanes" in nk:
+          pop, sy = interpolate_series({1854: 153, 1865: 195, 1875: 1144, 1885: 2085}, arg1_year)
+        else:
+          pop, sy = interpolate_series(arg0_store.chl_hist_prov.get(nk, {}), arg1_year)
+        arg2_units.append({
+          "code": f"chl_ohm_{nk.replace(' ', '_')}",
+          "name": nm,
+          "geometry": dissolve_geoms(glist),
+          "population": pop,
+          "source": "ine_chile_province_historical",
+          "source_year": sy or arg1_year,
+          "border_source": f"ohm_chile_{arg1_year}",
+          "is_island": "chiloe" in nk,
+          "is_city_state": False,
+          "is_survey_border": False,
+          "historically_invariant_border": False,
+          "priority": 3,
+        })
+      return
+
   if arg1_year < 1974:
     groups = defaultdict(list)
     for pname, g in arg0_store.ipums_cl1960.items():
@@ -1795,6 +2255,54 @@ def add_post_argentina(arg0_store, arg1_year, arg2_units):
     src_map = None
 
   if src_map is not None:
+    if arg1_year < 1884:
+      # Exclude post-1884 Territorios Nacionales (Law 1532: Chaco, Chubut, Formosa, La Pampa, Misiones, TdF, Patagonia)
+      skip_pre1884 = {"22", "26", "34", "42", "54", "94", "99"}
+      salta_jujuy = []
+      for pc, g in src_map.items():
+        if pc in skip_pre1884:
+          continue
+        if arg1_year < 1835 and pc in ("38", "66"):
+          salta_jujuy.append(g)
+          continue
+        pname = ARG_PROV_CODE_NAMES.get(pc, f"Provincia_{pc}")
+        nk = norm_key(pname)
+        pop, sy = interpolate_series(arg0_store.arg_series.get(nk, {}), arg1_year)
+        arg2_units.append({
+          "code": f"arg_{pc}_{nk.replace(' ', '_')}",
+          "name": pname,
+          "geometry": g,
+          "population": pop,
+          "source": "indec_conicet_census",
+          "source_year": sy or arg1_year,
+          "border_source": f"conicet_arg_provinces_{arg1_year}",
+          "is_island": False,
+          "is_city_state": pc == "02",
+          "is_survey_border": False,
+          "is_historically_straight_parallel": False,
+          "historically_invariant_border": False,
+          "priority": 3,
+        })
+      if salta_jujuy:
+        ps, sys_s = interpolate_series(arg0_store.arg_series.get("salta", {}), arg1_year)
+        pj, _ = interpolate_series(arg0_store.arg_series.get("jujuy", {}), arg1_year)
+        arg2_units.append({
+          "code": "arg_66_salta",
+          "name": "Salta",
+          "geometry": dissolve_geoms(salta_jujuy),
+          "population": (ps or 0) + (pj or 0) if (ps or pj) else None,
+          "source": "indec_conicet_census",
+          "source_year": sys_s or arg1_year,
+          "border_source": f"conicet_arg_provinces_{arg1_year}",
+          "is_island": False,
+          "is_city_state": False,
+          "is_survey_border": False,
+          "is_historically_straight_parallel": False,
+          "historically_invariant_border": False,
+          "priority": 3,
+        })
+      return
+
     for pc, g in src_map.items():
       pname = ARG_PROV_CODE_NAMES.get(pc, f"Provincia_{pc}")
       nk = norm_key(pname)
@@ -1809,7 +2317,8 @@ def add_post_argentina(arg0_store, arg1_year, arg2_units):
         "border_source": f"conicet_arg_{arg1_year}",
         "is_island": False,
         "is_city_state": pc == "02",
-        "is_survey_border": False,
+        "is_survey_border": nk in ("chaco", "la pampa", "patagonia", "rio negro", "chubut", "santa cruz"),
+        "is_historically_straight_parallel": nk in ("chaco", "la pampa", "patagonia", "rio negro", "chubut", "santa cruz"),
         "historically_invariant_border": False,
         "priority": 3,
       })
@@ -1851,7 +2360,8 @@ def add_post_argentina(arg0_store, arg1_year, arg2_units):
       "border_source": "ipums_arg_1970_2010",
       "is_island": False,
       "is_city_state": "autonoma" in nk,
-      "is_survey_border": False,
+      "is_survey_border": nk in ("chaco", "la pampa", "rio negro", "chubut", "santa cruz"),
+      "is_historically_straight_parallel": nk in ("chaco", "la pampa", "rio negro", "chubut", "santa cruz"),
       "historically_invariant_border": False,
       "priority": 3,
     })
@@ -1962,6 +2472,26 @@ def build_post_independence_units(arg0_store, arg1_year):
   return units
 
 
+def disambiguate_unit_names(arg0_units):
+  """Disambiguates colliding cross-country unit names (e.g. Bolivar, Amazonas, Rio Negro, Cordoba, Sucre)."""
+  name_counts = defaultdict(int)
+  for u in arg0_units:
+    if u.get("geometry") is not None and not u["geometry"].is_empty:
+      name_counts[str(u.get("name", "")).strip().lower()] += 1
+  country_tags = {
+    "col_": "Colombia", "ven_": "Venezuela", "ecu_": "Ecuador",
+    "per_": "Peru", "bol_": "Bolivia", "chl_": "Chile",
+    "arg_": "Argentina", "ury_": "Uruguay", "flk_": "Falklands",
+  }
+  for u in arg0_units:
+    nm = str(u.get("name", "")).strip()
+    if name_counts.get(nm.lower(), 0) > 1:
+      code_l = str(u.get("code", "")).lower()
+      tag = next((v for pfx, v in country_tags.items() if code_l.startswith(pfx)), "")
+      if tag and f"({tag})" not in nm:
+        u["name"] = f"{nm} ({tag})"
+
+
 def assign_ids_and_rasterise(arg0_units, arg1_land_mask):
   """Assigns deterministic non-colliding IDs, sorts by priority/area, rasterises, and cleans slivers."""
   # Paint lower priority first, larger polygons before smaller within same priority
@@ -1975,11 +2505,42 @@ def assign_ids_and_rasterise(arg0_units, arg1_land_mask):
     ordered,
     arg1_land_mask=arg1_land_mask,
     arg2_min_non_island_px=4,
-    arg3_max_hole_px=2500,
+    arg3_max_hole_px=80,
   )
 
-  # Absorb or zero any remaining isolated < 4 px non-island/non-city-state edge fragments
+  # Absorb any remaining inland exclaves + secondary micro edge flecks (<= 6 px touching a neighbour)
+  from scipy.ndimage import label as nd_label
   uid_map = {u["id"]: u for u in ordered}
+  vsu.absorb_inland_exclaves(id_grid, uid_map, arg2_max_exclave_px=35, arg3_land_ratio=0.70)
+
+  unique_ids, counts = np.unique(id_grid, return_counts=True)
+  for uid, cnt in zip(unique_ids, counts):
+    if uid <= 0:
+      continue
+    u = uid_map.get(int(uid), {})
+    if u.get("is_island") or u.get("is_attested_exclave"):
+      continue
+    u_mask = id_grid == uid
+    lbl, n_comp = nd_label(u_mask)
+    if n_comp > 1:
+      comp_sizes = [(int((lbl == cid).sum()), cid) for cid in range(1, n_comp + 1)]
+      comp_sizes.sort(reverse=True)
+      for sz, cid in comp_sizes[1:]:
+        if sz > 6:
+          continue
+        pts = np.argwhere(lbl == cid)
+        nbr_counts = defaultdict(int)
+        for py, px in pts:
+          for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = py + dy, px + dx
+            if 0 <= ny < vsu.GRID_H and 0 <= nx < vsu.GRID_W:
+              nid = int(id_grid[ny, nx])
+              if nid > 0 and nid != uid:
+                nbr_counts[nid] += 1
+        if nbr_counts:
+          best_nbr = max(nbr_counts.items(), key=lambda kv: kv[1])[0]
+          id_grid[lbl == cid] = best_nbr
+
   unique_ids, counts = np.unique(id_grid, return_counts=True)
   for uid, cnt in zip(unique_ids, counts):
     if uid <= 0 or cnt >= 4:
@@ -2002,9 +2563,54 @@ def assign_ids_and_rasterise(arg0_units, arg1_land_mask):
           break
       if best_nbr:
         break
-    id_grid[id_grid == uid] = best_nbr
+    if best_nbr:
+      id_grid[id_grid == uid] = best_nbr
+
+  # Fill any 4-enclosed 1-pixel interior pinholes (e.g. 1-px sliver/lake pixel inside land)
+  for _ in range(2):
+    p_mask = (id_grid == 0)
+    p_mask[0, :] = p_mask[-1, :] = p_mask[:, 0] = p_mask[:, -1] = False
+    up = np.roll(id_grid, 1, axis=0)
+    dn = np.roll(id_grid, -1, axis=0)
+    lt = np.roll(id_grid, 1, axis=1)
+    rt = np.roll(id_grid, -1, axis=1)
+    enc = p_mask & (up > 0) & (dn > 0) & (lt > 0) & (rt > 0)
+    if not np.any(enc):
+      break
+    ys_e, xs_e = np.where(enc)
+    for py, px in zip(ys_e, xs_e):
+      id_grid[py, px] = int(up[py, px])
 
   return id_grid, ordered
+
+
+def _load_preta_splits_ref():
+  """Loads saved PRETA<->QUIPU VISCOUNT_SPLIT coordination table."""
+  if not PRETA_SPLITS_REF_PATH.exists():
+    return {}
+  return json.loads(PRETA_SPLITS_REF_PATH.read_text(encoding="utf-8"))
+
+
+def attach_preta_viscount_splits(arg0_units, arg1_year, arg2_splits_ref):
+  """Attaches VISCOUNT_SPLIT coordination metadata and proportional population for shared entities."""
+  yr_map = arg2_splits_ref.get(str(arg1_year), {})
+  if not yr_map:
+    return arg0_units
+  by_nk = {norm_key(k): v for k, v in yr_map.items()}
+  out = []
+  for u in arg0_units:
+    uc = dict(u)
+    nk = norm_key(uc.get("name", ""))
+    if nk in by_nk:
+      ref = by_nk[nk]
+      uc["linked_entity_id"] = ref["linked_entity_id"]
+      uc["split_across_regions"] = ref.get("split_across_regions", ["PRETA", "QUIPU"])
+      uc["split_share"] = ref.get("split_share")
+      uc["full_entity_population"] = ref.get("full_entity_population")
+      if ref.get("full_entity_population") is not None and ref.get("split_share") is not None:
+        uc["population"] = round(float(ref["full_entity_population"]) * float(ref["split_share"]), 2)
+    out.append(uc)
+  return out
 
 
 def export_literature_summary(arg0_years_built):
@@ -2039,10 +2645,10 @@ def main():
   os.makedirs(QA_DIR, exist_ok=True)
 
   all_years = vsu.get_canonical_hyde_years()
-  skip_years = [y for y in all_years if y <= 0]
-  build_years = [y for y in all_years if y > 0]
+  skip_years = [y for y in all_years if y < 1500]
+  build_years = [y for y in all_years if y >= 1500]
 
-  # Remove stale rasters/metas outside attested range (e.g. legacy 0 CE)
+  # Remove stale rasters/metas outside attested range (e.g. legacy 100..1400 CE)
   keep_png = {f"subadmin_id_{y}.png" for y in build_years}
   keep_meta = {f"subadmin_meta_{y}.json" for y in build_years}
   for p in RASTERS_DIR.iterdir():
@@ -2051,11 +2657,17 @@ def main():
     elif p.name.startswith("subadmin_meta_") and p.name not in keep_meta:
       p.unlink()
 
+  # Remove stale QA PNGs outside QA_YEARS (leaving overlay_checks/ intact)
+  keep_qa = {f"qa_quipu_{y}.png" for y in QA_YEARS}
+  for p in QA_DIR.iterdir():
+    if p.is_file() and p.name.startswith("qa_quipu_") and p.name.endswith(".png") and p.name not in keep_qa:
+      p.unlink()
+
   skipped_rows = [
     {
       "year": y,
-      "reason": "Pre-state Holocene/Formative Andean & Southern Cone era lacking attested territorial borders prior to c. 100 CE Moche emergence.",
-      "attested_earliest_year": 100,
+      "reason": "Pre-Tawantinsuyu era lacking continuous province-level sub-administrative territorial divisions across QUIPU prior to c. 1500 CE.",
+      "attested_earliest_year": 1500,
     }
     for y in skip_years
   ]
@@ -2063,21 +2675,22 @@ def main():
 
   land_mask = vsu.load_domain_land_mask(SVEA_ROOT, QUIPU_MACRO_MASK)
   store = QuipuDataStore()
+  preta_splits_ref = _load_preta_splits_ref()
   regime_raster_cache = {}
 
   for yr in build_years:
     if yr <= 1500:
       units = build_precolumbian_units(store, yr)
-      srcs = ["openhistoricalmap_andean_hgis"]
+      srcs = ["openhistoricalmap_inca_wamani", "plate_1500_tahuantinsuyo"]
     elif yr == 1600:
       units = build_colonial_1600_units(store)
-      srcs = ["openhistoricalmap_colonial_hgis"]
+      srcs = ["hgis_indias_1600_audiencias", "plate_1600_audiencias_peru"]
     elif yr <= 1810:
       units = build_hgis_colonial_units(store, yr)
       srcs = ["hgis_de_las_indias_1701_1808", "colonial_censuses_1776_1813"]
     elif yr == 1820:
       units = build_ohm_1820_units(store)
-      srcs = ["openhistoricalmap_independence_1820"]
+      srcs = ["hgis_plate_traced_1820", "plate_1824_gran_colombia", "hgis_de_las_indias_1808"]
     else:
       units = build_post_independence_units(store, yr)
       srcs = [
@@ -2092,17 +2705,24 @@ def main():
         "falklands_censuses",
       ]
 
-    # Cache identical border regimes (normalising year suffix in border_source for post-1820)
+    disambiguate_unit_names(units)
+
+    # Cache identical border regimes across years using code + normalised border_source + geometry bounds/area
     def _regime_bs(arg0_u):
       bs = str(arg0_u.get("border_source") or "")
-      if yr >= 1830 and bs.startswith(("conicet_arg_", "ohm_colombia_", "ohm_ecuador_", "ohm_uruguay_")):
-        return re.sub(r"_\d{4}$", "", bs)
-      return bs
+      return re.sub(r"_\d{4}$", "", bs)
 
-    if yr <= 1950:
-      regime_sig = (yr, tuple((u["code"], _regime_bs(u), int(u.get("priority", 1))) for u in units))
-    else:
-      regime_sig = tuple((u["code"], _regime_bs(u), int(u.get("priority", 1))) for u in units)
+    regime_sig = tuple(
+      (
+        u["code"],
+        _regime_bs(u),
+        int(u.get("priority", 1)),
+        round(float(u["geometry"].area), 4),
+        tuple(round(float(x), 3) for x in u["geometry"].bounds),
+      )
+      for u in units
+      if u.get("geometry") is not None and not u["geometry"].is_empty
+    )
 
     if regime_sig in regime_raster_cache:
       id_grid, cached_ids = regime_raster_cache[regime_sig]
@@ -2118,10 +2738,31 @@ def main():
       cached_ids = {u["code"]: u["id"] for u in ordered_units}
       regime_raster_cache[regime_sig] = (id_grid, cached_ids)
 
+    ordered_units = attach_preta_viscount_splits(ordered_units, yr, preta_splits_ref)
+
     png_path = str(RASTERS_DIR / f"subadmin_id_{yr}.png")
     meta_path = str(RASTERS_DIR / f"subadmin_meta_{yr}.json")
+    extra_meta = None
+    if yr <= 1883:
+      extra_meta = {
+        "has_unadministered_interior": True,
+        "unadministered_interior_note": (
+          "Unadministered Amazonian, Gran Chaco, Araucanian, and Patagonian frontier zones "
+          "outside attested pre-1884 jurisdictions are intentionally unassigned (uid=0)."
+        ),
+      }
+      if 1866 <= yr <= 1883:
+        extra_meta["canonical_survey_lines"] = [
+          {
+            "axis": "lat",
+            "value": -24.0,
+            "lon_range": [-70.5, -68.0],
+            "tol_deg": 0.45,
+            "label": "Chile-Bolivia 1866/1874 Treaty Parallel 24S",
+          }
+        ]
     vsu.write_subadmin_raster_and_meta(
-      id_grid, ordered_units, png_path, meta_path, "QUIPU", yr, srcs
+      id_grid, ordered_units, png_path, meta_path, "QUIPU", yr, srcs, arg7_extra=extra_meta
     )
 
     if yr in QA_YEARS:

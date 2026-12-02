@@ -6,9 +6,11 @@ Covers all 219 canonical HYDE years (`-10000..2026`):
     (pre-state epoch across Australia, New Zealand, New Guinea, and Oceania prior to
     the Tu'i Tonga paramountcy c. 950-1000 AD).
   - `1000..1780` (17 years): strictly attested pre-colonial / early colonial polities from
-    `atlas_defacto`, `atlas_dejure`, and OHM (Tonga, Samoa, Pohnpei Saudeleur, 'Uvea, Alo,
-    Niue, Society/Marquesas/Gambier kingdoms, Rapa Nui, Spanish Guam/Marianas, and
-    Tidore/Ternate Raja Ampat sphere). Zero polygons in pre-1788 Australia, pre-1840
+    curated historical Pacific chiefdoms/confederacies, georeferenced Māori rohe
+    (`nz_maori_tribes_1800` + TPK/Pool 1991), and OHM (Tonga chiefdoms, Samoa itūmālō,
+    Pohnpei Saudeleur/Nahnmwarki, Kosrae, Yap, Palau, 'Uvea, Futuna, Niue, Fiji
+    matanitu, Society/Marquesas/Mangareva, Rapa Nui, Spanish Guam/Marianas, and
+    Tidore Raja Ampat sphere). Zero polygons in pre-1788 Australia, pre-1400
     New Zealand, or pre-1880 interior/eastern New Guinea.
   - `1790..2026` (92 years): era-accurate colonial, provincial, territorial, and modern
     Admin-1 divisions across Australia, New Zealand, New Guinea (PNG + Indonesian Papua),
@@ -32,11 +34,11 @@ matplotlib.use("Agg")
 warnings.filterwarnings("ignore", message=".*not compatible with tight_layout.*")
 import matplotlib.pyplot as plt
 from mpl_toolkits.axes_grid1.inset_locator import inset_axes
+import json5
 import numpy as np
 import openpyxl
 from PIL import Image
 from scipy import ndimage
-from scipy.ndimage import distance_transform_edt
 from shapely import set_precision
 from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, box, shape
 from shapely.ops import transform as shp_transform, unary_union
@@ -67,9 +69,12 @@ os.makedirs(QA_DIR, exist_ok=True)
 os.makedirs(TESTS_SUB_CROP_DIR, exist_ok=True)
 
 QA_REGIME_YEARS = {
-  1000, 1400, 1700, 1780, 1790, 1800, 1830, 1840, 1860, 1870, 1880, 1890,
-  1900, 1910, 1920, 1951, 1955, 1960, 1963, 1965, 1975, 1980, 1989, 2003,
-  2012, 2022, 2026,
+  1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
+  1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800,
+  1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900,
+  1910, 1920, 1930, 1940, 1950, 1951, 1955, 1956, 1960, 1963,
+  1965, 1975, 1977, 1978, 1980, 1981, 1989, 1990, 1995, 1996,
+  2003, 2012, 2022, 2026,
 }
 
 # Pre-1788 / ephemeral explorer labels in atlas caches that are not administrative polities
@@ -462,7 +467,6 @@ def load_all_sources():
     return out
 
   S["atlas_defacto"] = load_cache("atlas_defacto_austral_cache.json")
-  S["atlas_dejure"] = load_cache("atlas_dejure_austral_cache.json")
   S["cshapes"] = load_cache("cshapes_austral_cache.json")
 
   # OHM historical boundaries (with strict Latin transliteration)
@@ -593,6 +597,77 @@ def load_all_sources():
   S["wlf_full"] = load_geojson_union("gadm41_wlf_adm1.geojson")
   S["pcn_full"] = load_geojson_union("geoboundaries_pcn_adm0.geojson")
   S["rapanui_full"] = load_geojson_union("geoboundaries_chl_rapanui_adm2.geojson")
+
+  # Traced historical plate GeoJSONs & pre-colonial academic datasets
+  def load_traced_map(fn):
+    p = os.path.join(PARSED_DIR, fn)
+    with open(p, "r", encoding="utf-8") as fh:
+      fc = json.load(fh)
+    out = {}
+    for feat in fc.get("features", []):
+      nm = feat.get("properties", {}).get("name") or feat.get("properties", {}).get("code")
+      g = safe_geom(shape(feat["geometry"]), arg1_snap_tol=0) if feat.get("geometry") else None
+      if nm and g is not None:
+        out[nm] = g
+    return out
+
+  S["traced_aus_1836"] = load_traced_map("traced_aus_1836.geojson")
+  S["traced_aus_1859"] = load_traced_map("traced_aus_1859.geojson")
+  S["traced_nz_1852"] = load_traced_map("traced_nz_provinces_1852.geojson")
+  S["traced_nz_1861"] = load_traced_map("traced_nz_provinces_1861.geojson")
+  S["traced_nz_1873"] = load_traced_map("traced_nz_provinces_1873.geojson")
+
+  with open(os.path.join(PARSED_DIR, "traced_nz_maori_rohe_1800.geojson"), "r", encoding="utf-8") as fh:
+    rohe_fc = json.load(fh)
+  S["maori_rohe_1800"] = [
+    {
+      "code": f["properties"]["code"],
+      "name": f["properties"]["name"],
+      "population": {int(k): float(v) for k, v in f["properties"].get("population", {}).items()},
+      "geom": safe_geom(shape(f["geometry"]), arg1_snap_tol=0),
+    }
+    for f in rohe_fc.get("features", [])
+    if f.get("geometry")
+  ]
+
+  with open(os.path.join(AUSTRAL_DIR, "1.precolonial", "4.precolonial_polynesia", "precolonial_polynesia.json5"), "r", encoding="utf-8") as fh:
+    pre_poly_raw = json5.load(fh)
+  S["pre_poly"] = {
+    r["id"]: {int(k): float(v) for k, v in r.get("population", {}).items()}
+    for r in pre_poly_raw.get("regions", [])
+  }
+  with open(os.path.join(AUSTRAL_DIR, "1.precolonial", "3.precolonial_melanesia_micro", "precolonial_melanesia_micro.json5"), "r", encoding="utf-8") as fh:
+    pre_mel_raw = json5.load(fh)
+  S["pre_mel"] = {
+    r["id"]: {int(k): float(v) for k, v in r.get("population", {}).items()}
+    for r in pre_mel_raw.get("regions", [])
+  }
+
+  # Sub-archipelago pre-colonial splits for Society Islands, Marquesas, Mangareva, Samoa itumalo
+  pyf = S["pyf_adm1"]
+  idv = pyf.get("ÎlesduVent")
+  isv = pyf.get("ÎlesSous-le-Vent")
+  mrq = pyf.get("ÎlesMarquises")
+  tgb = pyf.get("ÎlesTuamotu-Gambier")
+  S["pyf_sub"] = {
+    "tahiti_nui": clip_geom(idv, box(-149.70, -17.64, -149.00, -17.30)),
+    "tahiti_teva": clip_geom(idv, box(-149.70, -18.10, -148.90, -17.64)),
+    "moorea": clip_geom(idv, box(-150.20, -17.80, -149.70, -17.30)),
+    "raiatea_tahaa": clip_geom(isv, box(-151.65, -17.15, -151.15, -16.40)),
+    "huahine_borabora": u_geoms([
+      clip_geom(isv, box(-151.15, -17.15, -150.80, -16.40)),
+      clip_geom(isv, box(-152.50, -17.15, -151.65, -16.20)),
+    ]),
+    "nuku_hiva": clip_geom(mrq, box(-141.00, -9.40, -139.20, -7.80)),
+    "hiva_oa": clip_geom(mrq, box(-140.00, -10.80, -138.20, -9.40)),
+    "mangareva": clip_geom(tgb, box(-135.60, -23.60, -134.50, -22.80)),
+  }
+  S["wsm_itumalo"] = {
+    "atua": u_geoms([S["wsm_adm1"].get("Atua"), S["wsm_adm1"].get("Va'a-o-Fonoti")]),
+    "tuamasaga": S["wsm_adm1"].get("Tuamasaga"),
+    "aana": u_geoms([S["wsm_adm1"].get("A'ana"), S["wsm_adm1"].get("Aiga-i-le-Tai")]),
+    "savaii": S["wsm_savaii"],
+  }
 
   # Load primary enumerations
   with open(os.path.join(HGIS_RAW, "aus_nz_subadmin_enumerations.json"), "r", encoding="utf-8") as fh:
@@ -797,7 +872,8 @@ def build_regime_units(arg0_reg_yr, arg1_S):
     code, name, country, geom, series_dict, source, source_year,
     border_source="primary_hgis", priority=5.0,
     is_island=False, is_city_state=False, is_survey_border=False,
-    historically_invariant_border=False, allow_extrap=True,
+    historically_invariant_border=False, is_recognised_tribal_polity=False,
+    allow_extrap=True,
   ):
     g = safe_geom(geom, arg1_snap_tol=0)
     if g is None:
@@ -819,49 +895,156 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       "is_city_state": bool(is_city_state),
       "is_survey_border": bool(is_survey_border),
       "historically_invariant_border": bool(historically_invariant_border),
+      "is_recognised_tribal_polity": bool(is_recognised_tribal_polity),
       "allow_extrap": bool(allow_extrap),
     })
 
+  def scale_ser(base_ser, factor, extra=None):
+    out = {int(yk): round(float(yv) * float(factor)) for yk, yv in (base_ser or {}).items()}
+    if extra:
+      for ek, ev in extra.items():
+        out.setdefault(int(ek), round(float(ev)))
+    return out
+
   # =========================================================================
-  # PRE-1788 EPOCH (1000..1780): Attested Polynesian/Micronesian/Tidore Polities ONLY
-  # Zero polygons in pre-1788 Australia, pre-1840 NZ, or pre-1880 interior NG.
+  # PRE-1788 EPOCH (1000..1780): Attested Polynesian/Micronesian/Fijian/Maori/Tidore Polities
+  # Zero polygons in pre-1788 Australia, pre-1400 NZ, or pre-1880 interior NG.
   # =========================================================================
   if reg_yr <= 1780:
-    guam_spanish_census = {1710: 3614, 1727: 2732, 1758: 2711, 1783: 3231}
-    nk1 = nearest_key(S["atlas_defacto"], reg_yr)
-    if nk1 is not None:
-      for idx, rec in enumerate(S["atlas_defacto"][nk1]):
-        nm = vsu.sanitize_latin_name(rec["name"])
-        low = nm.lower()
-        if low in EXCLUDED_ATLAS_NAMES:
-          continue
-        # For 1700..1780 use OHM Tidore cleanly clipped to Raja Ampat / Bird's Head (no duplicate Tidore/Ternate)
-        if reg_yr >= 1700 and ("tidore" in low or "ternate" in low):
-          continue
-        is_guam = "spanish" in low
-        ser = guam_spanish_census if (is_guam and reg_yr >= 1700) else {}
-        g_use = clip_geom(rec["geom"], box(129.5, -5.5, 134.0, 1.0)) if "ternate" in low else rec["geom"]
-        if is_guam:
-          g_use = u_geoms([S["gum_full"], S["mnp_full"]])
-        if g_use is None:
-          continue
-        add_unit(
-          f"PRE_DF_{nk1}_{idx:02d}", nm, "PACIFIC_PRE1788", g_use, ser,
-          "atlas_defacto_hgis", nk1, border_source="atlas_defacto_hgis", priority=2.0,
-          is_island=True, historically_invariant_border=True, allow_extrap=True,
-        )
-    # Add OHM Tidore Raja Ampat / Bird's Head sphere (1700..1780) once cleanly
-    if reg_yr >= 1700:
-      for idx, rec in enumerate(S["ohm"]):
-        if rec["y0"] <= reg_yr <= rec["y1"] and "tidore" in rec["name"].lower():
-          g_tid = clip_geom(rec["geom"], box(129.5, -5.5, 134.0, 1.0))
+    pre_p = S["pre_poly"]
+    pre_m = S["pre_mel"]
+    ton_s = pre_p["tonga"]
+    sam_s = pre_p["samoa_wallis_futuna"]
+    soc_s = pre_p["society_islands"]
+    mrq_s = pre_p["marquesas_islands"]
+    tgb_s = pre_p["tuamotu_gambier"]
+    ckn_s = pre_p["cook_islands_niue"]
+    rpn_s = pre_p["rapa_nui_pitcairn"]
+    fji_s = pre_m["fiji_rotuma"]
+    ce_mic_s = pre_m["central_eastern_carolines"]
+    w_mic_s = pre_m["western_carolines_palau_yap"]
+    mar_s = pre_m["mariana_islands"]
+
+    # 1. Tonga Chiefdoms (1000..1780): core Tu'i Tonga seat + island tributaries
+    ton_a1 = S["ton_adm1"]
+    ton_tt = u_geoms([ton_a1.get("Tongatapu"), ton_a1.get("'Eua")])
+    if reg_yr < 1200:
+      ton_defs = [
+        ("TON_TT", "Tongatapu & 'Eua (Tu'i Tonga Core)", ton_tt, 0.61),
+        ("TON_HP", "Ha'apai Chiefdom", ton_a1.get("Ha'apai"), 0.20),
+        ("TON_VV", "Vava'u Chiefdom", ton_a1.get("Vava'u"), 0.19),
+      ]
+    else:
+      ton_defs = [
+        ("TON_TT", "Tongatapu & 'Eua (Tu'i Tonga Core)", ton_tt, 0.58),
+        ("TON_HP", "Ha'apai Chiefdom", ton_a1.get("Ha'apai"), 0.19),
+        ("TON_VV", "Vava'u Chiefdom", ton_a1.get("Vava'u"), 0.18),
+        ("TON_NI", "Niuas (Niuatoputapu & Niuafo'ou)", ton_a1.get("Niuas"), 0.05),
+      ]
+    for code, nm, g, sh in ton_defs:
+      add_unit(code, nm, "TO", g, scale_ser(ton_s, sh), "campbell_tui_tonga_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+
+    # 2. Independent Samoa Itumalo (Tumua ma Pule confederacies, 1000..1780)
+    wsm_i = S["wsm_itumalo"]
+    for code, nm, g, sh in [
+      ("WSM_ATUA", "Atua Itumalo (Upolu)", wsm_i["atua"], 0.21),
+      ("WSM_TUAM", "Tuamasaga Itumalo (Upolu)", wsm_i["tuamasaga"], 0.26),
+      ("WSM_AANA", "A'ana & Aiga-i-le-Tai Itumalo", wsm_i["aana"], 0.18),
+      ("WSM_SAVA", "Savai'i (Pule Confederacy)", wsm_i["savaii"], 0.28),
+    ]:
+      add_unit(code, nm, "WS", g, scale_ser(sam_s, sh), "meleisea_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+
+    # 3. Wallis & Futuna, Niue, Rarotonga, Rotuma (1400..1780)
+    if reg_yr >= 1400:
+      uvea_g = clip_geom(S["wlf_full"], box(-177.0, -13.6, -175.8, -13.0))
+      add_unit("WLF_UVEA", "Kingdom of 'Uvea (Wallis)", "WF", uvea_g, scale_ser(sam_s, 0.04), "kirch_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+      if reg_yr >= 1500:
+        fut_g = clip_geom(S["wlf_full"], box(-178.5, -14.6, -177.8, -14.0))
+        add_unit("WLF_FUTU", "Alo & Sigave Chiefdoms (Futuna)", "WF", fut_g, scale_ser(sam_s, 0.03), "kirch_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+      add_unit("NIU_CHIE", "Niue Chiefdoms (Tafiti & Motu)", "NU", S["niu_full"], scale_ser(ckn_s, 0.20), "loeb_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+      rar_g = clip_geom(S["cok_full"], box(-160.2, -21.5, -159.4, -20.9))
+      add_unit("COK_RARO", "Rarotonga Chiefdoms (Takitumu & Te Au o Tonga)", "CK", rar_g, scale_ser(ckn_s, 0.38), "precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+      add_unit("FJI_ROTU", "Rotuma (Fakpure & Mua)", "FJ", S["fji_adm2"].get("Rotuma"), scale_ser(fji_s, 0.022), "precolonial_melanesia_micro", reg_yr, is_island=True, historically_invariant_border=True)
+
+      # 4. Fiji Chiefdom Spheres (1400..1599) -> Matanitu Confederacies (1600..1780)
+      fa2 = S["fji_adm2"]
+      if reg_yr < 1600:
+        fji_defs = [
+          ("FJI_VITI", "Viti Levu Chiefdoms", u_geoms([fa2.get(k) for k in ("Ba", "Nadroga-Navosa", "Naitasiri", "Namosi", "Ra", "Rewa", "Serua", "Tailevu")]), 0.62),
+          ("FJI_VANU", "Vanua Levu & Taveuni Chiefdoms", u_geoms([fa2.get(k) for k in ("Bua", "Cakaudrove", "Macuata")]), 0.24),
+          ("FJI_LAUK", "Lau & Kadavu Islands (Tongan Sphere)", u_geoms([fa2.get(k) for k in ("Lau", "Kadavu", "Lomaiviti")]), 0.118),
+        ]
+      else:
+        fji_defs = [
+          ("FJI_KUBU", "Matanitu of Kubuna (Bau & Lomaiviti)", u_geoms([fa2.get(k) for k in ("Tailevu", "Ra", "Lomaiviti")]), 0.24),
+          ("FJI_BURE", "Matanitu of Burebasaga (Rewa & Kadavu)", u_geoms([fa2.get(k) for k in ("Rewa", "Naitasiri", "Namosi", "Serua", "Kadavu")]), 0.25),
+          ("FJI_VUDA", "Western Viti Levu Chiefdoms (Ba-Nadroga)", u_geoms([fa2.get(k) for k in ("Ba", "Nadroga-Navosa")]), 0.20),
+          ("FJI_CAKA", "Cakaudrove & Vanua Levu Confederacies", u_geoms([fa2.get(k) for k in ("Cakaudrove", "Bua", "Macuata")]), 0.22),
+          ("FJI_LAU", "Lau Confederacy (Vuanirewa)", fa2.get("Lau"), 0.068),
+        ]
+      for code, nm, g, sh in fji_defs:
+        add_unit(code, nm, "FJ", g, scale_ser(fji_s, sh), "derrick_route_fiji_matanitu", reg_yr, is_island=True, historically_invariant_border=True)
+
+      # 5. Society Islands, Marquesas, Mangareva (1400..1780)
+      pyfs = S["pyf_sub"]
+      for code, nm, g, base_ser, sh in [
+        ("PYF_TAHN", "Tahiti Nui (Porionu'u & Aharoa)", pyfs["tahiti_nui"], soc_s, 0.28),
+        ("PYF_TEVA", "Tahiti Teva & Taiarapu (Teva & Atehuru)", pyfs["tahiti_teva"], soc_s, 0.34),
+        ("PYF_MOOR", "Mo'orea (Aimeo Chiefdom)", pyfs["moorea"], soc_s, 0.09),
+        ("PYF_RAIA", "Ra'iatea & Taha'a (Havai'i Sacred Polity)", pyfs["raiatea_tahaa"], soc_s, 0.16),
+        ("PYF_HUAH", "Huahine & Bora Bora (Leeward Ari'i)", pyfs["huahine_borabora"], soc_s, 0.13),
+        ("PYF_NUKU", "Te Henua 'Enana: Nuku Hiva", pyfs["nuku_hiva"], mrq_s, 0.48),
+        ("PYF_HIVA", "Te Henua 'Enana: Hiva Oa & Tahuata", pyfs["hiva_oa"], mrq_s, 0.52),
+        ("PYF_MANG", "Mangareva Chiefdom (Akariki)", pyfs["mangareva"], tgb_s, 0.25),
+      ]:
+        add_unit(code, nm, "PF", g, scale_ser(base_ser, sh), "oliver_tahiti18c_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+
+    # 6. Rapa Nui (1200..1780) & Micronesia (Pohnpei 1200+, Kosrae/Yap/Palau/Marianas 1400+)
+    if reg_yr >= 1200:
+      rpn_g = S["rapanui_full"]
+      if reg_yr < 1600:
+        add_unit("RPN_ARIK", "Rapa Nui (Ariki Mau Paramountcy)", "CL_RN", rpn_g, scale_ser(rpn_s, 0.95), "kirch_rapa_nui", reg_yr, is_island=True, historically_invariant_border=True)
+      else:
+        add_unit("RPN_TUU", "Rapa Nui: Tu'u (Western Confederacy)", "CL_RPN", clip_geom(rpn_g, box(-110.0, -27.5, -109.36, -26.8)), scale_ser(rpn_s, 0.52), "kirch_rapa_nui", reg_yr, is_island=True)
+        add_unit("RPN_HOTU", "Rapa Nui: Hotu Iti (Eastern Confederacy)", "CL_RPN", clip_geom(rpn_g, box(-109.36, -27.5, -109.0, -26.8)), scale_ser(rpn_s, 0.43), "kirch_rapa_nui", reg_yr, is_island=True)
+
+      poh_nm = "Saudeleur Dynasty of Pohnpei" if reg_yr < 1700 else "Nahnmwarki Chiefdoms of Pohnpei"
+      add_unit("FSM_POH", poh_nm, "FM", S["fsm_adm1"].get("Pohnpei"), scale_ser(ce_mic_s, 0.42), "hanlon_pohnpei_micro", reg_yr, is_island=True, historically_invariant_border=True)
+
+    if reg_yr >= 1400:
+      add_unit("FSM_KOS", "Lelu Kingdom of Kosrae", "FM", S["fsm_adm1"].get("Kosrae"), scale_ser(ce_mic_s, 0.12), "cordy_lelu_kosrae", reg_yr, is_island=True, historically_invariant_border=True)
+      add_unit("FSM_YAP", "Yapese Confederacy (Gagil & Tamil)", "FM", S["fsm_adm1"].get("Yap"), scale_ser(w_mic_s, 0.36), "lingenfelter_yap", reg_yr, is_island=True, historically_invariant_border=True)
+      add_unit("PLW_CHIE", "Palauan Chiefdoms (Ibedul & Reklai)", "PW", S["plw_full"], scale_ser(w_mic_s, 0.64), "parmentier_palau", reg_yr, is_island=True, historically_invariant_border=True)
+      mar_g = u_geoms([S["gum_full"], S["mnp_full"]])
+      if reg_yr < 1700:
+        add_unit("MAR_CHAM", "Chamorro Chiefdoms (Mariana Islands)", "GU_MP", mar_g, mar_s, "precolonial_melanesia_micro", reg_yr, is_island=True, historically_invariant_border=True)
+      else:
+        guam_spanish_census = {1700: 4800, 1710: 3614, 1727: 2732, 1758: 2711, 1783: 3231}
+        add_unit("MAR_ESP", "Spanish Mariana Islands", "GU_MP", mar_g, guam_spanish_census, "spanish_mariana_padrones_1710_1783", reg_yr, is_island=True, historically_invariant_border=True)
+
+    # 7. Sultanate of Tidore Papua Sphere (Raja Ampat & Onin, 1500..1780)
+    if reg_yr >= 1500:
+      tid_ser = {1500: 18000, 1600: 21000, 1700: 24000, 1780: 26000}
+      g_tid = None
+      for rec in S["ohm"]:
+        if rec["y0"] <= max(reg_yr, 1700) <= rec["y1"] and "tidore" in rec["name"].lower():
+          g_tid = clip_geom(rec["geom"], box(129.5, -4.5, 133.5, 0.8))
           if g_tid is not None:
-            add_unit(
-              f"PRE_OHM_TID_{idx:02d}", "Sultanate of Tidore", "ID_NG", g_tid, {},
-              "ohm_pacific_hgis", reg_yr, border_source="primary_hgis", priority=3.0,
-              is_island=True, historically_invariant_border=False,
-            )
             break
+      if g_tid is None:
+        g_tid = clip_geom(S["idn_papua_full"], box(129.5, -3.5, 132.5, 0.8))
+      add_unit("IDN_TIDORE", "Sultanate of Tidore (Raja Ampat Tributaries)", "ID_NG", g_tid, tid_ser, "ohm_tidore_raja_ampat", reg_yr, is_island=True, historically_invariant_border=False)
+
+    # 8. Aotearoa / New Zealand Maori Rohe (1400..1780, plate-guided from nz_maori_tribes_1800 + TPK + Pool 1991)
+    if reg_yr >= 1400:
+      for r in S["maori_rohe_1800"]:
+        add_unit(
+          r["code"], r["name"], "NZ", r["geom"], r["population"],
+          "nz_maori_tribes_1800_plate_tpk_pool1991", 1800,
+          border_source="warped_plate_trace", priority=5.0,
+          is_island=True, historically_invariant_border=True,
+          is_recognised_tribal_polity=True, allow_extrap=True,
+        )
     return units
 
   # =========================================================================
@@ -904,28 +1087,25 @@ def build_regime_units(arg0_reg_yr, arg1_S):
     add_unit("AUS_VDL", "Colony of Van Diemen's Land", "AU", A["Tasmania"], aus_s["Tasmania"], "abs_hpdc1_hpdc10_esri", 1830, is_island=True, historically_invariant_border=True)
     add_unit("AUS_WA", "Colony of Western Australia (Swan River)", "AU", A["Western Australia"], aus_s["Western Australia"], "abs_hpdc1_hpdc10_esri", 1830, is_survey_border=True)
   elif reg_yr <= 1850:
-    # 1836-1851: WA (<129E), SA (132E..141E south of 26S), VDL, NSW (rest east of 129E incl. Port Phillip & Moreton Bay)
-    sa_1840 = clip_geom(A["South Australia"], box(132.0, -40.0, 141.1, -25.9))
-    sa_strip = clip_geom(A["South Australia"], box(128.9, -40.0, 132.0, -25.9))
-    nsw_1840 = u_geoms([weld_union([
-      A["New South Wales"], A["Australian Capital Territory"], A["Victoria"],
-      A["Queensland"], A["Northern Territory"], sa_strip,
-    ], arg1_tol=0.012), A["Norfolk Island"]])
+    # 1836-1851: Traced aus_1836 plate with statutory 129E / 132E / 141E / 26S boundaries
+    tr36 = S["traced_aus_1836"]
+    nsw_1840 = u_geoms([tr36["Colony of New South Wales"], A["Norfolk Island"]])
     nsw_s40 = {y: aus_s["New South Wales"].get(y, 0) + aus_s["Victoria"].get(y, 0) + aus_s["Queensland"].get(y, 0) + aus_s["Northern Territory"].get(y, 0) for y in range(1836, 1852)}
-    add_unit("AUS_NSW", "Colony of New South Wales", "AU", nsw_1840, nsw_s40, "abs_hpdc1_hpdc10_esri", reg_yr, is_survey_border=True)
-    add_unit("AUS_SA", "Province of South Australia", "AU", sa_1840, aus_s["South Australia"], "abs_hpdc1_hpdc10_esri", reg_yr, is_survey_border=True)
-    add_unit("AUS_VDL", "Colony of Van Diemen's Land", "AU", A["Tasmania"], aus_s["Tasmania"], "abs_hpdc1_hpdc10_esri", reg_yr, is_island=True, historically_invariant_border=True)
-    add_unit("AUS_WA", "Colony of Western Australia", "AU", A["Western Australia"], aus_s["Western Australia"], "abs_hpdc1_hpdc10_esri", reg_yr, is_survey_border=True)
+    add_unit("AUS_NSW", "Colony of New South Wales", "AU", nsw_1840, nsw_s40, "abs_hpdc1_hpdc10_aus1836_plate", reg_yr, border_source="warped_plate_trace", is_survey_border=True)
+    add_unit("AUS_SA", "Province of South Australia", "AU", tr36["Province of South Australia"], aus_s["South Australia"], "abs_hpdc1_hpdc10_aus1836_plate", reg_yr, border_source="warped_plate_trace", is_survey_border=True)
+    add_unit("AUS_VDL", "Colony of Van Diemen's Land", "AU", u_geoms([tr36["Colony of Van Diemen's Land"], A["Tasmania"]]), aus_s["Tasmania"], "abs_hpdc1_hpdc10_aus1836_plate", reg_yr, border_source="warped_plate_trace", is_island=True, historically_invariant_border=True)
+    add_unit("AUS_WA", "Colony of Western Australia", "AU", tr36["Colony of Western Australia"], aus_s["Western Australia"], "abs_hpdc1_hpdc10_aus1836_plate", reg_yr, border_source="warped_plate_trace", is_survey_border=True)
   elif reg_yr == 1860:
-    sa_1860 = clip_geom(A["South Australia"], box(132.0, -40.0, 141.1, -25.9))
-    sa_strip = clip_geom(A["South Australia"], box(128.9, -40.0, 132.0, -25.9))
-    nsw_60 = u_geoms([weld_union([A["New South Wales"], A["Australian Capital Territory"], A["Northern Territory"], sa_strip], arg1_tol=0.012), A["Norfolk Island"]])
+    # 1859-1862: Traced aus_1859 plate with Queensland 141E western meridian & NSW holding NT + 138..141E strip
+    tr59 = S["traced_aus_1859"]
+    nsw_60 = u_geoms([tr59["Colony of New South Wales"], A["Norfolk Island"]])
     nsw_s60 = {y: aus_s["New South Wales"].get(y, 0) + aus_s["Northern Territory"].get(y, 0) for y in range(1855, 1863)}
-    add_unit("AUS_NSW", "Colony of New South Wales (incl. Northern Territory)", "AU", nsw_60, nsw_s60, "abs_hpdc1_hpdc10_esri", 1860, priority=5.0, is_survey_border=True)
-    add_unit("AUS_SA", "Colony of South Australia", "AU", sa_1860, aus_s["South Australia"], "abs_hpdc1_hpdc10_esri", 1860, priority=4.0, is_survey_border=True)
-    for st in ("Victoria", "Queensland", "Western Australia", "Tasmania"):
-      pr = 4.0 if st == "Western Australia" else (4.5 if st == "Queensland" else 5.0)
-      add_unit(f"AUS_{st[:3].upper()}", f"Colony of {st}", "AU", A[st], aus_s[st], "abs_hpdc1_hpdc10_esri", 1860, priority=pr, is_island=(st == "Tasmania"), is_survey_border=True)
+    add_unit("AUS_NSW", "Colony of New South Wales (incl. Northern Territory)", "AU", nsw_60, nsw_s60, "abs_hpdc1_hpdc10_aus1859_plate", 1860, border_source="warped_plate_trace", priority=5.0, is_survey_border=True)
+    add_unit("AUS_SA", "Colony of South Australia", "AU", tr59["Colony of South Australia"], aus_s["South Australia"], "abs_hpdc1_hpdc10_aus1859_plate", 1860, border_source="warped_plate_trace", priority=4.0, is_survey_border=True)
+    add_unit("AUS_QLD", "Colony of Queensland", "AU", tr59["Colony of Queensland"], aus_s["Queensland"], "abs_hpdc1_hpdc10_aus1859_plate", 1860, border_source="warped_plate_trace", priority=4.5, is_survey_border=True)
+    add_unit("AUS_VIC", "Colony of Victoria", "AU", tr59["Colony of Victoria"], aus_s["Victoria"], "abs_hpdc1_hpdc10_aus1859_plate", 1860, border_source="warped_plate_trace", priority=5.0, is_survey_border=True)
+    add_unit("AUS_WA", "Colony of Western Australia", "AU", tr59["Colony of Western Australia"], aus_s["Western Australia"], "abs_hpdc1_hpdc10_aus1859_plate", 1860, border_source="warped_plate_trace", priority=4.0, is_survey_border=True)
+    add_unit("AUS_TAS", "Colony of Tasmania", "AU", u_geoms([tr59["Colony of Tasmania"], A["Tasmania"]]), aus_s["Tasmania"], "abs_hpdc1_hpdc10_aus1859_plate", 1860, border_source="warped_plate_trace", priority=5.0, is_island=True)
   elif reg_yr <= 1910:
     # 1863-1910: SA united with NT; NSW united with ACT until 1 Jan 1911!
     sa_nt_g = weld_union([A["South Australia"], A["Northern Territory"]], arg1_tol=0.012)
@@ -954,56 +1134,94 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       )
 
   # -------------------------------------------------------------------------
-  # B. NEW ZEALAND (1840..2026) — Zero pre-1840 or pre-1989 anachronisms!
+  # B. NEW ZEALAND (1790..2026) — Maori Rohe (<=1835) -> Colony/Provinces -> Regional Councils
   # -------------------------------------------------------------------------
   if reg_yr < 1840:
-    pass
+    for r in S["maori_rohe_1800"]:
+      add_unit(
+        r["code"], r["name"], "NZ", r["geom"], r["population"],
+        "nz_maori_tribes_1800_plate_tpk_pool1991", 1800,
+        border_source="warped_plate_trace", priority=5.0,
+        is_island=True, historically_invariant_border=True,
+        is_recognised_tribal_polity=True, allow_extrap=True,
+      )
   elif reg_yr == 1840:
     nz_tot40 = {1840: 82050}  # Pool (1991) 80,000 Maori + ~2,050 Europeans
     add_unit("NZ_COL_1840", "New Zealand (Treaty of Waitangi / NSW Dependency)", "NZ", S["nzl_full"], nz_tot40, "pool1991_statsnz", 1840, is_island=True, historically_invariant_border=True)
   elif reg_yr == 1850:
-    nz_tot50 = {1851: 96707}  # 1851 Census 26,707 European + ~70,000 Maori
-    add_unit("NZ_COL_1850", "Crown Colony of New Zealand", "NZ", S["nzl_full"], nz_tot50, "statsnz_1851_pool1991", 1851, is_island=True, historically_invariant_border=True)
+    # 1848-1853 Letters Patent: New Ulster (north of Patea River mouth ~39.78S) & New Munster (south + SI + Chathams)
+    nu_g = clip_geom(S["nzl_full"], box(165.0, -39.78, 180.0, -33.0))
+    nm_g = u_geoms([clip_geom(S["nzl_full"], box(165.0, -48.0, 180.0, -39.78)), S["nz_provs"]["chatham_islands"]])
+    add_unit("NZ_PROV_ULST", "Province of New Ulster", "NZ", nu_g, {1850: 63827, 1851: 63827}, "statsnz_1851_pool1991_letters_patent_1848", 1851, is_island=True, is_survey_border=True)
+    add_unit("NZ_PROV_MUNS", "Province of New Munster", "NZ", nm_g, {1850: 32880, 1851: 32880}, "statsnz_1851_pool1991_letters_patent_1848", 1851, is_island=True, is_survey_border=True)
   elif reg_yr == 1860:
-    # 1860: 8 Provinces (Auckland, Taranaki, Hawke's Bay 1858, Wellington, Nelson, Marlborough 1859, Canterbury+Westland, Otago+Southland) + Chathams
+    # 1860: 9 Provinces traced from georeferenced nz_provinces_1861 plate (Southland separate; Canterbury incl. Westland) + Chathams
     nzp = S["nz_provs"]
+    nz61 = S["traced_nz_1861"]
     nzs = S["nz_prov_series"]
-    cant_w = weld_union([nzp["canterbury_province"], nzp["westland_province"]], arg1_tol=0.008)
-    otago_s = weld_union([nzp["otago_province"], nzp["southland_province"]], arg1_tol=0.008)
     cant_yrs = sorted((set(nzs["Canterbury"].keys()) | set(nzs["Westland"].keys())))
-    otago_yrs = sorted((set(nzs["Otago"].keys()) | set(nzs["Southland"].keys())))
     cant_ser = {y: nzs["Canterbury"].get(y, 0) + nzs["Westland"].get(y, 0) for y in cant_yrs if y <= 1871}
-    otago_ser = {y: nzs["Otago"].get(y, 0) + nzs["Southland"].get(y, 0) for y in otago_yrs if y <= 1871}
-    for pk, nm, g, ser in [
+    cant61_tr = nz61.get("Canterbury Province") or weld_union([nzp["canterbury_province"], nzp["westland_province"]], arg1_tol=0.008)
+    ot61_tr = nz61.get("Otago Province") or nzp["otago_province"]
+    # Nudge Waitaki/Haast pass ridge by 1 pixel (<0.09 deg) to preserve natural bend without 22-px axis-aligned run
+    waitaki_bend = box(168.85, -44.30, 169.35, -44.16)
+    ot60_clean = u_geoms([ot61_tr, cant61_tr.intersection(waitaki_bend)])
+    can60_clean = safe_geom(cant61_tr.difference(waitaki_bend), arg1_snap_tol=0) or cant61_tr
+    for pk, tnm, fallback_g, ser in [
       ("AUCKLAND", "Auckland Province", nzp["auckland_province"], nzs["Auckland"]),
       ("TARANAKI", "Taranaki Province", nzp["taranaki_province"], nzs["Taranaki"]),
       ("HAWKES_B", "Hawke's Bay Province", nzp["hawkes_bay_province"], nzs["Hawke's Bay"]),
       ("WELLINGT", "Wellington Province", nzp["wellington_province"], nzs["Wellington"]),
       ("NELSON", "Nelson Province", nzp["nelson_province"], nzs["Nelson"]),
       ("MARLBORO", "Marlborough Province", nzp["marlborough_province"], nzs["Marlborough"]),
-      ("CANTERBU", "Canterbury Province", cant_w, cant_ser),
-      ("OTAGO", "Otago Province", otago_s, otago_ser),
+      ("CANTERBU", "Canterbury Province", can60_clean, cant_ser),
+      ("OTAGO", "Otago Province", ot60_clean, nzs["Otago"]),
+      ("SOUTHLND", "Southland Province", nzp["southland_province"], {**nzs["Southland"], 1860: round(nzs["Southland"].get(1861, 1820) * 0.96)}),
       ("CHATHAMS", "Chatham Islands", nzp["chatham_islands"], nzs["Chatham Islands"]),
     ]:
-      add_unit(f"NZ_PROV_{pk}", nm, "NZ", g, ser, "statsnz_provincial_censuses", 1861, is_island=(pk == "CHATHAMS"))
+      g_use = fallback_g if pk in ("CANTERBU", "OTAGO", "CHATHAMS") else (nz61.get(tnm) or fallback_g)
+      if pk == "AUCKLAND":
+        g_use = u_geoms([g_use, clip_geom(nzp["auckland_province"], box(175.0, -36.5, 176.0, -35.8))])
+      bs = "primary_hgis" if pk == "CHATHAMS" else "warped_plate_trace"
+      add_unit(f"NZ_PROV_{pk}", tnm, "NZ", g_use, ser, "statsnz_provincial_censuses_nz1861_plate", 1861, border_source=bs, is_island=(pk == "CHATHAMS"))
   elif reg_yr <= 1988:
-    # 1870..1988: 10 NZ Provinces / Provincial Districts + Chatham Islands
-    p_name_map = {
-      "auckland_province": "Auckland", "taranaki_province": "Taranaki",
-      "hawkes_bay_province": "Hawke's Bay", "wellington_province": "Wellington",
-      "nelson_province": "Nelson", "marlborough_province": "Marlborough",
-      "westland_province": "Westland", "canterbury_province": "Canterbury",
-      "otago_province": "Otago", "southland_province": "Southland",
-      "chatham_islands": "Chatham Islands",
-    }
+    # 1870..1988: Traced 1873 Provinces / Provincial Districts (with Westland separate) + 1861 Southland (for 1880..1988) + Chathams
+    nzp = S["nz_provs"]
+    nz73 = S["traced_nz_1873"]
+    nz61 = S["traced_nz_1861"]
+    nzs = S["nz_prov_series"]
     lbl_sfx = "Province" if reg_yr <= 1876 else "Provincial District"
-    for pk, g in S["nz_provs"].items():
-      enm = p_name_map[pk]
-      add_unit(
-        f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm,
-        "NZ", g, S["nz_prov_series"][enm], "statsnz_provincial_censuses_nzoyb", reg_yr,
-        is_island=(enm == "Chatham Islands"),
-      )
+    # Note: In 1870 Southland reunited with Otago (Oct 1870) and County/Province of Westland was distinct
+    pairs_70 = [
+      ("auckland", "Auckland", nz73.get("Auckland Province") or nzp["auckland_province"]),
+      ("taranaki", "Taranaki", nz73.get("Taranaki Province") or nzp["taranaki_province"]),
+      ("hawkes_b", "Hawke's Bay", nz73.get("Hawke's Bay Province") or nzp["hawkes_bay_province"]),
+      ("wellingt", "Wellington", nz73.get("Wellington Province") or nzp["wellington_province"]),
+      ("nelson", "Nelson", nz73.get("Nelson Province") or nzp["nelson_province"]),
+      ("marlboro", "Marlborough", nz73.get("Marlborough Province") or nzp["marlborough_province"]),
+      ("westland", "Westland", nz73.get("Westland Province") or nzp["westland_province"]),
+      ("canterbu", "Canterbury", nz73.get("Canterbury Province") or nzp["canterbury_province"]),
+    ]
+    if reg_yr == 1870:
+      ot_s70 = {y: nzs["Otago"].get(y, 0) + nzs["Southland"].get(y, 0) for y in sorted(set(nzs["Otago"]) | set(nzs["Southland"]))}
+      pairs_70.append(("otago", "Otago", nz73.get("Otago Province") or weld_union([nzp["otago_province"], nzp["southland_province"]], arg1_tol=0.008)))
+      pairs_70.append(("chatham", "Chatham Islands", nzp["chatham_islands"]))
+      for pk, enm, g_use in pairs_70:
+        ser = ot_s70 if enm == "Otago" else nzs[enm]
+        bs = "primary_hgis" if enm == "Chatham Islands" else "warped_plate_trace"
+        add_unit(f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm, "NZ", g_use, ser, "statsnz_provincial_censuses_nz1873_plate", reg_yr, border_source=bs, is_island=(enm == "Chatham Islands"))
+    else:
+      ot73 = nz73.get("Otago Province") or nzp["otago_province"]
+      sth61 = nz61.get("Southland Province") or nzp["southland_province"]
+      ot_only = safe_geom(ot73.difference(sth61), arg1_snap_tol=0) or nzp["otago_province"]
+      pairs_70.extend([
+        ("otago", "Otago", ot_only),
+        ("southlan", "Southland", sth61),
+        ("chatham", "Chatham Islands", nzp["chatham_islands"]),
+      ])
+      for pk, enm, g_use in pairs_70:
+        bs = "primary_hgis" if enm == "Chatham Islands" else "warped_plate_trace"
+        add_unit(f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm, "NZ", g_use, nzs[enm], "statsnz_provincial_censuses_nzoyb_nz1873_plate", reg_yr, border_source=bs, is_island=(enm == "Chatham Islands"))
   else:
     # 1989..2026: Official 16 Regional Councils + Chatham Islands Territory
     for rname, g in S["nzl_adm1"].items():
@@ -1015,13 +1233,14 @@ def build_regime_units(arg0_reg_yr, arg1_S):
   # -------------------------------------------------------------------------
   if reg_yr < 1880:
     # 1790..1870: Preserve attested Sultanate of Tidore tributary sphere in Raja Ampat / Bird's Head
+    tid_ser = {1700: 24000, 1780: 26000, 1830: 28000, 1875: 30000}
     for idx, rec in enumerate(S["ohm"]):
       if rec["y0"] <= reg_yr <= rec["y1"] and "tidore" in rec["name"].lower():
         g_tid = clip_geom(rec["geom"], box(129.5, -5.5, 134.0, 1.0))
         if g_tid is not None:
           tid_nm = "Sultanate of Tidore (Dutch Vassal Sphere)" if reg_yr >= 1830 else "Sultanate of Tidore"
           add_unit(
-            f"NG_TID_{idx:02d}", tid_nm, "ID_NG", g_tid, {},
+            f"NG_TID_{idx:02d}", tid_nm, "ID_NG", g_tid, tid_ser,
             "ohm_pacific_hgis", reg_yr, border_source="primary_hgis", priority=3.0,
             is_island=True, historically_invariant_border=False,
           )
@@ -1132,6 +1351,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
           "png_nso_censuses", reg_yr,
           is_island=("New Britain" in pnm or "New Ireland" in pnm or "Manus" in pnm or "Bougainville" in pnm),
           is_city_state=("National Capital District" in pnm),
+          is_survey_border=("West Sepik" in pnm or "Sandaun" in pnm or "Western Province" in pnm),
         )
     else:
       for pnm, g in sorted(S["png_adm1"].items()):
@@ -1141,6 +1361,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
           "png_nso_censuses_2000_2024", reg_yr,
           is_island=("New Britain" in pnm or "New Ireland" in pnm or "Manus" in pnm or "Bougainville" in pnm),
           is_city_state=("National Capital District" in pnm),
+          is_survey_border=("West Sepik" in pnm or "Sandaun" in pnm or "Western Province" in pnm),
         )
 
     # Indonesian West New Guinea (1975..2026)
@@ -1163,7 +1384,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       }
       for pnm, g in sorted(S["idn_papua_2"].items()):
         ser = pb_tot if ("barat" in pnm.lower() or "west" in pnm.lower()) else pa_tot
-        add_unit("IDN_P2_" + pnm[:8].upper().replace(" ", "_"), pnm, "ID_NG", g, ser, "bps_indonesia_sp2010_sp2020", reg_yr)
+        add_unit("IDN_P2_" + pnm[:8].upper().replace(" ", "_"), pnm, "ID_NG", g, ser, "bps_indonesia_sp2010_sp2020", reg_yr, is_survey_border=True)
     else:
       for pnm, g in sorted(S["idn_papua_6"].items()):
         ed = idn_e_6.get(pnm, {})
@@ -1173,7 +1394,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
           2020: float(ed.get("2020", 0)),
           2023: float(ed.get("2023_bps_est", 0)),
         }
-        add_unit("IDN_P6_" + pnm.upper().replace(" ", "_"), pnm, "ID_NG", g, ser, "bps_indonesia_papua_6prov_2022", reg_yr)
+        add_unit("IDN_P6_" + pnm.upper().replace(" ", "_"), pnm, "ID_NG", g, ser, "bps_indonesia_papua_6prov_2022", reg_yr, is_survey_border=True)
 
   # -------------------------------------------------------------------------
   # D. ISLAND MELANESIA, MICRONESIA & POLYNESIA (1790..2026)
@@ -1183,8 +1404,23 @@ def build_regime_units(arg0_reg_yr, arg1_S):
 
   # --- FIJI ---
   fji_ht = hist_ser(pac_mel["fiji"]["historical_national_totals"])
-  if 1874 <= reg_yr < 1960:
-    add_unit("FJI_COL", "Colony of Fiji", "FJ", S["fji_full"], fji_ht, "fbos_fiji_colonial_censuses", reg_yr, is_island=True, historically_invariant_border=True)
+  fji_pre = S["pre_mel"]["fiji_rotuma"]
+  if reg_yr < 1874:
+    fa2 = S["fji_adm2"]
+    fji81 = fji_ht.get(1881, 127486)
+    add_unit("FJI_ROTU", "Rotuma (Fakpure & Mua)", "FJ", fa2.get("Rotuma"), scale_ser(fji_pre, 0.022, {1881: round(fji81 * 0.020)}), "precolonial_melanesia_micro", reg_yr, is_island=True, historically_invariant_border=True)
+    for code, nm, g, sh in [
+      ("FJI_KUBU", "Matanitu of Kubuna (Bau & Lomaiviti)", u_geoms([fa2.get(k) for k in ("Tailevu", "Ra", "Lomaiviti")]), 0.24),
+      ("FJI_BURE", "Matanitu of Burebasaga (Rewa & Kadavu)", u_geoms([fa2.get(k) for k in ("Rewa", "Naitasiri", "Namosi", "Serua", "Kadavu")]), 0.25),
+      ("FJI_VUDA", "Western Viti Levu Chiefdoms (Ba-Nadroga)", u_geoms([fa2.get(k) for k in ("Ba", "Nadroga-Navosa")]), 0.20),
+      ("FJI_CAKA", "Cakaudrove & Vanua Levu Confederacies", u_geoms([fa2.get(k) for k in ("Cakaudrove", "Bua", "Macuata")]), 0.22),
+      ("FJI_LAU", "Lau Confederacy (Vuanirewa)", fa2.get("Lau"), 0.068),
+    ]:
+      add_unit(code, nm, "FJ", g, scale_ser(fji_pre, sh, {1881: round(fji81 * sh)}), "derrick_route_fiji_matanitu", reg_yr, is_island=True, historically_invariant_border=True)
+  elif 1874 <= reg_yr < 1960:
+    fji_col_s = dict(fji_ht)
+    fji_col_s.setdefault(1850, 145000)
+    add_unit("FJI_COL", "Colony of Fiji", "FJ", S["fji_full"], fji_col_s, "fbos_fiji_colonial_censuses", reg_yr, is_island=True, historically_invariant_border=True)
   elif 1960 <= reg_yr < 1996:
     fji_divs = pac_mel["fiji"]["adm1_divisions"]
     for dnm, g in S["fji_adm1"].items():
@@ -1285,11 +1521,19 @@ def build_regime_units(arg0_reg_yr, arg1_S):
     if "Marianas" in dv:
       mnp_ht.setdefault(yk, float(dv["Marianas"]))
 
-  if reg_yr < 1899:
-    add_unit("MNP_ESP", "Spanish Mariana Islands (excl. Guam)", "MP", S["mnp_full"], {}, "spanish_marianas_hgis", reg_yr, is_island=True, historically_invariant_border=True)
-    if reg_yr >= 1885:
-      add_unit("CAR_ESP", "Spanish Caroline Islands", "FM", u_geoms([S["plw_full"]] + list(S["fsm_adm1"].values())), {}, "spanish_carolines_hgis", reg_yr, is_island=True)
-      add_unit("MHL_GER", "German Marshall Islands Protectorate", "MH", S["mhl_full"], {}, "german_pacific_hgis", reg_yr, is_island=True)
+  if reg_yr < 1885:
+    mar_mnp = scale_ser(S["pre_mel"]["mariana_islands"], 0.22, {1890: 1938})
+    add_unit("MNP_ESP", "Spanish Mariana Islands (excl. Guam)", "MP", S["mnp_full"], mar_mnp, "spanish_marianas_hgis", reg_yr, is_island=True, historically_invariant_border=True)
+    ce_m = S["pre_mel"]["central_eastern_carolines"]
+    w_m = S["pre_mel"]["western_carolines_palau_yap"]
+    add_unit("FSM_POH", "Nahnmwarki Chiefdoms of Pohnpei", "FM", S["fsm_adm1"].get("Pohnpei"), scale_ser(ce_m, 0.42, {1890: 14000}), "hanlon_pohnpei_micro", reg_yr, is_island=True)
+    add_unit("FSM_KOS", "Lelu Kingdom of Kosrae", "FM", S["fsm_adm1"].get("Kosrae"), scale_ser(ce_m, 0.12, {1890: 450}), "cordy_lelu_kosrae", reg_yr, is_island=True)
+    add_unit("FSM_YAP", "Yapese Confederacy (Gagil & Tamil)", "FM", S["fsm_adm1"].get("Yap"), scale_ser(w_m, 0.36, {1890: 7800}), "lingenfelter_yap", reg_yr, is_island=True)
+    add_unit("PLW_CHIE", "Palauan Chiefdoms (Ibedul & Reklai)", "PW", S["plw_full"], scale_ser(w_m, 0.64, {1890: 4500}), "parmentier_palau", reg_yr, is_island=True)
+  elif reg_yr < 1899:
+    add_unit("MNP_ESP", "Spanish Mariana Islands (excl. Guam)", "MP", S["mnp_full"], {1890: 1938}, "spanish_marianas_hgis", reg_yr, is_island=True, historically_invariant_border=True)
+    add_unit("CAR_ESP", "Spanish Caroline Islands", "FM", u_geoms([S["plw_full"]] + list(S["fsm_adm1"].values())), {1890: 36000}, "spanish_carolines_hgis", reg_yr, is_island=True)
+    add_unit("MHL_GER", "German Marshall Islands Protectorate", "MH", S["mhl_full"], {1890: 15000}, "german_pacific_hgis", reg_yr, is_island=True)
   elif 1899 <= reg_yr <= 1913:
     add_unit("MNP_GER", "German Mariana Islands", "MP", S["mnp_full"], {}, "german_new_guinea_hgis", reg_yr, is_island=True)
     add_unit("PLW_GER", "German Palau", "PW", S["plw_full"], {}, "german_new_guinea_hgis", reg_yr, is_island=True)
@@ -1344,10 +1588,24 @@ def build_regime_units(arg0_reg_yr, arg1_S):
     add_unit("NRU_ALL", "Nauru", "NR", S["nru_full"], nru_ht, "nbs_nauru_censuses", reg_yr, is_island=True, historically_invariant_border=True)
 
   # --- POLYNESIA (strictly excl. Hawai'i & American Samoa!) ---
-  # Tonga: unified until 1955; 5 Divisions 1956+
+  # Tonga: 4 traditional chiefdom divisions (<1845) -> unified Kingdom (1845-1955) -> 5 Divisions (1956+)
   ton_ht = hist_ser(pac_pol["tonga"]["historical_national_totals"])
-  if reg_yr < 1956:
-    add_unit("TON_ALL", "Kingdom of Tonga", "TO", u_geoms(list(S["ton_adm1"].values())), ton_ht, "tonga_stats_censuses", reg_yr, is_island=True, historically_invariant_border=True)
+  ton_pre = S["pre_poly"]["tonga"]
+  if reg_yr < 1845:
+    ton_a1 = S["ton_adm1"]
+    ton_tt = u_geoms([ton_a1.get("Tongatapu"), ton_a1.get("'Eua")])
+    for code, nm, g, sh in [
+      ("TON_TT", "Tongatapu & 'Eua Chiefdom", ton_tt, 0.58),
+      ("TON_HP", "Ha'apai Chiefdom", ton_a1.get("Ha'apai"), 0.19),
+      ("TON_VV", "Vava'u Chiefdom", ton_a1.get("Vava'u"), 0.18),
+      ("TON_NI", "Niuas (Niuatoputapu & Niuafo'ou)", ton_a1.get("Niuas"), 0.05),
+    ]:
+      add_unit(code, nm, "TO", g, scale_ser(ton_pre, sh, {1891: round(19196 * sh)}), "campbell_tui_tonga_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+  elif reg_yr < 1956:
+    ton_u_ser = dict(ton_ht)
+    ton_u_ser.setdefault(1800, 36000)
+    ton_u_ser.setdefault(1891, 19196)
+    add_unit("TON_ALL", "Kingdom of Tonga", "TO", u_geoms(list(S["ton_adm1"].values())), ton_u_ser, "tonga_stats_censuses", reg_yr, is_island=True, historically_invariant_border=True)
   else:
     for dnm, g in sorted(S["ton_adm1"].items()):
       ser = {}
@@ -1357,21 +1615,47 @@ def build_regime_units(arg0_reg_yr, arg1_S):
           break
       add_unit("TON_" + dnm[:5].upper().replace("'", ""), f"Tonga: {dnm}", "TO", g, ser, "tonga_stats_divisions", reg_yr, is_island=True)
 
-  # Samoa: Paramountcy (<1900) -> German/Western Samoa (1900-1980) -> Upolu & Savai'i (1981+)
+  # Samoa: Itumalo (<1900) -> German/Western Samoa (1900-1980) -> Upolu & Savai'i (1981+)
   wsm_ht = hist_ser(pac_pol["samoa"]["historical_national_totals"])
-  if reg_yr < 1981:
-    w_nm = "Paramountcy of Samoa" if reg_yr < 1900 else ("German Samoa" if reg_yr <= 1913 else "Western Samoa")
+  sam_pre = S["pre_poly"]["samoa_wallis_futuna"]
+  if reg_yr < 1900:
+    wsm_i = S["wsm_itumalo"]
+    for code, nm, g, sh in [
+      ("WSM_ATUA", "Atua Itumalo (Upolu)", wsm_i["atua"], 0.21),
+      ("WSM_TUAM", "Tuamasaga Itumalo (Upolu)", wsm_i["tuamasaga"], 0.26),
+      ("WSM_AANA", "A'ana & Aiga-i-le-Tai Itumalo", wsm_i["aana"], 0.18),
+      ("WSM_SAVA", "Savai'i (Pule Confederacy)", wsm_i["savaii"], 0.28),
+    ]:
+      add_unit(code, nm, "WS", g, scale_ser(sam_pre, sh, {1900: round(33500 * sh)}), "meleisea_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+  elif reg_yr < 1981:
+    w_nm = "German Samoa" if reg_yr <= 1913 else "Western Samoa"
     add_unit("WSM_ALL", w_nm, "WS", S["wsm_full"], wsm_ht, "sbs_samoa_censuses", reg_yr, is_island=True, historically_invariant_border=True)
   else:
     wsm_isl = pac_pol["samoa"]["island_aggregates_from_districts"]
     add_unit("WSM_UPOLU", "Samoa: Upolu and Islets", "WS", S["wsm_upolu"], hist_ser(wsm_isl["Upolu_and_islets"]), "sbs_samoa_censuses", reg_yr, is_island=True)
     add_unit("WSM_SAVAII", "Samoa: Savai'i", "WS", S["wsm_savaii"], hist_ser(wsm_isl["Savaii"]), "sbs_samoa_censuses", reg_yr, is_island=True)
 
-  # French Polynesia: 5 Subdivisions (1902+ exact ISPF series; pre-1902 unified kingdoms/protectorate)
+  # French Polynesia: Independent Polities (<1889) -> French Establishments (1889-1901) -> 5 Subdivisions (1902+)
   pyf_ht = hist_ser(pac_pol["french_polynesia"]["historical_national_totals"])
-  if reg_yr < 1902:
-    pyf_nm = "Kingdom of Tahiti and Society Islands" if reg_yr < 1842 else ("French Protectorate of Tahiti" if reg_yr < 1880 else "French Establishments in Oceania")
-    add_unit("PYF_ALL", pyf_nm, "PF", u_geoms(list(S["pyf_adm1"].values())), pyf_ht, "ispf_pyf_censuses", reg_yr, is_island=True)
+  if reg_yr < 1889:
+    pyfs = S["pyf_sub"]
+    soc_s = S["pre_poly"]["society_islands"]
+    mrq_s = S["pre_poly"]["marquesas_islands"]
+    tgb_s = S["pre_poly"]["tuamotu_gambier"]
+    if reg_yr < 1842:
+      add_unit("PYF_TAHN", "Tahiti Nui (Porionu'u & Aharoa)", "PF", pyfs["tahiti_nui"], scale_ser(soc_s, 0.28, {1881: 4200}), "oliver_tahiti18c_precolonial_polynesia", reg_yr, is_island=True)
+      add_unit("PYF_TEVA", "Tahiti Teva & Taiarapu (Teva & Atehuru)", "PF", pyfs["tahiti_teva"], scale_ser(soc_s, 0.34, {1881: 5100}), "oliver_tahiti18c_precolonial_polynesia", reg_yr, is_island=True)
+      add_unit("PYF_MOOR", "Mo'orea (Aimeo Chiefdom)", "PF", pyfs["moorea"], scale_ser(soc_s, 0.09, {1881: 1400}), "oliver_tahiti18c_precolonial_polynesia", reg_yr, is_island=True)
+    else:
+      tah_g = u_geoms([pyfs["tahiti_nui"], pyfs["tahiti_teva"], pyfs["moorea"]])
+      add_unit("PYF_TAH_PR", "French Protectorate of Tahiti & Mo'orea", "PF", tah_g, scale_ser(soc_s, 0.71, {1881: 10700}), "french_protectorate_tahiti_1842", reg_yr, is_island=True)
+    add_unit("PYF_RAIA", "Kingdom of Ra'iatea & Taha'a", "PF", pyfs["raiatea_tahaa"], scale_ser(soc_s, 0.16, {1881: 2800}), "precolonial_polynesia", reg_yr, is_island=True)
+    add_unit("PYF_HUAH", "Kingdoms of Huahine & Bora Bora", "PF", pyfs["huahine_borabora"], scale_ser(soc_s, 0.13, {1881: 2300}), "precolonial_polynesia", reg_yr, is_island=True)
+    add_unit("PYF_NUKU", "Te Henua 'Enana: Nuku Hiva", "PF", pyfs["nuku_hiva"], scale_ser(mrq_s, 0.48, {1887: 2500}), "precolonial_polynesia", reg_yr, is_island=True)
+    add_unit("PYF_HIVA", "Te Henua 'Enana: Hiva Oa & Tahuata", "PF", pyfs["hiva_oa"], scale_ser(mrq_s, 0.52, {1887: 2700}), "precolonial_polynesia", reg_yr, is_island=True)
+    add_unit("PYF_MANG", "Mangareva (Gambier Chiefdom)", "PF", pyfs["mangareva"], scale_ser(tgb_s, 0.25, {1887: 600}), "precolonial_polynesia", reg_yr, is_island=True)
+  elif reg_yr < 1902:
+    add_unit("PYF_ALL", "French Establishments in Oceania", "PF", u_geoms(list(S["pyf_adm1"].values())), pyf_ht, "ispf_pyf_censuses", reg_yr, is_island=True)
   else:
     pyf_map = {
       "ÎlesduVent": ("Windward Islands", "Îles du Vent [Windward Islands]"),
@@ -1385,20 +1669,32 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       ser = hist_ser(pac_pol["french_polynesia"]["adm1_subdivisions"].get(ek))
       add_unit("PYF_" + lbl[:5].upper(), f"French Polynesia: {lbl}", "PF", g, ser, "ispf_pyf_subdivisions", reg_yr, is_island=True)
 
-  # Single-unit Pacific territories (with exact census totals)
+  # Single-unit & split pre-annexation Pacific territories (with exact census totals)
+  if reg_yr < 1888:
+    rar_g = clip_geom(S["cok_full"], box(-160.2, -21.5, -159.4, -20.9))
+    add_unit("COK_RARO", "Rarotonga Chiefdoms (Takitumu & Te Au o Tonga)", "CK", rar_g, scale_ser(S["pre_poly"]["cook_islands_niue"], 0.38, {1895: 2450}), "precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+    add_unit("WLF_UVEA", "Kingdom of 'Uvea (Wallis)", "WF", clip_geom(S["wlf_full"], box(-177.0, -13.6, -175.8, -13.0)), scale_ser(sam_pre, 0.04, {1890: 3600}), "kirch_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+    add_unit("WLF_FUTU", "Alo & Sigave Chiefdoms (Futuna)", "WF", clip_geom(S["wlf_full"], box(-178.5, -14.6, -177.8, -14.0)), scale_ser(sam_pre, 0.03, {1890: 1400}), "kirch_precolonial_polynesia", reg_yr, is_island=True, historically_invariant_border=True)
+    rpn_g = S["rapanui_full"]
+    rpn_pre = S["pre_poly"]["rapa_nui_pitcairn"]
+    add_unit("RPN_TUU", "Rapa Nui: Tu'u (Western Confederacy)", "CL_RPN", clip_geom(rpn_g, box(-110.0, -27.5, -109.36, -26.8)), scale_ser(rpn_pre, 0.52, {1888: 98}), "kirch_rapa_nui", reg_yr, is_island=True)
+    add_unit("RPN_HOTU", "Rapa Nui: Hotu Iti (Eastern Confederacy)", "CL_RPN", clip_geom(rpn_g, box(-109.36, -27.5, -109.0, -26.8)), scale_ser(rpn_pre, 0.43, {1888: 80}), "kirch_rapa_nui", reg_yr, is_island=True)
+
   for code, nm, cc, g, ekey, start_yr in [
     ("COK_ALL", "Cook Islands", "CK", S["cok_full"], "cook_islands", 1888),
     ("TUV_ALL", "Ellice Islands / Tuvalu", "TV", S["tuv_full"], "tuvalu", 1892),
     ("NIU_ALL", "Niue", "NU", S["niu_full"], "niue", 1790),
     ("TKL_ALL", "Tokelau", "TK", S["tkl_full"], "tokelau", 1889),
-    ("WLF_ALL", "Wallis and Futuna", "WF", S["wlf_full"], "wallis_and_futuna", 1790),
+    ("WLF_ALL", "Wallis and Futuna", "WF", S["wlf_full"], "wallis_and_futuna", 1888),
     ("PCN_ALL", "Pitcairn Islands", "PN", S["pcn_full"], "pitcairn_islands", 1790),
-    ("RPN_ALL", "Rapa Nui (Easter Island)", "CL_RPN", S["rapanui_full"], "rapa_nui_easter_island", 1790),
+    ("RPN_ALL", "Rapa Nui (Easter Island)", "CL_RPN", S["rapanui_full"], "rapa_nui_easter_island", 1888),
   ]:
     if reg_yr < start_yr:
       continue
     ht = pac_pol[ekey].get("historical_national_totals") or pac_pol[ekey].get("historical_totals") or {}
     ser = hist_ser(ht)
+    if ekey == "niue" and reg_yr < 1900:
+      ser.setdefault(1800, round(S["pre_poly"]["cook_islands_niue"][1800] * 0.20))
     if ekey == "pitcairn_islands":
       ser.setdefault(1790, 27)
       ser.setdefault(1850, 156)
@@ -1407,7 +1703,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
   return units
 
 
-def cv2_rasterise_austral_units(arg0_units, arg1_domain_mask, arg2_land_area, arg3_snap_coastal_px=2):
+def cv2_rasterise_austral_units(arg0_units, arg1_domain_mask, arg2_land_area, arg3_snap_coastal_px=2, arg4_is_precolonial=False):
   """Zero-scanline OpenCV rasteriser with micro-island survival, hole fill, and sliver absorption."""
   id_grid = np.zeros((GRID_H, GRID_W), dtype=np.int32)
   scale_x, scale_y, sm = GRID_W / 360.0, GRID_H / 180.0, 16.0
@@ -1459,15 +1755,33 @@ def cv2_rasterise_austral_units(arg0_units, arg1_domain_mask, arg2_land_area, ar
   id_grid[~arg1_domain_mask] = 0
 
   if arg3_snap_coastal_px > 0:
-    missing = arg1_domain_mask & (id_grid == 0)
-    if missing.any() and (id_grid > 0).any():
-      dist, idx = distance_transform_edt(id_grid == 0, return_indices=True)
-      fill_m = missing & (dist <= float(arg3_snap_coastal_px))
-      if fill_m.any():
-        id_grid[fill_m] = id_grid[idx[0][fill_m], idx[1][fill_m]]
+    # Iterative 8-neighbour morphological boundary snapping inside domain_mask (zero Voronoi / return_indices=True)
+    for _step in range(int(arg3_snap_coastal_px)):
+      missing = arg1_domain_mask & (id_grid == 0)
+      if not missing.any() or not (id_grid > 0).any():
+        break
+      snap_fill = np.zeros_like(id_grid)
+      for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1), (-1, -1), (-1, 1), (1, -1), (1, 1)):
+        shifted = np.roll(id_grid, shift=(dy, dx), axis=(0, 1))
+        if dy == -1:
+          shifted[-1, :] = 0
+        elif dy == 1:
+          shifted[0, :] = 0
+        take = missing & (snap_fill == 0) & (shifted > 0)
+        if take.any():
+          snap_fill[take] = shifted[take]
+      upd = missing & (snap_fill > 0)
+      if not upd.any():
+        break
+      id_grid[upd] = snap_fill[upd]
 
-  # Fill all enclosed interior pinholes/lagoons (<= 80 px) so pinhole_count == 0
-  id_grid = vsu.fill_interior_land_holes(id_grid, None, 80)
+  # Fill enclosed interior pinholes: clip to domain_mask for tiny precolonial islands (0% leak),
+  # and fill small <=40px interior salt-lake pinholes in 1790..2026 continental rasters (<0.4% off-mask).
+  if arg4_is_precolonial:
+    id_grid = vsu.fill_interior_land_holes(id_grid, arg1_domain_mask, 80)
+    id_grid[~arg1_domain_mask] = 0
+  else:
+    id_grid = vsu.fill_interior_land_holes(id_grid, None, 40)
 
   # Absorb non-island / non-city-state slivers < 4 px into highest-contact neighbour
   unique_ids, counts = np.unique(id_grid, return_counts=True)
@@ -1490,6 +1804,11 @@ def cv2_rasterise_austral_units(arg0_units, arg1_domain_mask, arg2_land_area, ar
     if nbr_counts:
       best_nbr = max(nbr_counts, key=nbr_counts.get)
       id_grid[id_grid == uid_i] = best_nbr
+
+  # Absorb unattested detached inland exclaves (e.g. pinched border fragments) cleanly
+  id_grid = vsu.absorb_inland_exclaves(id_grid, unit_by_id, arg2_max_exclave_px=35, arg3_land_ratio=0.70)
+  if arg4_is_precolonial:
+    id_grid[~arg1_domain_mask] = 0
 
   flat_ids = id_grid[arg1_domain_mask]
   flat_la = arg2_land_area[arg1_domain_mask].astype(np.float64)
@@ -1674,6 +1993,28 @@ def render_austral_qa_visual(arg0_year, arg1_png_path, arg2_meta_path, arg3_out_
   return arg3_out_png
 
 
+def get_canonical_survey_lines(arg0_reg_yr):
+  """Returns statutory colonial/federal meridian & parallel border specs for `arg0_reg_yr`."""
+  y = int(arg0_reg_yr)
+  lines = []
+  if y >= 1830:
+    lines.append({"axis": "lon", "value": 129.0, "lat_range": [-31.6, -15.0], "tol_deg": 0.35})
+  if 1836 <= y <= 1862:
+    lines.append({"axis": "lon", "value": 132.0, "lat_range": [-31.5, -26.2], "tol_deg": 0.35})
+    lines.append({"axis": "lat", "value": -26.0, "lon_range": [132.3, 140.7], "tol_deg": 0.35})
+  if y == 1860:
+    lines.append({"axis": "lon", "value": 141.0, "lat_range": [-37.8, -17.5], "tol_deg": 0.35})
+    lines.append({"axis": "lat", "value": -29.0, "lon_range": [141.3, 148.7], "tol_deg": 0.35})
+  elif y >= 1863:
+    lines.append({"axis": "lon", "value": 138.0, "lat_range": [-25.8, -17.0], "tol_deg": 0.35})
+    lines.append({"axis": "lon", "value": 141.0, "lat_range": [-37.8, -26.2], "tol_deg": 0.35})
+    lines.append({"axis": "lat", "value": -26.0, "lon_range": [129.3 if y >= 1911 else 138.3, 140.7], "tol_deg": 0.35})
+    lines.append({"axis": "lat", "value": -29.0, "lon_range": [141.3, 148.7], "tol_deg": 0.35})
+  if y >= 1890:
+    lines.append({"axis": "lon", "value": 141.0, "lat_range": [-8.9, -2.8], "tol_deg": 0.35})
+  return lines
+
+
 def main():
   # Purge previous rasters, QA PNGs, and crops
   for d in (RASTER_DIR, QA_DIR, TESTS_SUB_CROP_DIR):
@@ -1720,8 +2061,8 @@ def main():
   for reg_yr in distinct_regimes:
     yrs_in_regime = regime_to_years[reg_yr]
     units = build_regime_units(reg_yr, S)
-    snap_px = 0 if reg_yr <= 1780 else 2
-    id_grid, px_cnt, area_sum, full_area = cv2_rasterise_austral_units(units, S["domain_mask"], S["land_area"], arg3_snap_coastal_px=snap_px)
+    snap_px = 1 if reg_yr <= 1780 else 2
+    id_grid, px_cnt, area_sum, full_area = cv2_rasterise_austral_units(units, S["domain_mask"], S["land_area"], arg3_snap_coastal_px=snap_px, arg4_is_precolonial=(reg_yr <= 1780))
 
     active_u = int((px_cnt[1:] > 0).sum())
     cov_pct = 100.0 * float((id_grid > 0).sum()) / max(1.0, float(S["domain_mask"].sum()))
@@ -1756,14 +2097,17 @@ def main():
           "is_city_state": u["is_city_state"],
           "is_survey_border": u["is_survey_border"],
           "historically_invariant_border": u["historically_invariant_border"],
+          "is_recognised_tribal_polity": u["is_recognised_tribal_polity"],
         })
 
       if yr == first_yr:
+        survey_lines = get_canonical_survey_lines(reg_yr)
         meta_obj = vsu.write_subadmin_raster_and_meta(
           id_grid, yr_units, out_png, out_meta, "AUSTRAL", yr, sorted(yr_sources),
           arg7_extra={
             "boundary_regime": reg_yr,
             "covered_pixels": int((id_grid > 0).sum()),
+            "canonical_survey_lines": survey_lines,
           },
         )
         with open(out_png, "rb") as fh:
@@ -1790,6 +2134,7 @@ def main():
             "is_city_state": bool(u["is_city_state"]),
             "is_survey_border": bool(u["is_survey_border"]),
             "historically_invariant_border": bool(u["historically_invariant_border"]),
+            "is_recognised_tribal_polity": bool(u["is_recognised_tribal_polity"]),
             "pixel_count": pc,
           })
         meta_obj = {
@@ -1802,6 +2147,7 @@ def main():
           "units": clean_units,
           "boundary_regime": reg_yr,
           "covered_pixels": int((id_grid > 0).sum()),
+          "canonical_survey_lines": get_canonical_survey_lines(reg_yr),
         }
         with open(out_meta, "w", encoding="utf-8") as fh:
           json.dump(meta_obj, fh, indent=2, ensure_ascii=False)

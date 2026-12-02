@@ -352,14 +352,116 @@
           if (px_arr.length === 0) continue;
         }
         stamps.push({
+          full_entity_population: (u.full_entity_population !== undefined) ? Number(u.full_entity_population) : null,
           label: `V:${proj.key}:SUBADMIN_${year}:${uid}`,
-          pixels: px_arr
+          linked_entity_id: u.linked_entity_id ? String(u.linked_entity_id) : null,
+          pixels: px_arr,
+          split_across_regions: Array.isArray(u.split_across_regions) ? u.split_across_regions.slice() : null
         });
       }
       if (stamps.length > 0) sig_tag = `SUB_${proj.key}_${year}_${stamps.length}`;
 
       //Return statement
       return { sig_tag: sig_tag, stamps: stamps };
+    }
+
+    /**
+     * Step E: Verifies gracefully split cross-boundary sub-administrative entities across Viscount macro-regions,
+     * checking shared `linked_entity_id`, strict pixel disjointness, `split_share` unity, and total mass conservation.
+     * @alias ViscountSubadminScaler.E_collectLinkedSplitEntities
+     *
+     * @param {string} arg0_root_dir
+     * @param {number} arg1_year
+     * @param {Array<string>} [arg2_project_keys]
+     *
+     * @returns {{ errors: Array<string>, linked_entities: Map<string, Object> }}
+     */
+    static E_collectLinkedSplitEntities (arg0_root_dir, arg1_year, arg2_project_keys) {
+      //Convert from parameters
+      let project_keys = Array.isArray(arg2_project_keys) && arg2_project_keys.length > 0 ?
+        arg2_project_keys : ["HANDBOOK", "SARAY", "NICETHI", "PRETA", "QUIPU"];
+      let root_dir = String(arg0_root_dir || process.cwd());
+      let year = Number(arg1_year);
+
+      //Declare local instance variables
+      let errors = [];
+      let linked_entities = new Map();
+
+      //Function body
+      for (let i = 0; i < project_keys.length; i++) {
+        let pkey = String(project_keys[i]).toUpperCase();
+        let pdir = path.join(root_dir, "histmap/1.data_raw/population_regional", pkey);
+        let snap = this.B_loadSubadminSnapshotForYear(pdir, year);
+        if (!snap) continue;
+
+        snap.unit_by_id.forEach(function (arg0_unit, arg1_uid) {
+          let lid = arg0_unit && arg0_unit.linked_entity_id ? String(arg0_unit.linked_entity_id) : "";
+          if (!lid) return;
+
+          let px_arr = snap.unit_pixels.get(arg1_uid) || [];
+          if (!linked_entities.has(lid)) {
+            linked_entities.set(lid, {
+              expected_regions: Array.isArray(arg0_unit.split_across_regions) ? arg0_unit.split_across_regions.slice() : [],
+              full_entity_population: (arg0_unit.full_entity_population !== undefined && arg0_unit.full_entity_population !== null) ?
+                Number(arg0_unit.full_entity_population) : null,
+              linked_entity_id: lid,
+              pieces: []
+            });
+          }
+          linked_entities.get(lid).pieces.push({
+            pixels: px_arr,
+            population: (arg0_unit.population !== undefined && arg0_unit.population !== null) ?
+              Number(arg0_unit.population) : null,
+            region: pkey,
+            split_share: Number(arg0_unit.split_share || 0),
+            unit_id: arg1_uid,
+            unit_name: String(arg0_unit.name || arg0_unit.unit_name || "")
+          });
+        });
+      }
+
+      linked_entities.forEach(function (arg0_ent, arg1_lid) {
+        let pieces = arg0_ent.pieces;
+        let seen_px = new Set();
+        let seen_regs = new Set();
+        let share_sum = 0;
+        let pop_sum = 0;
+        let has_finite_pop = false;
+
+        for (let i = 0; i < pieces.length; i++) {
+          let pc = pieces[i];
+          seen_regs.add(pc.region);
+          share_sum += pc.split_share;
+          if (pc.population !== null && Number.isFinite(pc.population)) {
+            pop_sum += pc.population;
+            has_finite_pop = true;
+          }
+          for (let x = 0; x < pc.pixels.length; x++) {
+            let p_idx = pc.pixels[x];
+            if (seen_px.has(p_idx)) {
+              errors.push(`[SPLIT_OVERLAP] ${arg1_lid} shares pixel ${p_idx} across macro-regions.`);
+              break;
+            }
+            seen_px.add(p_idx);
+          }
+        }
+
+        for (let i = 0; i < arg0_ent.expected_regions.length; i++) {
+          let exp_r = String(arg0_ent.expected_regions[i]).toUpperCase();
+          if (!seen_regs.has(exp_r))
+            errors.push(`[SPLIT_MISSING_PIECE] ${arg1_lid} (${year}) expects ${exp_r} in split_across_regions.`);
+        }
+        if (Math.abs(share_sum - 1.0) > 1e-2)
+          errors.push(`[SPLIT_SHARE] ${arg1_lid} (${year}) split_share sum=${share_sum.toFixed(4)} != 1.0.`);
+        if (arg0_ent.full_entity_population !== null && Number.isFinite(arg0_ent.full_entity_population) && has_finite_pop) {
+          let tol = Math.max(2.0, arg0_ent.full_entity_population*1e-3);
+          if (Math.abs(pop_sum - arg0_ent.full_entity_population) > tol)
+            errors.push(`[SPLIT_MASS] ${arg1_lid} (${year}) sum(population)=${pop_sum} != full_entity_population=${arg0_ent.full_entity_population}.`);
+        }
+      });
+
+      //Return statement
+      return { errors: errors, linked_entities: linked_entities };
     }
 
     /**
