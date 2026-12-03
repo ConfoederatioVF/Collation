@@ -1,7 +1,7 @@
 """Prepares cached HGIS geometry border-pools for MANDALA under `_shared/subadmin_hgis/parsed/`:
 
-  - `atlas_mandala_cache.pkl` (`atlas_dejure` & `atlas_defacto` MANDALA polities)
-  - `ohm_geoms.pkl` (repaired OpenHistoricalMap polygons with start/end year)
+  - `atlas_mandala_cache.pkl` (`atlas_defacto` MANDALA polities only, strict spillover filter)
+  - `ohm_geoms.pkl` (repaired OpenHistoricalMap polygons with start/end year, strict MANDALA filter)
   - `vt1930_geoms.pkl` (1930 Volkstelling residencies/regencies excl. West New Guinea)
   - `modern_geoms.pkl` (GeoBoundaries ADM1/ADM2/ADM3 + NE Admin-1 + parent lookups)
 """
@@ -15,7 +15,6 @@ import re
 import sys
 import unicodedata
 
-import openpyxl
 import shapefile
 from shapely.geometry import box, shape
 from shapely.ops import unary_union
@@ -35,7 +34,6 @@ CENSUS_CACHE = MANDALA_DIR / "_shared/_census_cache"
 JADE_GIS = REGIONAL_DIR / "JADE/_shared/_gis_cache"
 SHARED_GB = REGIONAL_DIR / "_shared/_gis_cache/global_municipal_boundaries"
 GB_ADM1_DIR = RAW_DIR / "geoboundaries"
-ATLAS_DEJURE_DIR = SVEA_ROOT / "saves/.cache/atlas_dejure"
 ATLAS_DEFACTO_DIR = SVEA_ROOT / "saves/.cache/atlas_defacto"
 
 PARSED_DIR.mkdir(parents=True, exist_ok=True)
@@ -97,14 +95,12 @@ def ts_to_year_exact(arg0_ts):
 def extract_polity_name(arg0_desc, arg1_layer):
   desc = str(arg0_desc or "").strip()
   first_line = desc.split("\n")[0].strip()
-  if arg1_layer == "atlas_dejure":
-    nm = re.sub(r"^Simplified Polity:\s*", "", first_line, flags=re.I).strip()
-    nm = re.sub(r"\s*\([^)]*\)$", "", nm).strip() or nm
-    return to_ascii_latin(nm)
   m = re.match(
-    r"^(.*?)(?:,\s*(?:historically|also|known)|"
+    r"^(.*?)(?:,\s*(?:historically|also|known|officially|commonly|widely|designated|recorded|recognised|recognized|established|meaning|universally)|"
     r"\s+(?:was|were|is|are|constituted|entered|governed|dominated|ruled|exercised|"
-    r"experienced|fell|emerged|operated|consolidated|comprised|under\s+|became)\b)",
+    r"experienced|fell|emerged|operated|consolidated|comprised|under\s+|became|"
+    r"flourished|stood|occupied|ranked|formed|maintained|accepted|came\s+into|"
+    r"existed|designates|refers\s+to|in\s+this\s+volatile|during\s+the\s+1410s|functioned)\b)",
     first_line,
   )
   nm = m.group(1).strip() if m else first_line[:45].strip()
@@ -144,10 +140,24 @@ def parse_atlas_cache():
     "kamarupa", "manipur", "ahom", "bengal", "sultanate of delhi", "mughal", "british raj",
     "bhutan", "tibet", "ganden phodrang", "japan", "tokugawa", "ryukyu", "chuzan",
     "hokuzan", "nanzan", "australia", "new guinea", "papua", "russia", "soviet",
+    "great ming", "ming dynasty", "great qing", "qing dynasty", "great yuan", "yuan dynasty",
+    " song ", "song dynasty", "liu song", "dali kingdom", "nanzhao", "great meng", "dachanghe",
+    "khoshut", "dzungar", "phagmodrupa", "rinpungpa", "tsangpa", "sakya", "yumtan",
+    "east india company", "british india", "dominion of india",
+    "republic of india", "state of india", "danish india", "tripura", "kangleipak",
+    "trashigang", "kingdom of siang", "sena dynasty", "chandra dynasty", "deva dynasty",
+    "new south wales", "southern qi", "liang dynasty", "western liang", "later liang",
+    "chen dynasty", "cheng han", "shu han", "former qin", "former shu", "later shu",
+    "western shu", "southern tang", "later tang", "northern wei", "eastern wu", " wei ",
+    " wu ", "shu,", "qi,", "qin,", "chiefdom of shuidong", "chinese warlords",
+    "military occupation", "jingnan", "wuyue", "wuping circuit", "qingyuan circuit",
+    "kingdom of hanzhong", "kingdom of hengshan", "great qi", "great jin", "great han",
+    "kingdom of chu", "liu zhang", "sun quan", "cao wei", "northern song", "southern song",
+    "southern han", "min kingdom", "ma chu", "kamarupa", "pala empire", "gauda",
   )
 
   result = {}
-  for layer_name, folder in [("atlas_dejure", ATLAS_DEJURE_DIR), ("atlas_defacto", ATLAS_DEFACTO_DIR)]:
+  for layer_name, folder in [("atlas_defacto", ATLAS_DEFACTO_DIR)]:
     polities = []
     for fn in sorted(os.listdir(folder)):
       if not fn.endswith(".ndjson"):
@@ -245,6 +255,15 @@ def parse_ohm_geoms():
         nm = "Dai Viet (Later Le)"
       else:
         continue
+    nm_low = f" {nm.lower()} "
+    if nm.lower().strip() == "qi" or any(tok in nm_low for tok in (
+      "australia", "new south wales", "tibet", "british raj", "british india",
+      "east india company", "great ming", "ming dynasty", "great qing", "qing dynasty",
+      "great yuan", "song dynasty", "dali kingdom", "nanzhao", "manipur", "assam",
+      "bengal", "bhutan", "new guinea", "papua", "china", "republic of india",
+      "phagmodrupa", "khoshut", "dzungar", "yumtan", "rinpungpa", "tsangpa", "sakya",
+    )):
+      continue
     feats.append({
       "ohm_id": int(p.get("ohm_id", 0)),
       "name": nm,
@@ -460,6 +479,7 @@ def parse_modern_geoms():
   print(f"  phl_adm2: {len(geoms['phl_adm2'])} clean GeoBoundaries ADM2 provinces/districts", flush=True)
 
   # 6. Indonesia 519 kab/kota (excl. Papua)
+  import openpyxl
   id_parent = {}
   wb = openpyxl.load_workbook(CENSUS_CACHE / "hdx_idn_idn_adminboundaries_tabulardata.xlsx", read_only=True, data_only=True)
   ws = wb["ADM2"]

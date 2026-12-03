@@ -18,7 +18,10 @@ import math
 import os
 import re
 from collections import defaultdict
-from pypinyin import lazy_pinyin
+try:
+  from pypinyin import lazy_pinyin
+except ImportError:
+  lazy_pinyin = None
 
 csv.field_size_limit(10_000_000)
 
@@ -116,6 +119,7 @@ SPECIAL_ZH_CITIES = {
   "黔西南布依族苗族自治州": "Qianxinan",
   "神农架林区": "Shennongjia",
   "大兴安岭地区": "Daxing'anling",
+  "三沙市": "Sansha",
   "漯河市": "Luohe",
   "长治市": "Changzhi",
   "朝阳市": "Chaoyang",
@@ -286,17 +290,40 @@ def to_clean_latin(arg0_text):
   return s
 
 
+_STATIC_LEIII_ZH_MAP = None
+
+
+def _get_static_leiii_zh_map():
+  """Loads static LEIII CJK-to-Latin prefecture dictionary cached alongside this module."""
+  global _STATIC_LEIII_ZH_MAP
+  if _STATIC_LEIII_ZH_MAP is None:
+    _STATIC_LEIII_ZH_MAP = {}
+    p = os.path.join(SCRIPT_DIR, "leiii_zh_latin_lookup.json")
+    if os.path.exists(p):
+      with open(p, "r", encoding="utf-8") as fh:
+        d = json.load(fh)
+      _STATIC_LEIII_ZH_MAP = dict(d.get("by_zh") or {})
+  return _STATIC_LEIII_ZH_MAP
+
+
 def zh_prefecture_to_latin(arg0_zh):
   """Transliterates a Chinese prefecture/city CJK name into clean English/Pinyin."""
   s = str(arg0_zh or "").strip()
   if s in SPECIAL_ZH_CITIES:
     return SPECIAL_ZH_CITIES[s]
+  static_map = _get_static_leiii_zh_map()
+  if s in static_map:
+    return static_map[s]
   s_clean = ETHNIC_ZH_RE.sub("", s)
   s_clean = re.sub(r"(?:特别行政区|自治州|自治区|自治县|地区|林区|市|盟|县|区)$", "", s_clean).strip()
   if not s_clean:
     s_clean = s
   if f"{s_clean}市" in SPECIAL_ZH_CITIES:
     return SPECIAL_ZH_CITIES[f"{s_clean}市"]
+  if f"{s_clean}市" in static_map:
+    return static_map[f"{s_clean}市"]
+  if lazy_pinyin is None:
+    return ""
   toks = [t for t in lazy_pinyin(s_clean) if re.match(r"^[A-Za-z]+$", t)]
   if not toks:
     return ""

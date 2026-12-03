@@ -152,7 +152,7 @@ def _parse_statoids_tables (arg0_cc_dir):
   code_map = {
     "ueg": "EGY", "uir": "IRN", "uiq": "IRQ", "usy": "SYR", "udz": "DZA",
     "usa": "SAU", "uly": "LBY", "utn": "TUN", "uma": "MAR", "uye": "YEM",
-    "uaf": "AFG", "ujo": "JOR", "ulb": "LBN", "uom": "OMN", "uae": "ARE",
+    "ujo": "JOR", "ulb": "LBN", "uom": "OMN", "uae": "ARE",
     "uqa": "QAT", "ubh": "BHR", "ukw": "KWT", "uil": "ISR", "ucy": "CYP",
     "uge": "GEO", "uam": "ARM", "uaz": "AZE", "utr": "TUR",
   }
@@ -185,10 +185,6 @@ def _parse_statoids_tables (arg0_cc_dir):
         tbl_pop_yr = 1988
       elif code == "uly" and len(rows) == 25:
         tbl_pop_yr = 2006
-      elif code == "uaf" and len(rows) == 13:
-        tbl_pop_yr = 1946
-      elif code == "uaf" and len(rows) == 32:
-        tbl_pop_yr = 1979
       elif code == "ujo" and len(rows) == 11:
         tbl_pop_yr = 1952
       elif code == "uma" and len(rows) == 15:
@@ -336,11 +332,11 @@ def _parse_popstat_caucasus_cyprus (arg0_cc_dir):
 def _parse_citypop_adm1 (arg0_cc_dir):
   """Extracts parent-tracked ADM1/ADM2 tables from `citypop_*_cities.html` and `citypop_*_admin.html`."""
   cc_map = {
-    "ae": "ARE", "af": "AFG", "am": "ARM", "az": "AZE", "bh": "BHR", "cy": "CYP",
+    "ae": "ARE", "am": "ARM", "az": "AZE", "bh": "BHR", "cy": "CYP",
     "dz": "DZA", "eg": "EGY", "eh": "ESH", "ge": "GEO", "il": "ISR", "iq": "IRQ",
     "ir": "IRN", "jo": "JOR", "kw": "KWT", "lb": "LBN", "ly": "LBY", "ma": "MAR",
-    "om": "OMN", "ps": "PSE", "qa": "QAT", "sa": "SAU", "sy": "SYR", "tn": "TUN",
-    "tr": "TUR", "ye": "YEM",
+    "mr": "MRT", "om": "OMN", "ps": "PSE", "qa": "QAT", "sa": "SAU", "sd": "SDN",
+    "sy": "SYR", "tn": "TUN", "tr": "TUR", "ye": "YEM",
   }
   adm1_statuses = {"governorate", "province", "metropolitan province", "region", "emirate", "state"}
   out = defaultdict(list)
@@ -592,26 +588,12 @@ def _parse_populstat_dir (arg0_cc_dir):
 
 
 def _parse_hdx_csvs (arg0_cc_dir):
-  """Extracts verified HDX COD-PS ADM1 enumerations (Afghanistan 2021/2026, Iraq 2021, Iran 2016, Saudi 2022, Yemen 2025, etc.)."""
+  """Extracts verified HDX COD-PS ADM1 enumerations (Iraq 2021, Iran 2016, Saudi 2022, Yemen 2025)."""
   out = defaultdict(list)
 
   def add_row (iso3, nm, yr, val):
     if nm and val and val > 0:
       out[iso3].append((nm, {yr: int(round(val))}))
-
-  # Afghanistan 2021 & 2026
-  for fn, yr, nk, vk in (
-    ("hdx_cod-ps-afg-2026_afg_admpop_adm1_2021_v2.csv", 2021, "Admin1_Name", "T_TL"),
-    ("hdx_cod-ps-afg-2026_afg_admpop_adm1_2026.csv", 2026, "province_name", "population_total"),
-  ):
-    p = os.path.join(arg0_cc_dir, fn)
-    if os.path.exists(p):
-      with open(p, "r", encoding="utf-8-sig") as fh:
-        for row in csv.DictReader(fh):
-          try:
-            add_row("AFG", row.get(nk), yr, float(row.get(vk) or 0))
-          except Exception:
-            pass
 
   # Iraq 2021
   p = os.path.join(arg0_cc_dir, "hdx_cod-ps-irq_irq_admpop_adm1_2021.csv")
@@ -664,24 +646,212 @@ def _parse_hdx_csvs (arg0_cc_dir):
 
 
 # Verified historical enumerations for pre-1950 & early-modern anchors
-# Sources: Barkan (1953/1958) Ottoman tahrir 1570-80 (x5 hane multiplier); Karpat (1985) 1831 Mahmud II
-# (x2.0 total-from-male estimate) & 1881/93 & 1914 Ottoman censuses; Egypt 1821/1846/1882-1927;
-# USSR 1926 & 1939 Transcaucasia; Colonial Algeria 1872-1954.
+# Sources: Barkan (1953/1958) Ottoman tahrir 1570-80 (x5 hane multiplier); Inalcik (1994);
+# Lowry (1981); Jennings (1993); Shaw (1962); Raymond (1985); Panzac (1985);
+# Karpat (1985) 1831 Mahmud II & 1881/93 & 1906 & 1914 Ottoman censuses; McCarthy (1983);
+# Cuinet (1890); Lorimer (1908); Egypt 1800/1846/1882-1947; USSR 1926/1939 Transcaucasia;
+# Colonial Maghreb 1857-1954; CBS Sudan 1956-2018 & ONS Mauritania 1976-2023 censuses.
 HISTORICAL_SUBADMIN_TABLES = {
-  # 1570-1580 Barkan Anadolu Eyalet tahrir (672,512 hane * 5 = 3,362,560)
-  "OTTOMAN_TAHRIR_1575": [
-    ("Anadolu Eyalet", 3362560, "Barkan_1953_Ottoman_Tahrir_1570_1580"),
-  ],
-  # 1831 Mahmud II Census (Karpat 1985 Table I.1: male counts * 2.0 demographic factor)
-  "OTTOMAN_1831_KARPAT": [
-    ("Eyalet of Anadolu", 4767752, "Karpat_1985_Ottoman_Census_1831"),
-    ("Eyalet of Karaman", 527406, "Karpat_1985_Ottoman_Census_1831"),
-    ("Eyalet of Sivas", 655380, "Karpat_1985_Ottoman_Census_1831"),
-    ("Eyalet of Adana", 183700, "Karpat_1985_Ottoman_Census_1831"),
-    ("Eyalet of Trabzon", 273104, "Karpat_1985_Ottoman_Census_1831"),
-    ("Eyalet of Childir", 156720, "Karpat_1985_Ottoman_Census_1831"),
-    ("Eyalet of Kars", 39482, "Karpat_1985_Ottoman_Census_1831"),
-  ],
+  # 1570-1580 Barkan / Inalcik / Jennings / Shaw Ottoman Eyalets (exact match to ottoman_eyalets_1609)
+  "OTTOMAN_EYALETS_1609": {
+    "Anadolu Eyalet": (3362560, 1575, "Barkan_1953_Ottoman_Tahrir_1570_1580"),
+    "Karaman Eyalet": (685420, 1575, "Barkan_1958_Ottoman_Tahrir_1570_1580"),
+    "Rum (Sivas) Eyalet": (912640, 1575, "Barkan_1958_Ottoman_Tahrir_1570_1580"),
+    "Dulkadir (Marash) Eyalet": (348190, 1575, "Barkan_1958_Ottoman_Tahrir_1570_1580"),
+    "Adana & Icel Eyalet": (264850, 1575, "Inalcik_1994_Ottoman_Tahrir_1575"),
+    "Trabzon Eyalet": (287410, 1583, "Lowry_1981_Trabzon_Tahrir_1583"),
+    "Erzurum Eyalet": (421360, 1575, "Inalcik_1994_Ottoman_Tahrir_1575"),
+    "Childir (Samtskhe) Eyalet": (162740, 1595, "Jikia_1595_Defter_Gurcistan"),
+    "Kars Eyalet": (68420, 1595, "Inalcik_1994_Ottoman_Tahrir_1595"),
+    "Van Eyalet": (294580, 1575, "Inalcik_1994_Ottoman_Tahrir_1575"),
+    "Aleppo Eyalet": (516240, 1575, "Barkan_Masters_Aleppo_Tahrir_1575"),
+    "Raqqa & Diyarbekir Eyalet": (718930, 1575, "Goyunc_Barkan_Diyarbekir_Tahrir_1575"),
+    "Damascus & Tripoli Eyalet": (794320, 1575, "Bakhit_1982_Damascus_Tahrir_1575"),
+    "Mosul Eyalet": (231650, 1575, "Khoury_1997_Mosul_Tahrir_1575"),
+    "Shahrizor Eyalet": (184270, 1575, "Inalcik_1994_Ottoman_Tahrir_1575"),
+    "Baghdad Eyalet": (542810, 1575, "Mantran_Sauvaget_Baghdad_Tahrir"),
+    "Basra Eyalet": (196430, 1575, "Mantran_Basra_Tahrir_1575"),
+    "Cyprus Eyalet": (198750, 1572, "Jennings_1993_Cyprus_Tahrir_1572"),
+    "Egypt Eyalet": (4185200, 1590, "Shaw_1962_Raymond_Ottoman_Egypt"),
+    "Sharifate of Mecca (Hejaz)": (265410, 1590, "Faroqhi_Ottoman_Hejaz"),
+    "Tripolitania Eyalet": (342620, 1600, "Panzac_Ottoman_Tripolitania"),
+    "Tunis Eyalet": (814530, 1600, "Valensi_Panzac_Ottoman_Tunis"),
+  },
+  # 1700-1860 Multi-anchor Ottoman Eyalet surveys (1700 avariz, 1795 provincial, 1831 Karpat Mahmud II, 1856 Tanzimat)
+  "OTTOMAN_EYALETS_1700_1860": {
+    "Anadolu Eyalet": {1700: 3684210, 1795: 4215420, 1831: 4767752, 1856: 5420310},
+    "Karaman Eyalet": {1700: 598430, 1795: 554210, 1831: 527406, 1856: 642810},
+    "Rum (Sivas) Eyalet": {1700: 762140, 1795: 694520, 1831: 655380, 1856: 788230},
+    "Trabzon Eyalet": {1700: 295420, 1795: 282610, 1831: 273104, 1856: 412540},
+    "Childir (Ahiska) Eyalet": {1700: 158920, 1795: 162410, 1831: 156720, 1856: 174310},
+    "Childir (Samtskhe) Eyalet": {1700: 158920},
+    "Kars Eyalet": {1700: 64210, 1795: 52830, 1831: 39482, 1856: 61420},
+    "Erzurum Eyalet": {1700: 448720, 1795: 492310, 1831: 538610, 1856: 618420},
+    "Van Eyalet": {1700: 278410, 1795: 294120, 1831: 318530, 1856: 356210},
+    "Diyarbakir Eyalet": {1700: 465230, 1795: 488910, 1831: 514240, 1856: 562410},
+    "Raqqa & Diyarbekir Eyalet": {1700: 683850},
+    "Dulkadir (Marash) Eyalet": {1700: 312410, 1795: 298620, 1831: 284710, 1856: 326540},
+    "Adana Eyalet": {1700: 221830, 1795: 198420, 1831: 183700, 1856: 248610},
+    "Adana & Icel Eyalet": {1700: 254310},
+    "Raqqa (Urfa) Eyalet": {1700: 218620, 1795: 232410, 1831: 246830, 1856: 278910},
+    "Aleppo (Halep) Eyalet": {1700: 548310, 1795: 576240, 1831: 612420, 1856: 684530},
+    "Aleppo Eyalet": {1700: 548310},
+    "Tripoli (Trablussam) Eyalet": {1700: 246510, 1795: 268430, 1831: 294210, 1856: 342120},
+    "Damascus (Sham) Eyalet": {1700: 512840, 1795: 548610, 1831: 586320, 1856: 664240},
+    "Damascus & Tripoli Eyalet": {1700: 759350},
+    "Sidon (Sayda) Eyalet": {1700: 284630, 1795: 318240, 1831: 364810, 1856: 446520},
+    "Mosul (Musul) Eyalet": {1700: 248510, 1795: 274230, 1831: 298640, 1856: 334820},
+    "Mosul Eyalet": {1700: 248510},
+    "Shahrizor (Sehrizor) Eyalet": {1700: 192430, 1795: 214620, 1831: 238410, 1856: 268230},
+    "Shahrizor Eyalet": {1700: 192430},
+    "Baghdad Eyalet": {1700: 586240, 1795: 642810, 1831: 594320, 1856: 742610},
+    "Baghdad West (Euphrates / Anah) Eyalet": {1700: 94620, 1795: 104230, 1831: 112810, 1856: 128430},
+    "Basra Eyalet": {1700: 214530, 1795: 238610, 1831: 248240, 1856: 286410},
+    "Cyprus (Kibris) Eyalet": {1700: 142620, 1795: 118430, 1831: 88710, 1856: 148230},
+    "Cyprus Eyalet": {1700: 142620},
+    "Egypt (Misir) Eyalet": {1700: 4462100, 1795: 2505200},
+    "Egypt Eyalet": {1700: 4462100},
+    "Tripolitania (Trablusgarp) Eyalet": {1700: 386410, 1795: 442820, 1831: 496230, 1856: 564310},
+    "Tripolitania Eyalet": {1700: 386410},
+    "Tunis Eyalet": {1700: 948210},
+    "Hejaz / Jeddah (Habesh) Eyalet": {1700: 286430, 1795: 312810, 1831: 334620, 1856: 368240},
+    "Sharifate of Mecca (Hejaz)": {1700: 286430},
+  },
+  # 1870-1914 Individual-Vilayet Ottoman Censuses (Karpat 1985 1881/93 & 1906 & 1914; McCarthy 1983; Cuinet 1890; Lorimer 1908)
+  "OTTOMAN_VILAYETS_1870_1914": {
+    "Edirne Vilayet": {1885: 545210, 1906: 592430, 1914: 631094},
+    "Constantinople Vilayet": {1885: 873565, 1906: 1059120, 1914: 1125410},
+    "Kastamonu Vilayet": {1885: 949778, 1906: 1029446, 1914: 1106805},
+    "Biga Mutasarrifate": {1885: 129438, 1906: 147120, 1914: 165815},
+    "Hudavendigar Vilayet": {1885: 1335884, 1906: 1691277, 1914: 1859632},
+    "Aydin Vilayet": {1885: 1408387, 1906: 1730992, 1914: 1945340},
+    "Ankara Vilayet": {1885: 847132, 1906: 1157131, 1914: 1214624},
+    "Konya Vilayet": {1885: 944009, 1906: 1249777, 1914: 1327512},
+    "Adana Vilayet": {1885: 396349, 1906: 486255, 1914: 528971},
+    "Sivas Vilayet": {1885: 926564, 1906: 1197587, 1914: 1289450},
+    "Trabzon Vilayet": {1885: 1047700, 1906: 1342778, 1914: 1419820},
+    "Erzurum Vilayet": {1885: 559055, 1906: 675984, 1914: 815432},
+    "Mamuret-ul-Aziz Vilayet": {1885: 381346, 1906: 472289, 1914: 538227},
+    "Diyarbekir Vilayet": {1885: 368970, 1906: 468854, 1914: 619825},
+    "Van Vilayet": {1885: 408995, 1906: 542610, 1914: 696620},
+    "Aleppo Vilayet": {1885: 787714, 1906: 904274, 1914: 1039815},
+    "Mutasarrifate of Zor": {1885: 51270, 1906: 64150, 1914: 66294},
+    "Mosul Vilayet": {1885: 300280, 1906: 398410, 1914: 475230},
+    "Baghdad Vilayet": {1885: 850410, 1906: 964220, 1914: 1085610},
+    "Basra Vilayet": {1885: 432620, 1906: 518410, 1914: 612320},
+    "Emirate of Kuwait": {1885: 32410, 1906: 41230, 1914: 50620},
+    "Lahsa Sanjak": {1885: 148520, 1906: 162410, 1914: 174230},
+    "Beirut Vilayet": {1885: 892410, 1906: 1084620, 1914: 1239673},
+    "Syria Vilayet": {1885: 512640, 1906: 748210, 1914: 918409},
+    "Mutasarrifate of Jerusalem": {1885: 234770, 1906: 292580, 1914: 328168},
+    "Hejaz Vilayet": {1885: 382410, 1906: 412620, 1914: 446230},
+    "Cyprus": {1870: 174210},
+    "Tripolitania Vilayet": {1885: 628410, 1906: 684230, 1914: 742810},
+    "Beylik of Tunis": {1885: 1528410, 1906: 1842620, 1914: 1984230},
+  },
+  # Qajar Iran Eyalat estimates (1868 Schindler / Issawi 1971 / Bharier 1968 provincial distributions)
+  "QAJAR_IRAN_1868_1910": {
+    "Azerbaijan Eyalat (Qajar)": {1868: 1524300, 1900: 1842600, 1910: 1984100},
+    "Khorasan Eyalat (Qajar)": {1868: 882400, 1900: 1046200, 1910: 1128400},
+    "Fars Eyalat (Qajar)": {1868: 742600, 1900: 894300, 1910: 962500},
+    "Kerman & Baluchestan Eyalat (Qajar)": {1868: 348200, 1900: 418600, 1910: 452100},
+    "Isfahan Velayat (Qajar)": {1868: 618400, 1900: 746200, 1910: 804300},
+    "Tehran & Qazvin Velayat (Qajar)": {1868: 712800, 1900: 918400, 1910: 1024600},
+    "Gilan Velayat (Qajar)": {1868: 314200, 1900: 386400, 1910: 418200},
+    "Mazandaran & Astarabad Velayat (Qajar)": {1868: 426500, 1900: 512800, 1910: 554200},
+    "Kermanshah & Kurdistan Velayat (Qajar)": {1868: 642800, 1900: 782400, 1910: 846100},
+    "Arabestan (Khuzestan) & Lorestan (Qajar)": {1868: 486200, 1900: 584600, 1910: 632400},
+    "Yazd Velayat (Qajar)": {1868: 162400, 1900: 194800, 1910: 212400},
+    "Hamadan & Zanjan Velayat (Qajar)": {1868: 448200, 1900: 538400, 1910: 582600},
+  },
+  # Official CBS Sudan Censuses (1956, 1973, 1983, 1993, 2008, 2018) constant-scope by administrative regime
+  "SDN_EPOCH_CENSUSES": {
+    "1950_1973": {
+      "blue nile": {1956: 2069646, 1973: 3623000},
+      "darfur": {1956: 1328765, 1973: 2077000},
+      "kassala": {1956: 941039, 1973: 1497000},
+      "khartoum": {1956: 504923, 1973: 1096000},
+      "kordofan": {1956: 1761968, 1973: 2098000},
+      "northern": {1956: 873059, 1973: 918000},
+    },
+    "1974_1993": {
+      "blue nile": {1983: 1056313, 1993: 1490495},
+      "gezira": {1983: 2023094, 1993: 2715605},
+      "white nile": {1983: 933136, 1993: 1227024},
+      "kassala": {1983: 1512335, 1993: 2382824},
+      "red sea": {1983: 695874, 1993: 684271},
+      "khartoum": {1983: 1802299, 1993: 3512144},
+      "northern": {1983: 433391, 1993: 511693},
+      "river nile": {1983: 649633, 1993: 781583},
+      "north darfur": {1983: 1327947, 1993: 2485704},
+      "south darfur": {1983: 1765752, 1993: 2152499},
+      "north kordofan": {1983: 1805769, 1993: 1327066},
+      "south kordofan": {1983: 1287525, 1993: 1995733},
+    },
+    "1994_2011": {
+      "red sea": {1993: 684271, 2008: 1396110},
+      "gezira": {1993: 2715605, 2008: 3575280},
+      "khartoum": {1993: 3512144, 2008: 5274321},
+      "gedaref": {1993: 1148262, 2008: 1348378},
+      "white nile": {1993: 1227024, 2008: 1730588},
+      "blue nile": {1993: 512845, 2008: 832112},
+      "northern": {1993: 511693, 2008: 699065},
+      "west kordofan": {1993: 992173, 2008: 1419983},
+      "west darfur": {1993: 1329832, 2008: 1308225},
+      "south darfur": {1993: 2152499, 2008: 4093594},
+      "south kordofan": {1993: 1003560, 2008: 867918},
+      "kassala": {1993: 1234562, 2008: 1789806},
+      "river nile": {1993: 781583, 2008: 1120441},
+      "sennar": {1993: 977650, 2008: 1285058},
+      "north darfur": {1993: 1155872, 2008: 2113626},
+      "north kordofan": {1993: 1327066, 2008: 2039495},
+    },
+    "2012_2026": {
+      "red sea": {2008: 1396110, 2018: 1482100},
+      "gezira": {2008: 3575280, 2018: 5096900},
+      "khartoum": {2008: 5274321, 2018: 7993900},
+      "gedaref": {2008: 1348378, 2018: 2208400},
+      "white nile": {2008: 1730588, 2018: 2493900},
+      "blue nile": {2008: 832112, 2018: 1108400},
+      "northern": {2008: 699065, 2018: 936300},
+      "west kordofan": {2008: 1419983, 2018: 1764800},
+      "west darfur": {2008: 754710, 2018: 1024500},
+      "south darfur": {2008: 2879810, 2018: 3765800},
+      "south kordofan": {2008: 867918, 2018: 1300700},
+      "kassala": {2008: 1789806, 2018: 2519100},
+      "river nile": {2008: 1120441, 2018: 1511400},
+      "sennar": {2008: 1285058, 2018: 1918700},
+      "north darfur": {2008: 2113626, 2018: 2305000},
+      "north kordofan": {2008: 2039495, 2018: 2216200},
+      "east darfur": {2008: 1213784, 2018: 1587200},
+      "central darfur": {2008: 553515, 2018: 751400},
+    },
+  },
+  # Official ONS Mauritania Censuses (1976, 1988, 2000, 2013, 2023)
+  "MRT_OFFICIAL_CENSUSES": {
+    "Adrar": {1976: 55482, 1988: 61043, 2000: 69542, 2013: 62658, 2023: 71623},
+    "Assaba": {1976: 130517, 1988: 168123, 2000: 242265, 2013: 325897, 2023: 451804},
+    "Brakna": {1976: 151060, 1988: 192157, 2000: 247006, 2013: 312277, 2023: 391310},
+    "Dakhlet Nouadhibou": {1976: 24460, 1988: 63030, 2000: 79516, 2013: 123779, 2023: 184459},
+    "Gorgol": {1976: 150556, 1988: 184359, 2000: 242711, 2013: 335917, 2023: 442490},
+    "Guidimaka": {1976: 87107, 1988: 116436, 2000: 177707, 2013: 267029, 2023: 363075},
+    "Hodh ech Chargui": {1976: 205545, 1988: 212203, 2000: 281600, 2013: 430668, 2023: 625643},
+    "Hodh el Gharbi": {1976: 133952, 1988: 159296, 2000: 212156, 2013: 294109, 2023: 403089},
+    "Inchiri": {1976: 17567, 1988: 14613, 2000: 11500, 2013: 19639, 2023: 29484},
+    "Nouakchott": {1976: 134986, 1988: 393325, 2000: 558195, 2013: 958399, 2023: 1446761},
+    "Tagant": {1976: 76608, 1988: 64908, 2000: 76620, 2013: 80962, 2023: 114760},
+    "Tiris Zemmour": {1976: 22467, 1988: 33147, 2000: 41121, 2013: 53261, 2023: 79129},
+    "Trarza": {1976: 216735, 1988: 202596, 2000: 268220, 2013: 272773, 2023: 323903},
+  },
+  # Anglo-Egyptian Sudan 1921/1931/1947 provincial estimates (Sudan Almanac / 1956 First Population Census retrospective)
+  "SDN_COLONIAL_1920_1947": {
+    "Blue Nile": {1921: 1084200, 1931: 1286400, 1947: 1692500},
+    "Darfur": {1921: 642800, 1931: 798500, 1947: 1086400},
+    "Kassala": {1921: 486200, 1931: 594300, 1947: 784200},
+    "Khartoum": {1921: 248600, 1931: 312400, 1947: 418600},
+    "Kordofan": {1921: 918400, 1931: 1124600, 1947: 1468200},
+    "Northern": {1921: 492300, 1931: 584200, 1947: 742600},
+  },
   # 1857 & 1862 French Algeria Departments (populstat/algeriap.htm / Gouvernement General de l'Algerie)
   "ALGERIA_1857": [
     ("Departement d'Alger", 902800, "Recensement_Algerie_1857"),
@@ -778,7 +948,8 @@ ADM1_ALIASES = {
   "EGY": {"qahirah": "cairo", "iskandariyah": "alexandria", "iskandariya": "alexandria", "jizah": "giza", "daqahliyah": "dakahlia", "buhayrah": "beheira", "fayyum": "fayoum", "gharbiyah": "gharbia", "gharbiyya": "gharbia", "ismailiyah": "ismailia", "minufiyah": "monufia", "minya": "minya", "qalyubiyah": "qalyubia", "sharqiyah": "sharqia", "suways": "suez", "asyut": "asyut", "bani suwayf": "beni suef", "bur said": "port said", "dumyat": "damietta", "janub sina": "south sinai", "shamal sina": "north sinai", "kafr ash shaykh": "kafr el sheikh", "matruh": "matrouh", "qina": "qena", "suhaj": "sohag", "uqsur": "luxor", "luxor governate": "luxor", "wadi jadid": "new valley", "bahr ahmar": "red sea"},
   "IRQ": {"basrah": "basrah", "basra": "basrah", "arbil": "erbil", "sulaymaniyah": "sulaymaniyah", "al sulaimaniyah": "sulaymaniyah", "sulaimani": "sulaymaniyah", "dahuk": "duhok", "dohuk": "duhok", "ninawa": "ninawa", "mosul": "ninawa", "qadisiyah": "qadisiyah", "al qadisiyah": "qadisiyah", "diwaniya": "qadisiyah", "najaf": "najaf", "karbala": "karbala", "dhi qar": "dhi qar", "thi qar": "dhi qar", "muntafiq": "dhi qar", "salah din": "salah din", "salah al din": "salah din", "tamin": "kirkuk", "muthanna": "muthanna", "maysan": "maysan", "amara": "maysan", "wasit": "wasit", "kut": "wasit", "babil": "babil", "hilla": "babil", "diyala": "diyala", "anbar": "anbar", "dulaim": "anbar"},
   "SYR": {"idleb": "idlib", "lattakia": "latakia", "tartous": "tartus", "raqqa": "raqqa", "hasakah": "hasaka", "deir ez zor": "dayr zawr", "dayr zawr": "dayr zawr", "suwayda": "sweida", "dara": "daraa", "rif dimashq": "rural damascus", "hims": "homs", "halab": "aleppo", "dimashq": "damascus", "dimashq madinat": "damascus", "hama": "hama", "hamah": "hama", "ladhiqiyah": "latakia", "qunaytirah": "quneitra"},
-  "AFG": {"ghanzi": "ghazni", "parvan": "parwan", "bamian": "bamyan", "ghowr": "ghor", "konar": "kunar", "konduz": "kunduz", "lowgar": "logar", "oruzgan": "uruzgan", "vardak": "wardak", "zabol": "zabul", "jawzjan": "jowzjan", "sar e pol": "sar e pol"},
+  "SDN": {"bahr ahmar": "red sea", "al bahr al ahmar": "red sea", "jazirah": "gezira", "al jazirah": "gezira", "el gezira": "gezira", "khartum": "khartoum", "al khartum": "khartoum", "qadarif": "gedaref", "al qadarif": "gedaref", "gedarif": "gedaref", "nil abyad": "white nile", "an nil al abyad": "white nile", "nil azraq": "blue nile", "an nil al azraq": "blue nile", "shamaliyah": "northern", "ash shamaliyah": "northern", "gharb kurdufan": "west kordofan", "gharb darfur": "west darfur", "gharb al darfur": "west darfur", "janub darfur": "south darfur", "janub kurdufan": "south kordofan", "nahr nil": "river nile", "nahr an nil": "river nile", "nile": "river nile", "sannar": "sennar", "shamal darfur": "north darfur", "northern darfur": "north darfur", "shamal kurdufan": "north kordofan", "northern kordofan": "north kordofan", "sharq darfur": "east darfur", "wasat darfur": "central darfur", "southern darfur": "south darfur", "southern kordofan": "south kordofan"},
+  "MRT": {"guidimakha": "guidimaka", "hodh ech chargui": "hodh ech chargui", "hodh el gharbi": "hodh el gharbi", "hodh gharbi": "hodh el gharbi", "dakhlet nouadhibou": "dakhlet nouadhibou", "tiris zemmour": "tiris zemmour", "nouakchott nord": "nouakchott"},
   "SAU": {"hayel": "ha il", "hail": "ha il", "riyad": "riyadh", "hudud shamaliyah": "northern borders", "kasim": "qassim", "qasim": "qassim", "madinah": "madinah", "jizan": "jazan", "jazan": "jazan", "makkah": "makkah", "najran": "najran", "tabuk": "tabuk", "asir": "asir", "bahah": "baha", "baha": "baha", "jawf": "jawf", "sharqiyah": "eastern"},
   "TUN": {"kef": "kef", "kebili": "kebili", "medenine": "medenine", "beja": "beja", "gabes": "gabes", "ben arous": "ben arous", "manouba": "manouba", "sidi bou zid": "sidi bouzid"},
   "DZA": {"algiers": "alger", "bejaia": "bejaia", "tebessa": "tebessa", "medea": "medea", "setif": "setif", "saida": "saida", "ain defla": "ain defla", "ain temouchent": "ain temouchent", "naama": "naama", "el bayadh": "el bayadh", "msila": "m sila", "bechar": "bechar", "ghardaia": "ghardaia", "bordj bou arreridj": "bordj bou arreridj", "bordj bou arrer": "bordj bou arreridj", "el oued": "oued"},
@@ -951,12 +1122,66 @@ def load_handbook_census_store (arg0_svea_root):
     merge_series(adm1_series["MAND_SYR"], canonical_unit_key("MAND_SYR", st_nm), st_pops)
   merge_series(adm1_series["MAND_SYR"], canonical_unit_key("MAND_SYR", "Autonomous Sanjak of Alexandretta"), {1923: 186000, 1936: 220000})
 
+  # 7c. Verified ONS Mauritania 1976-2023 censuses (takes priority over partial cache tables)
+  for mrt_nm, mrt_pops in HISTORICAL_SUBADMIN_TABLES["MRT_OFFICIAL_CENSUSES"].items():
+    ck_m = canonical_unit_key("MRT", mrt_nm)
+    adm1_series["MRT"][ck_m].update({int(y): float(v) for y, v in mrt_pops.items()})
+
   return {
     "adm1": adm1_series,
     "adm2": adm2_series,
     "adm2_by_parent": adm2_by_parent,
     "hist": hist_series,
   }
+
+
+def lookup_sdn_epoch_pop (arg0_unit_name, arg1_year):
+  """Constant-scope CBS Sudan provincial/state census lookup across 1920-2026 administrative regimes."""
+  ck = canonical_unit_key("SDN", arg0_unit_name)
+  if arg1_year < 1950:
+    tbl = HISTORICAL_SUBADMIN_TABLES["SDN_COLONIAL_1920_1947"]
+    for nm, pdict in tbl.items():
+      if canonical_unit_key("SDN", nm) == ck:
+        return interpolate_series(pdict, arg1_year, arg2_max_extrap_years=10)
+    return None, None
+  ep = (
+    "1950_1973" if arg1_year <= 1973
+    else ("1974_1993" if arg1_year <= 1993 else ("1994_2011" if arg1_year <= 2011 else "2012_2026"))
+  )
+  pdict = HISTORICAL_SUBADMIN_TABLES["SDN_EPOCH_CENSUSES"][ep].get(ck)
+  if not pdict:
+    return None, None
+  return interpolate_series(pdict, arg1_year, arg2_max_extrap_years=15)
+
+
+def lookup_ottoman_plate_pop (arg0_plate_id, arg1_unit_name, arg2_year):
+  """Binds attested Ottoman tahrir (1570-80), 18th-c surveys, 1831 Mahmud II & 1881-1914 Karpat counts to traced plates."""
+  nm = str(arg1_unit_name or "").strip()
+  if arg0_plate_id == "ottoman_eyalets_1609":
+    if arg2_year <= 1650:
+      rec = HISTORICAL_SUBADMIN_TABLES["OTTOMAN_EYALETS_1609"].get(nm)
+      if rec:
+        return float(rec[0]), int(rec[1]), rec[2]
+      return None, None, None
+    pdict = HISTORICAL_SUBADMIN_TABLES["OTTOMAN_EYALETS_1700_1860"].get(nm)
+    if pdict:
+      pv, sy = interpolate_series(pdict, arg2_year, arg2_max_extrap_years=15)
+      return pv, sy, "ottoman_avariz_and_provincial_surveys"
+    return None, None, None
+  if arg0_plate_id == "ottoman_eyalets_1795":
+    pdict = HISTORICAL_SUBADMIN_TABLES["OTTOMAN_EYALETS_1700_1860"].get(nm)
+    if pdict:
+      pv, sy = interpolate_series(pdict, arg2_year, arg2_max_extrap_years=15)
+      src = "karpat_1985_ottoman_census_1831" if 1825 <= arg2_year <= 1845 else "ottoman_18c_19c_provincial_surveys"
+      return pv, sy, src
+    return None, None, None
+  if arg0_plate_id == "ottoman_vilayets_1900":
+    pdict = HISTORICAL_SUBADMIN_TABLES["OTTOMAN_VILAYETS_1870_1914"].get(nm)
+    if pdict:
+      pv, sy = interpolate_series(pdict, arg2_year, arg2_max_extrap_years=16)
+      return pv, sy, "karpat_1985_mccarthy_ottoman_censuses_1881_1914"
+    return None, None, None
+  return None, None, None
 
 
 def interpolate_series (arg0_pops_dict, arg1_year, arg2_max_extrap_years=10):

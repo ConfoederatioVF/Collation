@@ -50,9 +50,12 @@ PIXEL_LATS = LAT_MAX - (np.arange(RASTER_H, dtype=np.float64) + 0.5) * PX_LAT
 GEOM_RASTER_CACHE: dict[tuple[Any, ...], tuple[int, int, int, int, np.ndarray]] = {}
 
 QA_MILESTONE_YEARS = [
-    -200, 0, 200, 600, 800, 1000, 1200, 1400, 1500, 1600, 1700,
-    1750, 1800, 1820, 1870, 1890, 1900, 1910, 1920, 1930, 1940,
-    1950, 1960, 1970, 1975, 1976, 1980, 1990, 1999, 2000, 2008, 2010,
+    -200, -100, 0, 100, 200, 300, 400, 500, 600, 700, 800, 900,
+    1000, 1100, 1200, 1300, 1400, 1500, 1600, 1700,
+    1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790, 1800,
+    1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890, 1900,
+    1910, 1920, 1930, 1940, 1950,
+    1960, 1970, 1975, 1976, 1980, 1990, 1999, 2000, 2008, 2010,
     2014, 2020, 2022, 2025, 2026,
 ]
 
@@ -195,39 +198,19 @@ def _absorb_tiny_slivers(
         if neighbour_counts:
             best_nid = max(neighbour_counts, key=lambda k: neighbour_counts[k])
             out[rs, cs] = best_nid
+        else:
+            out[rs, cs] = 0
     return out
 
 
-def _heal_coastal_gaps(
-    arg0_id_grid: np.ndarray,
-    arg1_domain_mask: np.ndarray,
-    arg2_max_dist_px: float = 5.0,
-) -> np.ndarray:
-    """Assign uncovered domain pixels within max_dist_px of foreground to nearest unit."""
-    fg = arg0_id_grid > 0
-    gap = arg1_domain_mask & (~fg)
-    if not np.any(gap) or not np.any(fg):
-        return arg0_id_grid
-
-    # Bounding crop around MANDALA domain for fast EDT
-    dom_rows, dom_cols = np.nonzero(arg1_domain_mask)
-    r0 = max(0, int(dom_rows.min()) - 8)
-    r1 = min(RASTER_H, int(dom_rows.max()) + 9)
-    c0 = max(0, int(dom_cols.min()) - 8)
-    c1 = min(RASTER_W, int(dom_cols.max()) + 9)
-
-    sub_id = arg0_id_grid[r0:r1, c0:c1]
-    sub_gap = gap[r0:r1, c0:c1]
-    sub_fg = sub_id > 0
-    dists, (iy, ix) = ndimage.distance_transform_edt(~sub_fg, return_indices=True)
-    fill_mask = sub_gap & (dists <= arg2_max_dist_px)
-    if not np.any(fill_mask):
-        return arg0_id_grid
-
-    out = arg0_id_grid.copy()
-    sub_out = out[r0:r1, c0:c1]
-    sub_out[fill_mask] = sub_id[iy[fill_mask], ix[fill_mask]]
-    return out
+def _tier_rank(arg0_unit: dict[str, Any]) -> int:
+    """Return compositing tier rank: plate_traced (2) > primary_hgis (1) > fallback (0)."""
+    bsrc = str(arg0_unit.get("border_source") or "").strip().lower()
+    if bsrc == "plate_traced":
+        return 2
+    if bsrc in ("primary_hgis", "attested_hgis", "ohm_hgis", "census_adm1"):
+        return 1
+    return 0
 
 
 def rasterise_units_fast(
@@ -238,24 +221,28 @@ def rasterise_units_fast(
     """Rasterise unit geometries into a cleaned 4320x2160 uint32 ID grid."""
     id_grid = np.zeros((RASTER_H, RASTER_W), dtype=np.uint32)
 
-    # Sort larger areas first so smaller enclaves/city-states (e.g. Singapore,
-    # Jakarta, Manila, Brunei, Penang, Malacca) overwrite enclosing backdrops.
+    # Strict tier precedence: fallback (0) -> primary_hgis (1) -> plate_traced (2),
+    # and within each tier paint larger areas first so smaller enclaves/city-states
+    # (e.g. Singapore, Jakarta, Manila, Brunei, Penang, Malacca) overwrite backdrops.
     ordered = sorted(
         arg0_units,
-        key=lambda u: float(u["geometry"].area) if u.get("geometry") is not None else 0.0,
-        reverse=True,
+        key=lambda u: (
+            _tier_rank(u),
+            float(u.get("priority", 0.0)),
+            -(float(u["geometry"].area) if u.get("geometry") is not None else 0.0),
+        ),
     )
 
+    uid_to_unit: dict[int, dict[str, Any]] = {}
     for u in ordered:
+        uid = int(u["id"])
+        uid_to_unit[uid] = u
         cached = _rasterise_single_geom_cached(u, arg1_domain_mask)
         if cached is None:
             continue
         r0, r1, c0, c1, hit = cached
         sub = id_grid[r0:r1, c0:c1]
-        sub[hit] = int(u["id"])
-
-    if arg2_year >= 1870:
-        id_grid = _heal_coastal_gaps(id_grid, arg1_domain_mask, arg2_max_dist_px=6.0)
+        sub[hit] = uid
 
     id_grid = _repair_horizontal_scanlines(id_grid, arg1_domain_mask)
     id_grid = vsu.fill_interior_land_holes(
@@ -263,9 +250,11 @@ def rasterise_units_fast(
         arg1_land_mask=arg1_domain_mask,
         arg2_max_hole_px=80,
     )
-    id_grid = _absorb_tiny_slivers(id_grid, arg0_units, arg2_min_px=4)
+    id_grid = vsu.absorb_inland_exclaves(id_grid, uid_to_unit)
     id_grid[~arg1_domain_mask] = 0
     id_grid = _fill_enclosed_pinholes(id_grid)
+    id_grid = vsu.absorb_inland_exclaves(id_grid, uid_to_unit)
+    id_grid = _absorb_tiny_slivers(id_grid, arg0_units, arg2_min_px=4)
     return id_grid
 
 
@@ -321,6 +310,8 @@ def main() -> None:
         enums = json.load(fh)
 
     macro = mse.build_country_macro_geoms(geoms)
+    plates = mse.load_traced_plates(os.path.join(SCRIPT_DIR, "georef"))
+    print(f"  Loaded {len(plates)} verified traced historical plates.")
 
     all_years = vsu.get_canonical_hyde_years()
     skipped_rows = _build_skipped_rows(all_years)
@@ -329,35 +320,53 @@ def main() -> None:
 
     parser = argparse.ArgumentParser()
     parser.add_argument("--start-year", type=int, default=-200)
+    parser.add_argument("--end-year", type=int, default=2026)
     args = parser.parse_args()
 
-    active_years = [y for y in all_years if y >= args.start_year]
+    active_years = [y for y in all_years if args.start_year <= y <= args.end_year]
     qa_set = set(QA_MILESTONE_YEARS)
 
     for idx, yr in enumerate(active_years):
         if yr <= 1860:
-            units = mse.build_premodern_year(yr, atlas, ohm, macro, vt)
+            units = mse.build_premodern_year(yr, atlas, ohm, macro, vt, plates)
         elif yr <= 1940:
-            units = mse.build_colonial_era_year(yr, geoms, macro, vt, enums)
+            units = mse.build_colonial_era_year(yr, geoms, macro, vt, enums, plates)
         else:
             units = mse.build_modern_era_year(yr, macro, enums)
 
         id_grid = rasterise_units_fast(units, domain_mask, yr)
+        uncov_px = int(np.count_nonzero(domain_mask & (id_grid == 0)))
 
         # Strip shapely geometries before serialising metadata
         meta_units = []
         for u in units:
-            meta_units.append({
+            rec = {
                 "id": int(u["id"]),
                 "code": u.get("code", ""),
                 "name": u.get("name", ""),
                 "population": u.get("population"),
                 "source": u.get("source", ""),
                 "source_year": u.get("source_year"),
-                "border_source": u.get("border_source", "contemporaneous"),
+                "border_source": u.get("border_source", "primary_hgis"),
                 "is_island": bool(u.get("is_island", False)),
                 "is_city_state": bool(u.get("is_city_state", False)),
-            })
+            }
+            if u.get("plate_source_id"):
+                rec["plate_source_id"] = str(u["plate_source_id"])
+            meta_units.append(rec)
+
+        extra_meta: dict[str, Any] = {
+            "era_regime": (
+                "premodern_polity" if yr <= 1860
+                else ("colonial_census" if yr <= 1940 else "national_census")
+            ),
+        }
+        if yr <= 1860 and uncov_px > 80:
+            extra_meta["has_unadministered_interior"] = True
+            extra_meta["unadministered_interior_note"] = (
+                "Pre-colonial upland Mainland Southeast Asia, interior Borneo/Sumatra, and "
+                "eastern maritime archipelago outside direct state administration remain id=0."
+            )
 
         png_path = os.path.join(rasters_dir, f"subadmin_id_{yr}.png")
         meta_path = os.path.join(rasters_dir, f"subadmin_meta_{yr}.json")
@@ -369,12 +378,7 @@ def main() -> None:
             "MANDALA",
             yr,
             _collect_sources(meta_units),
-            arg7_extra={
-                "era_regime": (
-                    "premodern_polity" if yr <= 1860
-                    else ("colonial_census" if yr <= 1940 else "national_census")
-                ),
-            },
+            arg7_extra=extra_meta,
         )
 
         if yr in qa_set:

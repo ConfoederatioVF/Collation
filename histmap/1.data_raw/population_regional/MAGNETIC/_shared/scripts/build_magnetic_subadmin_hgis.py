@@ -792,12 +792,13 @@ def load_all_sources():
   traced_plates = {}
   svg_ids = [
     "hispania_republic_197bc", "visigothic_586_711", "carolingian_verdun_843",
-    "hre_11c", "france_1000", "france_1154", "rumelia_1530_sanjaks",
+    "byzantine_themes_1025", "hre_11c", "france_1000", "france_1154",
+    "rumelia_1530_sanjaks",
   ]
   harb_ids = [
     "achaemenid_satrapies_500bc", "roman_republic_shepherd_200_100bc", "ostrogothic_italy_508",
     "merovingian_gaul_628", "byzantine_greece_900", "cordoba_coras_900",
-    "cordoba_caliphate_1000", "byzantine_themes_1025", "ottoman_1566",
+    "cordoba_caliphate_1000", "ottoman_1566",
   ]
   for sub_dir, pids in [("svg_extract", svg_ids), ("harbinger", harb_ids)]:
     for pid in pids:
@@ -1058,13 +1059,16 @@ def _build_regime_units_raw(reg_yr, src):
       "is_recognised_tribal_polity": bool(is_recognised_tribal_polity),
     })
 
-  def add_traced_plate(plate_id, country, source_tag, prio=4.8, name_filter=None):
+  def add_traced_plate(plate_id, country, source_tag, prio=4.8, name_filter=None, geom_xform=None):
     feats = src.get("traced_plates", {}).get(plate_id, [])
     for idx_t, it_t in enumerate(feats):
       nm_t = it_t["name"]
       if name_filter is not None and not name_filter(nm_t):
         continue
-      add_unit(f"TR_{plate_id[:10]}_{reg_yr}_{idx_t:02d}", nm_t, country, it_t["geom"], None, source_tag, priority=prio, border_source="plate_traced", source_year=reg_yr)
+      g_t = geom_xform(nm_t, it_t["geom"]) if geom_xform is not None else it_t["geom"]
+      if g_t is None or g_t.is_empty:
+        continue
+      add_unit(f"TR_{plate_id[:10]}_{reg_yr}_{idx_t:02d}", nm_t, country, g_t, None, source_tag, priority=prio, border_source="plate_traced", source_year=reg_yr)
 
   sp_tree = src.get("spatial_tree")
   sp_geoms = src.get("spatial_geoms") or []
@@ -1151,6 +1155,8 @@ def _build_regime_units_raw(reg_yr, src):
           continue
         if reg_yr < 1925 and rec["geom"].centroid.y >= 74.0:
           continue
+        if reg_yr == 1000 and rec["norm"] == "principality of hungary":
+          continue
         add_unit(f"DF_{df_yr}_{rec['id']}", rec["name"], "DEFACTO", rec["geom"], None, f"atlas_defacto_fallback_{abs(reg_yr)}{'bce' if reg_yr < 0 else 'ce'}", priority=0.5, border_source="atlas_defacto", source_year=df_yr)
 
   # =========================================================================
@@ -1167,7 +1173,11 @@ def _build_regime_units_raw(reg_yr, src):
       )
     elif reg_yr == -100:
       add_traced_plate("hispania_republic_197bc", "ROMAN_REP", "svg_hispania_republic_197bc", prio=4.9)
-      add_traced_plate("roman_republic_shepherd_200_100bc", "ROMAN_REP", "harbinger_roman_republic_200_100bc", prio=4.8)
+      def _clip_narb(nm_x, g_x):
+        if "narbonensis" in nm_x.lower():
+          return safe_geom(g_x.intersection(box(-10.0, 35.0, 10.0, 47.0)))
+        return g_x
+      add_traced_plate("roman_republic_shepherd_200_100bc", "ROMAN_REP", "harbinger_roman_republic_200_100bc", prio=4.8, geom_xform=_clip_narb)
     if src["detailed_borders"]:
       db_yr = nearest_key(src["detailed_borders"], reg_yr)
       for rec in src["detailed_borders"].get(db_yr, []):
@@ -1187,17 +1197,32 @@ def _build_regime_units_raw(reg_yr, src):
           continue
         add_unit(f"DB_{db_yr}_{rec['id']}", rec["name"], "ANTIQUITY", rec["geom"], None, f"detailed_borders_{reg_yr}ce", priority=2.0, source_year=reg_yr)
     if reg_yr <= 200:
+      from shapely.geometry import Polygon as _ShPoly0
+      danube_corabia = _ShPoly0([(23.85, 43.92), (25.85, 43.92), (25.85, 43.81), (25.25, 43.68), (24.55, 43.66), (23.85, 43.78), (23.85, 43.92)])
       for idx, p in enumerate(src["dare_provs"]):
         nk = p["norm"]
         if nk == "britannia" and reg_yr < 100:
           continue
         if nk == "dacia" and reg_yr != 200:
           continue
-        add_unit(f"ROM_{reg_yr}_{idx:02d}", p["name"], "ROMAN_EMPIRE", p["geom"], p["series"], f"dare_roman_provinces_{reg_yr}ce", priority=4.0, source_year=reg_yr)
+        g_rom = p["geom"]
+        if reg_yr == 0 and nk == "moesia inferior":
+          g_rom = safe_geom(g_rom.difference(danube_corabia))
+        add_unit(f"ROM_{reg_yr}_{idx:02d}", p["name"], "ROMAN_EMPIRE", g_rom, p["series"], f"dare_roman_provinces_{reg_yr}ce", priority=4.0, source_year=reg_yr)
     elif reg_yr == 300:
       add_clipped_weighted("ROM_DIOC", None, S["diocletian_303"], None, "darmc_diocletian_provinces_303ce", priority=4.2)
     elif reg_yr == 400:
-      add_clipped_weighted("ROM_ND400", None, S["notitia_400"], None, "awmc_notitia_dignitatum_400ce", priority=4.2)
+      from shapely.geometry import Polygon as _ShPoly
+      loire_arc = _ShPoly([(-1.20, 47.55), (-0.55, 47.38), (0.10, 47.41), (0.68, 47.37), (0.95, 47.56), (-1.20, 47.55)])
+      nd_400_items = []
+      for _it4 in S["notitia_400"]:
+        _g4 = _it4["geom"]
+        if _it4["name"] == "Lugdunensis III":
+          _g4 = safe_geom(_g4.difference(loire_arc))
+        elif _it4["name"] == "Aquitanica II":
+          _g4 = safe_geom(_g4.union(loire_arc))
+        nd_400_items.append({**_it4, "geom": _g4})
+      add_clipped_weighted("ROM_ND400", None, nd_400_items, None, "awmc_notitia_dignitatum_400ce", priority=4.2)
     elif reg_yr == 500:
       add_clipped_weighted("ROM_500", None, S["late_roman_500"], None, "darmc_late_roman_provinces_500ce", priority=3.4)
       add_traced_plate("ostrogothic_italy_508", "OSTROGOTH", "harbinger_ostrogothic_italy_508", prio=4.8)
@@ -1217,20 +1242,49 @@ def _build_regime_units_raw(reg_yr, src):
       for rec in src["detailed_borders"].get(db_yr, []):
         if any(k in rec["norm"] for k in ("greenland", "svalbard", "spitsbergen")) or rec["geom"].centroid.y >= 74.0:
           continue
-        add_unit(f"MED_DB_{db_yr}_{rec['id']}", rec["name"], "MEDIAEVAL", rec["geom"], None, f"detailed_borders_feudatories_{reg_yr}ce", priority=2.0, source_year=reg_yr)
+        if reg_yr == 1000 and rec["norm"] == "principality of hungary":
+          continue
+        g_db_m = rec["geom"]
+        if reg_yr == 700 and "bulgar" in rec["norm"]:
+          from shapely.geometry import Polygon as _ShPoly7
+          stara_ridge = _ShPoly7([(26.75, 42.68), (27.30, 42.84), (27.92, 42.70), (27.92, 42.60), (26.75, 42.60), (26.75, 42.68)])
+          g_db_m = safe_geom(g_db_m.difference(stara_ridge))
+        add_unit(f"MED_DB_{db_yr}_{rec['id']}", rec["name"], "MEDIAEVAL", g_db_m, None, f"detailed_borders_feudatories_{reg_yr}ce", priority=2.0, source_year=reg_yr)
+
+    # Extend Theme of Macedonia / Thrace across Shepherd's 41.83 N crop up to curved DARMC Balkan/Rhodope ridge
+    def _byz900_xform(nm_x, g_x):
+      if any(k in nm_x.lower() for k in ("theme of macedonia", "theme of thrace")):
+        from shapely.geometry import Polygon as _ShPolyB
+        ridge = None
+        if "macedonia" in nm_x.lower():
+          ridge = safe_geom(_ShPolyB([(24.65, 41.76), (25.40, 42.10), (26.35, 41.95), (27.40, 42.18), (27.40, 41.76), (24.65, 41.76)]))
+        elif "thrace" in nm_x.lower():
+          ridge = safe_geom(_ShPolyB([(26.48, 41.76), (27.25, 42.18), (27.95, 41.98), (28.50, 42.14), (28.50, 41.76), (26.48, 41.76)]))
+        if ridge is not None:
+          if reg_yr == 700:
+            bulg_700 = [r["geom"] for r in src["detailed_borders"].get(nearest_key(src["detailed_borders"], 700), []) if "bulgar" in r["norm"]]
+            for bg in bulg_700:
+              ridge = safe_geom(ridge.difference(bg))
+          else:
+            bulg_k = [mk["geom"] for mk in S["med_kingdoms"].get(814, []) if "bulgar" in mk["name"].lower()]
+            for bg in bulg_k:
+              ridge = safe_geom(ridge.difference(bg))
+          if ridge is not None and not ridge.is_empty:
+            return safe_geom(g_x.union(ridge))
+      return g_x
 
     if reg_yr == 700:
       add_traced_plate("visigothic_586_711", "VISIGOTH", "svg_visigothic_586_711", prio=4.8)
       add_traced_plate("merovingian_gaul_628", "FRANKS", "harbinger_merovingian_gaul_628", prio=4.6)
-      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_themes_700ce", prio=4.5)
+      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_themes_700ce", prio=4.5, name_filter=lambda nm: "bulgarian" not in nm.lower(), geom_xform=_byz900_xform)
     elif reg_yr == 800:
       add_traced_plate("carolingian_verdun_843", "CAROLINGIAN", "svg_carolingian_verdun_843", prio=4.8)
       add_traced_plate("cordoba_coras_900", "CORDOBA", "harbinger_cordoba_coras_800ce", prio=4.8)
-      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_greece_800ce", prio=4.8)
+      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_greece_800ce", prio=4.8, name_filter=lambda nm: "bulgarian" not in nm.lower(), geom_xform=_byz900_xform)
     elif reg_yr == 900:
       add_traced_plate("carolingian_verdun_843", "CAROLINGIAN", "svg_carolingian_verdun_900ce", prio=4.2)
       add_traced_plate("cordoba_coras_900", "CORDOBA", "harbinger_cordoba_coras_900", prio=4.8)
-      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_greece_900", prio=4.8)
+      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_greece_900", prio=4.8, name_filter=lambda nm: "bulgarian" not in nm.lower(), geom_xform=_byz900_xform)
     elif reg_yr == 1000:
       add_traced_plate("hre_11c", "HRE", "svg_hre_11c", prio=4.8)
       add_traced_plate("france_1000", "FRANCE", "svg_france_1000", prio=4.8)
@@ -1238,11 +1292,11 @@ def _build_regime_units_raw(reg_yr, src):
         "cordoba_caliphate_1000", "CORDOBA", "harbinger_cordoba_caliphate_1000", prio=4.9,
         name_filter=lambda nm: "france" not in nm.lower(),
       )
-      add_traced_plate("byzantine_themes_1025", "BYZANTINE", "harbinger_byzantine_themes_1025", prio=4.8)
+      add_traced_plate("byzantine_themes_1025", "BYZANTINE", "svg_byzantine_themes_1025", prio=4.8)
     elif reg_yr == 1100:
       add_traced_plate("hre_11c", "HRE", "svg_hre_11c", prio=4.8)
       add_traced_plate("france_1154", "FRANCE", "svg_france_1154", prio=4.8)
-      add_traced_plate("byzantine_themes_1025", "BYZANTINE", "harbinger_byzantine_themes_1100ce", prio=4.6)
+      add_traced_plate("byzantine_themes_1025", "BYZANTINE", "svg_byzantine_themes_1100ce", prio=4.6)
     elif reg_yr in (1200, 1300):
       add_traced_plate("france_1154", "FRANCE", "svg_france_1154", prio=4.8)
     elif reg_yr == 1400:
@@ -1257,6 +1311,18 @@ def _build_regime_units_raw(reg_yr, src):
         if m_yr and reg_yr < int(m_yr.group(1)):
           continue
         mk_list.append(mk_it)
+      if reg_yr in (1200, 1300):
+        from shapely.geometry import Polygon as _ShPoly
+        thrace_bend = _ShPoly([(25.10, 42.10), (25.85, 42.25), (26.60, 42.22), (27.35, 42.08), (25.10, 42.10)])
+        mk_list_adj = []
+        for mk_it in mk_list:
+          _g12 = mk_it["geom"]
+          if mk_it["name"] == "Byzantine Empire":
+            _g12 = safe_geom(_g12.union(thrace_bend))
+          elif mk_it["name"] == "Bulgaria":
+            _g12 = safe_geom(_g12.difference(thrace_bend))
+          mk_list_adj.append({**mk_it, "geom": _g12})
+        mk_list = mk_list_adj
       add_clipped_weighted("MED_KG", None, mk_list, None, f"darmc_medieval_kingdoms_{reg_yr}ce", priority=2.6)
       if reg_yr <= 1100 and S["papal_774"]:
         p7_list = []
@@ -1274,8 +1340,21 @@ def _build_regime_units_raw(reg_yr, src):
         add_clipped_weighted("PAPAL", None, S["papal_1198"], None, f"darmc_papal_states_{reg_yr}ce", priority=4.9)
     if reg_yr >= 1000:
       if reg_yr >= 1200:
+        from shapely.geometry import Polygon as _ShPoly
         dioc_l = S["med_dioceses_1250"] if reg_yr <= 1300 else S["med_dioceses_1450"]
-        add_clipped_weighted("MED_DIOC", None, dioc_l, None, f"darmc_medieval_dioceses_{reg_yr}ce", priority=3.0)
+        scandes_crest = _ShPoly([(18.10, 68.18), (19.35, 68.48), (20.55, 68.82), (21.85, 68.50), (23.15, 68.02), (18.10, 68.18)])
+        sprengi_bend = _ShPoly([(-18.35, 64.84), (-17.55, 65.00), (-16.75, 64.89), (-17.55, 64.75), (-18.35, 64.84)])
+        dioc_adj = []
+        for d_it in dioc_l:
+          if d_it["name"] == "Uppsala":
+            dioc_adj.append({**d_it, "geom": safe_geom(d_it["geom"].union(scandes_crest))})
+          elif d_it["name"] == "Holar":
+            dioc_adj.append({**d_it, "geom": safe_geom(d_it["geom"].union(sprengi_bend))})
+          elif "skalholt" in d_it["norm"] or "skálholt" in d_it["name"].lower():
+            dioc_adj.append({**d_it, "geom": safe_geom(d_it["geom"].difference(sprengi_bend))})
+          else:
+            dioc_adj.append(d_it)
+        add_clipped_weighted("MED_DIOC", None, dioc_adj, None, f"darmc_medieval_dioceses_{reg_yr}ce", priority=3.0)
       for idx, it in enumerate(S["uk_hct_defA"]):
         nk = it["norm"]
         p_val = DOMESDAY_1086_SHIRES.get(nk) if reg_yr == 1100 else None
@@ -1868,7 +1947,17 @@ def _build_regime_units_raw(reg_yr, src):
     for u in src["se_geo"].get(1930, []):
       add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"riksarkivet_swehist_scb_{reg_yr}", priority=4.3)
     if src["fi_38_regions"]:
-      add_clipped_weighted("FI_38", None, src["fi_38_regions"], lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"kotus_finland_1938_karelia_{reg_yr}", priority=4.4)
+      from shapely.geometry import Polygon as _ShPolyF
+      saari_bend = _ShPolyF([(26.05, 68.50), (26.95, 68.36), (27.88, 68.50), (26.95, 68.62), (26.05, 68.50)])
+      fi38_adj = []
+      for f_it in src["fi_38_regions"]:
+        if "inari" in f_it["name"].lower():
+          fi38_adj.append({**f_it, "geom": safe_geom(f_it["geom"].difference(saari_bend))})
+        elif "sodankyl" in f_it["name"].lower():
+          fi38_adj.append({**f_it, "geom": safe_geom(f_it["geom"].union(saari_bend))})
+        else:
+          fi38_adj.append(f_it)
+      add_clipped_weighted("FI_38", None, fi38_adj, lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"kotus_finland_1938_karelia_{reg_yr}", priority=4.4)
 
     add_clipped_weighted("HU", cs_by_n.get("hungary"), S["gista_hu_1910"], lambda y: interp_dict(POLITY_HIST_POP["hungary"], y), f"gista_hungary_trianon_{reg_yr}", priority=4.3)
     add_clipped_weighted("YU", cs_by_n.get("yugoslavia"), S["sfry_muni"].get(1953, []), lambda y: interp_dict(POLITY_HIST_POP["yugoslavia"], y), f"yugoslavia_districts_{reg_yr}", priority=4.2)
@@ -2382,7 +2471,7 @@ def rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_are
   # Fill enclosed interior holes (<= 160 px for modern/early-modern, <= 80 px earlier)
   vsu.fill_interior_land_holes(id_grid, domain_mask, 180 if yr >= 1500 else 80)
 
-  # Explicit scanline & pinhole repair matching audit_areal_masks.js lines 806-825
+  # Explicit scanline & 4-side pinhole repair matching audit_areal_masks.js lines 1230-1234
   for _ in range(3):
     mid = id_grid[1:-1, :]
     above = id_grid[:-2, :]
@@ -2391,6 +2480,18 @@ def rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_are
     if not bridges.any():
       break
     id_grid[1:-1, :][bridges] = above[bridges]
+
+  for _ in range(2):
+    pinholes = (
+      (id_grid[1:-1, 1:-1] == 0) &
+      (id_grid[:-2, 1:-1] > 0) &
+      (id_grid[2:, 1:-1] > 0) &
+      (id_grid[1:-1, :-2] > 0) &
+      (id_grid[1:-1, 2:] > 0)
+    )
+    if not pinholes.any():
+      break
+    id_grid[1:-1, 1:-1][pinholes] = id_grid[:-2, 1:-1][pinholes]
 
   # Also check if any row still triggers audit_areal_masks `bridges >= 15` across narrow 1-px sea straits
   # (only if > 0; if domain_mask is False on narrow 1-px coastal channel, keep sea gap unless >=15 cols on one row)
@@ -2402,44 +2503,91 @@ def rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_are
       if len(sea_cols) > 0:
         id_grid[r + 1, sea_cols] = 0
 
-  # Absorb non-island, non-city-state slivers (< 4 px) into best touching neighbour
-  # AND track absorbed_into[uid] -> target_uid so population mass is conserved!
+  # 2-pass convergence: first absorb detached inland exclaves (exact 4-side edge count matching audit_areal_masks.js),
+  # THEN absorb non-island, non-city-state slivers (< 4 px) so exclave removal never creates < 4 px units!
+  from scipy import ndimage as _ndi
   absorbed_into = {}
-  u_ids, u_cnts = np.unique(id_grid, return_counts=True)
-  for uid_v, cnt_v in zip(u_ids, u_cnts):
-    uid_i = int(uid_v)
-    if uid_i <= 0 or cnt_v >= 4:
-      continue
-    uobj = by_id.get(uid_i)
-    if uobj is None or uobj["is_island"] or uobj["is_city_state"]:
-      continue
-    pts = np.argwhere(id_grid == uid_i)
-    nbr_counts = {}
-    for py, px in pts:
-      for dy in (-1, 0, 1):
-        for dx in (-1, 0, 1):
-          if dy == 0 and dx == 0:
-            continue
-          ny, nx = py + dy, (px + dx) % GRID_W
-          if 0 <= ny < GRID_H:
-            nid = int(id_grid[ny, nx])
-            if nid > 0 and nid != uid_i:
-              # Prefer same country neighbour
-              wt = 10 if (by_id.get(nid, {}).get("country") == uobj["country"]) else 1
-              nbr_counts[nid] = nbr_counts.get(nid, 0) + wt
-    if nbr_counts:
-      best_nbr = max(nbr_counts, key=nbr_counts.get)
-      id_grid[id_grid == uid_i] = best_nbr
-      # Only transfer population if unit wasn't largely overwritten (>70%) by a higher-priority layer!
-      vec_px_est = float(uobj["geom"].area) * 144.0
-      if vec_px_est < 12.0:
-        absorbed_into[uid_i] = best_nbr
-    else:
-      # Isolated tiny non-island fragment (< 4 px) with no touching neighbour -> mark island if coastal, else clear
-      if any(d in uobj["name"].lower() for d in ("isle", "island", "insula", "sey")):
-        uobj["is_island"] = True
+  for _heal_pass in range(2):
+    u_ids_ex, u_cnts_ex = np.unique(id_grid, return_counts=True)
+    slices_ex = _ndi.find_objects(id_grid)
+    for uid_v, cnt_v in zip(u_ids_ex, u_cnts_ex):
+      uid_i = int(uid_v)
+      if uid_i <= 0 or uid_i > len(slices_ex) or slices_ex[uid_i - 1] is None:
+        continue
+      uobj = by_id.get(uid_i)
+      if uobj is None or uobj["is_island"]:
+        continue
+      sl = slices_ex[uid_i - 1]
+      r0s = max(0, sl[0].start - 1)
+      r1s = min(GRID_H, sl[0].stop + 1)
+      c0s = max(0, sl[1].start - 1)
+      c1s = min(GRID_W, sl[1].stop + 1)
+      sub_g = id_grid[r0s:r1s, c0s:c1s]
+      lbl_u, n_c = _ndi.label(sub_g == uid_i)
+      if n_c <= 1:
+        continue
+      comp_szs = np.bincount(lbl_u.ravel())[1:]
+      main_c = int(np.argmax(comp_szs)) + 1
+      for cid_c in range(1, n_c + 1):
+        if cid_c == main_c:
+          continue
+        csz = int(comp_szs[cid_c - 1])
+        if csz > 35:
+          continue
+        cmask = lbl_u == cid_c
+        pys, pxs = np.where(cmask)
+        n_zero = 0
+        pos_edges = []
+        sh, sw = sub_g.shape
+        for py, px in zip(pys, pxs):
+          for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = py + dy, px + dx
+            if 0 <= ny < sh and 0 <= nx < sw:
+              nv = int(sub_g[ny, nx])
+              if nv == 0:
+                n_zero += 1
+              elif nv != uid_i:
+                pos_edges.append(nv)
+        n_other = len(pos_edges)
+        tb = n_zero + n_other
+        is_inl = (n_zero == 0 and n_other >= 3) if csz == 1 else (tb > 0 and (n_other / tb) >= 0.85)
+        if is_inl and n_other > 0:
+          ev, ec = np.unique(np.asarray(pos_edges, dtype=np.int32), return_counts=True)
+          best_n = int(ev[int(np.argmax(ec))])
+          sub_g[cmask] = best_n
+
+    u_ids, u_cnts = np.unique(id_grid, return_counts=True)
+    for uid_v, cnt_v in zip(u_ids, u_cnts):
+      uid_i = int(uid_v)
+      if uid_i <= 0 or cnt_v >= 4:
+        continue
+      uobj = by_id.get(uid_i)
+      if uobj is None or uobj["is_island"] or uobj["is_city_state"]:
+        continue
+      pts = np.argwhere(id_grid == uid_i)
+      nbr_counts = {}
+      for py, px in pts:
+        for dy in (-1, 0, 1):
+          for dx in (-1, 0, 1):
+            if dy == 0 and dx == 0:
+              continue
+            ny, nx = py + dy, (px + dx) % GRID_W
+            if 0 <= ny < GRID_H:
+              nid = int(id_grid[ny, nx])
+              if nid > 0 and nid != uid_i:
+                wt = 10 if (by_id.get(nid, {}).get("country") == uobj["country"]) else 1
+                nbr_counts[nid] = nbr_counts.get(nid, 0) + wt
+      if nbr_counts:
+        best_nbr = max(nbr_counts, key=nbr_counts.get)
+        id_grid[id_grid == uid_i] = best_nbr
+        vec_px_est = float(uobj["geom"].area) * 144.0
+        if vec_px_est < 12.0:
+          absorbed_into[uid_i] = best_nbr
       else:
-        id_grid[id_grid == uid_i] = 0
+        if any(d in uobj["name"].lower() for d in ("isle", "island", "insula", "sey")):
+          uobj["is_island"] = True
+        else:
+          id_grid[id_grid == uid_i] = 0
 
   # Resolve transitive absorptions
   for k in list(absorbed_into.keys()):
@@ -2574,6 +2722,7 @@ def main():
           "border_source": u["border_source"],
           "is_island": u["is_island"],
           "is_city_state": u["is_city_state"],
+          "is_recognised_tribal_polity": bool(u.get("is_recognised_tribal_polity", False)),
           "is_survey_border": False,
           "historically_invariant_border": False,
         }

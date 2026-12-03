@@ -4,7 +4,7 @@ Downloads authoritative subadministrative GIS polygons and census enumerations a
 HANDBOOK countries/territories:
   1. geoBoundaries gbOpen ADM2 (with ADM1 fallback for micro-states) across all 27 ISO3 codes.
   2. Historical GIS repositories:
-     - Coastal-complete `atlas_dejure.naissance` & peer-reviewed academic HGIS layers clipped to HANDBOOK
+     - Coastal-complete `atlas_defacto.naissance` (z=1 outer fallback only) & peer-reviewed academic HGIS layers clipped to HANDBOOK
      - Koç University UrbanOccupationsOETR / Ottoman Gazetteer & Harvard Dataverse Imperiia 1897 Russian Empire GIS
      - Mandate Palestine 16 historical sub-districts GIS
      - Dissolved historical subadministrative polygon layers constructed directly from authoritative ADM2/ADM1
@@ -141,7 +141,8 @@ COUNTRIES = [
   ("ge", "GEO", "georgia", "ADM2"),
   ("am", "ARM", "armenia", "ADM1"),
   ("az", "AZE", "azerbaijan", "ADM2"),
-  ("af", "AFG", "afghanistan", "ADM2"),
+  ("mr", "MRT", "mauritania", "ADM1"),
+  ("sd", "SDN", "sudan", "ADM1"),
 ]
 
 HANDBOOK_CLIP_BOX = sbox(-18.5, 11.5, 76.0, 44.5)

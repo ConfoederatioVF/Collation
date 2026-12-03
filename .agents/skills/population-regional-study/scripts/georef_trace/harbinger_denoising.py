@@ -108,7 +108,7 @@ def extract_clean_plate_footprint(arg0_hr_rgb, arg1_scale=1):
   edge_band[-eb:, :] = True
   edge_band[:, :eb] = True
   edge_band[:, -eb:] = True
-  nw_er = cv2.morphologyEx(non_white.astype(np.uint8), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8)) > 0
+  nw_er = cv2.morphologyEx(non_white.astype(np.uint8), cv2.MORPH_OPEN, np.ones((7, 7), np.uint8), borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
   non_white_clean = np.where(edge_band, nw_er, non_white)
   nl, lbl, st, _ = cv2.connectedComponentsWithStats(non_white_clean.astype(np.uint8), connectivity=8)
   if nl <= 1:
@@ -136,7 +136,7 @@ def extract_clean_plate_footprint(arg0_hr_rgb, arg1_scale=1):
     gap_x = max(0, cx - mx1, mx0 - cx1)
     gap_y = max(0, cy - my1, my0 - cy1)
     detached_far = max(gap_x, gap_y) >= edge_sep
-    if touches_edge and min(bw, bh) <= strip_min_w and detached_far:
+    if touches_edge and min(bw, bh) <= strip_min_w and (detached_far or ca < max(600, int(0.005 * max_area))):
       continue
     if inside_main or ca >= max(400, int(0.025 * max_area)):
       keep[ci] = True
@@ -408,10 +408,11 @@ def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_
     #Return statement
     return {"raw_txt_box": raw_txt_box, "text_glyph_mask": text_glyph_mask, "text_inpaint_mask": text_inpaint_mask}
 
-  #Function body — Upstream Harbinger.Segmentation adaptive Gaussian threshold (11, 2) + ink-gated contrast/colour cues
+  #Function body — Upstream Harbinger.Segmentation adaptive Gaussian threshold (11, 2) + thin-ink blackhat/colour cues
   gray = caches["gray"]
   prot_use = protected_border if protect_en else np.zeros((ch, cw), dtype=bool)
-  adapt_fg = cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, blk, c_val) > 0
+  ink_gate = caches["blackhat_ms"] >= 7.0
+  adapt_fg = (cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, blk, c_val) > 0) & ink_gate
   ink_fg = (caches["bg_lum_drop_med"] >= 12.0) & (caches["blackhat_ms"] >= 12.0)
   colour_fg = (caches["bg_lab_dist"] >= min_ink) & (caches["chroma_dev"] >= 16.0) & ((caches["bg_lum_drop"] >= 8.0) | (caches["blackhat_ms"] >= 8.0))
   glyph_cue = (adapt_fg | ink_fg | colour_fg) & active_alpha
@@ -420,6 +421,25 @@ def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_
   for item in boxes:
     pts = np.asarray(item["bbox"], dtype=np.int32)
     if pts.shape[0] < 3:
+      continue
+    (_, _), (rw_b, rh_b), _ = cv2.minAreaRect(pts.astype(np.float32))
+    r_short = float(min(rw_b, rh_b))
+    r_long = float(max(rw_b, rh_b))
+    ang_abs = abs(float(item.get("angle_deg", 0.0)))
+    prob_b = float(item.get("prob", 1.0))
+    txt_str = str(item.get("text") or "")
+    n_alpha = sum(ch_t.isalpha() for ch_t in txt_str)
+    n_alnum = sum(ch_t.isalnum() for ch_t in txt_str)
+    if n_alnum == 0:
+      continue
+    if ang_abs > 1.0:
+      if n_alpha == 0:
+        continue
+      if n_alpha <= 2 and (r_long >= 48.0 or r_short >= 32.0 or prob_b < 0.75):
+        continue
+      if (r_short >= 62.0 and n_alnum <= 4) or r_short >= 95.0:
+        continue
+    elif n_alnum <= 2 and r_short >= 65.0:
       continue
     bx0 = max(0, int(pts[:, 0].min()))
     by0 = max(0, int(pts[:, 1].min()))
@@ -762,7 +782,9 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
   symbol_mask, symbol_counts = detect_symbols_api(caches, active_alpha, symbol_cfg, arg3_scale=scale)
   river_mask = detect_rivers_mask(caches, active_alpha, river_cfg, arg3_scale=scale)
 
-  hole_mask = (ocr_res["text_inpaint_mask"] | symbol_mask | river_mask) & active_alpha
+  #Dilate symbol_mask by 2 px for Stage 0 Telea inpainting so 1-2 px black outline frames around capital squares/dots vanish cleanly
+  sym_inpaint = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~prot_use) if np.any(symbol_mask) else symbol_mask
+  hole_mask = (ocr_res["text_inpaint_mask"] | sym_inpaint | (river_mask & (~prot_use))) & active_alpha
   valid_src = active_alpha & (~hole_mask)
   if not np.any(valid_src) or not np.any(hole_mask):
     denoised_base_rgb = work_rgb.copy()

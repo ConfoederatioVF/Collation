@@ -1,7 +1,7 @@
 """Prepares cached HGIS geometry border-pools and census enumerations for INDUS.
 
 Outputs under `_shared/subadmin_hgis/`:
-  - `parsed/atlas_sa_cache.pkl` (atlas_dejure & atlas_defacto South Asia polities)
+  - `parsed/atlas_sa_cache.pkl` (atlas_defacto South Asia polities only; zero dual-atlas dejure)
   - `parsed/modern_geoms.pkl` (repaired modern & historical state/province/district polygons)
   - `enumerations/indus_enumerations.json` (Census of India 1881-2026, Pakistan, Bangladesh,
     Sri Lanka, Nepal, Bhutan, Maldives official enumerations & projections)
@@ -34,7 +34,6 @@ PARSED_DIR = SCRIPT_DIR / "parsed"
 ENUM_DIR = SCRIPT_DIR / "enumerations"
 CENSUS_CACHE = INDUS_DIR / "_shared/_census_cache"
 SHARED_GB = REGIONAL_DIR / "_shared/_gis_cache/global_municipal_boundaries"
-ATLAS_DEJURE_DIR = SVEA_ROOT / "saves/.cache/atlas_dejure"
 ATLAS_DEFACTO_DIR = SVEA_ROOT / "saves/.cache/atlas_defacto"
 
 PARSED_DIR.mkdir(parents=True, exist_ok=True)
@@ -138,11 +137,13 @@ def geom_intersects_indus_bbox(arg0_geom_dict):
 
 
 def parse_atlas_cache():
-  """Parses atlas_dejure and atlas_defacto South Asia polities into fast pickle."""
+  """Parses atlas_defacto South Asia polities into fast pickle (strictly no atlas_dejure)."""
   out_pkl = PARSED_DIR / "atlas_sa_cache.pkl"
   if out_pkl.exists():
-    print(f"[cache] Reusing {out_pkl}", flush=True)
-    return pickle.load(open(out_pkl, "rb"))
+    data = pickle.load(open(out_pkl, "rb"))
+    if "atlas_dejure" not in data:
+      print(f"[cache] Reusing {out_pkl}", flush=True)
+      return data
 
   from shapely.geometry import box
   sa_clip = box(60.0, -1.5, 99.0, 38.0)
@@ -155,7 +156,7 @@ def parse_atlas_cache():
   )
 
   result = {}
-  for layer_name, folder in [("atlas_dejure", ATLAS_DEJURE_DIR), ("atlas_defacto", ATLAS_DEFACTO_DIR)]:
+  for layer_name, folder in [("atlas_defacto", ATLAS_DEFACTO_DIR)]:
     polities = []
     for fn in sorted(os.listdir(folder)):
       if not fn.endswith(".ndjson"):

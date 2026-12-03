@@ -11,6 +11,7 @@ TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
 if TRACE_DIR not in sys.path:
   sys.path.insert(0, TRACE_DIR)
 
+import harbinger_config as hc  # noqa: E402
 import harbinger_line_ensemble as hle  # noqa: E402
 
 
@@ -89,8 +90,8 @@ def _extract_enclosed_stroke_faces(arg0_closed_strokes, arg1_active_alpha, arg2_
   return final_id
 
 
-def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, arg4_scale=1, arg5_bbox_lonlat=None, arg6_stroke_res=None, arg7_fill_boundary_anchors=None, arg8_border_frame=None):
-  """Executes independent Pathway 2 (stroke extraction, continue-through-raw bridges, border-frame enclosure & faces)."""
+def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, arg4_scale=1, arg5_bbox_lonlat=None, arg6_stroke_res=None, arg7_fill_boundary_anchors=None, arg8_border_frame=None, arg9_use_cuda=False):
+  """Executes independent Pathway 2 on denoised base + protected borders with curve-steered closure & border-frame enclosure."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   bbox_lonlat = arg5_bbox_lonlat
@@ -101,6 +102,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
   pre_res = arg6_stroke_res
   scale = max(1, int(arg4_scale))
   stage0 = arg2_stage0 or {}
+  use_cuda = bool(arg9_use_cuda)
 
   #Declare local instance variables.
   ch, cw = active_alpha.shape[:2]
@@ -128,20 +130,33 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       "stroke_wall_raw": empty,
     }
 
-  #Function body
+  #Function body — Extract strokes on Stage 0 denoised base (text/symbols/rivers already cleanly Telea-inpainted!)
   stroke_res = pre_res if isinstance(pre_res, dict) else hle.detect_stroke_ensemble_step1(caches, active_alpha, stroke_cfg, arg3_scale=scale, arg4_border_frame=border_frame)
-  stroke_wall_raw = stroke_res["stroke_wall_raw"] & active_alpha
   protected_border = stroke_res["protected_border_mask"] & active_alpha
   river_mask = (stage0.get("river_mask") > 0) & active_alpha
   symbol_mask = (stage0.get("symbol_mask") > 0) & active_alpha
-  text_sub_mask = (stage0.get("text_inpaint_mask") > 0) & (~protected_border) & active_alpha
+  sym_sub_mask = symbol_mask & (~protected_border)
+  txt_gl = (stage0.get("text_glyph_mask") > 0) & active_alpha
+  text_sub_mask = (cv2.dilate(txt_gl.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~protected_border) & active_alpha
   raw_txt_box = (stage0.get("raw_txt_box") > 0) & active_alpha
   riv_guard = _build_river_halo_guard(river_mask, caches)
+
+  den_rgb = stage0.get("denoised_base_rgb")
+  has_den = bool(den_rgb is not None and (np.any(txt_gl) or np.any(symbol_mask) or np.any(river_mask)))
+  if has_den:
+    den_caches = hc.compute_channel_caches(den_rgb, scale, cfg["text"]["blackhat_ksize"], arg3_use_cuda=use_cuda)
+    den_res = hle.detect_stroke_ensemble_step1(den_caches, active_alpha, stroke_cfg, arg3_scale=scale, arg4_border_frame=border_frame)
+  else:
+    den_caches = caches
+    den_res = stroke_res
+
+  stroke_wall_raw = (den_res["stroke_wall_raw"] | (stroke_res["stroke_wall_raw"] & protected_border)) & active_alpha
+  protected_border = (protected_border | den_res["protected_border_mask"]) & active_alpha
 
   bridge_zone = np.zeros((ch, cw), dtype=bool)
   allow_br = set(dotted_cfg["allow_bridges"])
   if "symbol" in allow_br or stroke_cfg["bridge_across_cities"]:
-    bridge_zone |= symbol_mask
+    bridge_zone |= cv2.dilate(symbol_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
   if "text" in allow_br or stroke_cfg["bridge_across_text"]:
     bridge_zone |= cv2.dilate(raw_txt_box.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
   if "river" in allow_br or stroke_cfg["bridge_across_rivers"]:
@@ -154,20 +169,29 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
   dotted_stats = []
 
   if stroke_mode in ("colour_ranges", "hybrid"):
-    for r_i, m_raw in stroke_res["named_stroke_items"]:
-      m_i = m_raw.copy() & active_alpha
-      if bool(r_i.get("exclude_blue_rivers", river_cfg["mode"] != "off")):
-        m_i &= ~riv_guard
-      if bool(r_i.get("exclude_ocr_glyphs", stroke_cfg["ignore_ocr_text_boxes"])):
-        m_i &= ~text_sub_mask
-      if bool(r_i.get("exclude_symbols", r_i.get("exclude_city_rings", True))):
-        m_i &= ~symbol_mask
+    den_named = den_res["named_stroke_items"]
+    for idx_r, (r_i, m_raw) in enumerate(stroke_res["named_stroke_items"]):
+      ex_riv = bool(r_i.get("exclude_blue_rivers", river_cfg["mode"] != "off"))
+      ex_txt = bool(r_i.get("exclude_ocr_glyphs", stroke_cfg["ignore_ocr_text_boxes"]))
+      ex_sym = bool(r_i.get("exclude_symbols", r_i.get("exclude_city_rings", True)))
+      if has_den and ex_riv and ex_txt and ex_sym and idx_r < len(den_named):
+        m_den = den_named[idx_r][1] & active_alpha
+        m_i = (m_den | (m_raw & protected_border)) & active_alpha
+        c_rule = den_caches
+      else:
+        m_i = m_raw.copy() & active_alpha
+        if ex_riv:
+          m_i &= ~riv_guard
+        if ex_txt:
+          m_i &= ~text_sub_mask
+        if ex_sym:
+          m_i &= ~sym_sub_mask
+        c_rule = caches
       if not np.any(m_i):
         continue
       if dotted_cfg["enabled"] and bool(r_i.get("close_dotted_edges", True)):
-        #Green bridges continue through raw lines of all rules and stop only on another bridge, coast, border frame, or fill anchor
         cp_i, br_i, st_i = hle.point_to_repair_close_edges(
-          m_i, fill_anchors, active_alpha, bridge_zone, caches, r_i, dotted_cfg,
+          m_i, fill_anchors, active_alpha, bridge_zone, c_rule, r_i, dotted_cfg,
           arg7_bbox_lonlat=bbox_lonlat, arg8_border_frame=border_frame, arg9_existing_bridges=bridge_mask,
         )
         closed_strokes |= m_i | br_i | (cp_i & (~fill_anchors))
@@ -177,17 +201,22 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
         closed_strokes |= m_i
 
   if stroke_mode in ("hybrid", "all"):
-    ca_m = stroke_res["catchall_stroke_mask"].copy() & active_alpha
-    if river_cfg["mode"] != "off":
-      ca_m &= ~riv_guard
-    if stroke_cfg["ignore_ocr_text_boxes"]:
-      ca_m &= ~text_sub_mask
-    ca_m &= ~symbol_mask
+    if has_den and stroke_cfg["ignore_ocr_text_boxes"]:
+      ca_m = (den_res["catchall_stroke_mask"] | (stroke_res["catchall_stroke_mask"] & protected_border)) & active_alpha
+      c_ca = den_caches
+    else:
+      ca_m = stroke_res["catchall_stroke_mask"].copy() & active_alpha
+      if river_cfg["mode"] != "off":
+        ca_m &= ~riv_guard
+      if stroke_cfg["ignore_ocr_text_boxes"]:
+        ca_m &= ~text_sub_mask
+      ca_m &= ~sym_sub_mask
+      c_ca = caches
     if np.any(ca_m):
       ca_cfg = stroke_cfg["catch_all"]
       if dotted_cfg["enabled"]:
         cp_ca, br_ca, st_ca = hle.point_to_repair_close_edges(
-          ca_m, fill_anchors, active_alpha, bridge_zone, caches, ca_cfg, dotted_cfg,
+          ca_m, fill_anchors, active_alpha, bridge_zone, c_ca, ca_cfg, dotted_cfg,
           arg7_bbox_lonlat=bbox_lonlat, arg8_border_frame=border_frame, arg9_existing_bridges=bridge_mask,
         )
         closed_strokes |= ca_m | br_ca | (cp_ca & (~fill_anchors))

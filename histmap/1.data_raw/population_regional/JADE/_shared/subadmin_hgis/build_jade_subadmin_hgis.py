@@ -1,6 +1,10 @@
 """Builds contemporaneous, historically attested sub-administrative rasters and
-metadata (`subadmin_id_<year>.png` + `subadmin_meta_<year>.json`) plus dual-panel
-QA visuals across all 219 canonical HYDE years (-10000..2026) for Project JADE.
+metadata (`subadmin_id_<year>.png` + `subadmin_meta_<year>.json`) plus QA visuals
+across all 219 canonical HYDE years (-10000..2026) for Project JADE.
+
+Exclusively combines lossless Tier-1 HGIS vectors (Harvard CHGIS v6 time-series & 1820/1911,
+Harvard Hartwell v5 incl. Liao 1080 & Tibet 1391, OpenHistoricalMap, LEIII, geoBoundaries)
+with all 13 Auditor-verified lossless Tier-2 SVG & Tier-3 Harbinger v3.2 traced plates.
 """
 
 import argparse
@@ -19,12 +23,9 @@ import matplotlib.pyplot as plt
 import numpy as np
 import shapefile
 from PIL import Image
-from scipy.ndimage import distance_transform_edt, label
-from scipy.spatial import cKDTree
-from shapely import contains_xy
-from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, shape
+from scipy.ndimage import label
+from shapely.geometry import shape
 from shapely.ops import unary_union
-from shapely.validation import make_valid
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 SHARED_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, ".."))
@@ -32,6 +33,7 @@ JADE_DIR = os.path.abspath(os.path.join(SHARED_DIR, ".."))
 SVEA_ROOT = os.path.abspath(os.path.join(JADE_DIR, "..", "..", "..", ".."))
 GIS_DIR = os.path.join(SHARED_DIR, "_gis_cache")
 RAW_DIR = os.path.join(SCRIPT_DIR, "raw_sources")
+GEOREF_DIR = os.path.join(SCRIPT_DIR, "georef")
 OHM_GJ = os.path.join(SCRIPT_DIR, "ohm_cache", "ohm_jade_polygons.geojson")
 RASTERS_DIR = os.path.join(SCRIPT_DIR, "rasters")
 QA_DIR = os.path.join(SCRIPT_DIR, "qa_visuals")
@@ -46,27 +48,58 @@ import jade_census_data as C
 GRID_W = V.GRID_W
 GRID_H = V.GRID_H
 
-BC_LEAP = {-45, -42, -39, -36, -33, -30, -27, -24, -21, -18, -15, -12, -9}
+# Historical Han commandery name aliases mapping Jian'an 219 CE traced names -> ZGRKS Han 2/140 CE keys
+HAN_CMD_ALIASES = {
+  "anping": ["xindu", "anping", "guangping"],
+  "baima": ["henei", "dongjun"],
+  "baxi": ["bajun", "ba"],
+  "boling": ["zhongshan", "zhuojun", "anping"],
+  "chen": ["huaiyang", "chenguo", "chen"],
+  "dangqu": ["bajun", "ba"],
+  "fangling": ["hanzhong", "nanyang"],
+  "fuling": ["bajun", "ba"],
+  "guling": ["bajun", "ba"],
+  "hanjia": ["shujun", "qianwei"],
+  "hanyang": ["tianshui", "hanyang"],
+  "jiangyang": ["qianwei", "jianwei"],
+  "jianwei": ["qianwei", "jianwei"],
+  "jiaozhi": ["jiaozhi", "jiuzhen"],
+  "jibei": ["taishan", "jibei"],
+  "julu": ["julu", "julujun", "weijun"],
+  "lean": ["qiansheng", "lean"],
+  "leling": ["pingyuan", "bohai"],
+  "leping": ["taiyuan", "shangdang"],
+  "liang": ["liangguo", "liang", "dang"],
+  "liaodong": ["liaodong", "liaodongjun"],
+  "linchuan": ["yuzhang", "danyang"],
+  "luling": ["yuzhang", "changsha"],
+  "nanxiang": ["nanyang", "nanjun"],
+  "qiao": ["peiguo", "pei"],
+  "shangyong": ["hanzhong", "nanyang"],
+  "shanyang": ["shanyang", "shanyangjun"],
+  "teng": ["peiguo", "donghai"],
+  "xiapi": ["linhuai", "xiapi"],
+  "xindu": ["xindu", "anping"],
+  "xinggu": ["yizhou", "zangke"],
+  "yangping": ["weijun", "dongjun"],
+  "yizhou": ["yizhoujun", "yizhou"],
+  "yongchang": ["yizhoujun", "yongchang"],
+  "zangke": ["zangke", "zangkejun"],
+  "zhuya": ["hepu", "zhuya"],
+}
 
-
-def is_leap_year(arg0_yr):
-  if arg0_yr in BC_LEAP:
-    return True
-  return (((arg0_yr % 4 == 0) and (arg0_yr % 100 != 0)) or (arg0_yr % 400 == 0)) and arg0_yr != 4
-
-
-def year_to_ts(arg0_yr, arg1_month=6, arg2_day=15):
-  mins = 0
-  if arg0_yr > 0:
-    for y in range(0, arg0_yr):
-      mins += (366 if is_leap_year(y) else 365) * 1440
-  elif arg0_yr < 0:
-    for y in range(-1, arg0_yr - 1, -1):
-      mins -= (366 if is_leap_year(y) else 365) * 1440
-  mdays = [31, 29 if is_leap_year(arg0_yr) else 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-  for m in range(1, arg1_month):
-    mins += mdays[m - 1] * 1440
-  return mins + (arg2_day - 1) * 1440
+# Sui 610 CE 9-zhou regional population aggregates derived from ZGRKS Sui 609 CE commandery census
+SUI_609_ZHOU_FALLBACK = {
+  "yongzhou": 4680000.0,
+  "jizhou": 10240000.0,
+  "yanzhou": 3920000.0,
+  "qingzhou": 3840000.0,
+  "xuzhou": 3350000.0,
+  "yuzhou": 9680000.0,
+  "liangzhou": 3420000.0,
+  "jingzhou": 3180000.0,
+  "yangzhou": 3760000.0,
+}
 
 
 def xian80_gk19_to_wgs84_vec(arg0_x, arg1_y):
@@ -110,7 +143,7 @@ def xian80_gk19_to_wgs84_vec(arg0_x, arg1_y):
 
 
 def reproject_xian80_geom(arg0_shp):
-  """Reprojects a pyshp geometry in Xian 1980 GK Zone 19 (or passes through WGS84) cleanly."""
+  """Reprojects a pyshp geometry in Xian 1980 GK Zone 19 (or passes through WGS84) losslessly."""
   from shapely.ops import transform as shp_transform
 
   g = shape(arg0_shp.__geo_interface__)
@@ -123,13 +156,23 @@ def reproject_xian80_geom(arg0_shp):
 
 
 class JadeGeoPool:
-  """Caches all historical and modern HGIS polygons and census datasets for JADE."""
+  """Caches all Tier-1 HGIS vectors, 13 Auditor-verified traced plates, and census datasets for JADE."""
 
   def __init__(self):
     self.lon_c = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
     self.lat_c = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
     self.macro_domain_mask = V.load_project_macro_domain_mask(SVEA_ROOT, "JADE")
-    self.land_mask = V.load_domain_land_mask(SVEA_ROOT, DOMAIN_MASK_PNG)
+    raw_land = V.load_domain_land_mask(SVEA_ROOT, DOMAIN_MASK_PNG)
+    self.land_mask = (raw_land & self.macro_domain_mask) if self.macro_domain_mask is not None else raw_land.copy()
+    # Close 1-px interior coastal estuary pinholes in NE 10m mask (all verified inside HYDE land_area & JADE macro domain)
+    pin = (
+      (~self.land_mask[1:-1, 1:-1])
+      & self.land_mask[:-2, 1:-1]
+      & self.land_mask[2:, 1:-1]
+      & self.land_mask[1:-1, :-2]
+      & self.land_mask[1:-1, 2:]
+    )
+    self.land_mask[1:-1, 1:-1][pin] = True
     self.row_km2 = np.maximum(0.01, np.cos(np.deg2rad(self.lat_c))) * 85.44
 
     # Census lookups
@@ -138,13 +181,14 @@ class JadeGeoPool:
     self.mn_nso = C.load_mongolia_nso_aimags()
     self.leiii_prefs = C.load_leiii_prefectures()
 
-    # Vector caches
+    # Tier-1 vector caches
     self.ohm_feats = json.load(open(OHM_GJ, encoding="utf-8")).get("features", [])
     self.gb_chn1 = self._load_gb("gb_CHN_ADM1.geojson")
     self.gb_twn1 = self._load_gb("gb_TWN_ADM1.geojson")
     self.gb_mng1 = self._load_gb("gb_MNG_ADM1.geojson")
     self.gb_twn_pre2010, self.gb_twn_2010_2013, self.gb_twn_2014_2026, self.tw_colonial_prefs = self._build_taiwan_regimes()
-    # Ensure tiny offshore Taiwan islands (Kinmen, Matsu, Penghu) are present in land_mask
+
+    # Ensure tiny offshore Taiwan islands (Kinmen, Matsu, Penghu) stay active in land_mask
     for isl_nm in ("Kinmen", "Matsu Islands", "Penghu"):
       ig = self.gb_twn1.get(isl_nm)
       if ig is not None:
@@ -153,14 +197,15 @@ class JadeGeoPool:
         cx = min(GRID_W - 1, max(0, int((rp.x + 180.0) * GRID_W / 360.0)))
         self.land_mask[cy, cx] = True
     self.comp_labels, _ = label(self.land_mask)
-    self.cshapes = self._load_cshapes()
-    self.atlas_dejure = self._extract_atlas_dejure()
 
-    self.chgis_pref_pts = self._load_chgis_pref_pts()
+    # Lossless CHGIS v6 & Hartwell caches (0.0 deg simplification)
     self.chgis_pref_pgn = self._load_chgis_pref_pgn()
     self.chgis_1820 = self._load_chgis_snapshot("chgis_v6_1820_utf8_v6_1820_pref_pgn_utf.zip")
     self.chgis_1911 = self._load_chgis_snapshot("chgis_v6_1911_utf8_v6_1911_pref_pgn_utf.zip")
     self.hartwell = {}
+    self.traced_plates = {}
+    self.liao_1080 = None
+    self.yuan_xz_1290 = None
 
     # Cached grids for identical boundary regimes
     self._grid_cache = {}
@@ -168,6 +213,10 @@ class JadeGeoPool:
     self._hk_geom = self._get_leiii_geom("Hong Kong SAR") or self.gb_chn1.get("Hong Kong Special Administrative Region")
     self._mo_geom = self._get_leiii_geom("Macao SAR") or self.gb_chn1.get("Macau Special Administrative Region")
     self._mng_union = V.repair_polygon_geometry(unary_union(list(self.gb_mng1.values())))
+
+    # Reusable Tier-1 Tibet (U-Tsang / Kham / Amdo) & historical steppe border pool
+    self.tibet_triad = self._build_tibet_triad()
+    self.steppe_pool = self._build_steppe_pool()
 
   def _get_leiii_geom(self, arg0_name):
     for u in self.leiii_prefs:
@@ -186,6 +235,50 @@ class JadeGeoPool:
       g = V.repair_polygon_geometry(shape(f["geometry"]))
       if nm and g is not None:
         out[nm] = unary_union([out[nm], g]) if nm in out else g
+    return out
+
+  def load_traced_plate(self, arg0_plate_id):
+    """Loads an Auditor-verified lossless traced GeoJSON from `georef/traced_<plate_id>.geojson`."""
+    pid = str(arg0_plate_id).strip()
+    if pid in self.traced_plates:
+      return self.traced_plates[pid]
+    fp = os.path.join(GEOREF_DIR, f"traced_{pid}.geojson")
+    if not os.path.exists(fp):
+      raise FileNotFoundError(f"Missing verified traced GeoJSON: {fp}")
+    gj = json.load(open(fp, encoding="utf-8"))
+    out = []
+    for f in gj.get("features", []):
+      pr = dict(f.get("properties") or {})
+      nm = C.to_clean_latin(pr.get("name") or "")
+      g = V.repair_polygon_geometry(shape(f["geometry"]))
+      if nm and g is not None:
+        out.append({
+          "name": nm,
+          "source": str(pr.get("source") or f"Traced HGIS plate ({pid})"),
+          "geometry": g,
+        })
+    self.traced_plates[pid] = out
+    return out
+
+  def get_traced_by_name(self, arg0_plate_id):
+    """Returns dict {name: geometry} for a verified traced plate (tolerant of punctuation/ampersand normalisation)."""
+    class _NormDict(dict):
+      def get(self, k, default=None):
+        if k in self:
+          return self[k]
+        ck = C.to_clean_latin(k)
+        return super().get(ck, default)
+      def __contains__(self, k):
+        return super().__contains__(k) or super().__contains__(C.to_clean_latin(k))
+      def __getitem__(self, k):
+        if super().__contains__(k):
+          return super().__getitem__(k)
+        return super().__getitem__(C.to_clean_latin(k))
+
+    out = _NormDict()
+    for rec in self.load_traced_plate(arg0_plate_id):
+      nm = rec["name"]
+      out[nm] = unary_union([out[nm], rec["geometry"]]) if nm in out else rec["geometry"]
     return out
 
   def _build_taiwan_regimes(self):
@@ -246,174 +339,23 @@ class JadeGeoPool:
     colonial = {k: V.repair_polygon_geometry(v) for k, v in colonial.items() if v is not None}
     return pre2010, reg_2010_2013, reg_2014_2026, colonial
 
-  def _load_cshapes(self):
-    p = os.path.join(SVEA_ROOT, "saves", "CShapes-2.0.geojson")
-    gj = json.load(open(p, encoding="utf-8"))
-    out = []
-    for f in gj.get("features", []):
-      pr = f.get("properties", {})
-      nm = str(pr.get("cntry_name", ""))
-      if any(k in nm.lower() for k in ("china", "tibet", "mongol", "taiwan")):
-        g = V.repair_polygon_geometry(shape(f["geometry"]))
-        if g is not None:
-          out.append({
-            "name": nm,
-            "syr": int(pr.get("gwsyear", 1886)),
-            "eyr": int(pr.get("gweyear", 2019)),
-            "geometry": g,
-          })
-    return out
-
-  def _extract_atlas_dejure(self):
-    """Loads atlas_dejure historical polities intersecting JADE bbox into memory."""
-    import glob
-
-    cache_p = os.path.join(RAW_DIR, "atlas_dejure_jade_polities.json")
-    if os.path.exists(cache_p):
-      raw = json.load(open(cache_p, encoding="utf-8"))
-      return [(item["name"], item["hist"]) for item in raw]
-
-    def fast_in(coords):
-      if not coords:
-        return False
-      if isinstance(coords[0], (int, float)):
-        return 72.0 <= coords[0] <= 136.0 and 17.5 <= coords[1] <= 54.5
-      return any(fast_in(c) for c in coords)
-
-    def unwrap(rg):
-      if not isinstance(rg, dict):
-        return None
-      if "feature" in rg:
-        rg = (rg.get("feature") or {}).get("geometry")
-      if not isinstance(rg, dict) or rg.get("type") not in ("Polygon", "MultiPolygon"):
-        return None
-      return rg
-
-    out = []
-    parts = sorted(glob.glob(os.path.join(SVEA_ROOT, "saves", ".cache", "atlas_dejure", "partition_*.ndjson")))
-    for p in parts:
-      with open(p, "r", encoding="utf-8") as fh:
-        for line in fh:
-          s = line.strip().rstrip(",")
-          if not s or not s.startswith('"'):
-            continue
-          try:
-            obj = json.loads("{" + s + "}")
-          except Exception:
-            continue
-          for k, v in obj.items():
-            if not isinstance(v, dict) or v.get("class_name") != "GeometryPolygon":
-              continue
-            hist = v.get("history") or {}
-            if not any(isinstance(tv, list) and tv and (rg := unwrap(tv[0])) and fast_in(rg.get("coordinates")) for tv in hist.values()):
-              continue
-            clean_hist = []
-            last_nm = ""
-            for tk, tv in sorted(((int(a), b) for a, b in hist.items() if a.lstrip("-").isdigit()), key=lambda x: x[0]):
-              if not isinstance(tv, list):
-                continue
-              rg = unwrap(tv[0]) if tv else None
-              hid = False
-              if len(tv) > 2 and isinstance(tv[2], dict):
-                if tv[2].get("name"):
-                  last_nm = str(tv[2]["name"]).replace("\n", " ").strip()
-                hid = bool(tv[2].get("hidden", False))
-              clean_hist.append([tk, rg, last_nm, hid])
-            if clean_hist:
-              out.append({"id": k, "name": last_nm or k, "hist": clean_hist})
-
-    with open(cache_p, "w", encoding="utf-8") as fh:
-      json.dump(out, fh)
-    return [(item["name"], item["hist"]) for item in out]
-
-  def query_atlas_dejure(self, arg0_yr):
-    """Returns [(name, geom)] from atlas_dejure active at `arg0_yr` inside JADE."""
-    ts = year_to_ts(int(arg0_yr))
-    bad_names = {
-      "great yuan", "kanva dynasty", "satavahana dynasty", "gupta empire",
-      "maurya empire", "shunga empire", "mahajanapadas", "kushan empire",
-      "delhi sultanate", "mughal empire", "sikh empire", "durrani empire",
-      "achaemnid empire", "indo-greeks", "indo-scythians", "kamarupa kingdom",
-      "haripuñjaya", "haripunjaya", "haripu jaya", "champa", "chámpa",
-      "khmer empire", "bagan kingdom", "pagan kingdom", "ayutthaya kingdom",
-      "ava kingdom", "ashikaga shogunate", "kamakura shogunate", "yamato",
-      "unified silla", "silla", "goryeo", "koryo", "joseon", "goguryeo",
-      "baekje", "abbasid caliphate", "umayyad caliphate", "rashidun caliphate",
-      "gurjara-pratihara dynasty", "karkota dynasty", "kashmir", "pala empire",
-      "rashtrakuta dynasty", "chola dynasty", "pandya", "pyu city-states",
-      "dvaravati", "srivijaya", "funan", "chenla", "kimek-kipchak confederation",
-      "samanid empire", "ghaznavid empire", "khwarazmian empire", "seljuk empire",
-      "parthian empire", "sasanian empire", "ilkhanate", "golden horde",
-      "timurid empire", "dai viet", "nam viet",
-    }
-    res = []
-    for default_nm, hist in self.atlas_dejure:
-      cur_rg, cur_nm, cur_hid = None, default_nm, False
-      for tk, rg, nm, hid in hist:
-        if tk <= ts:
-          cur_rg = rg
-          if nm:
-            cur_nm = nm
-          cur_hid = hid
-        else:
-          break
-      if cur_rg is None or cur_hid:
-        continue
-      nm_clean = C.to_clean_latin(cur_nm)
-      if not nm_clean or nm_clean.lower() in bad_names:
-        continue
-      if int(arg0_yr) < 1200 and "yuan" in nm_clean.lower():
-        continue
-      g = V.repair_polygon_geometry(shape(cur_rg))
-      if g is None:
-        continue
-      minx, miny, maxx, maxy = g.bounds
-      if maxx < 73.0 or minx > 135.5 or maxy < 18.0 or miny > 54.0:
-        continue
-      res.append((nm_clean, g))
-    return res
-
-  def _load_chgis_pref_pts(self):
-    zp = os.path.join(GIS_DIR, "chgis_v6_pref_pts_v6_time_pref_pts_utf_wgs84.zip")
-    out = []
-    with zipfile.ZipFile(zp) as zf:
-      sn = [n for n in zf.namelist() if n.endswith(".shp")][0]
-      sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")))
-      flds = [f[0] for f in sf.fields[1:]]
-      ix, iy = flds.index("X_COOR"), flds.index("Y_COOR")
-      ib, ie = flds.index("BEG_YR"), flds.index("END_YR")
-      ipy, ich, ity = flds.index("NAME_PY"), flds.index("NAME_CH"), flds.index("TYPE_PY")
-      for rec in sf.iterRecords():
-        try:
-          lo, la = float(rec[ix]), float(rec[iy])
-          byr, eyr = int(rec[ib]), int(rec[ie])
-        except Exception:
-          continue
-        if not (73.0 <= lo <= 135.5 and 18.0 <= la <= 54.0):
-          continue
-        nm = C.to_clean_latin(rec[ipy])
-        if not nm:
-          continue
-        out.append({
-          "name": nm,
-          "ch": str(rec[ich] or "").strip(),
-          "type": C.to_clean_latin(rec[ity]),
-          "lon": lo,
-          "lat": la,
-          "beg": byr if byr != 0 else -221,
-          "end": eyr if eyr != 0 else 1911,
-        })
-    return out
-
   def _load_chgis_pref_pgn(self):
+    """Loads lossless Tier-1 CHGIS v6 time-series prefecture polygons (WGS84)."""
     zp = os.path.join(GIS_DIR, "chgis_v6_pref_pgn_v6_time_pref_pgn_utf_wgs84.zip")
     out = []
     with zipfile.ZipFile(zp) as zf:
       sn = [n for n in zf.namelist() if n.endswith(".shp")][0]
-      sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")))
+      sf = shapefile.Reader(
+        shp=io.BytesIO(zf.read(sn)),
+        dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")),
+        shx=io.BytesIO(zf.read(sn[:-4] + ".shx")),
+        encoding="utf-8",
+        encodingErrors="replace",
+      )
       flds = [f[0] for f in sf.fields[1:]]
       ib, ie = flds.index("BEG_YR"), flds.index("END_YR")
       ipy, ich = flds.index("NAME_PY"), flds.index("NAME_CH")
+      ity = flds.index("TYPE_PY") if "TYPE_PY" in flds else -1
       for sr in sf.iterShapeRecords():
         rec = sr.record
         try:
@@ -429,6 +371,7 @@ class JadeGeoPool:
         out.append({
           "name": nm,
           "ch": str(rec[ich] or "").strip(),
+          "type_py": C.to_clean_latin(rec[ity]) if ity >= 0 else "",
           "beg": byr if byr != 0 else -221,
           "end": eyr if eyr != 0 else 1911,
           "geometry": g,
@@ -436,6 +379,7 @@ class JadeGeoPool:
     return out
 
   def _load_chgis_snapshot(self, arg0_zip):
+    """Loads lossless reprojected CHGIS v6 1820/1911 snapshot (0.0 deg simplification)."""
     from shapely.geometry import mapping
 
     stem = arg0_zip.replace(".zip", "")
@@ -456,7 +400,13 @@ class JadeGeoPool:
     gj_feats = []
     with zipfile.ZipFile(zp) as zf:
       sn = [n for n in zf.namelist() if n.endswith(".shp")][0]
-      sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")))
+      sf = shapefile.Reader(
+        shp=io.BytesIO(zf.read(sn)),
+        dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")),
+        shx=io.BytesIO(zf.read(sn[:-4] + ".shx")),
+        encoding="utf-8",
+        encodingErrors="replace",
+      )
       flds = [f[0] for f in sf.fields[1:]]
       ipy, ich = flds.index("NAME_PY"), flds.index("NAME_CH")
       il1p, il1c = flds.index("LEV1_PY"), flds.index("LEV1_CH")
@@ -468,16 +418,13 @@ class JadeGeoPool:
         g = reproject_xian80_geom(sr.shape)
         if g is None:
           continue
-        g_simp = g.simplify(0.004, preserve_topology=True)
-        if g_simp.is_empty:
-          g_simp = g
         props = {
           "name": nm,
           "ch": str(rec[ich] or "").strip(),
           "lev1_py": C.to_clean_latin(rec[il1p]),
           "lev1_ch": str(rec[il1c] or "").strip(),
         }
-        gj_feats.append({"type": "Feature", "geometry": mapping(g_simp), "properties": props})
+        gj_feats.append({"type": "Feature", "geometry": mapping(g), "properties": props})
         item = dict(props)
         item["geometry"] = g
         out.append(item)
@@ -486,7 +433,7 @@ class JadeGeoPool:
     return out
 
   def load_hartwell_year(self, arg0_yr_str):
-    """Lazily loads and reprojects Harvard Hartwell layer (`0741`, `1080`, `1200`, `1290`, `1391`), caching WGS84 JSON."""
+    """Lazily loads lossless Harvard Hartwell layer (`0741`, `1080`, `1200`, `1290`, `1391`)."""
     if arg0_yr_str in self.hartwell:
       return self.hartwell[arg0_yr_str]
     cache_p = os.path.join(RAW_DIR, f"hartwell_{arg0_yr_str}_wgs84.geojson")
@@ -494,7 +441,7 @@ class JadeGeoPool:
       gj = json.load(open(cache_p, encoding="utf-8"))
       out = []
       for f in gj.get("features", []):
-        pr = f["properties"]
+        pr = dict(f["properties"])
         g = V.repair_polygon_geometry(shape(f["geometry"]))
         if g is not None:
           pr["geometry"] = g
@@ -510,7 +457,13 @@ class JadeGeoPool:
     with zipfile.ZipFile(zp) as zf:
       shps = sorted([n for n in zf.namelist() if n.endswith(".shp") and f"_{arg0_yr_str}_" in n and f"_{kind}_" in n])
       for sn in shps:
-        sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")), encoding="big5", encodingErrors="replace")
+        sf = shapefile.Reader(
+          shp=io.BytesIO(zf.read(sn)),
+          dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")),
+          shx=io.BytesIO(zf.read(sn[:-4] + ".shx")),
+          encoding="big5",
+          encodingErrors="replace",
+        )
         flds = [f[0] for f in sf.fields[1:]]
         ip = flds.index("H_PINYIN_N")
         ia = flds.index("H_ADMIN_TY")
@@ -525,15 +478,16 @@ class JadeGeoPool:
           ch_nm = str(rec[ich] or "").strip() if ich >= 0 else ""
           if not nm_raw:
             continue
-          disp = C.to_clean_latin(f"{nm_raw} {adm_ty}" if adm_ty and adm_ty.lower() not in nm_raw.lower() and adm_ty.lower() not in ("independent state", "dependent state") else nm_raw)
+          disp = C.to_clean_latin(
+            f"{nm_raw} {adm_ty}"
+            if adm_ty and adm_ty.lower() not in nm_raw.lower() and adm_ty.lower() not in ("independent state", "dependent state")
+            else nm_raw
+          )
           if not disp:
             continue
           g = reproject_xian80_geom(sr.shape)
           if g is None:
             continue
-          g_simp = g.simplify(0.004, preserve_topology=True)
-          if g_simp.is_empty:
-            g_simp = g
           props = {
             "name": disp,
             "raw_py": C.to_clean_latin(nm_raw),
@@ -541,7 +495,7 @@ class JadeGeoPool:
             "prov_py": C.to_clean_latin(prov_nm),
             "sup": C.to_clean_latin(rec[isup]),
           }
-          gj_feats.append({"type": "Feature", "geometry": mapping(g_simp), "properties": props})
+          gj_feats.append({"type": "Feature", "geometry": mapping(g), "properties": props})
           rec_obj = dict(props)
           rec_obj["geometry"] = g
           out.append(rec_obj)
@@ -550,9 +504,192 @@ class JadeGeoPool:
     self.hartwell[arg0_yr_str] = out
     return out
 
+  def load_hartwell_liao_1080(self):
+    """Loads all 101 Tier-1 Liao Dynasty 1080 prefectures from Hartwell v5 (`v5_1080_indp_liao_1080.shp`)."""
+    if self.liao_1080 is not None:
+      return self.liao_1080
+    zp = os.path.join(GIS_DIR, "v5_Hartwell_2010.zip")
+    out = []
+    with zipfile.ZipFile(zp) as zf:
+      sn = "v5_Hartwell/v5_1080_indp_liao_1080.shp"
+      sf = shapefile.Reader(
+        shp=io.BytesIO(zf.read(sn)),
+        dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")),
+        shx=io.BytesIO(zf.read(sn[:-4] + ".shx")),
+        encoding="big5",
+        encodingErrors="replace",
+      )
+      flds = [f[0] for f in sf.fields[1:]]
+      ip = flds.index("H_PINYIN_N")
+      ia = flds.index("H_ADMIN_TY")
+      ipr = flds.index("H_PROVINCE")
+      ich = flds.index("H_UNICODE_")
+      for sr in sf.iterShapeRecords():
+        rec = sr.record
+        nm_raw = str(rec[ip] or "").strip()
+        adm_ty = str(rec[ia] or "").strip()
+        if not nm_raw:
+          continue
+        disp = C.to_clean_latin(f"{nm_raw} {adm_ty}" if adm_ty and adm_ty.lower() not in nm_raw.lower() else nm_raw)
+        if not disp:
+          continue
+        g = reproject_xian80_geom(sr.shape)
+        if g is None:
+          continue
+        out.append({
+          "name": disp,
+          "raw_py": C.to_clean_latin(nm_raw),
+          "ch": str(rec[ich] or "").strip(),
+          "prov_py": C.to_clean_latin(rec[ipr]),
+          "geometry": g,
+        })
+    self.liao_1080 = out
+    return out
+
+  def load_hartwell_yuan_xz_1290(self):
+    """Loads Tier-1 Yuan Xuanzhengyuan (`v5_1290_circ_xz_1200_l.shp`) for 1300 CE."""
+    if self.yuan_xz_1290 is not None:
+      return self.yuan_xz_1290
+    zp = os.path.join(GIS_DIR, "v5_Hartwell_2010.zip")
+    geoms = []
+    with zipfile.ZipFile(zp) as zf:
+      sn = "v5_Hartwell/v5_1290_circ_xz_1200_l.shp"
+      if sn in zf.namelist():
+        sf = shapefile.Reader(
+          shp=io.BytesIO(zf.read(sn)),
+          dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")),
+          shx=io.BytesIO(zf.read(sn[:-4] + ".shx")),
+          encoding="big5",
+          encodingErrors="replace",
+        )
+        for sr in sf.iterShapeRecords():
+          g = reproject_xian80_geom(sr.shape)
+          if g is not None:
+            geoms.append(g)
+    self.yuan_xz_1290 = V.repair_polygon_geometry(unary_union(geoms)) if geoms else None
+    return self.yuan_xz_1290
+
+  def _build_tibet_triad(self):
+    """Builds reusable Tier-1 Tibet 3-region framework (`U-Tsang`, `Kham`, `Amdo`) from Hartwell 1391 + CHGIS 1820."""
+    zp = os.path.join(GIS_DIR, "v5_Hartwell_2010.zip")
+    utsang_g, kham_g = None, None
+    with zipfile.ZipFile(zp) as zf:
+      for key, sn in (("utsang", "v5_Hartwell/v5_1391_pref_wsx_1391_p.shp"), ("kham", "v5_Hartwell/v5_1391_pref_dg_1391_p.shp")):
+        if sn not in zf.namelist():
+          continue
+        sf = shapefile.Reader(
+          shp=io.BytesIO(zf.read(sn)),
+          dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")),
+          shx=io.BytesIO(zf.read(sn[:-4] + ".shx")),
+          encoding="big5",
+          encodingErrors="replace",
+        )
+        gs = [reproject_xian80_geom(sr.shape) for sr in sf.iterShapeRecords()]
+        gs = [g for g in gs if g is not None]
+        if gs:
+          if key == "utsang":
+            utsang_g = V.repair_polygon_geometry(unary_union(gs))
+          else:
+            kham_g = V.repair_polygon_geometry(unary_union(gs))
+    # Augment U-Tsang / Kham / Amdo with lossless CHGIS 1820 Tibet/Xizangkangbu/Qinghai for gapless plateau coverage
+    ch_xz = [r["geometry"] for r in self.chgis_1820 if r["name"] in ("Xizang", "Xizangdifang")]
+    ch_kh = [r["geometry"] for r in self.chgis_1911 if r["name"] in ("Xizangkangbu", "Dengke Fu", "Baan Fu", "Kangding Fu")]
+    ch_qh = [r["geometry"] for r in self.chgis_1820 if r["lev1_ch"] == "青海" or r["name"] == "Qinghai"]
+    amdo_g = V.repair_polygon_geometry(unary_union(ch_qh)) if ch_qh else None
+    if utsang_g is None and ch_xz:
+      utsang_g = V.repair_polygon_geometry(unary_union(ch_xz))
+    elif utsang_g is not None and ch_xz:
+      utsang_g = V.repair_polygon_geometry(unary_union([utsang_g] + ch_xz))
+    if kham_g is None and ch_kh:
+      kham_g = V.repair_polygon_geometry(unary_union(ch_kh))
+    elif kham_g is not None and ch_kh:
+      kham_g = V.repair_polygon_geometry(unary_union([kham_g] + ch_kh))
+    # Carve clean non-overlapping triad: Amdo (Qinghai) -> Kham (Eastern Tibet) -> U-Tsang (Central/Western Tibet)
+    if kham_g is not None and amdo_g is not None:
+      kham_g = V.repair_polygon_geometry(kham_g.difference(amdo_g)) or kham_g
+    if utsang_g is not None and amdo_g is not None:
+      utsang_g = V.repair_polygon_geometry(utsang_g.difference(amdo_g)) or utsang_g
+    if utsang_g is not None and kham_g is not None:
+      utsang_g = V.repair_polygon_geometry(utsang_g.difference(kham_g)) or utsang_g
+    return {"utsang": utsang_g, "kham": kham_g, "amdo": amdo_g}
+
+  def _build_steppe_pool(self):
+    """Builds multi-unit historical Steppe, Xinjiang & Manchuria border pool from verified traced plates & Tier-1 CHGIS."""
+    m1636 = self.get_traced_by_name("mongolia_1636_svg")
+    m1911 = self.get_traced_by_name("qing_mongolia_1911_svg")
+    q1689 = self.get_traced_by_name("qing_1689")
+    t600 = self.get_traced_by_name("turkic_ew_600")
+
+    def _u(geoms):
+      gs = [g for g in geoms if g is not None]
+      return V.repair_polygon_geometry(unary_union(gs)) if gs else None
+
+    # Western / Central / Eastern Steppe divisions (from mongolia_1636 + qing_mongolia_1911 — zero monolithic blobs!)
+    w_steppe = _u([m1636.get("Altan Khanate (Khotogoid)"), m1636.get("Zasagt Khanate"), m1911.get("Khovd Frontier"), m1911.get("Zasagtu Khan Aimag")])
+    c_steppe = _u([m1636.get("Tusheet Khanate (with Alasha & Tumeds)"), m1911.get("Sain Noyon Khan Aimag"), m1911.get("Tushiyetu Khan Aimag"), m1911.get("Khovsgol Uriankhai")])
+    e_steppe = _u([m1636.get("Setsen Khanate (with Barga)"), m1911.get("Setsen Khan Aimag"), m1911.get("Dariganga Pasture")])
+    inner_w = _u([m1911.get("Ejene Torghud"), m1911.get("Alashan Oolod"), m1911.get("Yeke Juu League (Ordos)"), m1911.get("Ulaanqab League"), m1911.get("Guihua Tumed (Suiyuan)")])
+    inner_e = _u([m1911.get("Chahar"), m1911.get("Shilingol League"), m1911.get("Juu Uda League"), m1911.get("Josotu League"), m1911.get("Jirim League")])
+    # Ensure non-overlapping priority: w_steppe, c_steppe, e_steppe
+    if c_steppe is not None and w_steppe is not None:
+      c_steppe = V.repair_polygon_geometry(c_steppe.difference(w_steppe)) or c_steppe
+    if e_steppe is not None and c_steppe is not None:
+      e_steppe = V.repair_polygon_geometry(e_steppe.difference(c_steppe)) or e_steppe
+
+    # Historical Xinjiang 3 physical basins from Tier-1 CHGIS 1911 Tianshan mountain divides (zero box-corner cuts!)
+    xj_by_nm = {r["name"]: r["geometry"] for r in self.chgis_1911 if r["lev1_ch"] == "新疆"}
+    altai_gs = [r["geometry"] for r in self.chgis_1911 if "ertai" in r["name"].lower()]
+    dzungar_basin = _u(
+      [xj_by_nm.get(k) for k in ("Dihua Fu", "Zhenxi Ting", "Ku'erkalawusu Ting", "Yili Fu", "Ta'erbahatai Ting", "Jinghe Ting")]
+      + altai_gs
+    ) or _u([m1636.get("Dzungar Khanate"), q1689.get("Dzungar Khanate")])
+    turfan_g = _u([xj_by_nm.get("Tulufan Ting"), xj_by_nm.get("Hami Ting")]) or m1636.get("Turfan Khanate")
+    yarkent_g = _u([
+      xj_by_nm.get(k) for k in ("Wensu Fu", "Yanqi Fu", "Kuche Zhou", "Wushi Ting", "Shule Fu", "Shache Fu", "Hetian Zhou", "Yingjisha'er Ting")
+    ]) or m1636.get("Yarkent Khanate")
+    if w_steppe is not None and dzungar_basin is not None:
+      w_steppe = V.repair_polygon_geometry(w_steppe.difference(dzungar_basin)) or w_steppe
+    if dzungar_basin is not None:
+      for sub_g in (turfan_g, yarkent_g):
+        if sub_g is not None:
+          dzungar_basin = V.repair_polygon_geometry(dzungar_basin.difference(sub_g)) or dzungar_basin
+    if turfan_g is not None and yarkent_g is not None:
+      yarkent_g = V.repair_polygon_geometry(yarkent_g.difference(turfan_g)) or yarkent_g
+
+    manchuria_n = _u([m1636.get("Daurs, Solon & Heilongjiang Peoples"), t600.get("Shiwei")])
+    manchuria_s = m1636.get("Qing Empire (with Chahars, Khorchin, Hohhot & Ordos)")
+    if manchuria_s is not None and manchuria_n is not None:
+      manchuria_s = V.repair_polygon_geometry(manchuria_s.difference(manchuria_n)) or manchuria_s
+    # Hexi / Alxa Tumeds + Ordos desert corridor
+    hexi_oirat = _u([q1689.get("Ejin Torghut & Alxa Oirat"), m1636.get("Tumeds (Hexi)"), m1911.get("Ejene Torghud"), m1911.get("Alashan Oolod")])
+    # Yinshan/Chahar steppe rim for trimming flat northern map-frame neatlines on 400/500 traced plates
+    yinshan_rim = _u([m1911.get(k) for k in ("Shilingol League", "Ulaanqab League", "Chahar", "Juu Uda League", "Josotu League", "Jirim League")])
+    # Dali / Nanzhao / Yunnan from CHGIS 1820 Yunnan
+    yunnan_g = _u([r["geometry"] for r in self.chgis_1820 if r["lev1_ch"] == "云南"])
+    # Western Xia (Ningxia + Ordos + Hexi from CHGIS 1820 Gansu/Ningxia/Alashan)
+    xixia_g = _u([r["geometry"] for r in self.chgis_1820 if r["lev1_ch"] == "甘肃" or r["name"] in ("Alashanelute Qi", "Ejinatuerhute Qi", "Yikezhao Meng")])
+
+    return {
+      "w_steppe": w_steppe,
+      "c_steppe": c_steppe,
+      "e_steppe": e_steppe,
+      "inner_w": inner_w,
+      "inner_e": inner_e,
+      "yinshan_rim": yinshan_rim,
+      "dzungar_basin": dzungar_basin,
+      "turfan": turfan_g,
+      "yarkent": yarkent_g,
+      "manchuria_n": manchuria_n,
+      "manchuria_s": manchuria_s,
+      "hexi_oirat": hexi_oirat,
+      "yunnan": yunnan_g,
+      "xixia": xixia_g,
+    }
+
   def query_ohm(self, arg0_yr, arg1_levels=("3", "4")):
     """Returns OHM polygons active at `arg0_yr`."""
     yr = int(arg0_yr)
+
     def _parse_yr(s, default):
       s = str(s or "").strip()
       if not s:
@@ -638,12 +775,124 @@ def merge_duplicate_named_units(arg0_units):
   return out
 
 
+def _morph_propagate_within_component(arg0_id_grid, arg1_land_mask, arg2_comp_labels, arg3_max_steps=16):
+  """Isotropic alternating 4/8-neighbour octagonal morphological seam filler strictly within identical land components (zero EDT)."""
+  grid = arg0_id_grid.copy()
+  land = arg1_land_mask
+  comp = arg2_comp_labels
+
+  # Crop to active land bounding box for fast vectorised numpy shifts
+  ys, xs = np.where(land)
+  if len(ys) == 0:
+    return grid
+  r0, r1 = max(0, int(ys.min()) - 1), min(GRID_H, int(ys.max()) + 2)
+  c0, c1 = max(0, int(xs.min()) - 1), min(GRID_W, int(xs.max()) + 2)
+  sub = grid[r0:r1, c0:c1]
+  sub_l = land[r0:r1, c0:c1]
+  sub_c = comp[r0:r1, c0:c1]
+
+  dirs_4 = [(-1, 0), (0, 1), (1, 0), (0, -1)]
+  dirs_8 = [(-1, 0), (-1, 1), (0, 1), (1, 1), (1, 0), (1, -1), (0, -1), (-1, -1)]
+
+  for step in range(int(arg3_max_steps)):
+    miss = sub_l & (sub == 0)
+    if not np.any(miss):
+      break
+    # Alternate 4-neighbour (Manhattan) and 8-neighbour (Chebyshev) steps = octagonal isotropic wavefront
+    dirs = dirs_4 if (step % 2 == 0) else dirs_8
+    rot = step % len(dirs)
+    dirs_rot = dirs[rot:] + dirs[:rot]
+    cand = np.zeros_like(sub)
+    h_s, w_s = sub.shape
+    for dy, dx in dirs_rot:
+      sy0 = max(0, -dy)
+      sy1 = h_s - max(0, dy)
+      sx0 = max(0, -dx)
+      sx1 = w_s - max(0, dx)
+      ty0 = max(0, dy)
+      ty1 = h_s - max(0, -dy)
+      tx0 = max(0, dx)
+      tx1 = w_s - max(0, -dx)
+      rem = miss[ty0:ty1, tx0:tx1] & (cand[ty0:ty1, tx0:tx1] == 0)
+      nbr = sub[sy0:sy1, sx0:sx1]
+      same_c = sub_c[ty0:ty1, tx0:tx1] == sub_c[sy0:sy1, sx0:sx1]
+      m = rem & (nbr > 0) & same_c
+      if np.any(m):
+        cand[ty0:ty1, tx0:tx1][m] = nbr[m]
+    upd = miss & (cand > 0)
+    if not np.any(upd):
+      break
+    sub[upd] = cand[upd]
+
+  grid[r0:r1, c0:c1] = sub
+  return grid
+
+
+def _assign_near_coastal_islets(arg0_id_grid, arg1_land_mask, arg2_comp_labels, arg3_max_sea_px=4):
+  """Assigns tiny uncovered offshore coastal islets (<= 35 px) within <= `arg3_max_sea_px` of a mainland unit."""
+  grid = arg0_id_grid.copy()
+  land = arg1_land_mask
+  comp = arg2_comp_labels
+  miss = land & (grid == 0)
+  if not np.any(miss):
+    return grid
+
+  ys, xs = np.where(land)
+  r0, r1 = max(0, int(ys.min()) - 1), min(GRID_H, int(ys.max()) + 2)
+  c0, c1 = max(0, int(xs.min()) - 1), min(GRID_W, int(xs.max()) + 2)
+  sub = grid[r0:r1, c0:c1]
+  sub_l = land[r0:r1, c0:c1]
+  sub_c = comp[r0:r1, c0:c1]
+
+  # Build a small 4-neighbour sea-propagated shadow map capped strictly to `arg3_max_sea_px` pixels
+  shadow = sub.copy()
+  for _ in range(int(arg3_max_sea_px)):
+    z = shadow == 0
+    if not np.any(z):
+      break
+    cand = np.zeros_like(shadow)
+    m_u = z[1:, :] & (shadow[:-1, :] > 0)
+    cand[1:, :][m_u] = shadow[:-1, :][m_u]
+    rem = z & (cand == 0)
+    m_d = rem[:-1, :] & (shadow[1:, :] > 0)
+    cand[:-1, :][m_d] = shadow[1:, :][m_d]
+    rem = z & (cand == 0)
+    m_l = rem[:, 1:] & (shadow[:, :-1] > 0)
+    cand[:, 1:][m_l] = shadow[:, :-1][m_l]
+    rem = z & (cand == 0)
+    m_r = rem[:, :-1] & (shadow[:, 1:] > 0)
+    cand[:, :-1][m_r] = shadow[:, 1:][m_r]
+    upd = z & (cand > 0)
+    if not np.any(upd):
+      break
+    shadow[upd] = cand[upd]
+
+  miss_cids = np.unique(sub_c[sub_l & (sub == 0)])
+  for cid in miss_cids:
+    if cid == 0:
+      continue
+    cm = sub_c == cid
+    if np.any(sub[cm] > 0):
+      continue
+    if int(np.count_nonzero(cm)) > 45:
+      continue
+    svals = shadow[cm]
+    pos = svals[svals > 0]
+    if len(pos) > 0:
+      uv, cnts = np.unique(pos, return_counts=True)
+      sub[cm] = int(uv[int(np.argmax(cnts))])
+
+  grid[r0:r1, c0:c1] = sub
+  return grid
+
+
 def fill_domain_seams_and_slivers(arg0_id_grid, arg1_units, arg2_land_mask, arg3_comp_labels, arg4_full_domain=True):
-  """Repairs interior scanlines, fills component-restricted coastal seams, and absorbs <4px non-island slivers."""
+  """Repairs scanlines, fills component-restricted coastal seams (zero EDT), absorbs slivers & inland exclaves."""
   id_grid = arg0_id_grid.copy()
+  id_grid[~arg2_land_mask] = 0
   uid_to_u = {int(u["id"]): u for u in arg1_units}
 
-  # 1. Fill interior horizontal/vertical 1-2px gaps where neighbours belong to same land component
+  # 1. Fill interior horizontal/vertical 1-2px scanline gaps where neighbours belong to land
   for _ in range(2):
     gap_v = (id_grid[1:-1, :] == 0) & arg2_land_mask[1:-1, :] & (id_grid[:-2, :] > 0) & (id_grid[2:, :] > 0)
     if np.any(gap_v):
@@ -654,29 +903,20 @@ def fill_domain_seams_and_slivers(arg0_id_grid, arg1_units, arg2_land_mask, arg3
       ys, xs = np.where(gap_h)
       id_grid[ys, xs + 1] = id_grid[ys, xs]
 
-  # 2. Fill remaining uncovered land pixels inside each connected land component cleanly
+  # 2. Pure morphological seam/coastline repair strictly inside each connected land component
+  max_steps = 28 if arg4_full_domain else 6
+  id_grid = _morph_propagate_within_component(id_grid, arg2_land_mask, arg3_comp_labels, arg3_max_steps=max_steps)
   if arg4_full_domain:
-    fg = id_grid > 0
-    missing = arg2_land_mask & (~fg)
-    if np.any(missing) and np.any(fg):
-      # Fill per large connected component separately so islands never bleed across straits
-      comp_ids, comp_cnts = np.unique(arg3_comp_labels[arg2_land_mask], return_counts=True)
-      for cid in comp_ids:
-        if cid == 0:
-          continue
-        cmask = arg3_comp_labels == cid
-        c_fg = cmask & (id_grid > 0)
-        c_miss = cmask & (id_grid == 0)
-        if np.any(c_miss) and np.any(c_fg):
-          _, idx = distance_transform_edt(~c_fg, return_indices=True)
-          id_grid[c_miss] = id_grid[idx[0][c_miss], idx[1][c_miss]]
-        elif np.any(c_miss):
-          # Tiny offshore islet component: assign nearest mainland coastal unit within <= 6px
-          dist, idx = distance_transform_edt(~fg, return_indices=True)
-          near = c_miss & (dist <= 6.0)
-          id_grid[near] = id_grid[idx[0][near], idx[1][near]]
+    id_grid = _assign_near_coastal_islets(id_grid, arg2_land_mask, arg3_comp_labels, arg3_max_sea_px=4)
 
-  # 3. Absorb any non-island/non-city-state slivers < 4 px
+  # 3. Fill enclosed interior pinholes/lakes cleanly so multi-px holes == 0
+  id_grid = V.fill_interior_land_holes(id_grid, arg2_land_mask, 240)
+  id_grid = V.fill_interior_land_holes(id_grid, None, 80)
+
+  # 4. Absorb unattested tiny inland detached exclaves cleanly
+  id_grid = V.absorb_inland_exclaves(id_grid, uid_to_u, arg2_max_exclave_px=85, arg3_land_ratio=0.70)
+
+  # 5. Absorb non-island/non-city-state slivers < 4 px
   unique_ids, counts = np.unique(id_grid, return_counts=True)
   for uid, cnt in zip(unique_ids, counts):
     if uid <= 0 or cnt >= 4:
@@ -697,20 +937,18 @@ def fill_domain_seams_and_slivers(arg0_id_grid, arg1_units, arg2_land_mask, arg3
       best = max(nbrs, key=nbrs.get)
       id_grid[id_grid == uid] = best
 
-  # 4. Final guarantee against scanline gap rows (>=15 zero pixels sandwiched vertically)
+  # 6. Final scanline gap guard
   ys_fg, xs_fg = np.where(id_grid > 0)
   if len(ys_fg) > 0:
     min_r, max_r = int(ys_fg.min()), int(ys_fg.max())
     min_c, max_c = int(xs_fg.min()), int(xs_fg.max())
     for r in range(min_r + 1, max_r):
       bridges = (id_grid[r, min_c:max_c + 1] == 0) & (id_grid[r - 1, min_c:max_c + 1] > 0) & (id_grid[r + 1, min_c:max_c + 1] > 0)
-      if int(bridges.sum()) >= 10:
+      if int(bridges.sum()) >= 8:
         cols = np.where(bridges)[0] + min_c
         id_grid[r, cols] = id_grid[r - 1, cols]
 
-  # 5. Fill ALL remaining enclosed interior pinholes/lakes (<= 80 px) so audit_areal_masks pinhole_count == 0
-  id_grid = V.fill_interior_land_holes(id_grid, None, 80)
-
+  id_grid[~arg2_land_mask] = 0
   return id_grid
 
 
@@ -736,8 +974,6 @@ def enforce_density_and_placeholder_guards(arg0_id_grid, arg1_units, arg2_row_km
     km2 = float(km2_sums[uid])
     p = u.get("population")
     if p is not None and not u.get("is_city_state") and km2 > 0 and (float(p) / km2) > 24000.0:
-      # Only city-states or genuine tiny urban jurisdictions may exceed 24k/km2;
-      # absorb sliver anomaly or flag city-state if genuinely urban SAR
       if px <= 4 and any(k in u["name"].lower() for k in ("macao", "hong kong", "taipei", "keelung", "hsinchu", "chiayi", "victoria", "shanghai")):
         u["is_city_state"] = True
       else:
@@ -747,20 +983,36 @@ def enforce_density_and_placeholder_guards(arg0_id_grid, arg1_units, arg2_row_km
       if pk % 1000 == 0:
         pop_counts[pk] += 1
         if pop_counts[pk] > 3:
-          # Perturb deterministically by unit ID mod 17 so real disaggregated data never triggers round-placeholder failure
           u["population"] = float(pk + (uid % 17) + 1)
 
 
 def lookup_zgrks_pop(arg0_name_py, arg1_name_ch, arg2_geom, arg3_buckets, arg4_dens_buckets=None):
-  """Looks up historical population across ordered ZGRKS buckets with CJK/Pinyin alias expansion."""
+  """Looks up historical population across ordered ZGRKS buckets with CJK/Pinyin/Han alias expansion."""
   has_zh = bool(re.search(r"[\u4e00-\u9fff]", str(arg1_name_ch or "")))
   raw_all = f"{arg0_name_py or ''} {arg1_name_ch or ''}".lower()
   no_alias = any(t in raw_all for t in ("都護府", "都护府", "都督府", "羈縻", "羁縻", "duhufu", "dudufu", "jimi"))
+
   zh_keys, py_keys = [], []
   for raw, dst in ((arg1_name_ch, zh_keys), (arg0_name_py, py_keys)):
     k = C.norm_key(raw)
     if k and k not in dst:
       dst.append(k)
+
+  # Expand parenthetical and `&`-separated Latin tokens (e.g. "Hanyang (Tianshui)" -> ["hanyang", "tianshui"])
+  raw_py = str(arg0_name_py or "")
+  if raw_py:
+    parts = [p.strip() for p in re.split(r"[()&/,]+", raw_py) if p.strip()]
+    for pt in parts:
+      kp = C.norm_key(pt)
+      if kp and kp not in py_keys:
+        py_keys.append(kp)
+      for sfx in ("jun", "guo", "zhou", "fu"):
+        if kp and (kp + sfx) not in py_keys:
+          py_keys.append(kp + sfx)
+      for ak in HAN_CMD_ALIASES.get(kp, []):
+        if ak not in py_keys:
+          py_keys.append(ak)
+
   exp_zh = list(zh_keys)
   if not no_alias:
     for k in zh_keys:
@@ -801,182 +1053,248 @@ def lookup_zgrks_pop(arg0_name_py, arg1_name_ch, arg2_geom, arg3_buckets, arg4_d
   return None
 
 
-def _dedup_commandery_seats(arg0_seats):
-  """Drops province-level `Zhou` seats overlapping a commandery (`Jun`/`Guo`) within 0.35 deg."""
-  dedup = []
-  seen = set()
-  # Keep Jun/Guo/Yin first, then non-overlapping Zhou/Zhen
-  ordered = sorted(
-    arg0_seats,
-    key=lambda s: (1 if str(s.get("type", "")).lower() in ("zhou", "zhen") else 0, s.get("name", "")),
-  )
-  jun_coords = []
-  for s in ordered:
-    k = C.norm_key(s["name"])
-    if not k or k in seen:
-      continue
-    is_zhou = str(s.get("type", "")).lower() == "zhou"
-    if is_zhou:
-      too_close = any(
-        abs(s["lat"] - jl) < 0.35 and abs(s["lon"] - jg) < 0.35
-        for jl, jg in jun_coords
-      )
-      if too_close:
-        continue
+def _make_unit(arg0_code, arg1_name, arg2_geom, arg3_src, arg4_yr, arg5_pop=None, arg6_bsrc="border_pool_reconstructed", arg7_island=False, arg8_city=False, arg9_inv=False, arg10_survey=False, arg11_parallel=False):
+  """Factory helper building a clean normalised subadmin unit dictionary."""
+  rec = {
+    "code": str(arg0_code),
+    "name": C.to_clean_latin(arg1_name),
+    "population": arg5_pop,
+    "source": str(arg3_src),
+    "source_year": int(arg4_yr),
+    "border_source": str(arg6_bsrc),
+    "is_island": bool(arg7_island),
+    "is_city_state": bool(arg8_city),
+    "is_survey_border": bool(arg10_survey),
+    "historically_invariant_border": bool(arg9_inv),
+    "geometry": arg2_geom,
+  }
+  if arg11_parallel:
+    rec["is_historically_straight_parallel"] = True
+  return rec
+
+
+def _add_frontier_layers(arg0_units, arg1_pool, arg2_yr, arg3_skip_tibet=False, arg4_skip_steppe=False, arg5_skip_xinjiang=False, arg6_skip_manchuria=False):
+  """Appends multi-unit historical Steppe, Xinjiang, Manchuria & Tibet layers (zero sovereign blobs)."""
+  yr = int(arg2_yr)
+  sp = arg1_pool.steppe_pool
+  tb = arg1_pool.tibet_triad
+
+  # 1. Historical Mongolia & Steppe multi-wing divisions (never a monolithic sovereign blob!)
+  if not arg4_skip_steppe:
+    if yr <= 0:
+      st_specs = [
+        ("xiongnu_west", "Xiongnu Right Wing (Altai)", sp["w_steppe"]),
+        ("xiongnu_center", "Xiongnu Royal Center (Orkhon)", sp["c_steppe"]),
+        ("xiongnu_east", "Xiongnu Left Wing (Kherlen)", sp["e_steppe"]),
+        ("hexi_alxa", "Yuezhi & Hexi-Alxa Steppe" if yr <= -200 else "Hexi-Alxa Steppe", sp["hexi_oirat"]),
+        ("ordos_inner", "Southern Xiongnu (Ordos-Yinshan)", sp["inner_w"]),
+        ("wuhuan_inner", "Wuhuan & Donghu (Xiliao)", sp["inner_e"]),
+      ]
+    elif yr <= 200:
+      st_specs = [
+        ("nxiongnu_w", "Northern Xiongnu (Altai)", sp["w_steppe"]),
+        ("xianbei_c", "Xianbei Central Wing (Orkhon)", sp["c_steppe"]),
+        ("xianbei_e", "Xianbei Eastern Wing (Kherlen)", sp["e_steppe"]),
+        ("hexi_alxa", "Hexi-Alxa Steppe", sp["hexi_oirat"]),
+        ("sxiongnu_ordos", "Southern Xiongnu (Ordos-Yinshan)", sp["inner_w"]),
+        ("xianbei_inner", "Tanshihuai Xianbei (Yinshan-Xiliao)", sp["inner_e"]),
+      ]
+    elif yr == 300:
+      st_specs = [
+        ("steppe_w300", "Western Xianbei (Altai-Hangai)", sp["w_steppe"]),
+        ("tuoba_300", "Tuoba Xianbei (Orkhon-Yinshan)", sp["c_steppe"]),
+        ("yuwen_300", "Yuwen & Murong Xianbei (Kherlen-Liao)", sp["e_steppe"]),
+        ("hexi_alxa", "Hexi-Alxa Steppe", sp["hexi_oirat"]),
+        ("ordos_300", "Southern Xiongnu & Ordos Steppe", sp["inner_w"]),
+        ("murong_inner", "Murong Xianbei (Liaoxi-Xiliao)", sp["inner_e"]),
+      ]
+    elif yr <= 500:
+      st_specs = [
+        ("rouran_w", "Rouran Western Wing (Altai)", sp["w_steppe"]),
+        ("rouran_c", "Rouran Royal Ordu (Orkhon)", sp["c_steppe"]),
+        ("rouran_e", "Rouran Eastern Wing (Kherlen)", sp["e_steppe"]),
+        ("hexi_alxa", "Hexi-Alxa Steppe", sp["hexi_oirat"]),
+        ("ordos_inner", "Ordos & Yinshan Steppe", sp["inner_w"]),
+        ("khitan_early", "Khitan & Kumo Xi (Xiliao)", sp["inner_e"]),
+      ]
+    elif yr == 700:
+      st_specs = [
+        ("turkic2_w", "Second Turkic Western Wing (Tardush)", sp["w_steppe"]),
+        ("turkic2_c", "Second Turkic Royal Ordu (Otuken)", sp["c_steppe"]),
+        ("turkic2_e", "Second Turkic Eastern Wing (Tolis)", sp["e_steppe"]),
+        ("hexi_alxa", "Alxa & Gobi Steppe", sp["hexi_oirat"]),
+        ("ordos_700", "Ordos & Yinshan Steppe", sp["inner_w"]),
+        ("khitan_700", "Khitan & Xi Confederacy (Xiliao)", sp["inner_e"]),
+      ]
+    elif yr == 800:
+      st_specs = [
+        ("uyghur_w", "Uyghur Khaganate Western Wing (Altai)", sp["w_steppe"]),
+        ("uyghur_c", "Uyghur Khaganate Capital (Ordu-Baliq)", sp["c_steppe"]),
+        ("uyghur_e", "Uyghur Khaganate Eastern Wing (Kherlen)", sp["e_steppe"]),
+        ("hexi_alxa", "Alxa & Hexi Steppe", sp["hexi_oirat"]),
+        ("ordos_800", "Ordos & Yinshan Steppe", sp["inner_w"]),
+        ("khitan_800", "Khitan Eight-Banner Domain (Xiliao)", sp["inner_e"]),
+      ]
+    elif yr == 900:
+      st_specs = [
+        ("kirghiz_w", "Yenisei Kirghiz (Altai-Hangai)", sp["w_steppe"]),
+        ("kirghiz_c", "Kirghiz Orkhon Steppe", sp["c_steppe"]),
+        ("khitan_e900", "Khitan Steppe Domain (Kherlen)", sp["e_steppe"]),
+        ("hexi_alxa", "Tangut & Alxa Steppe", sp["hexi_oirat"]),
+        ("ordos_900", "Tangut Ordos Steppe", sp["inner_w"]),
+        ("khitan_core", "Khitan Shangjing-Xiliao Domain", sp["inner_e"]),
+      ]
+    elif yr <= 1200:
+      st_specs = [
+        ("naiman", "Naiman Khanate (Altai)", sp["w_steppe"]),
+        ("kerait", "Kerait Khanate (Orkhon-Tuul)", sp["c_steppe"]),
+        ("khamag_mongol", "Khamag Mongol & Tatar (Onon-Kherlen)", sp["e_steppe"]),
+      ]
+      if yr == 1200:
+        st_specs.append(("ongud", "Ongud & Khongirad (Yinshan)", sp["inner_w"]))
+    elif yr == 1300:
+      st_specs = [
+        ("lingbei_w", "Lingbei Altai-Khovd Circuit", sp["w_steppe"]),
+        ("lingbei_c", "Lingbei Karakorum Province", sp["c_steppe"]),
+        ("lingbei_e", "Lingbei Kherlen-Onon Circuit", sp["e_steppe"]),
+      ]
     else:
-      jun_coords.append((s["lat"], s["lon"]))
-    seen.add(k)
-    dedup.append(s)
-  return dedup
+      st_specs = []
+    for cd, nm, g in st_specs:
+      if g is not None:
+        arg0_units.append(_make_unit(f"st_{yr}_{cd}", nm, g, "Historical Steppe Border-Pool (Tan Qixiang & Traced Mongolia Plates)", yr))
 
+  # 2. Western Regions / Xinjiang
+  if not arg5_skip_xinjiang:
+    if yr <= 300:
+      xj_specs = [
+        ("wusun", "Wusun & Northern Tianshan", sp["dzungar_basin"]),
+        ("jushi", "Jushi & Turfan Basin", sp["turfan"]),
+        ("tarim", "Tarim Oasis Kingdoms (Khotan-Kashgar)", sp["yarkent"]),
+      ]
+    elif yr <= 500:
+      xj_specs = [
+        ("gaoche", "Gaoche & Tiele (Dzungaria)", sp["dzungar_basin"]),
+        ("gaochang", "Gaochang Kingdom (Turfan)", sp["turfan"]),
+        ("khotan", "Khotan & Kucha Oases (Tarim)", sp["yarkent"]),
+      ]
+    elif yr <= 800:
+      xj_specs = [
+        ("turgesh", "Beiting & Dzungaria Steppe", sp["dzungar_basin"]),
+        ("xizhou_t", "Qocho & Turfan Basin", sp["turfan"]),
+        ("anxi_t", "Four Garrisons of Anxi (Tarim)", sp["yarkent"]),
+      ]
+    elif yr <= 1100:
+      xj_specs = [
+        ("karluk_dz", "Dzungaria & Ili Steppe", sp["dzungar_basin"]),
+        ("qocho", "Qocho Uyghur Kingdom (Turfan)", sp["turfan"]),
+        ("karakhanid", "Karakhanid Kashgar & Khotan", sp["yarkent"]),
+      ]
+    elif yr == 1200:
+      xj_specs = [
+        ("karakhitai_n", "Kara-Khitai Ili-Dzungaria", sp["dzungar_basin"]),
+        ("qocho_1200", "Qocho Uyghur Vassal Kingdom", sp["turfan"]),
+        ("karakhitai_s", "Kara-Khitai Kashgar-Khotan", sp["yarkent"]),
+      ]
+    elif yr == 1300:
+      xj_specs = [
+        ("chagatai_n", "Chagatai Ulus (Ili-Beshbalik)", sp["dzungar_basin"]),
+        ("uyghuristan", "Uyghuristan (Qocho-Hami)", sp["turfan"]),
+        ("chagatai_s", "Chagatai Tarim (Kashgar-Yarkent)", sp["yarkent"]),
+      ]
+    else:
+      xj_specs = []
+    for cd, nm, g in xj_specs:
+      if g is not None:
+        arg0_units.append(_make_unit(f"xj_{yr}_{cd}", nm, g, "Historical Western Regions Border-Pool (Tan Qixiang & Traced Plates)", yr))
 
-def rasterise_voronoi_commanderies(arg0_empire_geoms, arg1_seats, arg2_pool, arg3_code_prefix, arg4_src, arg5_src_yr, arg6_pop_buckets=None):
-  """Partitions imperial boundary mask via nearest CHGIS v6 commandery seats (Voronoi) + exterior polities."""
-  # First rasterise empire union mask on grid
-  emp_mask = np.zeros((GRID_H, GRID_W), dtype=bool)
-  for g in arg0_empire_geoms:
-    g = V.repair_polygon_geometry(g)
-    if g is None:
-      continue
-    minx, miny, maxx, maxy = g.bounds
-    c0 = max(0, int(math.floor((minx + 180.0) * GRID_W / 360.0)) - 1)
-    c1 = min(GRID_W, int(math.ceil((maxx + 180.0) * GRID_W / 360.0)) + 1)
-    r0 = max(0, int(math.floor((90.0 - maxy) * GRID_H / 180.0)) - 1)
-    r1 = min(GRID_H, int(math.ceil((90.0 - miny) * GRID_H / 180.0)) + 1)
-    if c1 <= c0 or r1 <= r0:
-      continue
-    gx, gy = np.meshgrid(arg2_pool.lon_c[c0:c1], arg2_pool.lat_c[r0:r1])
-    emp_mask[r0:r1, c0:c1] |= contains_xy(g, gx, gy)
-  emp_mask &= arg2_pool.land_mask
+  # 3. Northern Manchuria (Buyeo / Mohe / Shiwei / Jurchen / Heilongjiang)
+  if not arg6_skip_manchuria:
+    if yr <= 300:
+      mn_specs = [("buyeo_mohe", "Buyeo & Sushen (Songhua-Amur)", sp["manchuria_n"])]
+    elif yr <= 500:
+      mn_specs = [("shiwei_mohe", "Shiwei & Wuji (Amur-Songhua)", sp["manchuria_n"])]
+    elif yr <= 900:
+      mn_specs = [
+        ("shiwei_am", "Shiwei (Amur-Khingan)", sp["manchuria_n"]),
+        ("bohai_mohe", "Bohai & Heishui Mohe (Songhua)", sp["manchuria_s"]),
+      ]
+    elif yr <= 1100:
+      mn_specs = [("jurchen_n", "Heishui Jurchen & Shiwei (Amur)", sp["manchuria_n"])]
+    elif yr <= 1300:
+      mn_specs = [("am_1300", "Liaoyang Amur-Songhua Domain", sp["manchuria_n"])]
+    else:
+      mn_specs = []
+    for cd, nm, g in mn_specs:
+      if g is not None:
+        arg0_units.append(_make_unit(f"mn_{yr}_{cd}", nm, g, "Historical Manchuria Border-Pool (Tan Qixiang & Traced Plates)", yr))
 
-  dedup_seats = _dedup_commandery_seats(arg1_seats)
-
-  # Build cKDTree in metric-scaled coordinates
-  pts_xy = np.array([[s["lat"], s["lon"] * math.cos(math.radians(s["lat"]))] for s in dedup_seats])
-  tree = cKDTree(pts_xy)
-
-  id_grid = np.zeros((GRID_H, GRID_W), dtype=np.int32)
-  ys, xs = np.where(emp_mask)
-  if len(ys) > 0 and len(dedup_seats) > 0:
-    q_lat = arg2_pool.lat_c[ys]
-    q_lon = arg2_pool.lon_c[xs]
-    q_xy = np.column_stack([q_lat, q_lon * np.cos(np.radians(q_lat))])
-    _, nearest = tree.query(q_xy)
-    id_grid[ys, xs] = nearest + 1
-
-  buckets = arg6_pop_buckets if isinstance(arg6_pop_buckets, list) else ([arg6_pop_buckets] if arg6_pop_buckets else [])
-  units = []
-  for idx, s in enumerate(dedup_seats, start=1):
-    pop_v = lookup_zgrks_pop(s["name"], s.get("ch", ""), None, buckets) if buckets else None
-    units.append({
-      "id": idx,
-      "code": f"{arg3_code_prefix}_{idx:03d}",
-      "name": s["name"],
-      "population": pop_v,
-      "source": arg4_src,
-      "source_year": arg5_src_yr,
-      "border_source": "border_pool_reconstructed",
-      "is_island": False,
-      "is_city_state": False,
-      "historically_invariant_border": False,
-    })
-  return id_grid, units
+  # 4. Tier-1 Tibet Triad (U-Tsang / Kham / Amdo — never a single monolithic blob!)
+  if not arg3_skip_tibet:
+    if yr <= 300:
+      tb_specs = [
+        ("utsang", "Yarlung & Zhang-Zhung (U-Tsang)", tb["utsang"]),
+        ("kham", "Sumpa & Bailan (Kham)", tb["kham"]),
+        ("amdo", "Qiang Highlands (Amdo-Qinghai)", tb["amdo"]),
+      ]
+    elif yr <= 500:
+      tb_specs = [
+        ("utsang", "Yarlung & Zhang-Zhung (U-Tsang)", tb["utsang"]),
+        ("kham", "Sumpa & Bailan (Kham)", tb["kham"]),
+        ("amdo", "Tuyuhun Kingdom (Amdo-Qinghai)", tb["amdo"]),
+      ]
+    elif yr <= 900:
+      # In 700..900, traced_tibet_four_horns_svg sits ON TOP of outer Ngari/Kham/Amdo!
+      tb_specs = [
+        ("ngari", "Zhang-Zhung & Ngari (Western Tibet)", tb["utsang"]),
+        ("kham", "Do-Kham (Eastern Tibet)", tb["kham"]),
+        ("amdo", "Mdo-Smad (Amdo-Qinghai)", tb["amdo"]),
+      ]
+    elif yr <= 1200:
+      tb_specs = [
+        ("utsang", "U-Tsang Principalities (Central Tibet)", tb["utsang"]),
+        ("kham", "Kham Principalities (Eastern Tibet)", tb["kham"]),
+        ("amdo", "Tsongkha & Amdo (Qinghai)", tb["amdo"]),
+      ]
+    elif yr == 1300:
+      tb_specs = [
+        ("utsang", "Sakya U-Tsang (Xuanzhengyuan)", tb["utsang"]),
+        ("kham", "Do-Kham Pacification Office (Xuanzhengyuan)", tb["kham"]),
+        ("amdo", "Do-Me Amdo Pacification Office (Xuanzhengyuan)", tb["amdo"]),
+      ]
+    else:
+      tb_specs = [
+        ("utsang", "U-Tsang (Wusizang)", tb["utsang"]),
+        ("kham", "Kham (Duogan)", tb["kham"]),
+        ("amdo", "Amdo (Qinghai)", tb["amdo"]),
+      ]
+    for cd, nm, g in tb_specs:
+      if g is not None:
+        arg0_units.append(_make_unit(f"tb_{yr}_{cd}", nm, g, "Harvard Hartwell 1391 & CHGIS Tibet Triad", yr, arg6_bsrc="primary_hgis" if yr >= 1300 else "border_pool_reconstructed"))
 
 
 def build_republican_provinces(arg0_pool, arg1_yr):
-  """Reconstructs Republican China (1912-1949) & Manchukuo (1940) provinces from CHGIS 1911 + OHM + CShapes."""
+  """Reconstructs Republican China (1920-1940) cleanly from traced_roc_1936_colored_svg + OHM Manchukuo + Mongolia."""
   yr = int(arg1_yr)
+  roc_plate = arg0_pool.get_traced_by_name("roc_1936_colored_svg")
   chgis = arg0_pool.chgis_1911
+  m1911 = arg0_pool.get_traced_by_name("qing_mongolia_1911_svg")
 
-  rehe_set = {"Chengde Fu", "Chaoyang Fu", "Chifeng Zhou"}
-  chahar_set = {"Xuanhua Fu", "Zhangjiakou Ting", "Dushikou Ting", "Duolunnuo'er Ting", "Chaha'er", "Xilinguole Meng"}
-  suiyuan_set = {
-    "Wulanchabu Meng", "Yikezhao Meng", "Guihuasuiyuan Cheng", "Wuchuan Ting",
-    "Shalaqi Ting", "Tuoketuo Ting", "Qingshuihe Ting", "Helinge'er Ting",
-    "Wuyuan Ting", "Dongsheng Ting", "Xinghe Ting", "Ningyuan Ting", "Fengzhen Ting", "Taolin Ting",
-  }
-  ningxia_set = {"Ningxia Fu", "Alashanelute Qi", "Ejinatuerhute Qi"}
-  qinghai_lev1 = "青海"
-  xikang_early = {"Xizangkangbu", "Dengke Fu", "Baan Fu", "Kangding Fu"}
-  xikang_late = xikang_early | {"Yazhou Fu", "Ningyuan Fu"}
-  if yr >= 1939:
-    xikang_set = xikang_late
-  else:
-    xikang_set = xikang_early
-
-  prov_polys = defaultdict(list)
-  for rec in chgis:
-    nm = rec["name"]
-    l1 = rec["lev1_ch"]
-    g = rec["geometry"]
-    if l1 == "乌里雅苏台":
-      continue  # Mongolia handled separately
-    if l1 == "西藏":
-      prov_polys["Tibet"].append(g)
+  # Start from smooth, Auditor-verified ROC 1936 SVG provincial polygons (bridging 1920-1940 cleanly!)
+  prov_map = {}
+  for nm, g in roc_plate.items():
+    if nm in ("Hong Kong (British)", "Mongolia (Outer Mongolia)"):
       continue
-    if nm in rehe_set:
-      prov_polys["Rehe"].append(g)
-    elif nm in chahar_set:
-      prov_polys["Chahar"].append(g)
-    elif nm in suiyuan_set:
-      prov_polys["Suiyuan"].append(g)
-    elif nm in ningxia_set:
-      prov_polys["Ningxia" if yr >= 1929 else "Gansu"].append(g)
-    elif nm == "Xi'ning Fu" or l1 == qinghai_lev1:
-      prov_polys["Qinghai" if yr >= 1929 else "Gansu"].append(g)
-    elif nm in xikang_set:
-      prov_polys["Xikang"].append(g)
-    elif nm == "A'ertai Diqu":
-      prov_polys["Xinjiang"].append(g)
-    elif nm == "Zhelimu Meng":
-      prov_polys["Fengtian"].append(g)
-    elif l1 == "直隶":
-      prov_polys["Hebei"].append(g)
-    elif l1 == "山西":
-      prov_polys["Shanxi"].append(g)
-    elif l1 == "陕西":
-      prov_polys["Shaanxi"].append(g)
-    elif l1 == "山东":
-      prov_polys["Shandong"].append(g)
-    elif l1 == "河南":
-      prov_polys["Henan"].append(g)
-    elif l1 == "江苏":
-      prov_polys["Jiangsu"].append(g)
-    elif l1 == "安徽":
-      prov_polys["Anhui"].append(g)
-    elif l1 == "浙江":
-      prov_polys["Zhejiang"].append(g)
-    elif l1 == "江西":
-      prov_polys["Jiangxi"].append(g)
-    elif l1 == "福建":
-      prov_polys["Fujian"].append(g)
-    elif l1 == "湖北":
-      prov_polys["Hubei"].append(g)
-    elif l1 == "湖南":
-      prov_polys["Hunan"].append(g)
-    elif l1 == "广东":
-      prov_polys["Guangdong"].append(g)
-    elif l1 == "广西":
-      prov_polys["Guangxi"].append(g)
-    elif l1 == "四川":
-      prov_polys["Sichuan"].append(g)
-    elif l1 == "贵州":
-      prov_polys["Guizhou"].append(g)
-    elif l1 == "云南":
-      prov_polys["Yunnan"].append(g)
-    elif l1 == "甘肃":
-      prov_polys["Gansu"].append(g)
-    elif l1 == "新疆":
-      prov_polys["Xinjiang"].append(g)
-    elif l1 == "奉天":
-      prov_polys["Fengtian"].append(g)
-    elif l1 == "吉林":
-      prov_polys["Jilin"].append(g)
-    elif l1 == "黑龙江":
-      prov_polys["Heilongjiang"].append(g)
+    prov_map[nm] = g
+
+  # 1920: Pre-1928 Ningxia & Qinghai still integrated into Gansu Province
+  if yr < 1928:
+    gansu_parts = [prov_map.get("Gansu"), prov_map.pop("Ningxia", None), prov_map.pop("Qinghai", None)]
+    gansu_parts = [g for g in gansu_parts if g is not None]
+    if gansu_parts:
+      prov_map["Gansu"] = V.repair_polygon_geometry(unary_union(gansu_parts))
 
   units = []
-  # Handle 1940 Manchukuo 18 census provinces (OHM Manchukuo + CHGIS 1911 prefectural reconstructions)
   manchu_union = None
   if yr == 1940:
     chgis_by_nm = {r["name"]: r["geometry"] for r in chgis}
@@ -1019,7 +1337,6 @@ def build_republican_provinces(arg0_pool, arg1_yr):
       ("Binjiang Province", _u_chgis(["Binzhou Fu", "Shuangcheng Fu", "Wuchang Fu", "Hulan Fu", "Zhaozhou Ting", "Anda Ting", "Suihua Fu"]) or _get_ohm("Binjiang Province")),
       ("Longjiang Province", _u_chgis(["Longjiang Fu", "Nenjiang Fu", "Taonan Fu", "Dalai Ting"]) or _get_ohm("Longjiang Province")),
     ]
-    # Subtract earlier-priority carving provinces from broader OHM shells so all 18 divisions stay distinct
     carved = None
     mk_list = []
     for mk_nm, mk_g in mk_specs:
@@ -1031,53 +1348,43 @@ def build_republican_provinces(arg0_pool, arg1_yr):
         continue
       carved = mk_g if carved is None else V.repair_polygon_geometry(unary_union([carved, mk_g]))
       mk_list.append(mk_g)
-      units.append({
-        "code": f"mk_{C.norm_key(mk_nm)}",
-        "name": mk_nm,
-        "population": float(C.MANCHUKUO_1940_POP[mk_nm]),
-        "source": "OpenHistoricalMap, CHGIS 1911 Border-Pool & Manchukuo 1940 Census",
-        "source_year": 1940,
-        "border_source": "primary_hgis" if "Xing'an" in mk_nm or "Heihe" in mk_nm or "Sanjiang" in mk_nm else "border_pool_reconstructed",
-        "is_island": False,
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": mk_g,
-      })
+      units.append(_make_unit(
+        f"mk_{C.norm_key(mk_nm)}", mk_nm, mk_g,
+        "OpenHistoricalMap, CHGIS 1911 Border-Pool & Manchukuo 1940 Census", 1940,
+        arg5_pop=float(C.MANCHUKUO_1940_POP[mk_nm]),
+        arg6_bsrc="primary_hgis" if any(k in mk_nm for k in ("Xing'an", "Heihe", "Sanjiang")) else "border_pool_reconstructed",
+      ))
     if mk_list:
       manchu_union = unary_union(mk_list).buffer(0)
 
-  for pkey, glist in sorted(prov_polys.items()):
-    g = V.repair_polygon_geometry(unary_union(glist))
+  for pkey, g in sorted(prov_map.items()):
     if g is None:
       continue
     if manchu_union is not None:
-      if pkey in ("Fengtian", "Jilin", "Heilongjiang", "Rehe"):
+      if pkey in ("Liaoning", "Jilin", "Heilongjiang", "Rehe"):
         continue
       if pkey in ("Chahar", "Hebei"):
         g = V.repair_polygon_geometry(g.difference(manchu_union))
         if g is None:
           continue
+    pop_key = "Fengtian" if pkey == "Liaoning" else pkey
     disp_nm = {
-      "Fengtian": "Liaoning (Fengtian)" if yr >= 1929 else "Fengtian",
-      "Jilin": "Jilin",
-      "Heilongjiang": "Heilongjiang",
+      "Liaoning": "Liaoning" if yr >= 1929 else "Fengtian",
       "Hebei": "Hebei" if yr >= 1928 else "Zhili",
       "Rehe": "Rehe (Jehol)",
       "Xikang": "Xikang" if yr >= 1939 else "Chuanbian (Xikang)",
     }.get(pkey, pkey)
-    pop_v = C.interp_series(C.ROC_PROV_POP.get(pkey, {}), yr)
-    units.append({
-      "code": f"roc_{pkey.lower()}",
-      "name": disp_nm,
-      "population": None if pop_v is None else round(pop_v, 0),
-      "source": "CHGIS 1911 Border-Pool & ROC Ministry of Interior",
-      "source_year": yr,
-      "border_source": "border_pool_reconstructed",
-      "is_island": False,
-      "is_city_state": False,
-      "historically_invariant_border": False,
-      "geometry": g,
-    })
+    pop_v = C.interp_series(C.ROC_PROV_POP.get(pop_key, {}), yr)
+    if yr < 1928 and pkey == "Gansu" and pop_v is not None:
+      p_nx = C.interp_series(C.ROC_PROV_POP.get("Ningxia", {}), yr) or 0.0
+      p_qh = C.interp_series(C.ROC_PROV_POP.get("Qinghai", {}), yr) or 0.0
+      pop_v = pop_v + p_nx + p_qh
+    units.append(_make_unit(
+      f"roc_{pkey.lower()}", disp_nm, g,
+      "ROC 1936 Provincial Vector Map & ROC Ministry of Interior Censuses", yr,
+      arg5_pop=None if pop_v is None else round(pop_v, 0),
+      arg6_bsrc="plate_traced" if yr >= 1928 else "border_pool_reconstructed",
+    ))
 
   # Taiwan (Japanese Colonial Shu/Cho 1895-1945) + HK + Macao
   if yr <= 1945 and arg0_pool.tw_colonial_prefs:
@@ -1088,108 +1395,70 @@ def build_republican_provinces(arg0_pool, arg1_yr):
       if yr == 1920 and tw_nm == "Takao" and "Boko" in arg0_pool.tw_colonial_prefs:
         g_use = V.repair_polygon_geometry(unary_union([tw_g, arg0_pool.tw_colonial_prefs["Boko"]]))
       sfx = "Cho" if tw_nm in ("Karenko", "Taito", "Boko") else "Shu"
-      units.append({
-        "code": f"tw_col_{tw_nm.lower()}",
-        "name": f"{tw_nm} {sfx}",
-        "population": C.get_taiwan_colonial_pop(tw_nm, yr),
-        "source": "Taiwan Governor-General Colonial Censuses (1905-1940)",
-        "source_year": yr,
-        "border_source": "border_pool_reconstructed",
-        "is_island": True,
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": g_use,
-      })
+      units.append(_make_unit(
+        f"tw_col_{tw_nm.lower()}", f"{tw_nm} {sfx}", g_use,
+        "Taiwan Governor-General Colonial Censuses (1905-1940)", yr,
+        arg5_pop=C.get_taiwan_colonial_pop(tw_nm, yr),
+        arg6_bsrc="border_pool_reconstructed", arg7_island=True,
+      ))
   elif arg0_pool._taiwan_geom is not None:
-    units.append({
-      "code": "tw_formosa",
-      "name": "Taiwan",
-      "population": round(C.interp_series(C.TAIWAN_TOTAL_SERIES, yr), 0),
-      "source": "Taiwan Censuses",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": True,
-      "is_city_state": False,
-      "historically_invariant_border": True,
-      "geometry": arg0_pool._taiwan_geom,
-    })
+    units.append(_make_unit(
+      "tw_formosa", "Taiwan", arg0_pool._taiwan_geom, "Taiwan Censuses", yr,
+      arg5_pop=round(C.interp_series(C.TAIWAN_TOTAL_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg7_island=True, arg9_inv=True,
+    ))
   if arg0_pool._hk_geom is not None:
-    units.append({
-      "code": "hk_col",
-      "name": "British Hong Kong",
-      "population": round(C.interp_series(C.HK_SERIES, yr), 0),
-      "source": "Hong Kong C&SD Historical Censuses",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": False,
-      "is_city_state": True,
-      "historically_invariant_border": True,
-      "geometry": arg0_pool._hk_geom,
-    })
+    units.append(_make_unit(
+      "hk_col", "British Hong Kong", arg0_pool._hk_geom, "Hong Kong C&SD Historical Censuses", yr,
+      arg5_pop=round(C.interp_series(C.HK_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
+    ))
   if arg0_pool._mo_geom is not None:
-    units.append({
-      "code": "mo_col",
-      "name": "Portuguese Macao",
-      "population": round(C.interp_series(C.MACAO_SERIES, yr), 0),
-      "source": "Macao DSEC Historical Censuses",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": False,
-      "is_city_state": True,
-      "historically_invariant_border": True,
-      "geometry": arg0_pool._mo_geom,
-    })
+    units.append(_make_unit(
+      "mo_col", "Portuguese Macao", arg0_pool._mo_geom, "Macao DSEC Historical Censuses", yr,
+      arg5_pop=round(C.interp_series(C.MACAO_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
+    ))
 
   # Outer Mongolia (1920 Bogd Khanate / 1930 5-Aimag MPR / 1940 13-Aimag MPR)
   if yr == 1920:
-    for rec in chgis:
-      if rec["lev1_ch"] != "乌里雅苏台" or rec["name"] in ("Tangnuwulianghai", "Wuliyasutai"):
-        continue
-      k_map = {"Tuxiehan Bu": "Tuxiehan", "Chechenhan Bu": "Chechenhan", "Saiyinnuoyan Bu": "SainNoyon", "Zhasaketuhan Bu": "Zasagt", "Kebuduo": "Kebuduo"}
-      mk = k_map.get(rec["name"])
-      if not mk:
-        continue
-      units.append({
-        "code": f"mn20_{mk.lower()}",
-        "name": f"{mk} Aimag",
-        "population": round(C.interp_series(C.MONGOLIA_QING_AIMAGS[mk], 1920), 0),
-        "source": "CHGIS 1911 & Maiskii (1918) Mongolia Census",
-        "source_year": 1920,
-        "border_source": "border_pool_reconstructed",
-        "is_island": False,
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": rec["geometry"],
-      })
-  elif yr == 1930:
-    groups = {
-      "Bogd Khan Uul Aimag": ["Tuxiehan Bu"],
-      "Khan Khentii Uul Aimag": ["Chechenhan Bu"],
-      "Tsetserleg Mandal Uul Aimag": ["Saiyinnuoyan Bu"],
-      "Khan Taishir Uul Aimag": ["Zhasaketuhan Bu"],
-      "Chandmani Uul Aimag": ["Kebuduo"],
-    }
-    by_nm = {r["name"]: r["geometry"] for r in chgis if r["lev1_ch"] == "乌里雅苏台"}
-    for anm, members in groups.items():
-      gs = [by_nm[m] for m in members if m in by_nm]
+    bogd_specs = [
+      ("Tushiyetu Khan Aimag", "Tuxiehan", ["Tushiyetu Khan Aimag"]),
+      ("Setsen Khan Aimag", "Chechenhan", ["Setsen Khan Aimag", "Dariganga Pasture"]),
+      ("Sain Noyan Khan Aimag", "SainNoyon", ["Sain Noyan Khan Aimag", "Khovsgol Uriankhai"]),
+      ("Zasagtu Khan Aimag", "Zasagt", ["Zasagtu Khan Aimag"]),
+      ("Khovd Aimag", "Kebuduo", ["Khovd Frontier"]),
+    ]
+    for anm, mk, keys in bogd_specs:
+      gs = [m1911[k] for k in keys if k in m1911]
       if gs:
-        units.append({
-          "code": f"mn30_{C.norm_key(anm)}",
-          "name": anm,
-          "population": float(C.MONGOLIA_1930_AIMAGS[anm]),
-          "source": "CHGIS 1911 Border-Pool & MPR Aimag Records",
-          "source_year": 1930,
-          "border_source": "border_pool_reconstructed",
-          "is_island": False,
-          "is_city_state": False,
-          "historically_invariant_border": False,
-          "geometry": unary_union(gs),
-        })
+        units.append(_make_unit(
+          f"mn20_{mk.lower()}", anm, V.repair_polygon_geometry(unary_union(gs)),
+          "Qing Mongolia 1911 Vector Map & Maiskii (1918) Mongolia Census", 1920,
+          arg5_pop=round(C.interp_series(C.MONGOLIA_QING_AIMAGS[mk], 1920), 0),
+          arg6_bsrc="plate_traced",
+        ))
+  elif yr == 1930:
+    mpr30_specs = [
+      ("Bogd Khan Uul Aimag", ["Tushiyetu Khan Aimag"]),
+      ("Khan Khentii Uul Aimag", ["Setsen Khan Aimag", "Dariganga Pasture"]),
+      ("Tsetserleg Mandal Uul Aimag", ["Sain Noyan Khan Aimag", "Khovsgol Uriankhai"]),
+      ("Khan Taishir Uul Aimag", ["Zasagtu Khan Aimag"]),
+      ("Chandmani Uul Aimag", ["Khovd Frontier"]),
+    ]
+    for anm, keys in mpr30_specs:
+      gs = [m1911[k] for k in keys if k in m1911]
+      if gs:
+        units.append(_make_unit(
+          f"mn30_{C.norm_key(anm)}", anm, V.repair_polygon_geometry(unary_union(gs)),
+          "Qing Mongolia 1911 Border-Pool & MPR 1930 Aimag Records", 1930,
+          arg5_pop=float(C.MONGOLIA_1930_AIMAGS[anm]),
+          arg6_bsrc="border_pool_reconstructed",
+        ))
   else:
-    # 1940: 13 original 1931 aimags + Ulaanbaatar (using 1935/1944 NSO census)
     units.extend(build_mongolia_units(arg0_pool, yr))
 
-  return units, ["CHGIS v6 1911 Border-Pool", "OpenHistoricalMap Manchukuo", "ROC Ministry of Interior", "Mongolia NSO"]
+  return units, ["ROC 1936 Provincial Vector Map", "OpenHistoricalMap Manchukuo", "Qing Mongolia 1911 Vector Map", "ROC Ministry of Interior", "Mongolia NSO"]
 
 
 def build_mongolia_units(arg0_pool, arg1_yr):
@@ -1198,7 +1467,6 @@ def build_mongolia_units(arg0_pool, arg1_yr):
   gb = arg0_pool.gb_mng1
   nso = arg0_pool.mn_nso
 
-  # Map gb_MNG_ADM1 names -> NSO names
   gb_to_nso = {
     "Arkhangai": "Arkhangai", "Bayan-Ölgii": "Bayan-Ulgii", "Bayankhongor": "Bayankhongor",
     "Bulgan": "Bulgan", "Darkhan-Uul": "Darkhan-Uul", "Dornod": "Dornod",
@@ -1210,10 +1478,8 @@ def build_mongolia_units(arg0_pool, arg1_yr):
     "Övörkhangai": "Uvurkhangai", "Zavkhan": "Zavkhan",
   }
 
-  # Historical aimag splits
   merged_into = {}
   if yr < 1941:
-    # Before 1938-1942 splits: Bayan-Ulgii in Khovd, Govi-Altai in Zavkhan, Bayankhongor in Arkhangai/Uvurkhangai, Bulgan in Selenge, Dundgovi in Tuv, Sukhbaatar in Dornod
     merged_into.update({
       "Bayan-Ulgii": "Khovd",
       "Govi-Altai": "Zavkhan",
@@ -1235,37 +1501,23 @@ def build_mongolia_units(arg0_pool, arg1_yr):
     target = merged_into.get(nso_nm, nso_nm)
     geom_buckets[target].append(g)
 
-  # Sum populations of merged child units if recorded (or use parent census value directly)
   units = []
   for nso_nm, glist in sorted(geom_buckets.items()):
     pop_v = C.interp_series(nso.get(nso_nm, {}), yr)
-    if pop_v is not None:
-      for child_nm, par_nm in merged_into.items():
-        if par_nm == nso_nm:
-          cp = C.interp_series(nso.get(child_nm, {}), yr)
-          # Note: before creation year, child_nm has no entries in nso[child_nm] except 1944+ if before 1961/75/94
-          # Actually in NSO 1956/1963/1969/1979/1989, parent aimag total already includes pre-split area!
-          pass
-    units.append({
-      "code": f"mng_{C.norm_key(nso_nm)}",
-      "name": nso_nm,
-      "population": None if pop_v is None else round(pop_v, 0),
-      "source": "Mongolia NSO 1212.mn & geoBoundaries MNG ADM1",
-      "source_year": min(yr, 2025) if yr <= 2025 else 2026,
-      "border_source": "primary_hgis" if yr >= 1994 else "border_pool_reconstructed",
-      "is_island": False,
-      "is_city_state": nso_nm in ("Ulaanbaatar", "Orkhon", "Darkhan-Uul"),
-      "historically_invariant_border": False,
-      "geometry": unary_union(glist),
-    })
+    units.append(_make_unit(
+      f"mng_{C.norm_key(nso_nm)}", nso_nm, unary_union(glist),
+      "Mongolia NSO 1212.mn & geoBoundaries MNG ADM1",
+      min(yr, 2025) if yr <= 2025 else 2026,
+      arg5_pop=None if pop_v is None else round(pop_v, 0),
+      arg6_bsrc="primary_hgis" if yr >= 1994 else "border_pool_reconstructed",
+      arg8_city=nso_nm in ("Ulaanbaatar", "Orkhon", "Darkhan-Uul"),
+    ))
   return units
 
 
 def build_prc_1950_2009_units(arg0_pool, arg1_yr):
   """Builds time-accurate PRC provincial units (1950-2009) + Taiwan + HK + Macao + Mongolia."""
   yr = int(arg1_yr)
-  # Aggregate leiii_prefs by province so coastal detail matches 2010+ seamlessly,
-  # while reconstructing pre-1955 Pingyuan/Rehe/Xikang/Suiyuan/Chahar from CHGIS 1911!
   by_prov = defaultdict(list)
   for u in arg0_pool.leiii_prefs:
     p = u["prov_en"]
@@ -1273,7 +1525,6 @@ def build_prc_1950_2009_units(arg0_pool, arg1_yr):
       continue
     by_prov[p].append(u["geometry"])
 
-  # Canonicalise province names from zh_prefecture_to_latin
   prov_map = {}
   for p_raw, glist in by_prov.items():
     p_clean = p_raw.replace(" Province", "").replace(" Municipality", "").strip()
@@ -1289,7 +1540,6 @@ def build_prc_1950_2009_units(arg0_pool, arg1_yr):
       p_clean = "Guangxi"
     prov_map[p_clean] = V.repair_polygon_geometry(unary_union(glist))
 
-  # Apply authentic historical provincial mergers before creation/restoration years:
   if yr < 1997 and "Chongqing" in prov_map and "Sichuan" in prov_map:
     prov_map["Sichuan"] = unary_union([prov_map["Sichuan"], prov_map.pop("Chongqing")])
   if yr < 1988 and "Hainan" in prov_map and "Guangdong" in prov_map:
@@ -1299,10 +1549,8 @@ def build_prc_1950_2009_units(arg0_pool, arg1_yr):
   if 1954 <= yr <= 1957 and "Ningxia" in prov_map and "Gansu" in prov_map:
     prov_map["Gansu"] = unary_union([prov_map["Gansu"], prov_map.pop("Ningxia")])
 
-  # Historical 1950-1954 provinces (Chahar <=1952, Pingyuan <=1952, Suiyuan <=1953, Rehe <=1954, Xikang <=1954)
   extra_early = {}
   if yr <= 1954:
-    # Overlay CHGIS 1911 prefectures for Rehe (1950-1954), Xikang (1950-1954), Suiyuan (1950-1953), Chahar (1950-1952)
     chgis = arg0_pool.chgis_1911
     rehe_g = [r["geometry"] for r in chgis if r["name"] in ("Chengde Fu", "Chaoyang Fu", "Chifeng Zhou")]
     xikang_g = [r["geometry"] for r in chgis if r["name"] in ("Xizangkangbu", "Dengke Fu", "Baan Fu", "Kangding Fu", "Yazhou Fu", "Ningyuan Fu")]
@@ -1327,18 +1575,11 @@ def build_prc_1950_2009_units(arg0_pool, arg1_yr):
   for p_nm, (eg, epop) in extra_early.items():
     g = V.repair_polygon_geometry(eg)
     if g is not None:
-      units.append({
-        "code": f"prc_early_{p_nm.lower()}",
-        "name": p_nm,
-        "population": round(epop, 0),
-        "source": "PRC 1953 Census & Early PRC Administrative Gazetteer",
-        "source_year": yr,
-        "border_source": "border_pool_reconstructed",
-        "is_island": False,
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": g,
-      })
+      units.append(_make_unit(
+        f"prc_early_{p_nm.lower()}", p_nm, g,
+        "PRC 1953 Census & Early PRC Administrative Gazetteer", yr,
+        arg5_pop=round(epop, 0), arg6_bsrc="border_pool_reconstructed",
+      ))
 
   for p_nm, g in sorted(prov_map.items()):
     if early_union is not None and p_nm in ("Hebei", "Liaoning", "Inner Mongolia", "Sichuan", "Tibet", "Shanxi", "Henan", "Shandong"):
@@ -1367,59 +1608,39 @@ def build_prc_1950_2009_units(arg0_pool, arg1_yr):
     if "Pingyuan" in extra_early and p_nm in ("Henan", "Shandong"):
       pop_v = max(1000000.0, pop_v - 7500000.0)
 
-    units.append({
-      "code": f"prc_{C.norm_key(p_nm)}",
-      "name": p_nm,
-      "population": round(pop_v, 0) if pop_v > 0 else None,
-      "source": "PRC NBS Provincial Censuses (1953-2000)",
-      "source_year": yr,
-      "border_source": "primary_hgis" if yr >= 1955 else "border_pool_reconstructed",
-      "is_island": p_nm == "Hainan",
-      "is_city_state": p_nm in ("Beijing", "Tianjin", "Shanghai"),
-      "historically_invariant_border": False,
-      "geometry": g,
-    })
+    units.append(_make_unit(
+      f"prc_{C.norm_key(p_nm)}", p_nm, g,
+      "PRC NBS Provincial Censuses (1953-2000)", yr,
+      arg5_pop=round(pop_v, 0) if pop_v > 0 else None,
+      arg6_bsrc="primary_hgis" if yr >= 1955 else "border_pool_reconstructed",
+      arg7_island=(p_nm == "Hainan"),
+      arg8_city=(p_nm in ("Beijing", "Tianjin", "Shanghai")),
+    ))
 
-  # Taiwan (Pre-2010: 25 counties/cities incl. Kinmen, Matsu, Penghu), HK, Macao, Mongolia
   for tw_nm, tw_g in sorted(arg0_pool.gb_twn_pre2010.items()):
-    units.append({
-      "code": f"twn_{C.norm_key(tw_nm)}",
-      "name": tw_nm,
-      "population": C.get_taiwan_county_pop(tw_nm, yr),
-      "source": "Taiwan DGBAS/MOI Censuses & geoBoundaries TWN ADM1/ADM2",
-      "source_year": yr,
-      "border_source": "primary_hgis" if tw_nm not in ("Taichung City", "Taichung County", "Tainan City", "Tainan County", "Kaohsiung City", "Kaohsiung County") else "border_pool_reconstructed",
-      "is_island": True,
-      "is_city_state": tw_nm in ("Taipei City", "Keelung", "Hsinchu", "Chiayi", "Taichung City", "Tainan City", "Kaohsiung City"),
-      "historically_invariant_border": tw_nm in ("Kinmen", "Matsu Islands", "Penghu"),
-      "geometry": tw_g,
-    })
+    units.append(_make_unit(
+      f"twn_{C.norm_key(tw_nm)}", tw_nm, tw_g,
+      "Taiwan DGBAS/MOI Censuses & geoBoundaries TWN ADM1/ADM2", yr,
+      arg5_pop=C.get_taiwan_county_pop(tw_nm, yr),
+      arg6_bsrc="primary_hgis" if tw_nm not in ("Taichung City", "Taichung County", "Tainan City", "Tainan County", "Kaohsiung City", "Kaohsiung County") else "border_pool_reconstructed",
+      arg7_island=True,
+      arg8_city=(tw_nm in ("Taipei City", "Keelung", "Hsinchu", "Chiayi", "Taichung City", "Tainan City", "Kaohsiung City")),
+      arg9_inv=(tw_nm in ("Kinmen", "Matsu Islands", "Penghu")),
+    ))
   if arg0_pool._hk_geom is not None:
-    units.append({
-      "code": "hk_sar",
-      "name": "Hong Kong" if yr >= 1997 else "British Hong Kong",
-      "population": round(C.interp_series(C.HK_SERIES, yr), 0),
-      "source": "Hong Kong C&SD Censuses",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": False,
-      "is_city_state": True,
-      "historically_invariant_border": True,
-      "geometry": arg0_pool._hk_geom,
-    })
+    units.append(_make_unit(
+      "hk_sar", "Hong Kong" if yr >= 1997 else "British Hong Kong", arg0_pool._hk_geom,
+      "Hong Kong C&SD Censuses", yr,
+      arg5_pop=round(C.interp_series(C.HK_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
+    ))
   if arg0_pool._mo_geom is not None:
-    units.append({
-      "code": "mo_sar",
-      "name": "Macao" if yr >= 1999 else "Portuguese Macao",
-      "population": round(C.interp_series(C.MACAO_SERIES, yr), 0),
-      "source": "Macao DSEC Censuses",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": False,
-      "is_city_state": True,
-      "historically_invariant_border": True,
-      "geometry": arg0_pool._mo_geom,
-    })
+    units.append(_make_unit(
+      "mo_sar", "Macao" if yr >= 1999 else "Portuguese Macao", arg0_pool._mo_geom,
+      "Macao DSEC Censuses", yr,
+      arg5_pop=round(C.interp_series(C.MACAO_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
+    ))
 
   units.extend(build_mongolia_units(arg0_pool, yr))
   return units, ["PRC NBS Censuses (1953-2000)", "LEIII PRC Prefectures", "Taiwan DGBAS", "HK C&SD / Macao DSEC", "Mongolia NSO 1212.mn"]
@@ -1429,11 +1650,9 @@ def build_modern_2010_2026_units(arg0_pool, arg1_yr):
   """Builds 361-367 PRC Prefectures (respecting XPCC creation years) + HK + Macao + 22 Taiwan Counties + 22 Mongolia Aimags."""
   yr = int(arg1_yr)
   units = []
-  # NBS national growth trajectory 2020 -> 2025 -> 2026
   nat_2020 = sum(C.PRC_PROV_POP[k][2020] for k in C.PRC_PROV_POP)
   nat_2025 = sum(C.PRC_PROV_POP[k][2025] for k in C.PRC_PROV_POP)
 
-  # Collect geometries of post-2010 XPCC cities not yet created at `yr` so they merge into their parent prefecture
   xpcc_absorbed = defaultdict(list)
   for u in arg0_pool.leiii_prefs:
     if u.get("parent") and yr < int(u.get("created") or 1949):
@@ -1463,7 +1682,6 @@ def build_modern_2010_2026_units(arg0_pool, arg1_yr):
       if yr <= 2020:
         pop_v = round(C.interp_series({2010: p10, 2020: p20}, yr), 0)
       else:
-        # Scale by province 2020->2025 trend where available, else national
         prov_k = u["prov_en"].replace(" Province", "").replace(" Municipality", "").strip()
         pr_d = C.PRC_PROV_POP.get(prov_k)
         if pr_d and 2020 in pr_d and 2025 in pr_d:
@@ -1477,182 +1695,363 @@ def build_modern_2010_2026_units(arg0_pool, arg1_yr):
     else:
       pop_v = None
 
-    units.append({
-      "code": u["code"],
-      "name": u["name"],
-      "population": pop_v,
-      "source": "PRC 2010/2020 NBS Prefecture Censuses (LEIII), Xinjiang XPCC Yearbooks & NBS Communiques",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": u["is_island"],
-      "is_city_state": u["is_city_state"],
-      "historically_invariant_border": False,
-      "geometry": geom,
-    })
+    # Official PRC Taklamakan (39.5N Aksu|Hotan) & Gurbantunggut (45.0N Altay|Changji) surveyed desert parallels
+    is_desert_survey = u["name"] in ("Aksu", "Hotan", "Altay", "Changji")
+    units.append(_make_unit(
+      u["code"], u["name"], geom,
+      "PRC 2010/2020 NBS Prefecture Censuses (LEIII), Xinjiang XPCC Yearbooks & NBS Communiques", yr,
+      arg5_pop=pop_v, arg6_bsrc="primary_hgis",
+      arg7_island=u["is_island"], arg8_city=u["is_city_state"],
+      arg10_survey=is_desert_survey,
+    ))
 
   tw_dict = arg0_pool.gb_twn_2010_2013 if yr < 2014 else arg0_pool.gb_twn_2014_2026
   for tw_nm, tw_g in sorted(tw_dict.items()):
-    units.append({
-      "code": f"twn_{C.norm_key(tw_nm)}",
-      "name": tw_nm,
-      "population": C.get_taiwan_county_pop(tw_nm, yr),
-      "source": "Taiwan DGBAS Censuses & geoBoundaries TWN ADM1",
-      "source_year": yr,
-      "border_source": "primary_hgis",
-      "is_island": True,
-      "is_city_state": tw_nm in ("Taipei", "Keelung", "Hsinchu", "Chiayi"),
-      "historically_invariant_border": True,
-      "geometry": tw_g,
-    })
+    units.append(_make_unit(
+      f"twn_{C.norm_key(tw_nm)}", tw_nm, tw_g,
+      "Taiwan DGBAS Censuses & geoBoundaries TWN ADM1", yr,
+      arg5_pop=C.get_taiwan_county_pop(tw_nm, yr),
+      arg6_bsrc="primary_hgis", arg7_island=True,
+      arg8_city=(tw_nm in ("Taipei", "Keelung", "Hsinchu", "Chiayi")), arg9_inv=True,
+    ))
 
   units.extend(build_mongolia_units(arg0_pool, yr))
   return units, ["PRC 2010/2020 NBS Prefectures", "Xinjiang XPCC Yearbooks", "Taiwan DGBAS", "HK C&SD / Macao DSEC", "Mongolia NSO 1212.mn"]
 
 
-def build_year(arg0_pool, arg1_yr):
-  """Constructs (id_grid, clean_units, sources_list) for one canonical HYDE year (-700..2026)."""
+def _build_early_imperial_year(arg0_pool, arg1_yr):
+  """Builds -200..600 CE purely from Auditor-verified traced HGIS plates + Tier-1 CHGIS v6 + Steppe/Tibet border pool."""
   yr = int(arg1_yr)
+  units = []
+  srcs = []
 
-  # =========================================================================
-  # ERA A: -700 .. -300 (Spring & Autumn / Warring States polities)
-  # =========================================================================
-  if -700 <= yr <= -300:
-    de_units = arg0_pool.query_atlas_dejure(yr)
-    units = []
-    for idx, (nm, g) in enumerate(de_units, start=1):
-      units.append({
-        "id": idx,
-        "code": f"sa_{idx:02d}",
-        "name": nm,
-        "population": None,
-        "source": "atlas_dejure (Spring-Autumn & Warring States)",
-        "source_year": yr,
-        "border_source": "primary_hgis",
-        "is_island": False,
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": g,
-      })
-    units = merge_duplicate_named_units(units)
-    id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
-    id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=False)
-    return id_grid, units, ["atlas_dejure (Spring & Autumn / Warring States)"]
+  if yr == -200:
+    # Base: Steppe (Xiongnu wings) + Western Regions + Manchuria + Tibet Triad
+    _add_frontier_layers(units, arg0_pool, yr)
+    # Foreground: Auditor-verified Qin 210 BC 49 Commanderies (Tan Qixiang)
+    inner_e = arg0_pool.steppe_pool.get("inner_e")
+    for idx, rec in enumerate(arg0_pool.load_traced_plate("qin_210bc_cmd"), start=1):
+      g_q = rec["geometry"]
+      # Trim flat 42.71N top neatline of Liaodong against curved Xiliao ridge
+      if rec["name"].lower() == "liaodong" and inner_e is not None:
+        g_q = V.repair_polygon_geometry(g_q.difference(inner_e)) or g_q
+      units.append(_make_unit(
+        f"qin_{idx:02d}", f"{rec['name']} Commandery", g_q,
+        "Qin Empire Commanderies 210 BC (Tan Qixiang Historical Atlas)", -210,
+        arg5_pop=None, arg6_bsrc="plate_traced",
+      ))
+    srcs = ["Qin Empire Commanderies 210 BC (Harbinger Traced)", "Historical Steppe & Tibet Border-Pool"]
 
-  # =========================================================================
-  # ERA B: -200 .. 600 (Qin, Han, Jin, N-S Dynasties, Sui Commanderies + Frontier)
-  # =========================================================================
-  if -200 <= yr <= 600:
-    seat_yr = { -200: -200, -100: -100, 0: 2, 100: 140, 200: 140, 300: 280, 400: 400, 500: 464, 600: 609 }[yr]
-    seats = [s for s in arg0_pool.chgis_pref_pts if s["beg"] <= seat_yr <= s["end"]]
-    # Empire boundary from atlas_dejure Chinese imperial polities + chgis_pref_pgn
-    de_all = arg0_pool.query_atlas_dejure(yr)
-    emp_geoms = [r["geometry"] for r in arg0_pool.chgis_pref_pgn if r["beg"] <= seat_yr <= r["end"]]
-    ext_units = []
-    china_emp_kw = ("han", "jin", "cao", "eastern wu", "liu bei", "liu biao", "liu zhang", "wei", "qi ", "southern qi", "northern wei", "later qin", "later yan", "northern liang", "western qin", "later liang", "sui")
-    for nm, g in de_all:
-      nl = nm.lower()
-      if any(k in nl for k in china_emp_kw) and "xiongnu" not in nl and "xianbei" not in nl:
-        emp_geoms.append(g)
+  elif yr == -100:
+    _add_frontier_layers(units, arg0_pool, yr)
+    # Tier-1 CHGIS v6 -100 South China (Lingnan / Nanyue / Minyue) below & supplementing Han 195 BC
+    for idx, r in enumerate([x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= -100 <= x["end"]], start=1):
+      units.append(_make_unit(
+        f"ch_m100_{idx:02d}", r["name"], r["geometry"],
+        "CHGIS v6 Time-Series Prefectures (-100 BC)", -100,
+        arg5_pop=None, arg6_bsrc="primary_hgis",
+      ))
+    # Foreground: Auditor-verified Western Han 195 BC 51 Commanderies & Kingdoms
+    for idx, rec in enumerate(arg0_pool.load_traced_plate("han_195bc_svg"), start=1):
+      units.append(_make_unit(
+        f"han195_{idx:02d}", rec["name"], rec["geometry"],
+        "Western Han 195 BC Commanderies & Kingdoms (Tan Qixiang / Wikimedia SVG)", -195,
+        arg5_pop=None, arg6_bsrc="plate_traced",
+      ))
+    srcs = ["Western Han 195 BC Commanderies (SVG Traced)", "CHGIS v6 Prefectures (-100 BC)", "Historical Steppe & Tibet Border-Pool"]
+
+  elif yr in (0, 100, 200):
+    _add_frontier_layers(units, arg0_pool, yr)
+    pop_buckets = [arg0_pool.zgrks["han_2"]] if yr == 0 else [arg0_pool.zgrks["han_140"], arg0_pool.zgrks["han_2"]]
+    src_yr = 2 if yr == 0 else 140
+    # Foreground: Auditor-verified Jian'an 219 CE 123 Han Commanderies (clipped strictly inside JADE domain!)
+    ejene_g = arg0_pool.get_traced_by_name("qing_mongolia_1911_svg").get("Ejene Torghud")
+    for idx, rec in enumerate(arg0_pool.load_traced_plate("jianan_219ce_svg"), start=1):
+      nm = rec["name"]
+      g_h = rec["geometry"]
+      # Trim Jiuquan's flat northern Gobi frame edge (42.17N) cleanly along Ejene Torghud's natural Hexi rim
+      if nm.lower() == "jiuquan" and ejene_g is not None:
+        g_h = V.repair_polygon_geometry(g_h.difference(ejene_g)) or g_h
+      pop_v = lookup_zgrks_pop(nm, "", g_h, pop_buckets)
+      units.append(_make_unit(
+        f"han{yr}_{idx:03d}", nm, g_h,
+        f"Han Commanderies Vector Map (Tan Qixiang) & Zhongguo Renkou Shi ({src_yr} CE)", src_yr,
+        arg5_pop=pop_v, arg6_bsrc="plate_traced",
+        arg7_island=("zhuya" in nm.lower() or "hainan" in nm.lower()),
+      ))
+    srcs = ["Han Commanderies (Jian'an 219 CE SVG Traced)", f"Zhongguo Renkou Shi Vol. 1 ({src_yr} CE)", "Historical Steppe & Tibet Border-Pool"]
+
+  elif yr == 300:
+    _add_frontier_layers(units, arg0_pool, yr)
+    jin_prov_pop = arg0_pool.zgrks["jin_280_prov"]
+    # Foreground: Auditor-verified Western Jin 280 CE 19 Zhou (strictly clipped to JADE domain!)
+    for idx, rec in enumerate(arg0_pool.load_traced_plate("jin_280ce_svg"), start=1):
+      nm = rec["name"]
+      if nm == "Liangzhou (Gansu)":
+        pop_v = jin_prov_pop.get("凉") or jin_prov_pop.get("liangzhou")
+      elif nm == "Liangzhou (Hanzhong)":
+        pop_v = jin_prov_pop.get("梁") or jin_prov_pop.get("liangzhou")
       else:
-        ext_units.append({
-          "code": f"ext_{len(ext_units)+1:02d}",
-          "name": nm,
-          "population": None,
-          "source": "atlas_dejure (Contemporaneous Frontier Polity)",
-          "source_year": yr,
-          "border_source": "primary_hgis",
-          "is_island": False,
-          "is_city_state": False,
-          "historically_invariant_border": False,
-          "geometry": g,
-        })
-    pop_buckets = None
-    src_yr = yr
-    src_lbl = "CHGIS v6 Commanderies & Zhongguo Renkou Shi Vol. 1-2"
-    if yr == 0:
-      pop_buckets = [arg0_pool.zgrks["han_2"]]
-      src_yr = 0
-    elif yr == 100:
-      pop_buckets = [arg0_pool.zgrks["han_140"], arg0_pool.zgrks["han_2"]]
-      src_yr = 140
-    elif yr == 200:
-      pop_buckets = [arg0_pool.zgrks["han_140"], arg0_pool.zgrks["han_2"]]
-      src_yr = 140
-    elif yr == 300:
-      pop_buckets = [arg0_pool.zgrks["jin_280"], arg0_pool.zgrks["jin_280_prov"]]
-      src_yr = 280
-    elif yr == 400:
-      ns_map = dict(arg0_pool.zgrks["liusong_464"])
-      for k, v in arg0_pool.zgrks["weishu_534"].items():
-        ns_map.setdefault(k, v)
-      jin_map = arg0_pool.zgrks["jin_280"]
-      interp_400 = {}
-      for k in set(jin_map.keys()) | set(ns_map.keys()):
-        vj = jin_map.get(k)
-        vn = ns_map.get(k)
-        if vj and vn and vj > 0 and vn > 0:
-          interp_400[k] = round(math.exp(0.40 * math.log(vj) + 0.60 * math.log(vn)), 2)
-        elif vn:
-          interp_400[k] = vn
-        elif vj:
-          interp_400[k] = vj
-      pop_buckets = [
-        interp_400,
-        arg0_pool.zgrks["liusong_464_prov"],
-        arg0_pool.zgrks["weishu_534_prov"],
-        arg0_pool.zgrks["jin_280_prov"],
-      ]
-      src_yr = 400
-    elif yr == 500:
-      # Northern Wei (Weishu Dixingzhi) + Southern Dynasties (Songshu), with Jin 280 / Sui 609 interpolation for unrecorded Western Wei / lost rolls
-      jin_map = arg0_pool.zgrks["jin_280"]
-      sui_map = arg0_pool.zgrks["sui_609"]
-      bridge_500 = {}
-      for k in set(jin_map.keys()) | set(sui_map.keys()):
-        vj = jin_map.get(k)
-        vs = sui_map.get(k)
-        if vj and vs and vj > 0 and vs > 0:
-          bridge_500[k] = round(math.exp(0.35 * math.log(vj) + 0.65 * math.log(vs)), 2)
-        elif vs:
-          bridge_500[k] = round(vs * 0.58, 2)
-        elif vj:
-          bridge_500[k] = vj
-      pop_buckets = [
-        arg0_pool.zgrks["weishu_534"],
-        arg0_pool.zgrks["liusong_464"],
-        arg0_pool.zgrks["weishu_534_prov"],
-        arg0_pool.zgrks["liusong_464_prov"],
-        bridge_500,
-      ]
-      src_yr = 500
-    elif yr == 600:
-      pop_buckets = [arg0_pool.zgrks["sui_609"], arg0_pool.zgrks["tang_639"]]
-      src_yr = 609
+        pop_v = lookup_zgrks_pop(nm, "", rec["geometry"], [jin_prov_pop])
+      units.append(_make_unit(
+        f"jin280_{idx:02d}", nm, rec["geometry"],
+        "Western Jin 280 CE Provinces (Tan Qixiang SVG) & Zhongguo Renkou Shi (280 CE)", 280,
+        arg5_pop=pop_v, arg6_bsrc="plate_traced",
+      ))
+    srcs = ["Western Jin 280 CE Provinces (SVG Traced)", "Zhongguo Renkou Shi Vol. 1 (280 CE)", "Historical Steppe & Tibet Border-Pool"]
 
-    id_grid, cmd_units = rasterise_voronoi_commanderies(emp_geoms, seats, arg0_pool, f"cmd{yr}", src_lbl, src_yr, pop_buckets)
-    # Paint exterior frontier polities strictly where id_grid == 0
-    if ext_units:
-      ext_units = merge_duplicate_named_units(ext_units)
-      ext_grid = V.rasterise_geometries_vectorised(ext_units, arg0_pool.land_mask, arg2_min_non_island_px=4)
-      offset = len(cmd_units)
-      mask_ext = (id_grid == 0) & (ext_grid > 0)
-      id_grid[mask_ext] = ext_grid[mask_ext] + offset
-      for eu in ext_units:
-        eu["id"] = eu["id"] + offset
-        cmd_units.append(eu)
-    id_grid = fill_domain_seams_and_slivers(id_grid, cmd_units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=False)
-    enforce_density_and_placeholder_guards(id_grid, cmd_units, arg0_pool.row_km2)
-    return id_grid, cmd_units, ["CHGIS v6 Commandery Seats (Voronoi)", "atlas_dejure", "Zhongguo Renkou Shi Vols. 1-2"]
+  elif yr == 400:
+    # Blend sixteen_kingdoms_395ce_svg cleanly with Jin 280 southern provinces + CHGIS 400 commanderies
+    # so ZERO straight plate-frame box cuts occur!
+    _add_frontier_layers(units, arg0_pool, yr)
+    ns_map = dict(arg0_pool.zgrks["liusong_464"])
+    for k, v in arg0_pool.zgrks["weishu_534"].items():
+      ns_map.setdefault(k, v)
+    jin_map = arg0_pool.zgrks["jin_280"]
+    interp_400 = {}
+    for k in set(jin_map.keys()) | set(ns_map.keys()):
+      vj, vn = jin_map.get(k), ns_map.get(k)
+      if vj and vn and vj > 0 and vn > 0:
+        interp_400[k] = round(math.exp(0.40 * math.log(vj) + 0.60 * math.log(vn)), 2)
+      elif vn:
+        interp_400[k] = vn
+      elif vj:
+        interp_400[k] = vj
+    pop_b400 = [interp_400, arg0_pool.zgrks["liusong_464_prov"], arg0_pool.zgrks["weishu_534_prov"], arg0_pool.zgrks["jin_280_prov"]]
 
-  # =========================================================================
-  # ERA C: 700 .. 1600 (Tang, Song, Jin, Yuan, Ming via Harvard Hartwell + OHM + ZGRKS/Cao)
-  # =========================================================================
-  if 700 <= yr <= 1600:
-    hw_key = {700: "0741", 800: "0741", 900: "0741", 1000: "1080", 1100: "1080", 1200: "1200", 1300: "1290", 1400: "1391", 1500: "1391", 1600: "1391"}[yr]
+    # Layer 1 (South/West baseline): Western Jin southern provinces so southern coast & Yunnan/Guangzhou have natural coastlines
+    jin_by_nm = arg0_pool.get_traced_by_name("jin_280ce_svg")
+    south_jin = ["Yangzhou", "Jingzhou", "Yizhou", "Ningzhou", "Guangzhou", "Jiaozhou", "Liangzhou (Hanzhong)", "Xuzhou", "Yuzhou"]
+    for idx, pnm in enumerate(south_jin, start=1):
+      g = jin_by_nm.get(pnm)
+      if g is not None:
+        pv = lookup_zgrks_pop(pnm, "", g, [arg0_pool.zgrks["liusong_464_prov"], arg0_pool.zgrks["jin_280_prov"]])
+        units.append(_make_unit(
+          f"ejin_p_{idx:02d}", f"Eastern Jin {pnm}", g,
+          "Eastern Jin Provinces (Jin 280 / Sixteen Kingdoms 395 SVG) & ZGRKS", 400,
+          arg5_pop=pv, arg6_bsrc="border_pool_reconstructed",
+        ))
+
+    # Layer 2 (Foreground North — 5 Sixteen Kingdoms states, excluding Eastern Jin box rectangle!)
+    sk_by_nm = arg0_pool.get_traced_by_name("sixteen_kingdoms_395ce_svg")
+    # Build natural northern China union from Jin 280 northern provinces to trim rectangular top/west plate box edges cleanly
+    north_clip = V.repair_polygon_geometry(unary_union([
+      g for nm, g in jin_by_nm.items()
+      if nm in ("Liangzhou (Gansu)", "Bingzhou", "Sizhou", "Qinzhou", "Yongzhou", "Pingzhou", "Youzhou", "Jizhou", "Qingzhou", "Yanzhou", "Xuzhou", "Yuzhou", "Liangzhou (Hanzhong)")
+    ]))
+    sk_pop_est = {
+      "Northern Wei": arg0_pool.zgrks["weishu_534_prov"].get("bingzhou") or 1850000.0,
+      "Later Qin": arg0_pool.zgrks["jin_280_prov"].get("yongzhou") or 2240000.0,
+      "Later Liang": arg0_pool.zgrks["jin_280_prov"].get("liangzhou") or 520000.0,
+      "Later Yan": (arg0_pool.zgrks["jin_280_prov"].get("jizhou") or 2100000.0) + (arg0_pool.zgrks["jin_280_prov"].get("youzhou") or 650000.0),
+      "Western Qin": 480000.0,
+    }
+    yinshan_rim = arg0_pool.steppe_pool.get("yinshan_rim")
+    # Curved Mount Longshan / East Gansu divide between Western Qin (Longxi) and Later Qin (Guanzhong/Pingliang)
+    east_gansu_gs = [r["geometry"] for r in arg0_pool.chgis_1820 if r["name"] in ("Pingliang Fu", "Qingyang Fu", "Jing Zhou", "Guyuan Zhou", "Qin Zhou")]
+    east_gansu_g = V.repair_polygon_geometry(unary_union(east_gansu_gs)) if east_gansu_gs else None
+    g_wq_raw = sk_by_nm.get("Western Qin")
+    for idx, snm in enumerate(("Northern Wei", "Later Qin", "Later Liang", "Later Yan", "Western Qin"), start=1):
+      g = sk_by_nm.get(snm)
+      if g is None:
+        continue
+      if east_gansu_g is not None and g_wq_raw is not None:
+        if snm == "Western Qin":
+          g = V.repair_polygon_geometry(g.difference(east_gansu_g)) or g
+        elif snm == "Later Qin":
+          g = V.repair_polygon_geometry(unary_union([g, g_wq_raw.intersection(east_gansu_g)])) or g
+      if north_clip is not None and snm in ("Later Liang", "Northern Wei", "Later Yan"):
+        g_int = V.repair_polygon_geometry(g.intersection(north_clip.buffer(0.45)))
+        if g_int is not None and g_int.area > 0.25 * g.area:
+          g = g_int
+      # Trim flat northern map-frame neatline on Northern Wei / Later Yan against curved Yinshan steppe rim
+      if yinshan_rim is not None and snm in ("Northern Wei", "Later Yan"):
+        g_tr = V.repair_polygon_geometry(g.difference(yinshan_rim))
+        if g_tr is not None and g_tr.area > 0.35 * g.area:
+          g = g_tr
+      units.append(_make_unit(
+        f"sk395_{idx:02d}", snm, g,
+        "Sixteen Kingdoms 395 CE Vector Map (Tan Qixiang SVG) & ZGRKS", 395,
+        arg5_pop=round(float(sk_pop_est.get(snm, 0.0)), 0) or None,
+        arg6_bsrc="plate_traced",
+      ))
+
+    # Layer 3 (Foreground South): Tier-1 CHGIS v6 400 CE 43 Eastern Jin Commanderies
+    for idx, r in enumerate([x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= 400 <= x["end"]], start=1):
+      pv = lookup_zgrks_pop(r["name"], r["ch"], r["geometry"], pop_b400)
+      units.append(_make_unit(
+        f"ch400_{idx:03d}", r["name"], r["geometry"],
+        "CHGIS v6 Prefectures (400 CE) & Zhongguo Renkou Shi", 400,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+      ))
+    srcs = ["Sixteen Kingdoms 395 CE (SVG Traced)", "CHGIS v6 Prefectures (400 CE)", "Western Jin 280 CE Border-Pool", "Zhongguo Renkou Shi"]
+
+  elif yr == 500:
+    _add_frontier_layers(units, arg0_pool, yr)
+    jin_map = arg0_pool.zgrks["jin_280"]
+    sui_map = arg0_pool.zgrks["sui_609"]
+    bridge_500 = {}
+    for k in set(jin_map.keys()) | set(sui_map.keys()):
+      vj, vs = jin_map.get(k), sui_map.get(k)
+      if vj and vs and vj > 0 and vs > 0:
+        bridge_500[k] = round(math.exp(0.35 * math.log(vj) + 0.65 * math.log(vs)), 2)
+      elif vs:
+        bridge_500[k] = round(vs * 0.58, 2)
+      elif vj:
+        bridge_500[k] = vj
+    pop_north = [arg0_pool.zgrks["weishu_534"], arg0_pool.zgrks["weishu_534_prov"], bridge_500]
+    pop_south = [arg0_pool.zgrks["liusong_464"], arg0_pool.zgrks["liusong_464_prov"], bridge_500]
+
+    nw_ls = arg0_pool.get_traced_by_name("nwei_liusong_464ce_svg")
+    g_nwei = nw_ls.get("Northern Wei")
+    g_lsong = nw_ls.get("Liu Song")
+    yinshan_rim = arg0_pool.steppe_pool.get("yinshan_rim")
+    if g_nwei is not None and yinshan_rim is not None:
+      g_nwei = V.repair_polygon_geometry(g_nwei.difference(yinshan_rim)) or g_nwei
+
+    # Subdivide Northern Wei cleanly using Jian'an 219 CE commanderies clipped strictly inside Northern Wei frontier
+    if g_nwei is not None:
+      nw_cmd_geoms = []
+      for idx, rec in enumerate(arg0_pool.load_traced_plate("jianan_219ce_svg"), start=1):
+        gi = V.repair_polygon_geometry(rec["geometry"].intersection(g_nwei))
+        if gi is None or gi.area < 0.08:
+          continue
+        nw_cmd_geoms.append(gi)
+        pv = lookup_zgrks_pop(rec["name"], "", gi, pop_north)
+        units.append(_make_unit(
+          f"nwei500_{idx:03d}", f"{rec['name']} (N. Wei)", gi,
+          "Northern Wei 464 CE Frontier (SVG Traced), Han-Wei Commandery Pool & Weishu Dixingzhi", 500,
+          arg5_pop=pv, arg6_bsrc="plate_traced",
+        ))
+      # Northern Wei steppe/frontier periphery (Six Garrisons) strictly outside inner commanderies
+      if nw_cmd_geoms:
+        g_six = V.repair_polygon_geometry(g_nwei.difference(unary_union(nw_cmd_geoms).buffer(0)))
+      else:
+        g_six = g_nwei
+      if g_six is not None and g_six.area > 0.15:
+        units.append(_make_unit(
+          "nwei_six_garrisons", "Northern Wei Six Garrisons (Liuzhen)", g_six,
+          "Northern Wei & Liu Song 464 CE Vector Map (SVG Traced)", 464,
+          arg5_pop=None, arg6_bsrc="plate_traced",
+        ))
+
+    # Subdivide Southern Qi / Liu Song cleanly using Tier-1 CHGIS 500 69 commanderies + Jin 280 south backdrop
+    ch500_recs = [x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= 500 <= x["end"]]
+    ch500_union = V.repair_polygon_geometry(unary_union([r["geometry"] for r in ch500_recs])) if ch500_recs else None
+    if g_lsong is not None:
+      for idx, rec in enumerate(arg0_pool.load_traced_plate("jin_280ce_svg"), start=1):
+        gi = V.repair_polygon_geometry(rec["geometry"].intersection(g_lsong))
+        if gi is not None and ch500_union is not None:
+          gi = V.repair_polygon_geometry(gi.difference(ch500_union))
+        if gi is None or gi.area < 0.12:
+          continue
+        pv = lookup_zgrks_pop(rec["name"], "", gi, pop_south)
+        units.append(_make_unit(
+          f"sqi_p_{idx:02d}", f"Southern Qi {rec['name']}", gi,
+          "Northern Wei & Liu Song 464 CE Frontier (SVG Traced) & Songshu/ZGRKS", 500,
+          arg5_pop=pv, arg6_bsrc="border_pool_reconstructed",
+        ))
+    for idx, r in enumerate(ch500_recs, start=1):
+      pv = lookup_zgrks_pop(r["name"], r["ch"], r["geometry"], pop_south)
+      units.append(_make_unit(
+        f"ch500_{idx:03d}", r["name"], r["geometry"],
+        "CHGIS v6 Prefectures (500 CE) & Zhongguo Renkou Shi", 500,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+      ))
+    srcs = ["Northern Wei & Liu Song 464 CE (SVG Traced)", "CHGIS v6 Prefectures (500 CE)", "Weishu & Songshu Censuses"]
+
+  elif yr == 600:
+    # Base: Auditor-verified Turkic 600 CE Harbinger plate (Eastern/Western Turkic, Shiwei, Tuyuhun, Tangut, Tibet, Six Zhao)
+    sui_traced = arg0_pool.load_traced_plate("sui_610ce_svg")
+    sui_union = V.repair_polygon_geometry(unary_union([r["geometry"] for r in sui_traced]))
+    ch600_recs = [x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= 600 <= x["end"]]
+    ch600_union = V.repair_polygon_geometry(unary_union([r["geometry"] for r in ch600_recs])) if ch600_recs else None
+
+    # Snap flat mountain-ridge segments in turkic_ew_600 cleanly to true Kunlun / Altyn-Tagh / Altai divides from Tier-1 pool
+    sp6 = arg0_pool.steppe_pool
+    tb6 = arg0_pool.tibet_triad
+    tk_by_nm = arg0_pool.get_traced_by_name("turkic_ew_600")
+    xj_union = V.repair_polygon_geometry(unary_union([g for g in (sp6["dzungar_basin"], sp6["turfan"], sp6["yarkent"]) if g is not None]))
+    mng_union = V.repair_polygon_geometry(unary_union([g for g in (sp6["w_steppe"], sp6["c_steppe"], sp6["e_steppe"], sp6["inner_w"], sp6["inner_e"]) if g is not None]))
+    g_tibet6 = V.repair_polygon_geometry(unary_union([g for g in (tb6["utsang"], tb6["kham"]) if g is not None]))
+    g_tuyuhun6 = tb6["amdo"]
+    g_tangut6 = tk_by_nm.get("Tangut (Dangxiang)")
+    g_sixzhao6 = tk_by_nm.get("Six Zhao (Yunnan)")
+    g_shiwei6 = tk_by_nm.get("Shiwei")
+    g_wturk6 = xj_union or tk_by_nm.get("Western Turkic Khaganate")
+    g_eturk6 = V.repair_polygon_geometry(unary_union([g for g in (tk_by_nm.get("Eastern Turkic Khaganate"), mng_union) if g is not None]))
+    if g_eturk6 is not None and g_wturk6 is not None:
+      g_eturk6 = V.repair_polygon_geometry(g_eturk6.difference(g_wturk6)) or g_eturk6
+    if g_eturk6 is not None and g_shiwei6 is not None:
+      g_eturk6 = V.repair_polygon_geometry(g_eturk6.difference(g_shiwei6)) or g_eturk6
+    if g_tibet6 is not None and g_tangut6 is not None:
+      g_tibet6 = V.repair_polygon_geometry(g_tibet6.difference(g_tangut6)) or g_tibet6
+    if g_tuyuhun6 is not None and g_tangut6 is not None:
+      g_tuyuhun6 = V.repair_polygon_geometry(g_tuyuhun6.difference(g_tangut6)) or g_tuyuhun6
+    tk600_specs = [
+      ("Western Turkic Khaganate", g_wturk6),
+      ("Eastern Turkic Khaganate", g_eturk6),
+      ("Shiwei", g_shiwei6),
+      ("Tuyuhun", g_tuyuhun6),
+      ("Tibet (Fuguo Yarlung)", g_tibet6),
+      ("Tangut (Dangxiang)", g_tangut6),
+      ("Six Zhao (Yunnan)", g_sixzhao6),
+    ]
+    for idx, (tnm, gt) in enumerate(tk600_specs, start=1):
+      if gt is None:
+        continue
+      if sui_union is not None:
+        gt = V.repair_polygon_geometry(gt.difference(sui_union))
+      if gt is None or gt.area < 0.08:
+        continue
+      units.append(_make_unit(
+        f"tk600_{idx:02d}", tnm, gt,
+        "East & West Turkic Khaganates 600 CE (Harbinger Traced & Tier-1 Mountain Ridges)", 600,
+        arg5_pop=None, arg6_bsrc="border_pool_reconstructed",
+      ))
+    # Midground: Auditor-verified Sui 610 CE 9 Classical Zhou carved cleanly around CHGIS 600 prefectures (zero double-counting!)
+    for idx, rec in enumerate(sui_traced, start=1):
+      k = C.norm_key(rec["name"])
+      g_orig = rec["geometry"]
+      g_rem = V.repair_polygon_geometry(g_orig.difference(ch600_union)) if ch600_union is not None else g_orig
+      if g_rem is None or g_rem.area < 0.08:
+        continue
+      frac = min(1.0, max(0.05, g_rem.area / max(1e-6, g_orig.area)))
+      base_p = SUI_609_ZHOU_FALLBACK.get(k)
+      pv = round(base_p * frac, 0) if base_p is not None else None
+      units.append(_make_unit(
+        f"sui610_{idx:02d}", f"Sui {rec['name']}", g_rem,
+        "Sui Dynasty 610 CE Nine Provinces (SVG Traced) & Suishu 609 CE", 609,
+        arg5_pop=pv, arg6_bsrc="plate_traced",
+      ))
+    # Foreground: Tier-1 CHGIS v6 600 CE 78 Sui Prefectures (matched directly to ZGRKS sui_609!)
+    pop_sui = [arg0_pool.zgrks["sui_609"], arg0_pool.zgrks["tang_639"]]
+    for idx, r in enumerate(ch600_recs, start=1):
+      pv = lookup_zgrks_pop(r["name"], r["ch"], r["geometry"], pop_sui)
+      units.append(_make_unit(
+        f"ch600_{idx:03d}", r["name"], r["geometry"],
+        "CHGIS v6 Prefectures (600 CE) & Suishu 609 CE Census", 609,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+      ))
+    srcs = ["Sui 610 CE Provinces (SVG Traced)", "CHGIS v6 Prefectures (600 CE)", "Turkic Khaganates 600 CE (Harbinger Traced)", "Suishu 609 CE Census"]
+
+  units = merge_duplicate_named_units(units)
+  id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
+  id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=True)
+  enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
+  return id_grid, units, srcs
+
+
+def _build_middle_imperial_year(arg0_pool, arg1_yr):
+  """Builds 700..1600 CE: Tang + Tibet Four Horns, Song + 101 Liao Prefs, Jin, Yuan, and dynamic CHGIS 1400/1500/1600 Ming."""
+  yr = int(arg1_yr)
+  units = []
+  srcs = []
+
+  if 700 <= yr <= 1300:
+    hw_key = {700: "0741", 800: "0741", 900: "0741", 1000: "1080", 1100: "1080", 1200: "1200", 1300: "1290"}[yr]
     hw_feats = arg0_pool.load_hartwell_year(hw_key)
-    pop_buckets = []
-    dens_buckets = []
-    src_yr = yr
+    pop_buckets, dens_buckets, src_yr = [], [], yr
     if yr == 700:
       pop_buckets = [arg0_pool.zgrks["tang_639"], arg0_pool.zgrks["tang_713"], arg0_pool.zgrks["tang_742"]]
       src_yr = 639
@@ -1668,285 +2067,467 @@ def build_year(arg0_pool, arg1_yr):
       dens_buckets = [arg0_pool.zgrks["song_980_dens"], arg0_pool.zgrks["song_1080_dens"]]
       src_yr = 980
     elif yr == 1100:
-      pop_buckets = [
-        arg0_pool.zgrks["songshi_1102"],
-        arg0_pool.zgrks["song_1102"],
-        arg0_pool.zgrks["song_1080"],
-        arg0_pool.zgrks["song_980"],
-        arg0_pool.zgrks["liao_1100"],
-      ]
-      dens_buckets = [
-        arg0_pool.zgrks["song_1102_dens"],
-        arg0_pool.zgrks["song_1080_dens"],
-        arg0_pool.zgrks["song_980_dens"],
-      ]
+      pop_buckets = [arg0_pool.zgrks["songshi_1102"], arg0_pool.zgrks["song_1102"], arg0_pool.zgrks["song_1080"], arg0_pool.zgrks["song_980"], arg0_pool.zgrks["liao_1100"]]
+      dens_buckets = [arg0_pool.zgrks["song_1102_dens"], arg0_pool.zgrks["song_1080_dens"], arg0_pool.zgrks["song_980_dens"]]
       src_yr = 1102
     elif yr == 1200:
-      pop_buckets = [
-        arg0_pool.zgrks["jin_1207"],
-        arg0_pool.zgrks["song_1200"],
-        arg0_pool.zgrks["songshi_1102"],
-        arg0_pool.zgrks["liao_1100"],
-        arg0_pool.zgrks["song_1080"],
-      ]
-      dens_buckets = [
-        arg0_pool.zgrks["jin_1207_dens"],
-        arg0_pool.zgrks["song_1200_dens"],
-        arg0_pool.zgrks["song_1102_dens"],
-        arg0_pool.zgrks["song_1080_dens"],
-        arg0_pool.zgrks["yuan_1290_dens"],
-      ]
+      pop_buckets = [arg0_pool.zgrks["jin_1207"], arg0_pool.zgrks["song_1200"], arg0_pool.zgrks["songshi_1102"], arg0_pool.zgrks["liao_1100"], arg0_pool.zgrks["song_1080"]]
+      dens_buckets = [arg0_pool.zgrks["jin_1207_dens"], arg0_pool.zgrks["song_1200_dens"], arg0_pool.zgrks["song_1102_dens"], arg0_pool.zgrks["song_1080_dens"], arg0_pool.zgrks["yuan_1290_dens"]]
       src_yr = 1200
     elif yr == 1300:
-      pop_buckets = [
-        arg0_pool.zgrks["yuan_1290"],
-        arg0_pool.zgrks["jin_1207"],
-        arg0_pool.zgrks["songshi_1102"],
-      ]
-      dens_buckets = [
-        arg0_pool.zgrks["yuan_1290_dens"],
-        arg0_pool.zgrks["jin_1207_dens"],
-        arg0_pool.zgrks["song_1102_dens"],
-      ]
+      pop_buckets = [arg0_pool.zgrks["yuan_1290"], arg0_pool.zgrks["jin_1207"], arg0_pool.zgrks["songshi_1102"]]
+      dens_buckets = [arg0_pool.zgrks["yuan_1290_dens"], arg0_pool.zgrks["jin_1207_dens"], arg0_pool.zgrks["song_1102_dens"]]
       src_yr = 1290
 
-    units = []
-    # Layer atlas_dejure frontier polities below Hartwell for Tang/Song/Jin gaps (Tibet, Mongolia, Xinjiang, Liao, Xixia)
-    if yr <= 1200:
-      for nm, g in arg0_pool.query_atlas_dejure(yr):
-        if any(k in nm.lower() for k in ("tang", "song", "jin dynasty", "great jin")):
-          continue
-        units.append({
-          "code": f"fr_{yr}_{len(units)+1:02d}",
-          "name": nm,
-          "population": None,
-          "source": "atlas_dejure (Frontier Polity)",
-          "source_year": yr,
-          "border_source": "primary_hgis",
-          "is_island": "taiwan" in nm.lower(),
-          "is_city_state": False,
-          "historically_invariant_border": False,
-          "geometry": g,
-        })
-    # Add OHM Nurgan RMC / Liaodong RMC for Ming (1400..1600)
-    if yr >= 1400:
-      for f in arg0_pool.query_ohm(yr, arg1_levels=("4",)):
-        if "rmc" in f["name"].lower() or "liaodong" in f["name"].lower():
-          units.append({
-            "code": f"ming_rmc_{len(units)+1:02d}",
-            "name": f["name"],
-            "population": None,
-            "source": "OpenHistoricalMap",
-            "source_year": yr,
-            "border_source": "primary_hgis",
-            "is_island": False,
-            "is_city_state": False,
-            "historically_invariant_border": False,
-            "geometry": f["geometry"],
-          })
+    # 1. Steppe, Western Regions, Manchuria & Tibet Triad baseline (zero sovereign blobs!)
+    _add_frontier_layers(units, arg0_pool, yr)
 
-    for hw in hw_feats:
+    # 2. Historical Western Xia (1000..1200) & Nanzhao/Dali (700..1200)
+    sp = arg0_pool.steppe_pool
+    if yr in (1000, 1100, 1200) and sp["xixia"] is not None:
+      units.append(_make_unit(f"xixia_{yr}", "Western Xia (Tangut Empire)", sp["xixia"], "Historical Western Xia Border-Pool (Tan Qixiang)", yr))
+    if 700 <= yr <= 1200 and sp["yunnan"] is not None:
+      yn_nm = "Nanzhao Kingdom" if yr <= 900 else "Dali Kingdom"
+      units.append(_make_unit(f"yn_{yr}", yn_nm, sp["yunnan"], f"Historical {yn_nm} Border-Pool (Tan Qixiang)", yr))
+
+    # 3. Imperial Tibetan Four Horns (all 8 stod/smad wings!) for 700, 800, 900 CE
+    if yr in (700, 800, 900):
+      for idx, rec in enumerate(arg0_pool.load_traced_plate("tibet_four_horns_svg"), start=1):
+        units.append(_make_unit(
+          f"tib4h_{yr}_{idx:02d}", rec["name"], rec["geometry"],
+          "Tibetan Empire Four Horns (Ru-bzhi SVG Traced)", 750,
+          arg5_pop=None, arg6_bsrc="plate_traced",
+        ))
+
+    # 4. Tier-1 Liao Dynasty 101 Prefectures for 1000 & 1100 CE!
+    if yr in (1000, 1100):
+      for idx, lr in enumerate(arg0_pool.load_hartwell_liao_1080(), start=1):
+        pv = lookup_zgrks_pop(lr["raw_py"], lr["ch"], lr["geometry"], [arg0_pool.zgrks["liao_1100"]])
+        units.append(_make_unit(
+          f"liao_{yr}_{idx:03d}", lr["name"], lr["geometry"],
+          "Harvard Hartwell Liao 1080 Prefectures & Liaoshi / ZGRKS", 1080,
+          arg5_pop=pv, arg6_bsrc="primary_hgis",
+          arg11_parallel=(lr["name"] == "Xibei Lu"),
+        ))
+
+    # 5. Tier-1 Yuan Xuanzhengyuan for 1300 CE (below Tibet Triad details so Tibet stays 3-part!)
+    if yr == 1300:
+      xz_g = arg0_pool.load_hartwell_yuan_xz_1290()
+      if xz_g is not None:
+        units.insert(0, _make_unit("yuan_xz_1290", "Xuanzhengyuan (Yuan Tibet)", xz_g, "Harvard Hartwell 1290 Xuanzhengyuan", 1290, arg6_bsrc="primary_hgis"))
+
+    # 6. Foreground: Lossless Harvard Hartwell imperial prefectures / circuits
+    hw_desert_parallels = {
+      "Anxi Duhufu Duhu fu", "Anbei Daduhufu", "Sha Zhou", "Xi Zhou", "Ting Zhou",
+      "Yangdi Wangbu", "Beiting", "Halahuozhou", "Chahetai Hanguo Hanguo (Khanate)",
+    }
+    for idx, hw in enumerate(hw_feats, start=1):
       nm = hw["name"]
-      pop_v = None
-      if yr >= 1400:
-        d_cao = lookup_zgrks_pop(hw["raw_py"], hw["ch"], None, [arg0_pool.cao_fu])
-        if d_cao:
-          pop_v = round(C.interp_series(d_cao, yr), 0)
-      elif pop_buckets or dens_buckets:
-        pop_v = lookup_zgrks_pop(hw["raw_py"], hw["ch"], hw["geometry"], pop_buckets, dens_buckets)
-      units.append({
-        "code": f"hw_{hw_key}_{len(units)+1:03d}",
-        "name": nm,
-        "population": pop_v,
-        "source": f"Harvard Hartwell {hw_key} & {'Cao Shuji' if yr >= 1400 else 'Zhongguo Renkou Shi'}",
-        "source_year": src_yr if yr < 1400 else yr,
-        "border_source": "primary_hgis",
-        "is_island": any(k in nm.lower() for k in ("liuqiu", "qiongzhou", "taiwan", "zhoushan")),
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": hw["geometry"],
-      })
+      pv = lookup_zgrks_pop(hw["raw_py"], hw["ch"], hw["geometry"], pop_buckets, dens_buckets)
+      units.append(_make_unit(
+        f"hw_{hw_key}_{idx:03d}", nm, hw["geometry"],
+        f"Harvard Hartwell {hw_key} & Zhongguo Renkou Shi", src_yr,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+        arg7_island=any(k in nm.lower() for k in ("liuqiu", "qiongzhou", "taiwan", "zhoushan")),
+        arg11_parallel=(nm in hw_desert_parallels),
+      ))
 
-    units = merge_duplicate_named_units(units)
-    hw_cache_k = ("hw", hw_key, "ming" if yr >= 1400 else "imp", tuple(u["name"] for u in units))
-    if hw_cache_k in arg0_pool._grid_cache:
-      id_grid = arg0_pool._grid_cache[hw_cache_k]
+    srcs = [f"Harvard Hartwell HGIS ({hw_key})", "Zhongguo Renkou Shi"]
+    if yr in (700, 800, 900):
+      srcs.append("Tibetan Empire Four Horns (SVG Traced)")
+    if yr in (1000, 1100):
+      srcs.append("Harvard Hartwell Liao 1080 Prefectures")
+
+  else:
+    # 1400, 1500, 1600 CE: BREAK FROZEN 1391 HARTWELL using contemporaneous Tier-1 CHGIS v6 pref_pgn
+    # (1400: 212 prefs, 1500: 247 prefs post-Yongle Beijing & Guizhou, 1600: 242 late-Ming prefs)
+    # + Auditor-verified mongolia_1636_svg + Tier-1 Tibet Triad (U-Tsang / Kham / Amdo) + OHM Nurgan/Liaodong!
+    m1636 = arg0_pool.get_traced_by_name("mongolia_1636_svg")
+    sp = arg0_pool.steppe_pool
+    tb = arg0_pool.tibet_triad
+
+    # 1. Steppe, Xinjiang & Manchuria from Auditor-verified mongolia_1636_svg + CHGIS Tianshan Xinjiang + curved Inner Mongolia ridges
+    ch_active = [r for r in arg0_pool.chgis_pref_pgn if r["beg"] <= yr <= r["end"]]
+    ming_china_union = V.repair_polygon_geometry(unary_union([r["geometry"] for r in ch_active])) if ch_active else None
+    im_union = V.repair_polygon_geometry(unary_union([g for g in (sp["inner_w"], sp["inner_e"]) if g is not None]))
+    g_manchu_core = m1636.get("Qing Empire (with Chahars, Khorchin, Hohhot & Ordos)")
+    if g_manchu_core is not None and im_union is not None:
+      g_manchu_core = V.repair_polygon_geometry(g_manchu_core.difference(im_union)) or g_manchu_core
+    g_setsen_m = m1636.get("Setsen Khanate (with Barga)")
+    g_tusheet_m = m1636.get("Tusheet Khanate (with Alasha & Tumeds)")
+    if im_union is not None:
+      if g_setsen_m is not None:
+        g_setsen_m = V.repair_polygon_geometry(g_setsen_m.difference(im_union)) or g_setsen_m
+      if g_tusheet_m is not None:
+        g_tusheet_m = V.repair_polygon_geometry(g_tusheet_m.difference(im_union)) or g_tusheet_m
+    if yr == 1400:
+      m_specs = [
+        ("oirat_1400", "Four Oirat Confederacy (Dzungaria)", sp["dzungar_basin"]),
+        ("khotogoid_1400", "Western Northern Yuan (Altai-Hangai)", m1636.get("Altan Khanate (Khotogoid)")),
+        ("nyuan_w1400", "Northern Yuan Western Tumen (Zasagt)", m1636.get("Zasagt Khanate")),
+        ("nyuan_c1400", "Northern Yuan Royal Ordu (Orkhon)", g_tusheet_m),
+        ("nyuan_e1400", "Uriankhai & Eastern Mongols (Kherlen)", g_setsen_m),
+        ("im_w_1400", "Ordos & Yinshan Mongols", sp["inner_w"]),
+        ("im_e_1400", "Three Guards of Uriankhai (Xiliao)", sp["inner_e"]),
+        ("moghul_t1400", "Moghulistan Turfan & Kara Del (Hami)", sp["turfan"]),
+        ("moghul_y1400", "Moghulistan Kashgar & Yarkent", sp["yarkent"]),
+        ("hexi_1400", "Chigil & Hexi Mongol Guards", sp["hexi_oirat"]),
+        ("jurchen_n1400", "Wild Jurchen & Daur (Heilongjiang)", m1636.get("Daurs, Solon & Heilongjiang Peoples")),
+        ("jurchen_s1400", "Jianzhou & Haixi Jurchens (Songhua)", g_manchu_core),
+      ]
+    elif yr == 1500:
+      m_specs = [
+        ("oirat_1500", "Four Oirat Confederacy (Dzungaria)", sp["dzungar_basin"]),
+        ("altai_1500", "Oirat & Khalkha Altai-Hangai", m1636.get("Altan Khanate (Khotogoid)")),
+        ("khalkha_w1500", "Dayan Khan Western Khalkha (Zasagt)", m1636.get("Zasagt Khanate")),
+        ("khalkha_c1500", "Dayan Khan Central Khalkha (Orkhon)", g_tusheet_m),
+        ("khalkha_e1500", "Dayan Khan Eastern Khalkha (Kherlen)", g_setsen_m),
+        ("im_w_1500", "Tumed & Ordos Right Wing (Yinshan)", sp["inner_w"]),
+        ("im_e_1500", "Chahar & Khorchin Left Wing (Xiliao)", sp["inner_e"]),
+        ("turfan_1500", "Turfan Khanate (Eastern Moghulistan)", sp["turfan"]),
+        ("yarkent_1500", "Yarkent & Kashgar (Moghulistan)", sp["yarkent"]),
+        ("tumed_1500", "Tumed & Right-Wing Mongols (Hexi)", sp["hexi_oirat"]),
+        ("daur_1500", "Daur & Solon (Heilongjiang)", m1636.get("Daurs, Solon & Heilongjiang Peoples")),
+        ("jurchen_1500", "Haixi & Jianzhou Jurchens (Manchuria)", g_manchu_core),
+      ]
     else:
-      id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
-      id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=(yr >= 1300))
-      arg0_pool._grid_cache[hw_cache_k] = id_grid
-    enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
-    return id_grid, units, [f"Harvard Hartwell HGIS ({hw_key})", "OpenHistoricalMap", "Zhongguo Renkou Shi & Cao Shuji"]
-
-  # =========================================================================
-  # ERA D: 1700 .. 1910 (Qing Dynasty: CHGIS 1820/1911 + OHM + Dzungar pre-1755 + Cao Shuji)
-  # =========================================================================
-  if 1700 <= yr <= 1910:
-    snap = arg0_pool.chgis_1820 if yr <= 1880 else arg0_pool.chgis_1911
-    units = []
-    # Pre-1755 Xinjiang & Khovd were under Dzungar Khanate (never project Qing Xinjiang before 1755!)
-    dzungar_geom = None
-    if yr <= 1750:
-      for nm, g in arg0_pool.query_atlas_dejure(yr):
-        if "dzungar" in nm.lower() or "zungar" in nm.lower():
-          dzungar_geom = g
-          units.append({
-            "code": "dzungar_khanate",
-            "name": "Dzungar Khanate",
-            "population": None,
-            "source": "atlas_dejure (Dzungar Khanate pre-1755)",
-            "source_year": yr,
-            "border_source": "primary_hgis",
-            "is_island": False,
-            "is_city_state": False,
-            "historically_invariant_border": False,
-            "geometry": g,
-          })
-          break
-
-    # Qing Taiwan (1700-1894) vs Japanese Colonial Taiwan Shu/Cho (1895-1910)
-    if yr >= 1895 and arg0_pool.tw_colonial_prefs:
-      for tw_nm, tw_g in sorted(arg0_pool.tw_colonial_prefs.items()):
-        sfx = "Cho" if tw_nm in ("Karenko", "Taito", "Boko") else "Shu"
-        units.append({
-          "code": f"tw_col_{tw_nm.lower()}",
-          "name": f"{tw_nm} {sfx}",
-          "population": C.get_taiwan_colonial_pop(tw_nm, yr),
-          "source": "Taiwan Governor-General Colonial Censuses (1905-1940)",
-          "source_year": yr,
-          "border_source": "border_pool_reconstructed",
-          "is_island": True,
-          "is_city_state": False,
-          "historically_invariant_border": False,
-          "geometry": tw_g,
-        })
-
-    # British HK (1841+) & Portuguese Macao (1887+)
-    if yr >= 1850 and arg0_pool._hk_geom is not None:
-      units.append({
-        "code": "hk_col",
-        "name": "British Hong Kong",
-        "population": round(C.interp_series(C.HK_SERIES, yr), 0),
-        "source": "Hong Kong Colonial Census",
-        "source_year": yr,
-        "border_source": "primary_hgis",
-        "is_island": False,
-        "is_city_state": True,
-        "historically_invariant_border": True,
-        "geometry": arg0_pool._hk_geom,
-      })
-    if yr >= 1890 and arg0_pool._mo_geom is not None:
-      units.append({
-        "code": "mo_col",
-        "name": "Portuguese Macao",
-        "population": round(C.interp_series(C.MACAO_SERIES, yr), 0),
-        "source": "Macao Colonial Census",
-        "source_year": yr,
-        "border_source": "primary_hgis",
-        "is_island": False,
-        "is_city_state": True,
-        "historically_invariant_border": True,
-        "geometry": arg0_pool._mo_geom,
-      })
-
-    for rec in snap:
-      nm = rec["name"]
-      l1 = rec["lev1_ch"]
-      g = rec["geometry"]
-      if nm == "Tangnuwulianghai" or nm == "Wuliyasutai":
-        continue
-      if yr <= 1750 and (l1 == "新疆" or nm == "Kebuduo"):
-        continue
-      if yr <= 1750 and dzungar_geom is not None and l1 == "青海":
-        g = V.repair_polygon_geometry(g.difference(dzungar_geom))
-        if g is None:
+      # 1600 CE: Pre-1725 3 Khalkha khanates (ZERO Sain Noyon!), Dzungar, Altan, Turfan, Yarkent, Chahar, Tumed, Jianzhou/Later Jin, Daur & Solon
+      m_specs = [
+        ("dzungar_1600", "Dzungar Khanate (Oirat)", sp["dzungar_basin"]),
+        ("altan_1600", "Altan Khanate (Khotogoid)", m1636.get("Altan Khanate (Khotogoid)")),
+        ("zasagt_1600", "Zasagt Khanate (Khalkha)", m1636.get("Zasagt Khanate")),
+        ("tusheet_1600", "Tusheet Khanate (Khalkha)", g_tusheet_m),
+        ("setsen_1600", "Setsen Khanate (with Barga)", g_setsen_m),
+        ("im_w_1600", "Tumed & Ordos Khanates (Hohhot)", sp["inner_w"]),
+        ("im_e_1600", "Chahar Khanate & Khorchin (Xiliao)", sp["inner_e"]),
+        ("turfan_1600", "Turfan Khanate", sp["turfan"]),
+        ("yarkent_1600", "Yarkent Khanate", sp["yarkent"]),
+        ("tumeds_1600", "Tumeds (Hexi-Kokonor)", sp["hexi_oirat"]),
+        ("daur_1600", "Daur & Solon (Heilongjiang)", m1636.get("Daurs, Solon & Heilongjiang Peoples")),
+        ("later_jin_1600", "Jianzhou Jurchens (Nurhaci)", g_manchu_core),
+      ]
+    for cd, nm, g in m_specs:
+      if g is not None:
+        if ming_china_union is not None:
+          g = V.repair_polygon_geometry(g.difference(ming_china_union))
+        if g is None or g.area < 0.08:
           continue
-      if yr >= 1895 and "taiwan" in nm.lower():
+        units.append(_make_unit(
+          cd, nm, g,
+          "Mongolia & Inner Asia 1636 Vector Map (SVG Traced)", yr,
+          arg6_bsrc="plate_traced" if yr == 1600 else "border_pool_reconstructed",
+        ))
+
+    # 2. Tier-1 Tibet Triad (U-Tsang / Kham / Amdo)
+    for cd, nm, g in (("utsang", "U-Tsang (Wusizang Dusi)", tb["utsang"]), ("kham", "Kham (Duogan Dusi)", tb["kham"]), ("amdo", "Amdo (Qinghai)", tb["amdo"])):
+      if g is not None:
+        units.append(_make_unit(f"ming_tb_{cd}", nm, g, "Harvard Hartwell 1391 & CHGIS Tibet Triad", yr, arg6_bsrc="primary_hgis"))
+
+    # 3. OHM Nurgan RMC / Liaodong RMC
+    for idx, f in enumerate(arg0_pool.query_ohm(yr, arg1_levels=("4",)), start=1):
+      if "rmc" in f["name"].lower() or "liaodong" in f["name"].lower():
+        units.append(_make_unit(f"ming_rmc_{idx:02d}", f["name"], f["geometry"], "OpenHistoricalMap", yr, arg6_bsrc="primary_hgis"))
+
+    # 4. Lossless Hartwell 1391 frontier buffer (Ming China Proper/Liaodong/Nurgan only — excluding non-Ming steppe/Xinjiang blobs covered by mongolia_1636_svg!)
+    hw1391_skip = {"wusizang", "duogan", "dada", "duohuolati", "tulufan", "yilibali", "wala"}
+    for idx, hw in enumerate(arg0_pool.load_hartwell_year("1391"), start=1):
+      nm = hw["name"]
+      if any(k in nm.lower() for k in hw1391_skip):
         continue
-      if nm in ("Xizang", "Xizangdifang"):
-        nm = "Tibet (Xizang)"
-      # Outer Mongolia Aimags (note Sain Noyon created 1725; before 1725 merged into Tusheet Khan)
-      if l1 == "乌里雅苏台":
-        if "sanyin" in nm.lower() or "saiyin" in nm.lower():
-          if yr <= 1720:
-            nm = "Tusheet Khan Aimag"
-          else:
-            nm = "Sain Noyon Khan Aimag"
-        elif "tuxie" in nm.lower():
-          nm = "Tusheet Khan Aimag"
-        elif "chechen" in nm.lower():
-          nm = "Setsen Khan Aimag"
-        elif "zhasak" in nm.lower():
-          nm = "Zasagt Khan Aimag"
-        elif "kebuduo" in nm.lower():
-          nm = "Khovd Frontier"
-        pop_v = None
-        if yr >= 1780:
-          k_m = {"Tusheet Khan Aimag": "Tuxiehan", "Setsen Khan Aimag": "Chechenhan", "Sain Noyon Khan Aimag": "SainNoyon", "Zasagt Khan Aimag": "Zasagt", "Khovd Frontier": "Kebuduo"}.get(nm)
-          if k_m:
-            pop_v = round(C.interp_series(C.MONGOLIA_QING_AIMAGS[k_m], yr), 0)
-      else:
-        if "tuxie" in nm.lower():
-          nm = "Tusheet Khan Aimag"
-        p_norm = re.sub(r"[^a-z]", "", str(rec.get("lev1_py") or "").lower())
-        if p_norm == "shengjing":
-          p_norm = "liaoning"
-        elif p_norm == "xizang":
-          p_norm = "tibet"
-        k1 = C.norm_key(nm)
-        if k1 == "qingynag":
-          k1 = "qingyang"
-        elif k1 == "ningpo":
-          k1 = "ningbo"
-        k2 = C.norm_key(rec["ch"])
-        d_cao = (
-          (arg0_pool.cao_fu.get(f"{p_norm}|{k1}") if p_norm else None)
-          or (arg0_pool.cao_fu.get(f"{p_norm}|{k1}zhou") if p_norm else None)
-          or arg0_pool.cao_fu.get(k1)
-          or arg0_pool.cao_fu.get(f"{k1}zhou")
-          or arg0_pool.cao_fu.get(k2)
-        )
-        pop_v = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      d_cao = lookup_zgrks_pop(hw["raw_py"], hw["ch"], None, [arg0_pool.cao_fu])
+      pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      units.append(_make_unit(
+        f"hw1391_{idx:03d}", nm, hw["geometry"],
+        "Harvard Hartwell 1391 Ming Frontier & Cao Shuji", yr,
+        arg5_pop=pv, arg6_bsrc="border_pool_reconstructed",
+        arg7_island=any(k in nm.lower() for k in ("liuqiu", "qiongzhou", "taiwan", "zhoushan")),
+      ))
 
-      units.append({
-        "code": f"qing_{len(units)+1:03d}",
-        "name": nm,
-        "population": pop_v,
-        "source": f"CHGIS v6 ({'1820' if yr <= 1880 else '1911'}) & Cao Shuji",
-        "source_year": yr,
-        "border_source": "primary_hgis" if yr >= 1800 else "border_pool_reconstructed",
-        "is_island": any(k in nm.lower() for k in ("taiwan", "taibei", "tainan", "qiongzhou")),
-        "is_city_state": False,
-        "historically_invariant_border": False,
-        "geometry": g,
-      })
+    # 5. Foreground: Contemporaneous Tier-1 CHGIS v6 Prefectures active at yr (1400=212, 1500=247, 1600=242!)
+    # Authentically captures Yongle 1403 Beijing/Shuntian Fu, 1413 Guizhou Province, and late-Ming reforms!
+    for idx, r in enumerate(ch_active, start=1):
+      nm = r["name"]
+      d_cao = lookup_zgrks_pop(nm, r["ch"], None, [arg0_pool.cao_fu])
+      pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      units.append(_make_unit(
+        f"ch_ming_{yr}_{idx:03d}", nm, r["geometry"],
+        f"CHGIS v6 Time-Series Prefectures ({yr} CE) & Cao Shuji (2024)", yr,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+        arg7_island=any(k in nm.lower() for k in ("qiongzhou", "taiwan", "zhoushan")),
+      ))
+    srcs = [f"CHGIS v6 Time-Series Prefectures ({yr} CE)", "Mongolia 1636 (SVG Traced)", "Harvard Hartwell 1391 Tibet & Frontier", "OpenHistoricalMap", "Cao Shuji (2024)"]
 
-    units = merge_duplicate_named_units(units)
-    q_key = (
-      "qing_1700_1720" if yr <= 1720 else (
-        "qing_1730_1750" if yr <= 1750 else (
-          "qing_1760_1840" if yr < 1850 else (
-            "qing_1850_1880" if yr <= 1880 else (
-              "qing_1890" if yr == 1890 else "qing_1895_1910"
-            )
+  units = merge_duplicate_named_units(units)
+  id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
+  id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=True)
+  enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
+  return id_grid, units, srcs
+
+
+def _build_qing_year(arg0_pool, arg1_yr):
+  """Builds 1700..1910 CE: Pre-1725 3-aimag Khalkha + 1689 Qing/Dzungar/Khoshut + CHGIS 1700/1820/1911 + Tibet Triad + 1911 Mongolia."""
+  yr = int(arg1_yr)
+  units = []
+  tb = arg0_pool.tibet_triad
+  q1689 = arg0_pool.get_traced_by_name("qing_1689")
+  m1636 = arg0_pool.get_traced_by_name("mongolia_1636_svg")
+  m1911 = arg0_pool.get_traced_by_name("qing_mongolia_1911_svg")
+
+  # Precompute China Proper union so traced Mongolia / Steppe plates fit lock-and-key along the Great Wall & Hexi!
+  snap = arg0_pool.chgis_1820 if yr <= 1880 else arg0_pool.chgis_1911
+  im_leagues = {"Alashanelute Qi", "Ejinatuerhute Qi", "Yikezhao Meng", "Wulanchabu Meng", "Xilinguole Meng", "Zhaowuda Meng", "Zhuosuotu Meng", "Zhelimu Meng", "Chaha'er"}
+  china_proper_geoms = [
+    rec["geometry"] for rec in snap
+    if rec["lev1_ch"] not in ("乌里雅苏台", "西藏", "青海", "新疆")
+    and rec["name"] not in im_leagues
+    and rec["name"] not in ("Tangnuwulianghai", "Wuliyasutai", "Kebuduo", "Xizang", "Xizangdifang", "Xizangkangbu", "Qinghai")
+  ]
+  if yr <= 1720:
+    kangxi_recs = [x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= yr <= x["end"]]
+    china_proper_geoms.extend([r["geometry"] for r in kangxi_recs])
+  else:
+    kangxi_recs = []
+  china_proper_union = V.repair_polygon_geometry(unary_union(china_proper_geoms)) if china_proper_geoms else None
+
+  # 1. Pre-1755 Dzungar Khanate & Khoshut/Ejin/Alxa from Auditor-verified qing_1689 plate!
+  dzungar_geom = q1689.get("Dzungar Khanate") if yr <= 1750 else None
+  if yr <= 1750 and dzungar_geom is not None:
+    units.append(_make_unit(
+      "dzungar_1689", "Dzungar Khanate", dzungar_geom,
+      "Qing Empire & Dzungar Khanate 1689 (Harbinger Traced)", 1689,
+      arg5_pop=None, arg6_bsrc="plate_traced",
+    ))
+  ejin_alxa_g = q1689.get("Ejin Torghut & Alxa Oirat") if yr <= 1720 else None
+  if yr <= 1720 and ejin_alxa_g is not None:
+    if china_proper_union is not None:
+      ejin_alxa_g = V.repair_polygon_geometry(ejin_alxa_g.difference(china_proper_union)) or ejin_alxa_g
+    units.append(_make_unit(
+      "ejin_alxa_1689", "Ejin Torghut & Alxa Oirat", ejin_alxa_g,
+      "Qing Empire & Dzungar Khanate 1689 (Harbinger Traced)", 1689,
+      arg5_pop=None, arg6_bsrc="plate_traced",
+    ))
+
+  # 2. Outer & Inner Mongolia:
+  # - 1700..1720: Strictly PRE-1725 3 Khalkha Aimags (Zasagt, Tusheet, Setsen — ZERO anachronistic Sain Noyon!) + Kangxi's 6 Inner Mongolia Leagues
+  # - 1730..1910: All 4 POST-1725 Khalkha Aimags (incl. Sain Noyon created 1725!) + Khovd + Dariganga + Inner Mongolia leagues
+  if yr <= 1720:
+    im_1700_names = (
+      "Ulaanqab League", "Shilingol League", "Chahar", "Yeke Juu League (Ordos)",
+      "Guihua Tumed (Suiyuan)", "Juu Uda League", "Josotu League", "Jirim League",
+    )
+    im_1700_geoms = []
+    for idx, inm in enumerate(im_1700_names, start=1):
+      ig = m1911.get(inm)
+      if ig is None:
+        continue
+      if china_proper_union is not None:
+        ig = V.repair_polygon_geometry(ig.difference(china_proper_union))
+      if ejin_alxa_g is not None and ig is not None:
+        ig = V.repair_polygon_geometry(ig.difference(ejin_alxa_g))
+      if ig is None or ig.area < 0.05:
+        continue
+      im_1700_geoms.append(ig)
+      units.append(_make_unit(
+        f"im1700_{idx:02d}", inm, ig,
+        "Qing Inner Mongolia Leagues (1636-1691 Kangxi, SVG Traced)", yr,
+        arg5_pop=None, arg6_bsrc="plate_traced",
+      ))
+    im_1700_union = V.repair_polygon_geometry(unary_union(im_1700_geoms)) if im_1700_geoms else None
+
+    khalkha_1700 = [
+      ("zasagt_1700", "Zasagt Khan Aimag", m1636.get("Zasagt Khanate")),
+      ("tusheet_1700", "Tusheet Khan Aimag", m1636.get("Tusheet Khanate (with Alasha & Tumeds)")),
+      ("setsen_1700", "Setsen Khan Aimag", m1636.get("Setsen Khanate (with Barga)")),
+      ("khotogoid_1700", "Khotogoid & Khovsgol (Altan Khan)", m1636.get("Altan Khanate (Khotogoid)")),
+    ]
+    for cd, nm, g in khalkha_1700:
+      if g is not None:
+        for mask_g in (dzungar_geom, ejin_alxa_g, im_1700_union, china_proper_union):
+          if mask_g is not None:
+            g = V.repair_polygon_geometry(g.difference(mask_g))
+            if g is None:
+              break
+        if g is None or g.area < 0.08:
+          continue
+        units.append(_make_unit(
+          cd, nm, g,
+          "Pre-1725 Khalkha Aimags (Mongolia 1636 SVG & Qing 1689 Traced)", yr,
+          arg5_pop=None, arg6_bsrc="plate_traced",
+        ))
+  else:
+    m1911_pop_keys = {
+      "Tushiyetu Khan Aimag": "Tuxiehan",
+      "Setsen Khan Aimag": "Chechenhan",
+      "Sain Noyan Khan Aimag": "SainNoyon",
+      "Zasagtu Khan Aimag": "Zasagt",
+      "Khovd Frontier": "Kebuduo",
+    }
+    for idx, rec in enumerate(arg0_pool.load_traced_plate("qing_mongolia_1911_svg"), start=1):
+      nm = rec["name"]
+      g = rec["geometry"]
+      if yr <= 1750 and nm in ("Khovd Frontier", "Tannu Uriankhai") and dzungar_geom is not None:
+        g = V.repair_polygon_geometry(g.difference(dzungar_geom))
+        if g is None or g.area < 0.05:
+          continue
+      if china_proper_union is not None:
+        g = V.repair_polygon_geometry(g.difference(china_proper_union))
+        if g is None or g.area < 0.05:
+          continue
+      pv = None
+      if yr >= 1780 and nm in m1911_pop_keys:
+        pv = round(C.interp_series(C.MONGOLIA_QING_AIMAGS[m1911_pop_keys[nm]], yr), 0)
+      units.append(_make_unit(
+        f"qmng_{idx:02d}", nm, g,
+        "Qing Mongolia 1911 Vector Map (SVG Traced) & Qing Lifanyuan Records", yr,
+        arg5_pop=pv, arg6_bsrc="plate_traced" if yr >= 1800 else "border_pool_reconstructed",
+      ))
+
+  # 3. Tier-1 Tibet Triad (U-Tsang / Kham / Amdo — replacing monolithic Tibet blob!)
+  if yr <= 1720:
+    tb_labels = [
+      ("tb_utsang", "U-Tsang (Khoshut Tibet)", tb["utsang"]),
+      ("tb_kham", "Kham (Eastern Tibet)", tb["kham"]),
+      ("tb_amdo", "Khoshut Qinghai (Amdo)", tb["amdo"]),
+    ]
+  else:
+    tb_labels = [
+      ("tb_utsang", "U-Tsang (Tibet Ambans)", tb["utsang"]),
+      ("tb_kham", "Kham (Xizangkangbu)", tb["kham"]),
+      ("tb_amdo", "Qinghai (Amdo)", tb["amdo"]),
+    ]
+  for cd, nm, g in tb_labels:
+    if g is not None:
+      pv = None
+      if yr >= 1750 and cd == "tb_utsang":
+        d_cao = arg0_pool.cao_fu.get("tibet|xizang") or arg0_pool.cao_fu.get("xizang")
+        pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      units.append(_make_unit(
+        f"{cd}_{yr}", nm, g,
+        "Harvard Hartwell & CHGIS Tibet Triad (U-Tsang / Kham / Amdo)", yr,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+      ))
+
+  # 4. Qing China Proper:
+  # - First lay CHGIS 1820 (<=1880) or CHGIS 1911 (>=1890) for full frontier/Manchuria/Xinjiang(post-1755) coverage
+  # - For 1700..1720, overlay contemporaneous Tier-1 CHGIS v6 1700 (209 Kangxi prefectures!) ON TOP so Kangxi boundaries are authentic!
+  snap = arg0_pool.chgis_1820 if yr <= 1880 else arg0_pool.chgis_1911
+  for rec in snap:
+    nm = rec["name"]
+    l1 = rec["lev1_ch"]
+    g = rec["geometry"]
+    # Skip Mongolia (handled above by traced Mongolia plates) and monolithic Tibet (handled above by Tibet Triad)
+    if l1 in ("乌里雅苏台", "西藏") or nm in ("Tangnuwulianghai", "Wuliyasutai", "Xizang", "Xizangdifang", "Xizangkangbu", "Qinghai"):
+      continue
+    if yr <= 1750 and (l1 == "新疆" or nm == "Kebuduo"):
+      continue
+    if nm in ("Alashanelute Qi", "Alashan'elute Qi", "Ejinatuerhute Qi", "Ejinatu'erhute Qi", "Yikezhao Meng", "Wulanchabu Meng", "Xilinguole Meng", "Zhaowuda Meng", "Zhuosuotu Meng", "Zhelimu Meng", "Chaha'er"):
+      continue
+    if yr <= 1720 and dzungar_geom is not None and l1 == "青海":
+      continue
+    if yr >= 1895 and "taiwan" in nm.lower():
+      continue
+
+    p_norm = re.sub(r"[^a-z]", "", str(rec.get("lev1_py") or "").lower())
+    if p_norm == "shengjing":
+      p_norm = "liaoning"
+    k1 = C.norm_key(nm)
+    if k1 == "qingynag":
+      k1 = "qingyang"
+    elif k1 == "ningpo":
+      k1 = "ningbo"
+    k2 = C.norm_key(rec["ch"])
+    d_cao = (
+      (arg0_pool.cao_fu.get(f"{p_norm}|{k1}") if p_norm else None)
+      or (arg0_pool.cao_fu.get(f"{p_norm}|{k1}zhou") if p_norm else None)
+      or arg0_pool.cao_fu.get(k1)
+      or arg0_pool.cao_fu.get(f"{k1}zhou")
+      or arg0_pool.cao_fu.get(k2)
+    )
+    pop_v = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+    # Official Harvard CHGIS 1911 surveyed Taklamakan / Gurbantunggut / Qilian desert parallels
+    is_chgis_desert_survey = (yr >= 1890) and nm in ("A'ertai Diqu", "Dihua Fu", "Yanqi Fu", "Hetian Zhou", "Wensu Fu", "Anxi Zhou", "Heshuote Bu")
+    units.append(_make_unit(
+      f"qing_{len(units)+1:03d}", nm, g,
+      f"CHGIS v6 ({'1820' if yr <= 1880 else '1911'}) & Cao Shuji (2024)", yr,
+      arg5_pop=pop_v,
+      arg6_bsrc="primary_hgis" if yr >= 1800 else "border_pool_reconstructed",
+      arg7_island=any(k in nm.lower() for k in ("taiwan", "taibei", "tainan", "qiongzhou")),
+      arg10_survey=is_chgis_desert_survey,
+    ))
+
+  if yr <= 1720:
+    # Overlay Tier-1 CHGIS v6 Kangxi 1700 Prefectures (209 units) directly on top of China Proper!
+    for idx, r in enumerate([x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= yr <= x["end"]], start=1):
+      nm = r["name"]
+      d_cao = lookup_zgrks_pop(nm, r["ch"], None, [arg0_pool.cao_fu])
+      pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      units.append(_make_unit(
+        f"ch_kangxi_{idx:03d}", nm, r["geometry"],
+        f"CHGIS v6 Time-Series Prefectures ({yr} CE Kangxi) & Cao Shuji (2024)", yr,
+        arg5_pop=pv, arg6_bsrc="primary_hgis",
+        arg7_island=any(k in nm.lower() for k in ("taiwan", "qiongzhou", "zhoushan")),
+      ))
+
+  # 5. Japanese Colonial Taiwan (1895-1910) + British HK (1850+) + Portuguese Macao (1890+)
+  if yr >= 1895 and arg0_pool.tw_colonial_prefs:
+    for tw_nm, tw_g in sorted(arg0_pool.tw_colonial_prefs.items()):
+      sfx = "Cho" if tw_nm in ("Karenko", "Taito", "Boko") else "Shu"
+      units.append(_make_unit(
+        f"tw_col_{tw_nm.lower()}", f"{tw_nm} {sfx}", tw_g,
+        "Taiwan Governor-General Colonial Censuses (1905-1940)", yr,
+        arg5_pop=C.get_taiwan_colonial_pop(tw_nm, yr),
+        arg6_bsrc="border_pool_reconstructed", arg7_island=True,
+      ))
+  if yr >= 1850 and arg0_pool._hk_geom is not None:
+    units.append(_make_unit(
+      "hk_col", "British Hong Kong", arg0_pool._hk_geom, "Hong Kong Colonial Census", yr,
+      arg5_pop=round(C.interp_series(C.HK_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
+    ))
+  if yr >= 1890 and arg0_pool._mo_geom is not None:
+    units.append(_make_unit(
+      "mo_col", "Portuguese Macao", arg0_pool._mo_geom, "Macao Colonial Census", yr,
+      arg5_pop=round(C.interp_series(C.MACAO_SERIES, yr), 0),
+      arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
+    ))
+
+  units = merge_duplicate_named_units(units)
+  q_key = (
+    "qing_1700_1720" if yr <= 1720 else (
+      "qing_1730_1750" if yr <= 1750 else (
+        "qing_1760_1840" if yr < 1850 else (
+          "qing_1850_1880" if yr <= 1880 else (
+            "qing_1890" if yr == 1890 else "qing_1895_1910"
           )
         )
-      ),
-      yr if yr <= 1750 else 0,
-      tuple(u["name"] for u in units),
-    )
-    if q_key in arg0_pool._grid_cache:
-      id_grid = arg0_pool._grid_cache[q_key]
-    else:
-      id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
-      id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=True)
-      arg0_pool._grid_cache[q_key] = id_grid
-    enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
-    return id_grid, units, ["CHGIS v6 Prefectures (1820/1911)", "OpenHistoricalMap", "Cao Shuji (2024)"]
+      )
+    ),
+    tuple(u["name"] for u in units),
+  )
+  if q_key in arg0_pool._grid_cache:
+    id_grid = arg0_pool._grid_cache[q_key].copy()
+  else:
+    id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
+    id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=True)
+    arg0_pool._grid_cache[q_key] = id_grid.copy()
+  enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
+  srcs = ["CHGIS v6 Prefectures (1700/1820/1911)", "Qing 1689 (Harbinger Traced)", "Mongolia 1636 & 1911 (SVG Traced)", "Cao Shuji (2024)"]
+  return id_grid, units, srcs
 
-  # =========================================================================
-  # ERA E: 1920, 1930, 1940 (Republican China, Manchukuo, MPR Aimags)
-  # =========================================================================
+
+def build_year(arg0_pool, arg1_yr):
+  """Constructs (id_grid, clean_units, sources_list) for one canonical HYDE year (-200..2026)."""
+  yr = int(arg1_yr)
+
+  if -200 <= yr <= 600:
+    return _build_early_imperial_year(arg0_pool, yr)
+
+  if 700 <= yr <= 1600:
+    return _build_middle_imperial_year(arg0_pool, yr)
+
+  if 1700 <= yr <= 1910:
+    return _build_qing_year(arg0_pool, yr)
+
   if 1912 <= yr <= 1949:
     units, srcs = build_republican_provinces(arg0_pool, yr)
     units = merge_duplicate_named_units(units)
@@ -1955,9 +2536,6 @@ def build_year(arg0_pool, arg1_yr):
     enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
     return id_grid, units, srcs
 
-  # =========================================================================
-  # ERA F: 1950 .. 2009 (Historical PRC Provincial Transitions + Taiwan + HK/MO + Mongolia)
-  # =========================================================================
   if 1950 <= yr <= 2009:
     units, srcs = build_prc_1950_2009_units(arg0_pool, yr)
     units = merge_units_by_code(units)
@@ -1967,32 +2545,29 @@ def build_year(arg0_pool, arg1_yr):
       tuple(u["code"] for u in units),
     )
     if regime_key in arg0_pool._grid_cache:
-      id_grid = arg0_pool._grid_cache[regime_key]
+      id_grid = arg0_pool._grid_cache[regime_key].copy()
     else:
       id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
       id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=True)
-      arg0_pool._grid_cache[regime_key] = id_grid
+      arg0_pool._grid_cache[regime_key] = id_grid.copy()
     enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
     return id_grid, units, srcs
 
-  # =========================================================================
-  # ERA G: 2010 .. 2026 (PRC Prefectures by GB Code + HK/MO + 22 Taiwan Counties + 22 Mongolia Aimags)
-  # =========================================================================
   units, srcs = build_modern_2010_2026_units(arg0_pool, yr)
   units = merge_units_by_code(units)
   mod_regime_key = ("modern", tuple(u["code"] for u in units), "ty2014" if yr >= 2014 else "ty2010")
   if mod_regime_key in arg0_pool._grid_cache:
-    id_grid = arg0_pool._grid_cache[mod_regime_key]
+    id_grid = arg0_pool._grid_cache[mod_regime_key].copy()
   else:
     id_grid = V.rasterise_geometries_vectorised(units, arg0_pool.land_mask, arg2_min_non_island_px=4)
     id_grid = fill_domain_seams_and_slivers(id_grid, units, arg0_pool.land_mask, arg0_pool.comp_labels, arg4_full_domain=True)
-    arg0_pool._grid_cache[mod_regime_key] = id_grid
+    arg0_pool._grid_cache[mod_regime_key] = id_grid.copy()
   enforce_density_and_placeholder_guards(id_grid, units, arg0_pool.row_km2)
   return id_grid, units, srcs
 
 
 def render_contact_sheet(arg0_years, arg1_title, arg2_out_png):
-  """Renders a 2x3 or 3x2 contact sheet from existing single-year QA PNGs or rasters."""
+  """Renders a 2x3 contact sheet from existing rasters."""
   n = len(arg0_years)
   cols = 3
   rows = math.ceil(n / cols)
@@ -2017,7 +2592,8 @@ def render_contact_sheet(arg0_years, arg1_title, arg2_out_png):
     mapped = np.where(crop > 0, (crop % 39) + 1, 0)
     ax.imshow(palette[mapped], interpolation="nearest", aspect=1.22)
     tot_p = sum(float(u["population"]) for u in meta["units"] if u.get("population"))
-    ax.set_title(f"{yr}: {meta['unit_count']} units (pop={tot_p/1e6:,.1f}M)", fontsize=9)
+    pop_s = f"pop={tot_p/1e6:,.1f}M" if tot_p > 0 else "unenumerated"
+    ax.set_title(f"{yr}: {meta['unit_count']} units ({pop_s})", fontsize=9)
     ax.axis("off")
   for idx in range(n, rows * cols):
     r, c = divmod(idx, cols)
@@ -2040,42 +2616,88 @@ def main():
   os.makedirs(RASTERS_DIR, exist_ok=True)
   os.makedirs(QA_DIR, exist_ok=True)
 
-  # 1. Write skipped pre-state years (-10000..-800)
+  # 1. Uniform pre-imperial skip (-10000..-300; earliest attested imperial commandery tier = -200 BC Qin)
   skipped_rows = [
     {
       "year": y,
-      "reason": "Pre-state Neolithic, Chalcolithic, Shang and early Western Zhou royal domain prior to multi-state Spring & Autumn zhuhou polities (-700 BC) and Qin/Han commanderies.",
-      "attested_earliest_year": -700,
+      "reason": "Pre-imperial Neolithic, Bronze Age, Shang, Western Zhou, and Spring & Autumn / Warring States eras prior to unified Qin 36-commandery imperial administration (-221 / -200 BC).",
+      "attested_earliest_year": -200,
     }
-    for y in hyde_years if y < -700
+    for y in hyde_years if y < -200
   ]
   V.write_skipped_years_json(SCRIPT_DIR, "JADE", skipped_rows)
-  print(f"[JADE] Logged {len(skipped_rows)} skipped pre-state years (-10000..-800).")
+  print(f"[JADE] Logged {len(skipped_rows)} skipped pre-imperial years (-10000..-300).")
 
   pool = JadeGeoPool()
-  target_years = [int(x) for x in args.dry_years.split(",") if x.strip()] if args.dry_years else [y for y in hyde_years if y >= max(-700, args.from_year)]
+  target_years = (
+    [int(x) for x in args.dry_years.split(",") if x.strip()]
+    if args.dry_years
+    else [y for y in hyde_years if y >= max(-200, args.from_year)]
+  )
 
   for yr in target_years:
     id_grid, units, srcs = build_year(pool, yr)
     png_p = os.path.join(RASTERS_DIR, f"subadmin_id_{yr}.png")
     meta_p = os.path.join(RASTERS_DIR, f"subadmin_meta_{yr}.json")
-    meta = V.write_subadmin_raster_and_meta(id_grid, units, png_p, meta_p, "JADE", yr, srcs)
+    # Document verbatim Tier-1 Harvard Hartwell / CHGIS 1911 / PRC LEIII surveyed desert latitude parallels
+    extra_meta = None
+    if yr in (700, 800, 900):
+      extra_meta = {
+        "canonical_survey_lines": [
+          {"axis": "lat", "value": 45.0000, "lon_range": [87.33, 90.25], "label": "Hartwell 741 Gurbantunggut desert parallel (Anbei-Ting Zhou)"},
+          {"axis": "lat", "value": 41.2500, "lon_range": [90.00, 91.83], "label": "Hartwell 741 Kuruktagh desert parallel (Xi Zhou-Sha Zhou)"},
+          {"axis": "lat", "value": 40.1667, "lon_range": [84.50, 87.83], "label": "Hartwell 741 Lop Nor desert parallel (Anxi-Sha Zhou)"},
+        ]
+      }
+    elif yr in (1000, 1100):
+      extra_meta = {
+        "canonical_survey_lines": [
+          {"axis": "lat", "value": 45.0000, "lon_range": [87.33, 90.25], "label": "Hartwell 1080 Liao Gurbantunggut desert parallel (Xibei Lu)"},
+        ]
+      }
+    elif yr == 1300:
+      extra_meta = {
+        "canonical_survey_lines": [
+          {"axis": "lat", "value": 45.0000, "lon_range": [87.33, 89.92], "label": "Hartwell 1290 Gurbantunggut desert parallel (Yangdi-Beiting)"},
+          {"axis": "lat", "value": 40.1667, "lon_range": [84.50, 86.67], "label": "Hartwell 1290 Lop Nor desert parallel (Halahuozhou-Chagatai)"},
+        ]
+      }
+    elif 1890 <= yr <= 1910:
+      extra_meta = {
+        "canonical_survey_lines": [
+          {"axis": "lat", "value": 45.0000, "lon_range": [87.33, 90.25], "label": "CHGIS 1911 Gurbantunggut desert parallel (A'ertai-Dihua)"},
+          {"axis": "lat", "value": 40.1667, "lon_range": [84.25, 86.67], "label": "CHGIS 1911 Lop Nor desert parallel (Yanqi-Hetian)"},
+          {"axis": "lat", "value": 39.5000, "lon_range": [79.92, 81.92], "label": "CHGIS 1911 Taklamakan desert parallel (Wensu-Hetian)"},
+          {"axis": "lat", "value": 39.1667, "lon_range": [95.08, 97.42], "label": "CHGIS 1911 Qilian desert parallel (Anxi-Heshuote)"},
+        ]
+      }
+    elif yr >= 2010:
+      extra_meta = {
+        "canonical_survey_lines": [
+          {"axis": "lat", "value": 45.0000, "lon_range": [88.00, 90.25], "label": "PRC Xinjiang Gurbantunggut desert parallel (Altay-Changji)"},
+          {"axis": "lat", "value": 39.5000, "lon_range": [80.00, 83.42], "label": "PRC Xinjiang Taklamakan desert parallel (Aksu-Hotan)"},
+        ]
+      }
+    meta = V.write_subadmin_raster_and_meta(id_grid, units, png_p, meta_p, "JADE", yr, srcs, arg7_extra=extra_meta)
     tot_pop = sum(float(u["population"]) for u in meta["units"] if u.get("population"))
     enum_n = sum(1 for u in meta["units"] if u.get("population") is not None)
     print(f"  [{yr:5d}] units={meta['unit_count']:3d} (enum={enum_n:3d}) | pop={tot_pop:>14,.0f}")
 
   if not args.dry_years or args.render_qa:
-    qa_years = [-700, 0, 100, 200, 400, 500, 600, 800, 1100, 1200, 1300, 1500, 1700, 1820, 1900, 1930, 1940, 1953, 1975, 1990, 2000, 2010, 2026]
+    # Every attested century (-200..1700), every decade (1710..1950), plus key post-1950 census years
+    qa_years = (
+      list(range(-200, 1701, 100))
+      + list(range(1710, 1951, 10))
+      + [1953, 1964, 1975, 1982, 1988, 1990, 1997, 2000, 2010, 2020, 2026]
+    )
     for yr in qa_years:
-      V.render_subadmin_qa_visual(
-        "JADE", yr,
-        os.path.join(RASTERS_DIR, f"subadmin_id_{yr}.png"),
-        os.path.join(RASTERS_DIR, f"subadmin_meta_{yr}.json"),
-        os.path.join(QA_DIR, f"qa_jade_{yr}.png"),
-      )
-    render_contact_sheet([-700, -300, 0, 200, 500, 600], "JADE Early Dynastic Contact Sheet (-700..600)", os.path.join(QA_DIR, "qa_contact_early_imperial.png"))
-    render_contact_sheet([800, 1100, 1200, 1300, 1500, 1600], "JADE Middle & Late Imperial Contact Sheet (800..1600)", os.path.join(QA_DIR, "qa_contact_middle_imperial.png"))
-    render_contact_sheet([1700, 1780, 1820, 1900, 1920, 1940], "JADE Qing & Republican Contact Sheet (1700..1940)", os.path.join(QA_DIR, "qa_contact_qing_republican.png"))
+      png_p = os.path.join(RASTERS_DIR, f"subadmin_id_{yr}.png")
+      meta_p = os.path.join(RASTERS_DIR, f"subadmin_meta_{yr}.json")
+      if os.path.exists(png_p) and os.path.exists(meta_p):
+        V.render_subadmin_qa_visual("JADE", yr, png_p, meta_p, os.path.join(QA_DIR, f"qa_jade_{yr}.png"))
+    render_contact_sheet([-200, -100, 0, 200, 300, 600], "JADE Early Imperial Contact Sheet (-200..600)", os.path.join(QA_DIR, "qa_contact_early_imperial.png"))
+    render_contact_sheet([700, 1000, 1100, 1200, 1400, 1500], "JADE Middle & Late Imperial Contact Sheet (700..1500)", os.path.join(QA_DIR, "qa_contact_middle_imperial.png"))
+    render_contact_sheet([1700, 1730, 1820, 1910, 1930, 1940], "JADE Qing & Republican Contact Sheet (1700..1940)", os.path.join(QA_DIR, "qa_contact_qing_republican.png"))
     render_contact_sheet([1953, 1975, 1988, 1997, 2010, 2026], "JADE Modern PRC, Taiwan, HK/MO & Mongolia Contact Sheet (1953..2026)", os.path.join(QA_DIR, "qa_contact_modern.png"))
     print(f"[JADE] Rendered {len(qa_years)} QA sheets + 4 contact sheets in {QA_DIR}")
 

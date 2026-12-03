@@ -609,6 +609,153 @@ def build_all_enumerations():
   series["post_tm_lebap"] = dict(find_norm(tm_norm, "lebap"))
   series["post_tm_mary"] = dict(find_norm(tm_norm, "mary"))
 
+  # 6. Afghanistan (AFG, owned by SARAY): Primary 1946 (10 prov), 1979 Census (29 prov),
+  #    2005 CSO/Statoids (34 prov), 2020 CityPop NSIA (34 prov), 2021 & 2026 HDX COD-PS NSIA (34 prov)
+  hb_census = SARAY_DIR.parent / "HANDBOOK" / "_shared" / "_census_cache"
+  afg_gj_p = SCRIPT_DIR / "raw_sources" / "AFG_ADM1.geojson"
+  if hb_census.exists() and afg_gj_p.exists():
+    canon_afg34 = sorted(
+      f["properties"]["shapeName"]
+      for f in json.loads(afg_gj_p.read_text(encoding="utf-8"))["features"]
+    )
+    afg_aliases = {
+      "bamian": "bamyan", "daikondi": "daykundi", "daikundi": "daykundi",
+      "daykondi": "daykundi", "ghanzi": "ghazni", "ghowr": "ghor",
+      "helmand": "helmand", "hilmand": "helmand", "hirat": "herat",
+      "jawzjan": "jowzjan", "jowzjan": "jowzjan", "khowst": "khost",
+      "konar": "kunar", "konarha": "kunar", "kondoz": "kunduz",
+      "konduz": "kunduz", "kunarha": "kunar", "lowgar": "logar",
+      "maidanwardak": "wardak", "maydanwardak": "wardak", "vardak": "wardak",
+      "nimroz": "nimruz", "nurestan": "nuristan", "oruzgan": "uruzgan",
+      "paktia": "paktia", "paktiya": "paktia", "paktya": "paktia",
+      "panjsher": "panjshir", "parvan": "parwan",
+      "sarepol": "sarepol", "sarepul": "sarepol", "saripul": "sarepol",
+      "zabol": "zabul",
+    }
+
+    def norm_afg_name(arg0_raw):
+      s = unicodedata.normalize("NFKD", str(arg0_raw or "")).encode("ascii", "ignore").decode("ascii").lower()
+      s = re.sub(r"\[.*?\]", "", s)
+      s = re.sub(r"[^a-z]", "", s)
+      return afg_aliases.get(s, s)
+
+    afg_canon_map = {norm_afg_name(n): n for n in canon_afg34}
+
+    class SimpleTableParser(HTMLParser):
+      def __init__(self):
+        super().__init__()
+        self.tables = []
+        self.cur_t = None
+        self.r = None
+        self.c = None
+
+      def handle_starttag(self, tag, attrs):
+        t = tag.lower()
+        if t == "table":
+          self.cur_t = []
+          self.tables.append(self.cur_t)
+        elif t == "tr" and self.cur_t is not None:
+          self.r = []
+          self.cur_t.append(self.r)
+        elif t in ("td", "th") and self.r is not None:
+          self.c = []
+
+      def handle_endtag(self, tag):
+        t = tag.lower()
+        if t in ("td", "th") and self.c is not None and self.r is not None:
+          self.r.append(" ".join("".join(self.c).split()))
+          self.c = None
+        elif t == "table":
+          self.cur_t = None
+
+      def handle_data(self, data):
+        if self.c is not None:
+          self.c.append(data)
+
+    def parse_num_afg(arg0_v):
+      s = re.sub(r"[^0-9.]", "", str(arg0_v or ""))
+      return int(round(float(s))) if s else None
+
+    tp_uaf = SimpleTableParser()
+    tp_uaf.feed((hb_census / "statoids" / "uaf.html").read_text(encoding="utf-8", errors="replace"))
+    afg_2005 = {
+      afg_canon_map[norm_afg_name(r[0])]: parse_num_afg(r[6])
+      for r in tp_uaf.tables[1][1:]
+      if len(r) >= 7 and norm_afg_name(r[0]) in afg_canon_map and parse_num_afg(r[6])
+    }
+    afg_1946_raw = {
+      r[0]: parse_num_afg(r[1])
+      for r in tp_uaf.tables[2][1:]
+      if len(r) >= 3 and parse_num_afg(r[1]) and "provinces" not in r[0].lower()
+    }
+    afg_1979_29 = {
+      afg_canon_map[norm_afg_name(r[0])]: parse_num_afg(r[2])
+      for r in tp_uaf.tables[3][1:]
+      if len(r) >= 4 and norm_afg_name(r[0]) in afg_canon_map and parse_num_afg(r[2])
+    }
+
+    tp_cp = SimpleTableParser()
+    tp_cp.feed((hb_census / "citypop_af_admin.html").read_text(encoding="utf-8", errors="replace"))
+    afg_2020 = {
+      afg_canon_map[norm_afg_name(r[0])]: parse_num_afg(r[3])
+      for r in tp_cp.tables[0][1:]
+      if len(r) >= 4 and r[1] == "Province" and norm_afg_name(r[0]) in afg_canon_map and parse_num_afg(r[3])
+    }
+
+    afg_2021 = {}
+    with open(hb_census / "hdx_cod-ps-afg-2026_afg_admpop_adm1_2021_v2.csv", "r", encoding="utf-8-sig") as fh:
+      for r in csv.DictReader(fh):
+        k = norm_afg_name(r.get("Admin1_Name"))
+        v = parse_num_afg(r.get("T_TL"))
+        if k in afg_canon_map and v:
+          afg_2021[afg_canon_map[k]] = v
+
+    afg_2026 = {}
+    with open(hb_census / "hdx_cod-ps-afg-2026_afg_admpop_adm1_2026.csv", "r", encoding="utf-8-sig") as fh:
+      for r in csv.DictReader(fh):
+        k = norm_afg_name(r.get("province_name"))
+        v = parse_num_afg(r.get("population_total"))
+        if k in afg_canon_map and v:
+          afg_2026[afg_canon_map[k]] = v
+
+    # Store 1946 10-province primary anchors
+    afg46_key_map = {
+      "Badakhshan": "afg_1946_badakhshan",
+      "Eastern": "afg_1946_eastern",
+      "Farah-Chakansur": "afg_1946_farah",
+      "Herat": "afg_1946_herat",
+      "Kabul": "afg_1946_kabul",
+      "Kandahar": "afg_1946_kandahar",
+      "Kataghan": "afg_1946_kataghan",
+      "Maimana": "afg_1946_maimana",
+      "Mazar-i-Sharif": "afg_1946_mazar",
+      "Southern": "afg_1946_southern",
+    }
+    for raw_k, sk in afg46_key_map.items():
+      if raw_k in afg_1946_raw:
+        series[sk] = {1946: afg_1946_raw[raw_k]}
+
+    # Store 1979 29-province primary anchors
+    for nm, val in afg_1979_29.items():
+      slug = re.sub(r"[^a-z0-9]+", "_", nm.lower()).strip("_")
+      series[f"afg_1979_{slug}"] = {1979: val}
+
+    # Store 34-province modern series (2005 Statoids, 2021 & 2026 HDX COD-PS/UNFPA; plus 1979 for unsplit provinces).
+    # Omit settled-only NSIA 2020 (citypop_af_admin.html, ~31.4M) which creates an artificial +28.7% scope cliff against 2021 COD-PS (~40.4M).
+    split_parents_79 = {"Jowzjan", "Balkh", "Samangan", "Paktia", "Kunar", "Laghman", "Uruzgan", "Parwan"}
+    for nm in canon_afg34:
+      slug = re.sub(r"[^a-z0-9]+", "_", nm.lower()).strip("_")
+      d_mod = {}
+      if nm in afg_1979_29 and nm not in split_parents_79:
+        d_mod[1979] = afg_1979_29[nm]
+      if nm in afg_2005:
+        d_mod[2005] = afg_2005[nm]
+      if nm in afg_2021:
+        d_mod[2021] = afg_2021[nm]
+      if nm in afg_2026:
+        d_mod[2026] = afg_2026[nm]
+      series[f"post_afg_{slug}"] = d_mod
+
   out_json = ENUM_OUT_DIR / "saray_enumerations.json"
   out_json.write_text(json.dumps(series, indent=2, ensure_ascii=False), encoding="utf-8")
   csv_rows = [(k, yr, v) for k, ym in sorted(series.items()) for yr, v in sorted(ym.items())]

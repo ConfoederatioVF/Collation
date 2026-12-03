@@ -118,7 +118,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     fill_anc = p1["fill_boundaries"] if (pathway == "both" and planar_cfg["snap_to_fill_boundaries"]) else None
     p2 = hsp.run_stroke_pathway(
       caches, active_alpha, s0, cfg,
-      arg4_scale=scale, arg5_bbox_lonlat=bbox_lonlat, arg6_stroke_res=pre_stroke_res, arg7_fill_boundary_anchors=fill_anc, arg8_border_frame=border_frame,
+      arg4_scale=scale, arg5_bbox_lonlat=bbox_lonlat, arg6_stroke_res=pre_stroke_res, arg7_fill_boundary_anchors=fill_anc, arg8_border_frame=border_frame, arg9_use_cuda=use_cuda,
     )
   else:
     p2 = {

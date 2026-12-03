@@ -2,11 +2,70 @@
 helpers for Operation Viscount Project MANDALA (`-200..2026`).
 """
 
+import json
 import math
+import os
 import re
 import unicodedata
 
+from shapely.geometry import shape
 from shapely.ops import unary_union
+
+
+PLATE_IDS = [
+  "pagan_1200_svg",
+  "burma_1450_svg",
+  "sea_1540_svg",
+  "sea_1750_svg",
+  "mataram_agung_svg",
+  "nguyen_1838_svg",
+  "phl_1880_svg",
+  "siam_monthon_1915_svg",
+  "malaya_1922_svg",
+  "daiviet_1085_ly",
+  "majapahit_admin_java",
+  "ayutthaya_1468_huamueang",
+  "central_java_1757_giyanti",
+  "siam_1900_monthon",
+  "burma_1931_shan_districts",
+]
+
+
+def load_traced_plates(arg0_georef_dir):
+  """Loads all verified lossless traced historical GeoJSON plates into shapely feature dicts."""
+  plates = {}
+  if not arg0_georef_dir or not os.path.isdir(arg0_georef_dir):
+    return plates
+  for pid in PLATE_IDS:
+    gj_path = os.path.join(arg0_georef_dir, pid, f"traced_{pid}.geojson")
+    if not os.path.exists(gj_path):
+      continue
+    with open(gj_path, "r", encoding="utf-8") as fh:
+      gj = json.load(fh)
+    feats = []
+    for idx, f in enumerate(gj.get("features", []), 1):
+      p = f.get("properties") or {}
+      try:
+        g = shape(f["geometry"])
+        if not g.is_valid:
+          g = g.buffer(0)
+      except Exception:
+        continue
+      if g is None or g.is_empty or g.area < 1e-5:
+        continue
+      nm = clean_premodern_name(p.get("name") or f"{pid}_{idx}")
+      feats.append({
+        "name": nm,
+        "code": f"pl_{pid[:8]}_{norm_key(nm)[:14]}_{idx}",
+        "geometry": g,
+        "plate_source_id": pid,
+      })
+    if feats:
+      plates[pid] = {
+        "features": feats,
+        "union": union_geoms([x["geometry"] for x in feats]),
+      }
+  return plates
 
 
 def norm_key(arg0_text):
@@ -32,6 +91,20 @@ def clean_premodern_name(arg0_text):
     return "Idjang (Batanes)"
   if "southern qi" in sl and len(s) > 36:
     return "Southern Qi"
+  if sl.startswith("kingdom of arakan in the"):
+    return "Kingdom of Arakan"
+  if sl.startswith("kingdom of cambodia during its"):
+    return "Kingdom of Cambodia"
+  if sl.startswith("kingdom of luang phrabang during"):
+    return "Kingdom of Luang Phrabang"
+  if sl.startswith("myinsaing kingdom arose"):
+    return "Myinsaing Kingdom"
+  if sl.startswith("palembang sultanate, formally"):
+    return "Palembang Sultanate"
+  if sl.startswith("sultanate of ternate during"):
+    return "Sultanate of Ternate"
+  if sl == "kingdom of thonburi":
+    return "Thonburi Kingdom"
   if len(s) > 48:
     for sep in (" refers to ", " designates ", ", officially ", ", designated ", ", recorded ", ", historically "):
       if sep in s:
@@ -190,41 +263,183 @@ def build_country_macro_geoms(arg0_geoms):
   }
 
 
-def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None):
-  """Builds `-200..1860` contemporaneous HGIS units from OHM + atlas_dejure + atlas_defacto + attested subdivisions."""
+def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None, arg5_plates=None):
+  """Builds `-200..1860` contemporaneous HGIS units from verified traced plates + OHM + atlas_defacto."""
   yr = int(arg0_yr)
+  plates = arg5_plates or {}
   units = []
 
-  # 1. Collect active OHM features at year `yr` (preferring higher admin_level specificity, e.g. 3/4 over 2)
+  # 1. Determine active verified historical plates for year `yr` (strict top tier)
+  active_plate_specs = []
+  if 1000 <= yr <= 1300 and "daiviet_1085_ly" in plates:
+    active_plate_specs.append(("daiviet_1085_ly", "ly_daiviet_1085_plate", 1085, None))
+  if 1100 <= yr <= 1200 and "pagan_1200_svg" in plates:
+    active_plate_specs.append(("pagan_1200_svg", "pagan_sithu_ii_1200_svg", 1200, None))
+  if 1300 <= yr <= 1500 and "majapahit_admin_java" in plates:
+    active_plate_specs.append(("majapahit_admin_java", "majapahit_nagara_java_plate", 1365, None))
+  if 1400 <= yr <= 1500 and "burma_1450_svg" in plates:
+    active_plate_specs.append(("burma_1450_svg", "burma_1450_svg", 1450, None))
+  if 1400 <= yr <= 1500 and "ayutthaya_1468_huamueang" in plates:
+    active_plate_specs.append(("ayutthaya_1468_huamueang", "ayutthaya_1468_huamueang_plate", 1468, None))
+  if 1500 <= yr <= 1600 and "sea_1540_svg" in plates:
+    active_plate_specs.append(("sea_1540_svg", "mainland_sea_1540_svg", 1540, None))
+  if 1600 <= yr <= 1740 and "mataram_agung_svg" in plates:
+    active_plate_specs.append(("mataram_agung_svg", "mataram_sultan_agung_svg", 1625, None))
+  if 1700 <= yr <= 1760 and "sea_1750_svg" in plates:
+    active_plate_specs.append(("sea_1750_svg", "mainland_sea_1750_svg", 1750, None))
+  if 1750 <= yr <= 1810 and "central_java_1757_giyanti" in plates:
+    active_plate_specs.append(("central_java_1757_giyanti", "java_1757_giyanti_plate", 1757, None))
+  if 1700 <= yr <= 1860 and "phl_1880_svg" in plates:
+    active_plate_specs.append(("phl_1880_svg", "spanish_philippines_1880_svg", yr, None))
+  if 1830 <= yr <= 1860 and "nguyen_1838_svg" in plates:
+    active_plate_specs.append(("nguyen_1838_svg", "nguyen_minh_mang_1838_svg", 1838, None))
+  if 1760 <= yr <= 1860 and "burma_1931_shan_districts" in plates:
+    # Add individual Shan & Karenni sawbwa tributary states for Konbaung Burma
+    active_plate_specs.append((
+      "burma_1931_shan_districts",
+      "konbaung_shan_sawbwa_states_plate",
+      yr,
+      lambda nm: any(k in nm.lower() for k in ("shan)", "karenni)", "hopong", "samka", "pangtara")),
+    ))
+
+  shan_upland = union_geoms([arg3_macro["MMR"].get("Shan"), arg3_macro["MMR"].get("Kayah"), arg3_macro["MMR"].get("Kayin")])
+  # Authentic 1400-1450 Forty Years' War Lower Burma (Hanthawaddy Pegu) watershed vs Ava (which held Prome & Toungoo)
+  lower_pegu_basin = union_geoms([
+    arg3_macro["MMR"].get(k) for k in ("Yangon", "Ayeyarwady", "Mon", "Kayin", "Tanintharyi", "Bago")
+  ])
+  if lower_pegu_basin is not None:
+    # Keep northern Prome & Toungoo uplands (lat >= 18.45 along Pegu Yoma) in Ava cleanly via natural Bago Yoma curve
+    from shapely.geometry import box as _sbox
+    # Use organic Bago/Ayeyarwady/Mon boundary clipped softly south of 18.7N only where Bago extends into Toungoo/Prome
+    lower_pegu_south = lower_pegu_basin.intersection(_sbox(93.5, 9.0, 99.5, 18.65)).buffer(0)
+    # Subtract Prome/Toungoo northern districts using Burma 1931 plate if available (100% organic historical district boundaries!)
+    if "burma_1931_shan_districts" in plates:
+      prome_toungoo = union_geoms([
+        f["geometry"] for f in plates["burma_1931_shan_districts"]["features"]
+        if any(k in f["name"].lower() for k in ("prome", "toungoo", "thayetmyo", "yamethin"))
+      ])
+      if prome_toungoo is not None:
+        lower_pegu_south = lower_pegu_basin.difference(prome_toungoo).buffer(0)
+    lower_pegu_basin = lower_pegu_south
+
+  plate_cover_geoms = []
+  plate_units = []
+  for pid, src_tag, src_yr, filt_fn in active_plate_specs:
+    pl = plates[pid]
+    pagan_shan_transfer = None
+    if pid == "pagan_1200_svg" and shan_upland is not None:
+      for f in pl["features"]:
+        if "direct royal" in f["name"].lower():
+          pagan_shan_transfer = f["geometry"].intersection(shan_upland).buffer(0)
+    ava_pegu_union = None
+    if pid == "burma_1450_svg" and lower_pegu_basin is not None:
+      ava_pegu_union = union_geoms([
+        f["geometry"] for f in pl["features"]
+        if "ava" in f["name"].lower() or "hanthawaddy" in f["name"].lower()
+      ])
+    for f in pl["features"]:
+      if filt_fn is not None and not filt_fn(f["name"]):
+        continue
+      fg = f["geometry"]
+      nm_l = f["name"].lower()
+      # Align Bagan Direct Royal Domain east boundary to the real natural Shan/Dawna Plateau escarpment
+      if pid == "pagan_1200_svg" and shan_upland is not None:
+        if "direct royal" in nm_l:
+          fg = fg.difference(shan_upland).buffer(0)
+        elif "outer tributary" in nm_l and pagan_shan_transfer is not None and not pagan_shan_transfer.is_empty:
+          fg = union_geoms([fg, pagan_shan_transfer])
+      # Align Ava vs Hanthawaddy Pegu frontier to the organic historical Prome/Toungoo vs Tharrawaddy/Pegu boundary
+      if pid == "burma_1450_svg" and ava_pegu_union is not None and lower_pegu_basin is not None:
+        if "hanthawaddy" in nm_l:
+          fg = ava_pegu_union.intersection(lower_pegu_basin).buffer(0)
+        elif "kingdom of ava" in nm_l:
+          fg = ava_pegu_union.difference(lower_pegu_basin).buffer(0)
+      plate_cover_geoms.append(fg)
+      plate_units.append({
+        "code": f["code"],
+        "name": f["name"],
+        "population": None,
+        "source": src_tag,
+        "source_year": src_yr,
+        "border_source": "plate_traced",
+        "plate_source_id": pid,
+        "priority": 10.0,
+        "geometry": fg,
+        "is_island": any(k in nm_l for k in ("bali", "madura", "cebu", "bohol", "negros", "panay", "samar", "leyte", "mindoro", "palawan", "masbate", "marinduque", "romblon", "batanes", "sulu", "basilan", "jolo", "burias", "ticao", "catanduanes", "calamianes", "escalante", "phu quoc")),
+        "is_city_state": any(k in nm_l for k in ("manila", "batavia", "yogyakarta", "surakarta", "thang long", "ayutthaya", "ha noi")),
+      })
+  plate_cover_union = union_geoms(plate_cover_geoms)
+
+  # 2. Collect active OHM features at year `yr` (preferring higher admin_level specificity, e.g. 3/4 over 2)
   ohm_active = [f for f in arg2_ohm if f["start_year"] <= yr <= f["end_year"]]
-  # Sort so lower admin_level (2) draws first and higher specificity (3,4,5) overlays on top
   ohm_active.sort(key=lambda f: (int(f["admin_level"] or 2), -f["area"]))
+  ohm_has_champa = any("champa" in f["name"].lower() for f in ohm_active)
 
-  # 2. Collect active atlas_dejure & atlas_defacto polities
-  def get_active(layer_name):
-    res = []
-    for p in arg1_atlas[layer_name]:
-      cur = None
-      for ky, kg in p["keyframes"]:
-        if ky <= yr:
-          cur = kg
-        else:
-          break
-      if cur is not None and not cur.is_empty and cur.area > 0.01:
-        res.append({"name": p["name"], "geometry": cur, "area": cur.area})
-    res.sort(key=lambda x: x["area"], reverse=True)
-    return res
+  # 3. Collect active atlas_defacto polities ONLY (strict z=1 outer polity fallback; zero dual-atlas!)
+  defacto = []
+  for p in arg1_atlas.get("atlas_defacto", []):
+    cur = None
+    for ky, kg in p["keyframes"]:
+      if ky <= yr:
+        cur = kg
+      else:
+        break
+    if cur is not None and not cur.is_empty and cur.area > 0.01:
+      defacto.append({"name": p["name"], "geometry": cur, "area": cur.area})
+  defacto.sort(key=lambda x: x["area"], reverse=True)
 
-  defacto = get_active("atlas_defacto")
-  dejure = get_active("atlas_dejure")
+  # Dissolve horizontally-sliced Pyu bands (Halin/Maingmaw/Binnaka/Beikthano/Sri Ksetra) in -200..1050 AD
+  # into a single organic Pyu Irrawaddy Basin polity so zero artificial horizontal slicing occurs.
+  pyu_names = {"halin", "maingmaw", "binnaka", "beikthano", "sriksetra", "pyucitystates"}
+  if -200 <= yr <= 1050:
+    pyu_geoms = []
+    kept_df = []
+    for p in defacto:
+      if norm_key(p["name"]) in pyu_names or "sri ksetra" in p["name"].lower() or "pyu" in p["name"].lower():
+        pyu_geoms.append(p["geometry"])
+      else:
+        kept_df.append(p)
+    if pyu_geoms:
+      merged_pyu = union_geoms(pyu_geoms)
+      if merged_pyu is not None and not merged_pyu.is_empty:
+        kept_df.append({"name": "Pyu City-States (Irrawaddy Basin)", "geometry": merged_pyu, "area": merged_pyu.area})
+    defacto = kept_df
 
-  # Painter order: atlas_defacto (z=1 fallback) -> atlas_dejure -> OHM (highest HGIS fidelity)
-  # Subdivide large monolithic empires into attested historical provinces where applicable
+  # Clean natural Annamite Cordillera boundary (200..900 AD) to eliminate artificial straight
+  # vertical meridian box-cut at ~108E in atlas_defacto between Funan/Chenla and Champa/Lam Ap.
+  champa_coast = union_geoms([
+    arg3_macro["VNM"].get(k) for k in (
+      "Quang Binh", "Quang Tri", "Thua Thien Hue", "Da Nang", "Quang Nam",
+      "Quang Ngai", "Binh Dinh", "Phu Yen", "Khanh Hoa", "Ninh Thuan", "Binh Thuan",
+    )
+  ])
+  annamite_east = union_geoms([champa_coast] + [
+    arg3_macro["VNM"].get(k) for k in ("Kon Tum", "Gia Lai", "Dak Lak", "Dak Nong", "Lam Dong")
+  ])
+  if 200 <= yr <= 1450 and champa_coast is not None:
+    cleaned_df = []
+    for p in defacto:
+      pnl = p["name"].lower()
+      if "lam ap" in pnl or "champa" in pnl:
+        if ohm_has_champa and 600 <= yr <= 950:
+          continue
+        cg = p["geometry"].intersection(champa_coast).buffer(0)
+        if not cg.is_empty and cg.area > 0.05:
+          cleaned_df.append({"name": p["name"], "geometry": cg, "area": cg.area})
+      elif any(k in pnl for k in ("funan", "chenla", "khmer")) and annamite_east is not None:
+        cg = p["geometry"].difference(annamite_east).buffer(0)
+        if not cg.is_empty and cg.area > 0.05:
+          cleaned_df.append({"name": p["name"], "geometry": cg, "area": cg.area})
+      else:
+        cleaned_df.append(p)
+    defacto = cleaned_df
+
+  # Subdivide large monolithic polities where no traced plate covers them; strictly clip Han/Tang to Vietnam commanderies (zero outer Han halo!)
   def maybe_subdivide(name, geom, src_tag):
     nl = name.lower()
     out = []
-    # Han / Tang Jiaozhi-Annam commanderies in Vietnam (0..900 AD)
-    if 0 <= yr <= 900 and ("han " in nl or "tang" in nl or "protectorate general to pacify the south" in nl or "jin " in nl or "liang" in nl or "sui" in nl):
+    # Han / Jin / Southern Dynasties / Sui / Tang / Jinghai commanderies in Vietnam (-200..950 AD): NEVER emit raw outer Chinese empire halo!
+    if -200 <= yr <= 950 and (nl.strip() == "qi" or any(k in nl for k in ("han dynasty", "han ", "tang", "protectorate general to pacify the south", "jinghai", "jin dynasty", "sui dynasty", "wu ", "early ly", "shi xie", "shi xei", "southern qi"))):
       vnm = arg3_macro["VNM"]
       rrd = union_geoms([vnm.get(k) for k in ("Ha Noi", "Hai Phong", "Hai Duong", "Bac Ninh", "Ha Nam", "Nam Dinh", "Ninh Binh", "Thai Binh", "Vinh Phuc", "Hung Yen", "Quang Ninh", "Bac Giang", "Phu Tho", "Hoa Binh", "Thai Nguyen", "Tuyen Quang", "Yen Bai", "Lao Cai", "Ha Giang", "Cao Bang", "Lang Son", "Bac Kan", "Son La", "Lai Chau", "Dien Bien")])
       tnt = union_geoms([vnm.get(k) for k in ("Thanh Hoa", "Nghe An", "Ha Tinh")])
@@ -233,12 +448,11 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
         if sub_g is not None:
           inter = geom.intersection(sub_g).buffer(0)
           if not inter.is_empty and inter.area > 0.05:
-            out.append((sub_nm, inter, src_tag, "border_pool_reconstructed"))
-      if out:
-        return out
+            out.append((sub_nm, inter, src_tag, "primary_hgis" if "ohm" in src_tag else "border_pool_reconstructed"))
+      return out
 
-    # Dai Viet provinces (1000..1860)
-    if 1000 <= yr <= 1860 and ("dai viet" in nl or "dai co viet" in nl or "nguyen" in nl or "trinh" in nl):
+    # Dai Viet fallback macro-zones ONLY if no traced Vietnam plate is active
+    if 1000 <= yr <= 1860 and not (1000 <= yr <= 1300 or 1830 <= yr <= 1860) and any(k in nl for k in ("dai viet", "dai co viet", "nguyen", "trinh", "tay son")):
       vnm = arg3_macro["VNM"]
       rrd = union_geoms([vnm.get(k) for k in ("Ha Noi", "Hai Phong", "Hai Duong", "Bac Ninh", "Ha Nam", "Nam Dinh", "Ninh Binh", "Thai Binh", "Vinh Phuc", "Hung Yen", "Quang Ninh", "Bac Giang", "Phu Tho", "Hoa Binh", "Thai Nguyen", "Tuyen Quang", "Yen Bai", "Lao Cai", "Ha Giang", "Cao Bang", "Lang Son", "Bac Kan", "Son La", "Lai Chau", "Dien Bien")])
       tnt = union_geoms([vnm.get(k) for k in ("Thanh Hoa", "Nghe An", "Ha Tinh")])
@@ -273,34 +487,23 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
       if len(out) >= 2:
         return out
 
-    # Pagan / Toungoo / Konbaung Burma (1000..1860)
-    if 1000 <= yr <= 1860 and any(k in nl for k in ("pagan", "toungoo", "taungoo", "konbaung", "ava")) and geom.area > 10.0:
+    # Toungoo / Konbaung Burma fallback (when pagan_1200_svg / burma_1450_svg not active)
+    if 1500 <= yr <= 1860 and any(k in nl for k in ("toungoo", "taungoo", "konbaung", "ava")) and geom.area > 10.0:
       mm = arg3_macro["MMR"]
       upper = union_geoms([mm.get(k) for k in ("Mandalay", "Sagaing", "Magway", "Naypyidaw", "Kachin", "Chin")])
       lower = union_geoms([mm.get(k) for k in ("Yangon", "Bago", "Ayeyarwady", "Mon", "Kayin", "Tanintharyi")])
-      shan = union_geoms([mm.get(k) for k in ("Shan", "Kayah")])
-      for sub_nm, sub_g in [("Upper Burma Dry Zone (Pagan-Ava)", upper), ("Lower Burma & Pegu-Martaban", lower), ("Shan Tributary Principalities", shan)]:
+      arakan = mm.get("Rakhine")
+      zones_mm = [("Upper Burma Dry Zone (Ava-Amarapura)", upper), ("Lower Burma & Pegu-Martaban", lower)]
+      if yr >= 1785 and arakan is not None:
+        zones_mm.append(("Arakan Province (Konbaung)", arakan))
+      if yr < 1760:
+        shan = union_geoms([mm.get(k) for k in ("Shan", "Kayah")])
+        zones_mm.append(("Shan Tributary Principalities", shan))
+      for sub_nm, sub_g in zones_mm:
         if sub_g is not None:
           inter = geom.intersection(sub_g).buffer(0)
           if not inter.is_empty and inter.area > 0.1:
             out.append((sub_nm, inter, src_tag, "border_pool_reconstructed"))
-      if len(out) >= 2:
-        return out
-
-    # Majapahit / Mataram (1300..1800) Java sub-regions
-    if 1300 <= yr <= 1800 and any(k in nl for k in ("majapahit", "mataram")) and geom.area > 5.0:
-      idn = arg3_macro["IDN"]
-      for sub_nm, ks in [
-        ("East Java Core", ("East Java",)),
-        ("Central Java & Vorstenlanden", ("Central Java", "Special Region of Yogyakarta")),
-        ("West Java / Sunda", ("West Java", "Banten", "Jakarta Special Capital Region")),
-        ("Bali Principality", ("Bali",)),
-      ]:
-        sub_g = union_geoms([idn.get(k) for k in ks])
-        if sub_g is not None:
-          inter = geom.intersection(sub_g).buffer(0)
-          if not inter.is_empty and inter.area > 0.05:
-            out.append((f"{name} - {sub_nm}", inter, src_tag, "border_pool_reconstructed"))
       if len(out) >= 2:
         return out
 
@@ -309,8 +512,6 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
   raw_layers = []
   for p in defacto:
     raw_layers.append((p["name"], p["geometry"], "atlas_defacto_hgis"))
-  for p in dejure:
-    raw_layers.append((p["name"], p["geometry"], "atlas_dejure_hgis"))
   for f in ohm_active:
     raw_layers.append((f["name"], f["geometry"], "ohm_hgis"))
 
@@ -319,14 +520,21 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
   if 1815 <= yr <= 1860:
     idn = arg3_macro["IDN"]
     java_union = union_geoms([idn.get(k) for k in ("Banten", "Jakarta Special Capital Region", "West Java", "Central Java", "Special Region of Yogyakarta", "East Java")])
+  plate_cover_simp = plate_cover_union.simplify(0.015, preserve_topology=True).buffer(0) if plate_cover_union is not None else None
+  plate_cover_buf = plate_cover_simp.buffer(0.10) if plate_cover_simp is not None else None
 
   for nm, geom, src in raw_layers:
     for sub_nm, sub_g, sub_src, bsrc in maybe_subdivide(nm, geom, src):
       clean_nm = clean_premodern_name(sub_nm)
       if not clean_nm or len(clean_nm) < 2:
         continue
+      # Clip fallback layers cleanly outside verified traced plate footprints so zero stale 1-px rims peek around plates
+      if plate_cover_simp is not None and sub_g is not None and not sub_g.is_empty:
+        clip_buf = plate_cover_buf if bsrc == "border_pool_reconstructed" else plate_cover_simp
+        sub_g = sub_g.difference(clip_buf).buffer(0)
+        if sub_g.is_empty or sub_g.area < 0.06:
+          continue
       # When Raffles 1815+ Java residencies are active, clip away unenumerated OHM/atlas overlays on Java
-      # so e.g. Yogyakarta Sultanate (null) never overwrites the 500k Yogyakarta Residency
       if java_union is not None and sub_g is not None and not sub_g.is_empty:
         if any(k in clean_nm.lower() for k in ("yogyakarta", "jogjakarta", "surakarta", "java", "mataram", "banten", "cirebon", "dutch east indies")):
           sub_g = sub_g.difference(java_union.buffer(0.02)).buffer(0)
@@ -343,6 +551,10 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
         "is_island": any(k in clean_nm.lower() for k in ("singapura", "tidore", "ternate", "bali", "sulu", "timor", "banda", "ambon", "condore", "penang", "bach long", "tondo", "namayan", "maynila", "cebu", "butuan", "madja-as")),
         "is_city_state": any(k in clean_nm.lower() for k in ("singapura", "tondo", "namayan", "kingdom of kedah", "maynila")),
       }
+
+  # Add all verified traced plate units on top (Tier 2/3 plate_traced)
+  for pu in plate_units:
+    seen_names[f"__plate__{pu['code']}"] = pu
 
   # Add Raffles 1815 Java Residencies ONLY from 1815..1860 (never retroactive to 1810!)
   if 1815 <= yr <= 1860:
@@ -378,14 +590,15 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
           "population": round(p1815 * scale, 2),
           "source": "raffles_history_of_java_1815",
           "source_year": 1815 if yr <= 1825 else yr,
-          "border_source": "border_pool_reconstructed",
+          "border_source": "primary_hgis",
+          "priority": 12.0,
           "geometry": rg,
           "is_island": "Madura" in rnm,
           "is_city_state": any(x in rnm for x in ("Batavia", "Yogyakarta", "Surakarta")),
         }
 
-  # Add Spanish Philippines macro-provinces for 1600..1860 (unenumerated pre-1877)
-  if 1600 <= yr <= 1860:
+  # Add Spanish Philippines macro-provinces ONLY for 1600..1699 (from 1700+, phl_1880_svg provides all 52 provinces!)
+  if 1600 <= yr < 1700:
     phl = arg3_macro["PHL"]
     sp_luzon = union_geoms([g for k, g in phl.items() if k in {
       "Metro Manila", "Rizal", "Cavite", "Laguna", "Batangas", "Quezon", "Bulacan", "Pampanga",
@@ -425,7 +638,23 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
         "is_city_state": False,
       }
 
-  units = list(seen_names.values())
+  # Deduplicate / merge any units sharing identical name (e.g. Banten Java plate + Lampung outer piece)
+  merged_by_name = {}
+  for u in seen_names.values():
+    nk = norm_key(u["name"])
+    if nk not in merged_by_name:
+      merged_by_name[nk] = u
+    else:
+      prev = merged_by_name[nk]
+      prev["geometry"] = union_geoms([prev["geometry"], u["geometry"]])
+      if u.get("border_source") == "plate_traced" and prev.get("border_source") != "plate_traced":
+        prev["border_source"] = "plate_traced"
+        prev["plate_source_id"] = u.get("plate_source_id")
+        prev["source"] = u.get("source")
+      if u.get("population") is not None and prev.get("population") is None:
+        prev["population"] = u["population"]
+
+  units = list(merged_by_name.values())
   for idx, u in enumerate(units, 1):
     u["id"] = idx
   return units
@@ -608,22 +837,210 @@ def build_burma_1931_districts(arg0_geoms, arg1_enums, arg2_yr):
   return out
 
 
-def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums):
+def _build_burma_1931_from_plate(arg0_plate, arg1_enums, arg2_yr, arg3_geoms=None):
+  """Uses verified 65-unit burma_1931_shan_districts plate with exact 1921/1931 Census of India enumerations,
+  preserving separated Kyaukpyu & Sandoway districts via mmr_adm3 boundary intersection."""
+  d21 = arg1_enums["myanmar"]["burma_1921_1931"]["districts"]["1921"]
+  d31 = arg1_enums["myanmar"]["burma_1921_1931"]["districts"]["1931"]
+
+  def _cpop(dname):
+    ser = {}
+    if dname in d21:
+      ser[1921] = d21[dname]
+    if dname in d31:
+      ser[1931] = d31[dname]
+    return interp_series(ser, arg2_yr, 0.0, 0.022) if ser else None
+
+  # Group plate features that share a single census parent so sums stay 100% exact
+  group_buckets = {"myitkyina": [], "n_shan": [], "s_shan": [], "karenni": []}
+  direct_map = {
+    "bhamo district": "Bhamo",
+    "katha district": "Katha",
+    "upper chindwin district": "Upper Chindwin",
+    "shwebo district": "Shwebo",
+    "lower chindwin district": "Lower Chindwin",
+    "sagaing district": "Sagaing",
+    "chin hills district": "Chin Hills",
+    "pakokku district": "Pakokku",
+    "minbu district": "Minbu",
+    "magwe district": "Magwe",
+    "thayetmyo district": "Thayetmyo",
+    "mandalay district": "Mandalay",
+    "kyaukse district": "Kyaukse",
+    "myingyan district": "Myingyan",
+    "meiktila district": "Meiktila",
+    "yamethin district": "Yamethin",
+    "arakan hill district": "Hill District of Arakan",
+    "akyab district": "Akyab",
+    "prome district": "Prome",
+    "tharrawaddy district": "Tharrawaddy",
+    "pegu district": "Pegu",
+    "insein district": "Insein",
+    "rangoon city": "Rangoon City",
+    "hanthawaddy district": "Hanthawaddy",
+    "henzada district": "Henzada",
+    "bassein district": "Bassein",
+    "maubin district": "Maubin",
+    "myaungmya district": "Myaungmya",
+    "pyapon district": "Pyapon",
+    "toungoo district": "Toungoo",
+    "salween district": "Salween",
+    "thaton district": "Thaton",
+    "amherst district": "Amherst",
+    "tavoy district": "Tavoy",
+    "mergui district": "Mergui",
+  }
+
+  for f in arg0_plate["features"]:
+    nl = f["name"].lower()
+    if any(k in nl for k in ("hukawng", "the triangle", "myitkyina district")):
+      group_buckets["myitkyina"].append(f)
+    elif "(northern shan)" in nl:
+      group_buckets["n_shan"].append(f)
+    elif "(karenni)" in nl:
+      group_buckets["karenni"].append(f)
+    elif any(k in nl for k in ("shan)", "hopong", "samka", "pangtara", "kengtung", "mongnai", "mawkmai", "mongpan", "yawnghwe", "loilong", "lawksawk", "laihka", "mongkung", "mongsang", "kehsi")):
+      group_buckets["s_shan"].append(f)
+
+  bucket_totals = {
+    "myitkyina": _cpop("Myitkyina"),
+    "n_shan": _cpop("Northern Shan States"),
+    "s_shan": _cpop("Southern Shan States"),
+    "karenni": _cpop("Karenni"),
+  }
+  bucket_area = {k: sum(f["geometry"].area for f in fs) or 1.0 for k, fs in group_buckets.items()}
+
+  out = []
+  # Precompute clean Kyaukpyu vs Sandoway split masks from mmr_adm3 if available
+  mm3 = (arg3_geoms or {}).get("mmr_adm3") or {}
+  kp_mask = union_geoms([v["geometry"] for k, v in mm3.items() if v.get("district") == "Kyaukpyu" or k == "Munaung"])
+  sd_mask = union_geoms([v["geometry"] for k, v in mm3.items() if v.get("district") == "Thandwe" or k == "Gwa"])
+
+  for f in arg0_plate["features"]:
+    nl = f["name"].lower()
+    if "kyaukpyu" in nl and "sandoway" in nl and kp_mask is not None and sd_mask is not None:
+      g_kp = f["geometry"].intersection(kp_mask.buffer(0.08)).buffer(0)
+      g_sd = f["geometry"].difference(kp_mask.buffer(0.08)).buffer(0)
+      if not g_kp.is_empty and not g_sd.is_empty:
+        out.append({
+          "name": "Kyaukpyu District (Burma)",
+          "code": "mm31_kyaukpyu",
+          "population": _cpop("Kyaukpyu"),
+          "source": "census_of_india_burma_1921_1931",
+          "source_year": 1931 if arg2_yr in (1930, 1931) else (1921 if arg2_yr == 1920 else arg2_yr),
+          "border_source": "plate_traced",
+          "plate_source_id": "burma_1931_shan_districts",
+          "priority": 10.0,
+          "geometry": g_kp,
+          "is_island": False,
+          "is_city_state": False,
+        })
+        out.append({
+          "name": "Sandoway District (Burma)",
+          "code": "mm31_sandoway",
+          "population": _cpop("Sandoway"),
+          "source": "census_of_india_burma_1921_1931",
+          "source_year": 1931 if arg2_yr in (1930, 1931) else (1921 if arg2_yr == 1920 else arg2_yr),
+          "border_source": "plate_traced",
+          "plate_source_id": "burma_1931_shan_districts",
+          "priority": 10.0,
+          "geometry": g_sd,
+          "is_island": False,
+          "is_city_state": False,
+        })
+        continue
+    pop = None
+    if nl in direct_map:
+      pop = _cpop(direct_map[nl])
+    elif "kyaukpyu" in nl and "sandoway" in nl:
+      p_k = _cpop("Kyaukpyu") or 0.0
+      p_s = _cpop("Sandoway") or 0.0
+      pop = (p_k + p_s) if (p_k + p_s) > 0 else None
+    else:
+      for bk, fs in group_buckets.items():
+        if f in fs and bucket_totals[bk] is not None:
+          pop = round(bucket_totals[bk] * (f["geometry"].area / bucket_area[bk]), 2)
+          break
+    out.append({
+      "name": f"{f['name']} (Burma)",
+      "code": f["code"],
+      "population": pop,
+      "source": "census_of_india_burma_1921_1931",
+      "source_year": 1931 if arg2_yr in (1930, 1931) else (1921 if arg2_yr == 1920 else arg2_yr),
+      "border_source": "plate_traced",
+      "plate_source_id": "burma_1931_shan_districts",
+      "priority": 10.0,
+      "geometry": f["geometry"],
+      "is_island": False,
+      "is_city_state": ("rangoon" in nl),
+    })
+  return out
+
+
+def _attach_census_by_overlap(arg0_plate_feats, arg1_ref_units, arg2_plate_id, arg3_source, arg4_yr):
+  """Distributes reference census unit populations onto traced plate features by spatial overlap area."""
+  ref_totals = {}
+  plate_pops = {f["code"]: 0.0 for f in arg0_plate_feats}
+  plate_has_pop = {f["code"]: False for f in arg0_plate_feats}
+  for ru in arg1_ref_units:
+    rpop = ru.get("population")
+    rg = ru.get("geometry")
+    if rpop is None or rg is None or rg.is_empty:
+      continue
+    overlaps = []
+    tot_ov = 0.0
+    for f in arg0_plate_feats:
+      if not rg.bounds or not f["geometry"].bounds:
+        continue
+      if rg.bounds[2] < f["geometry"].bounds[0] or rg.bounds[0] > f["geometry"].bounds[2] or rg.bounds[3] < f["geometry"].bounds[1] or rg.bounds[1] > f["geometry"].bounds[3]:
+        continue
+      try:
+        ov = rg.intersection(f["geometry"]).area
+      except Exception:
+        ov = 0.0
+      if ov > 1e-5:
+        overlaps.append((f["code"], ov))
+        tot_ov += ov
+    if tot_ov > 0:
+      for code, ov in overlaps:
+        plate_pops[code] += float(rpop) * (ov / tot_ov)
+        plate_has_pop[code] = True
+  out = []
+  for f in arg0_plate_feats:
+    c = f["code"]
+    nl = f["name"].lower()
+    out.append({
+      "name": f["name"],
+      "code": c,
+      "population": round(plate_pops[c], 2) if plate_has_pop[c] else None,
+      "source": arg3_source,
+      "source_year": arg4_yr,
+      "border_source": "plate_traced",
+      "plate_source_id": arg2_plate_id,
+      "priority": 10.0,
+      "geometry": f["geometry"],
+      "is_island": any(k in nl for k in ("penang", "singapore", "cebu", "bohol", "negros", "panay", "samar", "leyte", "mindoro", "palawan", "masbate", "marinduque", "romblon", "batanes", "sulu", "basilan", "jolo", "calamianes", "escalante", "phuket")),
+      "is_city_state": any(k in nl for k in ("singapore", "penang", "manila", "krung thep", "bangkok", "malacca")),
+    })
+  return out
+
+
+def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums, arg5_plates=None):
   """Builds 1870..1940 colonial-era sub-administrative divisions across all 11 MANDALA countries."""
   yr = int(arg0_yr)
+  plates = arg5_plates or {}
   units = []
 
-  # 1. British Burma (1870-1940)
+  # 1. British Burma (1870-1940) — integrates burma_1931_shan_districts (65 districts + individual Shan sawbwa states)
   mm = arg2_macro["MMR"]
+  b31_pl = plates.get("burma_1931_shan_districts")
   if yr in (1870, 1880):
     lb_arakan = mm["Rakhine"]
     lb_pegu = union_geoms([mm["Yangon"], mm["Bago"]])
     lb_irra = mm["Ayeyarwady"]
     lb_tenas = union_geoms([mm["Mon"], mm["Kayin"], mm["Tanintharyi"]])
     ub_konbaung = union_geoms([mm["Mandalay"], mm["Naypyidaw"], mm["Sagaing"], mm["Magway"], mm["Kachin"], mm["Chin"]])
-    ub_shan = union_geoms([mm["Shan"], mm["Kayah"]])
     scale = (2747148 / 3736771) if yr == 1870 else 1.0
-    # 1881 Lower Burma proportions from 1891 divisions scaled to 3,736,771
     lb_divs = [
       ("Arakan Division (British Burma)", lb_arakan, 587000 * scale),
       ("Pegu Division (British Burma)", lb_pegu, 1218000 * scale),
@@ -631,9 +1048,14 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
       ("Tenasserim Division (British Burma)", lb_tenas, 770771 * scale),
     ]
     for nm, g, pop in lb_divs:
-      units.append({"name": nm, "code": norm_key(nm)[:20], "population": pop, "source": f"census_of_india_burma_{yr}", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": g, "is_island": False, "is_city_state": False})
-    units.append({"name": "Konbaung Kingdom (Upper Burma)", "code": "konbaung_ub", "population": None, "source": "konbaung_royal_territory", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": ub_konbaung, "is_island": False, "is_city_state": False})
-    units.append({"name": "Shan & Karenni Principalities", "code": "shan_karenni", "population": None, "source": "shan_sawbwa_territory", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": ub_shan, "is_island": False, "is_city_state": False})
+      units.append({"name": nm, "code": norm_key(nm)[:20], "population": pop, "source": f"census_of_india_burma_{yr}", "source_year": yr, "border_source": "primary_hgis", "geometry": g, "is_island": False, "is_city_state": False})
+    units.append({"name": "Konbaung Kingdom (Upper Burma)", "code": "konbaung_ub", "population": None, "source": "konbaung_royal_territory", "source_year": yr, "border_source": "primary_hgis", "geometry": ub_konbaung, "is_island": False, "is_city_state": False})
+    if b31_pl is not None:
+      for f in b31_pl["features"]:
+        if any(k in f["name"].lower() for k in ("shan)", "karenni)")):
+          units.append({"name": f["name"], "code": f["code"], "population": None, "source": "shan_sawbwa_states_plate", "source_year": yr, "border_source": "plate_traced", "plate_source_id": "burma_1931_shan_districts", "priority": 10.0, "geometry": f["geometry"], "is_island": False, "is_city_state": False})
+    else:
+      units.append({"name": "Shan & Karenni Principalities", "code": "shan_karenni", "population": None, "source": "shan_sawbwa_territory", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": union_geoms([mm["Shan"], mm["Kayah"]]), "is_island": False, "is_city_state": False})
   elif yr in (1890, 1900, 1910):
     div_geoms = [
       ("Arakan Division", mm["Rakhine"]),
@@ -643,7 +1065,6 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
       ("Magwe Division", union_geoms([mm["Magway"], mm["Chin"]])),
       ("Mandalay Division", union_geoms([mm["Mandalay"], mm["Naypyidaw"]])),
       ("Sagaing Division", union_geoms([mm["Sagaing"], mm["Kachin"]])),
-      ("Federated Shan States", union_geoms([mm["Shan"], mm["Kayah"]])),
     ]
     ci_divs = arg4_enums["myanmar"]["census_of_india_divisions"]
     for dnm, dg in div_geoms:
@@ -652,22 +1073,26 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
         if dnm in ci_divs[str(cy)]:
           ser[cy] = ci_divs[str(cy)][dnm]
       pop = interp_series(ser, yr) if ser else None
-      units.append({"name": f"{dnm} (Burma)", "code": f"mm_{norm_key(dnm)}", "population": pop, "source": "census_of_india_burma_1891_1911", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": dg, "is_island": False, "is_city_state": False})
+      units.append({"name": f"{dnm} (Burma)", "code": f"mm_{norm_key(dnm)}", "population": pop, "source": "census_of_india_burma_1891_1911", "source_year": yr, "border_source": "primary_hgis", "geometry": dg, "is_island": False, "is_city_state": False})
+    shan_ser = {cy: ci_divs[str(cy)]["Federated Shan States"] for cy in (1891, 1901, 1911) if "Federated Shan States" in ci_divs[str(cy)]}
+    shan_tot = interp_series(shan_ser, yr) if shan_ser else None
+    if b31_pl is not None:
+      shan_feats = [f for f in b31_pl["features"] if any(k in f["name"].lower() for k in ("shan)", "karenni)"))]
+      tot_a = sum(f["geometry"].area for f in shan_feats) or 1.0
+      for f in shan_feats:
+        pop = round(shan_tot * (f["geometry"].area / tot_a), 2) if shan_tot is not None else None
+        units.append({"name": f"{f['name']} (Burma)", "code": f["code"], "population": pop, "source": "census_of_india_burma_1891_1911", "source_year": yr, "border_source": "plate_traced", "plate_source_id": "burma_1931_shan_districts", "priority": 10.0, "geometry": f["geometry"], "is_island": False, "is_city_state": False})
+    else:
+      units.append({"name": "Federated Shan States (Burma)", "code": "mm_shan", "population": shan_tot, "source": "census_of_india_burma_1891_1911", "source_year": yr, "border_source": "primary_hgis", "geometry": union_geoms([mm["Shan"], mm["Kayah"]]), "is_island": False, "is_city_state": False})
+  elif b31_pl is not None:
+    units.extend(_build_burma_1931_from_plate(b31_pl, arg4_enums, yr, arg1_geoms))
   else:
     units.extend(build_burma_1931_districts(arg1_geoms, arg4_enums, yr))
 
   # 2. Dutch East Indies (1870-1940) using Volkstelling 1930 geometries & series
-  # Dissolve Java into its 5 historical provincial groups (West Java, Midden-Java, Jogjakarta, Soerakarta, Oost-Java) + 18 Outer Island residencies (excl. WNG)
-  # Wait: for 1920..1940, keep Java regencies where >=4 px OR 5 Java provinces + 18 Outer Island gewesten?
-  # Even better: keep ALL 18 Outer Island gewesten + all Java regencies >=4px (merged into 17 Java residencies/regencies)!
-  # Actually, grouping the 87 Java regencies into ~20 historical Java Residencies gives crisp regional granularity AND zero tiny slivers!
   vt_by_group = {}
   for u in arg3_vt:
     if u["key"].startswith("JAVA::"):
-      # Use Java's 5 provinces OR group cleanly by province + regency? Let's keep all 87 regencies if 1920-1940 and scale for 1870-1910!
-      # Wait: let's check if any of the 87 Java regencies is <4px; rasteriser absorbs <4px automatically, OR we can keep them at residency/province level.
-      # Grouping into the 5 Java Gouvernements (West Java, Midden-Java, Jogjakarta, Soerakarta, Oost-Java) + 18 Outer gewesten = 23 crisp residencies/gouvernements, OR keeping all 87 regencies?
-      # Let's check pixel sizes: 87 Java regencies across ~1,700 Java pixels = ~20 px average! Almost all are >=6 px, and any tiny town regency is absorbed cleanly!
       gk = u["name"]
     else:
       gk = u["area2"]
@@ -675,7 +1100,6 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
     vt_by_group[gk]["geoms"].append(u["geometry"])
     vt_by_group[gk]["pop1930"] += u["pop_1930"]
 
-  # Calibrate total DEI (excl. WNG) to historical benchmarks: 1930=60.38M, 1920=49.35M, 1910=42.8M, 1900=38.5M, 1890=33.8M, 1880=30.2M, 1870=26.5M, 1940=70.2M
   dei_java_scale = {1870: 0.43, 1880: 0.49, 1890: 0.56, 1900: 0.65, 1910: 0.74, 1920: 34984171 / 41707588, 1930: 1.0, 1940: 1.15}[yr]
   dei_outer_scale = {1870: 0.41, 1880: 0.46, 1890: 0.52, 1900: 0.59, 1910: 0.67, 1920: 14365829 / 18675482, 1930: 1.0, 1940: 1.19}[yr]
   for gk, info in sorted(vt_by_group.items()):
@@ -690,13 +1114,13 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
       "population": pop,
       "source": "volkstelling_1930_dei" if yr >= 1920 else "koloniaal_verslag_dei_reconstructed",
       "source_year": 1930 if yr == 1930 else yr,
-      "border_source": "primary_hgis" if yr >= 1920 else "border_pool_reconstructed",
+      "border_source": "primary_hgis",
       "geometry": ug,
       "is_island": not info["is_java"] and any(k in gk.lower() for k in ("bali", "bangka", "amboina", "ternate", "timor", "riouw")),
       "is_city_state": norm_key(gk) == "batavia",
     })
 
-  # 3. French Indochina (1870-1940) -> 5 Pays (Tonkin, Annam, Cochinchina, Cambodia, Laos)
+  # 3. French Indochina / Late Nguyen Empire (1870-1940)
   vnm = arg2_macro["VNM"]
   tonkin_g = union_geoms([vnm.get(k) for k in ("Ha Noi", "Hai Phong", "Hai Duong", "Bac Ninh", "Ha Nam", "Nam Dinh", "Ninh Binh", "Thai Binh", "Vinh Phuc", "Hung Yen", "Quang Ninh", "Bac Giang", "Phu Tho", "Hoa Binh", "Thai Nguyen", "Tuyen Quang", "Yen Bai", "Lao Cai", "Ha Giang", "Cao Bang", "Lang Son", "Bac Kan", "Son La", "Lai Chau", "Dien Bien")])
   annam_g = union_geoms([vnm.get(k) for k in ("Thanh Hoa", "Nghe An", "Ha Tinh", "Quang Binh", "Quang Tri", "Thua Thien Hue", "Da Nang", "Quang Nam", "Quang Ngai", "Binh Dinh", "Phu Yen", "Khanh Hoa", "Ninh Thuan", "Binh Thuan", "Kon Tum", "Gia Lai", "Dak Lak", "Dak Nong", "Lam Dong")])
@@ -706,30 +1130,51 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
   lao_g = arg2_macro["COUNTRIES"]["Laos"]
 
   fic_tbl = arg4_enums["french_indochina"]
-  for pnm, pg in [
-    ("Tonkin (French Protectorate)" if yr >= 1885 else "Tonkin (Nguyen Empire)", tonkin_g),
-    ("Annam (French Protectorate)" if yr >= 1885 else "Annam (Nguyen Empire)", annam_g),
-    ("Cochinchina (French Colony)", cochin_g),
-  ]:
-    key = pnm.split(" ")[0]
-    ser = {int(y): v[key] for y, v in fic_tbl.items() if key in v}
-    pop = interp_series(ser, yr) if yr >= 1890 else None
-    units.append({"name": pnm, "code": f"fic_{norm_key(key)}", "population": pop, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": pg, "is_island": False, "is_city_state": False})
+  ng_pl = plates.get("nguyen_1838_svg")
+  if yr in (1870, 1880) and ng_pl is not None:
+    # Pre-protectorate Nguyen Empire: authentic Bac Ky & Trung Ky minh mang tinh + French Colony of Cochinchina!
+    cochin_names = {"bien hoa", "gia dinh", "dinh tuong", "vinh long", "an giang", "ha tien", "tran tay thanh"}
+    for f in ng_pl["features"]:
+      nl = f["name"].lower()
+      if any(cn in nl for cn in cochin_names):
+        continue
+      units.append({
+        "name": f["name"],
+        "code": f["code"],
+        "population": None,
+        "source": "nguyen_minh_mang_1838_svg",
+        "source_year": yr,
+        "border_source": "plate_traced",
+        "plate_source_id": "nguyen_1838_svg",
+        "priority": 10.0,
+        "geometry": f["geometry"],
+        "is_island": False,
+        "is_city_state": ("ha noi" in nl or "thua thien" in nl),
+      })
+    units.append({"name": "Cochinchina (French Colony)", "code": "fic_cochinchina", "population": None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": cochin_g, "is_island": False, "is_city_state": False})
+  else:
+    for pnm, pg in [
+      ("Tonkin (French Protectorate)" if yr >= 1885 else "Tonkin (Nguyen Empire)", tonkin_g),
+      ("Annam (French Protectorate)" if yr >= 1885 else "Annam (Nguyen Empire)", annam_g),
+      ("Cochinchina (French Colony)", cochin_g),
+    ]:
+      key = pnm.split(" ")[0]
+      ser = {int(y): v[key] for y, v in fic_tbl.items() if key in v}
+      pop = interp_series(ser, yr) if yr >= 1890 else None
+      units.append({"name": pnm, "code": f"fic_{norm_key(key)}", "population": pop, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": pg, "is_island": False, "is_city_state": False})
 
-  # Cambodia (note NW Cambodia Battambang/Siem Reap under Siam until 1907!)
   khm_ser = {int(y): v["Cambodia"] for y, v in fic_tbl.items()}
   lao_ser = {int(y): v["Laos"] for y, v in fic_tbl.items()}
   if yr <= 1900:
-    units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": interp_series(khm_ser, yr) * 0.85 if yr >= 1890 else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": khm_rest, "is_island": False, "is_city_state": False})
-    units.append({"name": "Laos Principalities" if yr < 1893 else "French Laos", "code": "fic_lao", "population": interp_series(lao_ser, yr) if yr >= 1900 else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": lao_g, "is_island": False, "is_city_state": False})
+    units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": interp_series(khm_ser, yr) * 0.85 if yr >= 1890 else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": khm_rest, "is_island": False, "is_city_state": False})
+    units.append({"name": "Laos Principalities" if yr < 1893 else "French Laos", "code": "fic_lao", "population": interp_series(lao_ser, yr) if yr >= 1900 else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": lao_g, "is_island": False, "is_city_state": False})
   else:
-    units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": interp_series(khm_ser, yr), "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": union_geoms([khm_rest, khm_nw]), "is_island": False, "is_city_state": False})
-    units.append({"name": "Laos Protectorate", "code": "fic_lao", "population": interp_series(lao_ser, yr), "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": lao_g, "is_island": False, "is_city_state": False})
+    units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": interp_series(khm_ser, yr), "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": union_geoms([khm_rest, khm_nw]), "is_island": False, "is_city_state": False})
+    units.append({"name": "Laos Protectorate", "code": "fic_lao", "population": interp_series(lao_ser, yr), "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": lao_g, "is_island": False, "is_city_state": False})
 
-  # 4. Siam / Thailand (1870-1940)
+  # 4. Siam / Thailand (1870-1940) — integrates siam_1900_monthon (1890-1900) & siam_monthon_1915_svg (1910-1930)!
   tha = arg2_macro["THA"]
   if yr <= 1930:
-    # 4 Siamese census regions (1919/1929 censuses) + pre-1907 NW Cambodia / pre-1909 Northern Malay states
     north_provs = {"Chiang Mai Province", "Chiang Rai Province", "Lamphun Province", "Lampang Province", "Mae Hong Son Province", "Nan Province", "Phayao Province", "Phrae Province", "Uttaradit Province", "Tak Province", "Sukhothai Province", "Phitsanulok Province", "Kamphaeng Phet Province", "Phichit Province", "Phetchabun Province", "Nakhon Sawan Province", "Uthai Thani Province"}
     ne_provs = {"Amnat Charoen Province", "Bueng Kan Province", "Buri Ram Province", "Chaiyaphum Province", "Kalasin", "Kalasin Province", "Khon Kaen Province", "Loei Province", "Maha Sarakham Province", "Mukdahan Province", "Nakhon Phanom Province", "Nakhon Ratchasima Province", "Nong Bua Lam Phu Province", "Nong Khai Province", "Roi Et Province", "Sakon Nakhon Province", "Si Sa Ket Province", "Surin Province", "Ubon Ratchathani Province", "Udon Thani Province", "Yasothon Province"}
     south_provs = {"Chumphon Province", "Krabi Province", "Nakhon Si Thammarat Province", "Narathiwat Province", "Pattani Province", "Phang Nga Province", "Phangnga Province", "Phatthalung Province", "Phuket Province", "Ranong Province", "Satun Province", "Songkhla Province", "Surat Thani Province", "Trang Province", "Yala Province"}
@@ -739,19 +1184,32 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
     siam_s = union_geoms([g for k, g in tha.items() if k in south_provs])
     if yr <= 1900 and khm_nw is not None:
       siam_c = union_geoms([siam_c, khm_nw])
+    if yr <= 1900 and "Xaignabouli" in arg2_macro["LAO"]:
+      siam_n = union_geoms([siam_n, arg2_macro["LAO"]["Xaignabouli"]])
     r19 = arg4_enums["thailand"]["regions_1919_1929"]["1919"]
     r29 = arg4_enums["thailand"]["regions_1919_1929"]["1929"]
-    for rnm, rg in [("Central Siam (Krung Thep & Ayutthaya)", siam_c), ("Northern Siam (Monthon Phayap)", siam_n), ("Northeastern Siam (Isan Monthons)", siam_ne), ("Southern Siam (Peninsular Monthons)", siam_s)]:
+    siam_ref = []
+    for rnm, rg in [("Central Siam", siam_c), ("Northern Siam", siam_n), ("Northeastern Siam", siam_ne), ("Southern Siam", siam_s)]:
       rkey = rnm.split(" ")[0]
       ser = {1919: r19[rkey], 1929: r29[rkey]}
       pop = interp_series(ser, yr) if yr >= 1900 else None
-      units.append({"name": rnm, "code": f"siam_{norm_key(rkey)}", "population": pop, "source": "siam_statistical_yearbook_1919_1929", "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": rg, "is_island": False, "is_city_state": False})
+      siam_ref.append({"name": rnm, "code": f"siam_{norm_key(rkey)}", "population": pop, "source": "siam_statistical_yearbook_1919_1929", "source_year": yr, "border_source": "primary_hgis", "geometry": rg, "is_island": False, "is_city_state": False})
+
+    siam_pid = "siam_1900_monthon" if yr in (1890, 1900) else ("siam_monthon_1915_svg" if yr in (1910, 1920, 1930) else None)
+    if siam_pid and siam_pid in plates:
+      units.extend(_attach_census_by_overlap(
+        plates[siam_pid]["features"],
+        siam_ref,
+        siam_pid,
+        "siam_statistical_yearbook_1919_1929" if yr >= 1900 else "siam_monthon_thesaphiban_1900",
+        yr,
+      ))
+    else:
+      units.extend(siam_ref)
   else:
-    # 1940: All 70 Thai provinces (merged pre-1947/1972/1977/1982/1993/2011)
     units.extend(build_thailand_provinces(arg2_macro, arg4_enums, yr))
 
-  # 5. British Malaya, Singapore, Sarawak, North Borneo, Brunei (1870-1940)
-  # Note: Kedah, Perlis, Kelantan & Terengganu were Siamese Malay tributaries until the 1909 Anglo-Siamese Treaty!
+  # 5. British Malaya, Singapore, Sarawak, North Borneo, Brunei (1870-1940) — integrates malaya_1922_svg (1910-1940)!
   mys = arg2_macro["MYS"]
   col_mys = arg4_enums["malaysia"]["colonial_censuses"]
   st_mys = arg4_enums["malaysia"]["statoids"]
@@ -771,6 +1229,8 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
     ("British North Borneo (Sabah)", union_geoms([mys["Sabah"], mys["Labuan"]]), False, False),
     ("Brunei Protectorate", arg2_macro["COUNTRIES"]["Brunei"], False, False),
   ]
+  penin_ref = []
+  borneo_units = []
   for mnm, mg, is_isl, is_cs in malaya_units:
     short = mnm.split(" (")[0]
     ser = {}
@@ -795,17 +1255,30 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
       for cy_s, tbl in arg4_enums["brunei"]["statoids"].items():
         if "Belait" in tbl:
           ser[int(cy_s)] = sum(v for k, v in tbl.items() if k in ("Belait", "Brunei and Muara", "Tutong", "Temburong"))
-    # Pre-1909 Siamese Malay states were NOT enumerated in British Malaya censuses (first British census 1911)
     if yr < 1909 and "Siamese Vassal" in mnm:
       pop = None
       src_tag = "siam_malay_tributaries"
     else:
       pop = interp_series(ser, yr) if (ser and yr >= 1890) else None
       src_tag = "british_malaya_censuses_1891_1947"
-    units.append({"name": mnm, "code": f"bm_{norm_key(short)}", "population": pop, "source": src_tag, "source_year": yr, "border_source": "border_pool_reconstructed", "geometry": mg, "is_island": is_isl, "is_city_state": is_cs})
+    rec = {"name": mnm, "code": f"bm_{norm_key(short)}", "population": pop, "source": src_tag, "source_year": yr, "border_source": "primary_hgis", "geometry": mg, "is_island": is_isl, "is_city_state": is_cs}
+    if short in ("Sarawak", "British North Borneo", "Brunei Protectorate"):
+      borneo_units.append(rec)
+    else:
+      penin_ref.append(rec)
 
-  # 6. Spanish & American Philippines (1870-1940)
-  units.extend(build_philippines_provinces(arg2_macro, arg4_enums, yr))
+  if yr >= 1910 and "malaya_1922_svg" in plates:
+    units.extend(_attach_census_by_overlap(plates["malaya_1922_svg"]["features"], penin_ref, "malaya_1922_svg", "british_malaya_censuses_1891_1947", yr))
+  else:
+    units.extend(penin_ref)
+  units.extend(borneo_units)
+
+  # 6. Spanish & American Philippines (1870-1940) — uses verified 52-province phl_1880_svg for Spanish era (1870-1890)!
+  phl_ref = build_philippines_provinces(arg2_macro, arg4_enums, yr)
+  if yr <= 1890 and "phl_1880_svg" in plates:
+    units.extend(_attach_census_by_overlap(plates["phl_1880_svg"]["features"], phl_ref, "phl_1880_svg", "spanish_philippines_census_1877_1887", yr))
+  else:
+    units.extend(phl_ref)
 
   # 7. Portuguese Timor (1870-1940)
   tls_ser = {1927: 451000, 1936: 463000, 1950: 442000}

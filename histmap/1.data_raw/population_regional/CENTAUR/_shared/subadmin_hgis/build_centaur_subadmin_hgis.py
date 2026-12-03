@@ -632,7 +632,7 @@ def parse_ohm_centaur_geoms(arg0_admin4_path, arg1_extra_path, arg2_extra2_path=
       continue
     y1 = int(m1.group(1))
     y2 = int(m2.group(1)) if m2 else 9999
-    if y1 > 1848 or y2 < 1700:
+    if y1 > 1848 or y2 < 1600:
       continue
     g = by_rid.get(rid) or poly_rel(rid)
     if g is not None:
@@ -660,24 +660,18 @@ def build_all():
   hyde_yrs = vsu.get_canonical_hyde_years()
   print(f"Canonical HYDE years: {len(hyde_yrs)} ({hyde_yrs[0]}..{hyde_yrs[-1]})")
 
-  # 1. Write justified skipped years (-10000..1600)
+  # 1. Write justified skipped years (-10000..1500; attested earliest year = 1600)
   skipped_rows = []
   for y in hyde_yrs:
     if y < 1600:
       skipped_rows.append({
         "year": y,
-        "reason": "Pre-Columbian / pre-cadastral epoch in Northern America, Greenland, and American Polynesia; Indigenous societies lacked state sub-administrative census divisions.",
-        "attested_earliest_year": 1700,
-      })
-    elif y == 1600:
-      skipped_rows.append({
-        "year": y,
-        "reason": "Pre-county horizon prior to Jamestown (1607), Quebec (1608), Virginia's 1634 shires, and New France's 1636-1663 royal gouvernements/seigneurial rolls; only nascent Spanish presidios/missions at St. Augustine (1565) and Nuevo Mexico (1598) existed without sub-administrative census polygons, while Greenland's Norse settlements were extinct and Hawaii/Samoa were pre-contact.",
-        "attested_earliest_year": 1700,
+        "reason": "Pre-Columbian / pre-cadastral epoch in Northern America, Greenland, and American Polynesia prior to documented 1600 Spanish Florida (1565) / Nuevo México (1598) presidios and Hawaiian mokupuni/moku & Samoan chiefdoms.",
+        "attested_earliest_year": 1600,
       })
   vsu.write_skipped_years_json(str(SCRIPT_DIR), "CENTAUR", skipped_rows)
-  active_yrs = [y for y in hyde_yrs if y >= 1700]
-  print(f"Skipped {len(skipped_rows)} pre-1700 years; building {len(active_yrs)} years (1700..2026).")
+  active_yrs = [y for y in hyde_yrs if y >= 1600]
+  print(f"Skipped {len(skipped_rows)} pre-1600 years; building {len(active_yrs)} years (1600..2026).")
 
   # 2. Load domain mask & coordinate centers
   dom_mask, hp_mask = build_domain_mask()
@@ -1031,21 +1025,55 @@ def build_all():
       ne1_pm[p["name"]] = safe_repair_geom(shape(f["geometry"]))
 
   hi_moku_gj = json.load(open(GIS_CACHE / "hawaii_moku.geojson", "r", encoding="utf-8"))
-  hi_island_polys = {"hp_hawaii_island": [], "hp_maui_nui": [], "hp_oahu": [], "hp_kauai_niihau": []}
-  for f in hi_moku_gj["features"]:
-    isl = str(f["properties"].get("mokupuni") or f["properties"].get("ISLAND") or f["properties"].get("island") or f["properties"].get("MOKU") or "").replace("'", "").lower()
+  hi_sett_json = json.load(open(CENTAUR_DIR / "3.hawaii_and_american_polynesia/1.hawaii_and_american_polynesia/hawaii_and_american_polynesia_settlements.json", "r", encoding="utf-8"))
+  hi_moku_defs = []
+  hi_isl_groups = {"hp_hawaii_island": [], "hp_maui_nui": [], "hp_oahu": [], "hp_kauai_niihau": []}
+  for feat_idx, f in enumerate(hi_moku_gj["features"]):
     g = safe_repair_geom(shape(f["geometry"]))
     if g is None:
       continue
-    if "hawaii" in isl or "haw" in isl:
-      hi_island_polys["hp_hawaii_island"].append(g)
-    elif any(k in isl for k in ("maui", "molokai", "lanai", "kahoolawe", "molokini")):
-      hi_island_polys["hp_maui_nui"].append(g)
-    elif "oahu" in isl:
-      hi_island_polys["hp_oahu"].append(g)
-    elif any(k in isl for k in ("kauai", "niihau")):
-      hi_island_polys["hp_kauai_niihau"].append(g)
-  hi_island_geoms = {k: safe_repair_geom(unary_union(v)) for k, v in hi_island_polys.items() if v}
+    cent = g.centroid
+    cx, cy = float(cent.x), float(cent.y)
+    moku_raw = str(f["properties"].get("moku") or f"Moku_{feat_idx}").strip()
+    if cy < 20.4:
+      pkey = "hp_hawaii_island"
+      isl_tag = "Hawai'i"
+      slug = re.sub(r"[^A-Z0-9]+", "_", norm_name(moku_raw)).strip("_")
+      ucode = f"HI_HAW_{slug}"
+      uname = f"{moku_raw} (Hawai'i)"
+      hi_isl_groups[pkey].append((ucode, uname, g))
+    elif 21.22 <= cy <= 21.75 and -158.35 <= cx <= -157.60:
+      pkey = "hp_oahu"
+      isl_tag = "O'ahu"
+      slug = re.sub(r"[^A-Z0-9]+", "_", norm_name(moku_raw)).strip("_")
+      ucode = f"HI_OAH_{slug}"
+      uname = f"{moku_raw} (O'ahu)"
+      hi_isl_groups[pkey].append((ucode, uname, g))
+    elif cx < -159.9:
+      hi_isl_groups["hp_kauai_niihau"].append(("HI_NIIHAU", "Ni'ihau (Mokupuni)", g))
+    elif cx < -159.0:
+      hi_isl_groups["hp_kauai_niihau"].append(("HI_KAUAI", "Kaua'i (Mokupuni)", g))
+    elif cy > 21.02:
+      hi_isl_groups["hp_molokai_tmp"] = hi_isl_groups.get("hp_molokai_tmp", []) + [g]
+    elif cx < -156.78 and 20.70 <= cy <= 21.00:
+      hi_isl_groups["hp_maui_nui"].append(("HI_LANAI", "Lāna'i (Mokupuni)", g))
+    else:
+      hi_isl_groups["hp_maui_tmp"] = hi_isl_groups.get("hp_maui_tmp", []) + [g]
+  for grp_k, code_m, nm_m in [("hp_molokai_tmp", "HI_MOLOKAI", "Moloka'i (Mokupuni)"), ("hp_maui_tmp", "HI_MAUI", "Maui (Mokupuni)")]:
+    if hi_isl_groups.get(grp_k):
+      hi_isl_groups["hp_maui_nui"].append((code_m, nm_m, safe_repair_geom(unary_union(hi_isl_groups.pop(grp_k)))))
+  # Merge duplicate island tuples inside Kaua'i
+  kauai_parts = [g for c, _, g in hi_isl_groups["hp_kauai_niihau"] if c == "HI_KAUAI"]
+  niihau_parts = [g for c, _, g in hi_isl_groups["hp_kauai_niihau"] if c == "HI_NIIHAU"]
+  hi_isl_groups["hp_kauai_niihau"] = []
+  if kauai_parts:
+    hi_isl_groups["hp_kauai_niihau"].append(("HI_KAUAI", "Kaua'i (Mokupuni)", safe_repair_geom(unary_union(kauai_parts))))
+  if niihau_parts:
+    hi_isl_groups["hp_kauai_niihau"].append(("HI_NIIHAU", "Ni'ihau (Mokupuni)", safe_repair_geom(unary_union(niihau_parts))))
+  hi_moku_geoms = {}
+  for pkey, glist in hi_isl_groups.items():
+    for ucode, uname, ug in glist:
+      hi_moku_geoms[ucode] = {"code": ucode, "name": uname, "parent_key": pkey, "geom": ug}
 
   ohm_borderlands, ohm_by_rid = parse_ohm_centaur_geoms(
     RAW_SH / "ohm_centaur_admin4.json",
@@ -1054,9 +1082,30 @@ def build_all():
     RAW_SH / "ohm_centaur_extra3.json",
   )
 
+  # Trim pre-1763 Rupert's Land (OHM 2831229) to true Hudson/James Bay HydroBASINS drainage (excludes uninhabited High Arctic & straight MN chord)
+  if 2831229 in ohm_by_rid:
+    sf_hybas_na = shapefile.Reader(str(GIS_CACHE / "hydrobasins/hybas_na_lev04_v1c.shp"))
+    sf_hybas_ar = shapefile.Reader(str(GIS_CACHE / "hydrobasins/hybas_ar_lev04_v1c.shp"))
+    rl_na_pfaf = set(range(7111, 7120)) | {7121, 7122, 7123, 7124} | set(range(7130, 7140)) | set(range(7210, 7230))
+    rl_ar_pfaf = {8324, 8325, 8326, 8327, 8328, 8329}
+    rl_parts = [
+      shapefile_geom_to_shapely(shp)
+      for rec, shp in zip(sf_hybas_na.records(), sf_hybas_na.shapes())
+      if int(rec["PFAF_ID"]) in rl_na_pfaf
+    ] + [
+      shapefile_geom_to_shapely(shp)
+      for rec, shp in zip(sf_hybas_ar.records(), sf_hybas_ar.shapes())
+      if int(rec["PFAF_ID"]) in rl_ar_pfaf
+    ]
+    rl_hb_geom = safe_repair_geom(unary_union([g for g in rl_parts if g is not None]))
+    if rl_hb_geom is not None:
+      rl_trimmed = safe_repair_geom(ohm_by_rid[2831229].intersection(rl_hb_geom))
+      if rl_trimmed is not None and not rl_trimmed.is_empty:
+        ohm_by_rid[2831229] = rl_trimmed
+
   # Load Greenland Level-4 HydroBASINS for organic West Greenland fjord/ice-divide mission boundary (1730-1781)
   sf_hybas_gl = shapefile.Reader(str(GIS_CACHE / "hydrobasins/hybas_gr_lev04_v1c.shp"))
-  gl_west_pfaf = {9125, 9126, 9127, 9128, 9129, 9130, 9131, 9132, 9133, 9134, 9135}
+  gl_west_pfaf = {9125, 9126, 9127, 9128, 9129, 9130, 9131, 9133}
   gl_west_parts = [
     shapefile_geom_to_shapely(shp)
     for rec, shp in zip(sf_hybas_gl.records(), sf_hybas_gl.shapes())
@@ -1069,7 +1118,7 @@ def build_all():
   if px_cache_path.exists():
     print("Loading cached geometry pixel masks...")
     px_cache = pickle.load(open(px_cache_path, "rb"))
-    for old_k in [k for k in px_cache.keys() if isinstance(k, tuple) and k[0] in ("ahcb", "canl")]:
+    for old_k in [k for k in px_cache.keys() if isinstance(k, tuple) and (k[0] in ("ahcb", "canl", "gl_hybas", "hi_isl") or k == ("ohm_rid", 2831229))]:
       del px_cache[old_k]
   else:
     px_cache = {}
@@ -1112,8 +1161,38 @@ def build_all():
     get_px(("ne1_gl", nm), g)
   for nm, g in ne1_pm.items():
     get_px(("ne1_pm", nm), g)
-  for nm, g in hi_island_geoms.items():
-    get_px(("hi_isl", nm), g)
+  # Build full nearest-moku domain pixel partition across Hawai'i (278 px) & settlement weights
+  hp_rr_all, hp_cc_all = np.where(dom_mask & (lat_c[:, None] > 0.0) & (lon_c[None, :] < -150.0) & (lat_c[:, None] < 24.0))
+  hi_moku_px = {uc: ([], []) for uc in hi_moku_geoms}
+  hi_sett_by_unit = {uc: [] for uc in hi_moku_geoms}
+  from shapely.geometry import Point as ShpPoint
+  for srec in hi_sett_json.values():
+    if str(srec.get("country") or "").lower() != "hawaii":
+      continue
+    s_lat, s_lon = float(srec["coords"][0]), float(srec["coords"][1])
+    pt = ShpPoint(s_lon, s_lat)
+    s_reg = str(srec.get("region_id") or "")
+    cands = [u for u in hi_moku_geoms.values() if (not s_reg or u["parent_key"] == s_reg)]
+    if not cands:
+      cands = list(hi_moku_geoms.values())
+    best_u = min(cands, key=lambda u: u["geom"].distance(pt))
+    hi_sett_by_unit[best_u["code"]].append(srec.get("population") or {})
+  for pr_k, pc_k in zip(hp_rr_all, hp_cc_all):
+    plat, plon = float(lat_c[int(pr_k)]), float(lon_c[int(pc_k)])
+    if plat < 20.4:
+      pkey = "hp_hawaii_island"
+    elif plat > 21.72 and plon < -159.0:
+      pkey = "hp_kauai_niihau"
+    elif 21.22 <= plat <= 21.75 and -158.35 <= plon <= -157.60:
+      pkey = "hp_oahu"
+    else:
+      pkey = "hp_maui_nui"
+    pt = ShpPoint(plon, plat)
+    cands = [u for u in hi_moku_geoms.values() if u["parent_key"] == pkey]
+    best_u = min(cands, key=lambda u: u["geom"].distance(pt))
+    hi_moku_px[best_u["code"]][0].append(int(pr_k))
+    hi_moku_px[best_u["code"]][1].append(int(pc_k))
+  hi_moku_px = {uc: (np.array(rc[0], dtype=np.int16), np.array(rc[1], dtype=np.int16)) for uc, rc in hi_moku_px.items()}
   for ob in ohm_borderlands:
     get_px(("ohm", ob["id"]), ob["geom"])
   for rid, g in ohm_by_rid.items():
@@ -1811,6 +1890,8 @@ def build_all():
 
   # Precompute annual Canadian CD pops 1951-2026
   def get_canada_units_for_year(arg0_yr):
+    if arg0_yr < 1604:
+      return []
     units = []
     if arg0_yr <= 1840:
       # Reconstructed pre-Confederation St. Lawrence & Maritime divisions anchored to Borealis censuses
@@ -1841,8 +1922,13 @@ def build_all():
             pop_val = w * sc
           rr, cc = get_px((tag, p["geosid"]))
           nm_l = p["geoname"].lower()
+          disp_nm = f"{p['geoname']} ({pr_code})"
+          if p["geosid"] == "QC084":
+            disp_nm = f"Québec City ({pr_code})"
+          elif p["geosid"] == "QC085":
+            disp_nm = f"Montréal City ({pr_code})"
           units.append({
-            "code": f"CA_{p['geosid']}", "name": f"{p['geoname']} ({pr_code})",
+            "code": f"CA_{p['geosid']}", "name": disp_nm,
             "population": pop_val, "source": "borealis_colonial_canada_censuses",
             "source_year": arg0_yr, "border_source": "border_pool_reconstructed",
             "is_island": pr_code == "PE" or any(k in nm_l for k in ("cape breton", "magdalen", "magdeleine", "madeleine", "richmond", "inverness", "victoria")) and pr_code in ("QC", "NS", "PE"),
@@ -1949,8 +2035,13 @@ def build_all():
         if val > 0:
           rr, cc = get_px((tag_q, p["geosid"]))
           nm_l = p["geoname"].lower()
+          disp_nm = f"{p['geoname']} ({p['pr']})"
+          if p["geosid"] == "QC084":
+            disp_nm = f"Québec City ({p['pr']})"
+          elif p["geosid"] == "QC085":
+            disp_nm = f"Montréal City ({p['pr']})"
           units.append({
-            "code": f"CA_{p['geosid']}", "name": f"{p['geoname']} ({p['pr']})", "population": val,
+            "code": f"CA_{p['geosid']}", "name": disp_nm, "population": val,
             "source": f"borealis_chgis_cd_{1851 if arg0_yr==1850 else (1861 if arg0_yr==1860 else 1871)}",
             "source_year": arg0_yr + 1, "border_source": "primary_hgis",
             "is_island": any(k in nm_l for k in ("magdalen", "magdeleine", "madeleine", "orleans", "orléans")),
@@ -2279,15 +2370,15 @@ def build_all():
           "code": "GL_SYD", "name": "Southern Inspectorate of Greenland (Sydgronland)",
           "population": gl_tot * 0.56, "source": "ohm_greenland_inspectorates",
           "source_year": arg0_yr, "border_source": "primary_hgis",
-          "is_island": False, "is_city_state": False, "historically_invariant_border": False,
-          "area_km2": 320000.0, "rr": rr_s, "cc": cc_s,
+          "is_island": False, "is_city_state": False, "is_historically_straight_parallel": True,
+          "historically_invariant_border": False, "area_km2": 320000.0, "rr": rr_s, "cc": cc_s,
         },
         {
           "code": "GL_NORD", "name": "Northern Inspectorate of Greenland (Nordgronland)",
           "population": gl_tot * 0.44, "source": "ohm_greenland_inspectorates",
           "source_year": arg0_yr, "border_source": "primary_hgis",
-          "is_island": False, "is_city_state": False, "historically_invariant_border": False,
-          "area_km2": 1800000.0, "rr": rr_n, "cc": cc_n,
+          "is_island": False, "is_city_state": False, "is_historically_straight_parallel": True,
+          "historically_invariant_border": False, "area_km2": 1800000.0, "rr": rr_n, "cc": cc_n,
         },
       ]
     # 1730..1781 (pre-Inspectorate): Early Danish West Greenland Mission Coast vs Uncolonized Interior & East Greenland
@@ -2309,10 +2400,12 @@ def build_all():
       },
     ]
 
-  # Helper: US units for any year 1700..2026
+  # Helper: US units for any year 1600..2026
   def get_us_units_for_year(arg0_yr):
     units = []
-    if arg0_yr <= 1780:
+    if arg0_yr == 1600:
+      pass
+    elif arg0_yr <= 1780:
       # Colonial America (1700-1780)
       act = get_ahcb_active(arg0_yr)
       col_dict = col1_j5 if arg0_yr <= 1750 else col2_j5
@@ -2417,22 +2510,32 @@ def build_all():
           "historically_invariant_border": False, "area_km2": it["area_km2"], "rr": rr, "cc": cc,
         })
 
-    # Pre-1905 Hawaii island groups (1700..1900)
+    # Pre-1905 Hawaiian mokupuni & moku (1600..1900)
     if arg0_yr <= 1900:
-      for hk, hname in [
-        ("hp_hawaii_island", "Hawaii Island (Kingdom/Terr. of Hawaii)"),
-        ("hp_maui_nui", "Maui Nui (Kingdom/Terr. of Hawaii)"),
-        ("hp_oahu", "Oahu (Kingdom/Terr. of Hawaii)"),
-        ("hp_kauai_niihau", "Kauai & Niihau (Kingdom/Terr. of Hawaii)"),
-      ]:
-        if hk in hi_island_geoms:
-          rr, cc = get_px(("hi_isl", hk))
-          pop = interp_series(hp_j5[hk]["population"], arg0_yr)
+      hi_by_parent = {}
+      for ucode, uinfo in hi_moku_geoms.items():
+        hi_by_parent.setdefault(uinfo["parent_key"], []).append(uinfo)
+      for pkey, ulist in hi_by_parent.items():
+        tot_p = interp_series(hp_j5[pkey]["population"], arg0_yr)
+        raw_w = []
+        for uinfo in ulist:
+          uc = uinfo["code"]
+          s_sum = sum(interp_series(sd, arg0_yr) for sd in hi_sett_by_unit.get(uc, []))
+          rr_u, _ = hi_moku_px.get(uc, (np.empty(0), np.empty(0)))
+          raw_w.append(max(s_sum, float(len(rr_u)) * 120.0, 100.0))
+        w_sum = max(1e-6, sum(raw_w))
+        for uinfo, w_u in zip(ulist, raw_w):
+          uc = uinfo["code"]
+          rr_u, cc_u = hi_moku_px.get(uc, (np.empty(0, dtype=np.int16), np.empty(0, dtype=np.int16)))
+          if len(rr_u) == 0:
+            continue
           units.append({
-            "code": f"HI_{hk.upper()}", "name": hname, "population": pop,
-            "source": "hawaii_kingdom_censuses", "source_year": arg0_yr,
-            "border_source": "primary_hgis", "is_island": True, "is_city_state": False,
-            "historically_invariant_border": True, "area_km2": 3000.0, "rr": rr, "cc": cc,
+            "code": uc, "name": uinfo["name"], "population": tot_p * (w_u / w_sum),
+            "source": "hawaii_moku_mokupuni_surveys" if arg0_yr < 1850 else "hawaii_kingdom_censuses",
+            "source_year": arg0_yr, "border_source": "primary_hgis",
+            "is_island": True, "is_city_state": False,
+            "historically_invariant_border": True,
+            "area_km2": max(120.0, len(rr_u) * 65.0), "rr": rr_u, "cc": cc_u,
           })
 
     # Pre-1850 OHM Spanish/French/British/Early-US Borderlands (Georgia, Indian Reserve, Illinois County, VA western claims, Florida, Louisiana, New Mexico, Texas, Alta California)
@@ -2441,6 +2544,8 @@ def build_all():
       ga_has_ahcb = any(u["name"].endswith("(GA)") for u in units)
       seen_ohm_codes = set()
       for ob in sorted(ohm_borderlands, key=lambda x: -x["start"]):
+        if arg0_yr == 1600 and ob["id"] not in (2744900, 2841310):
+          continue
         y_start = 1776 if ob["id"] == 2693692 else ob["start"]
         if not (y_start <= arg0_yr <= ob["end"]):
           continue
@@ -2503,21 +2608,23 @@ def build_all():
         rr, cc = get_px(("ohm", ob["id"]))
         if len(rr) > 0:
           ohm_slug = re.sub(r"[^A-Z0-9]+", "_", norm_name(ob["name"])).strip("_")
+          is_sc_ga_par = ob["id"] in (2847710, 2847709, 2919897, 2918617, 2847712, 2847706, 2919895, 2918614)
           units.append({
             "code": f"OHM_{ohm_slug}", "name": ob["name"], "population": pop,
             "source": "ohm_colonial_provinces", "source_year": arg0_yr,
             "border_source": "primary_hgis", "is_island": False, "is_city_state": False,
+            "is_historically_straight_parallel": is_sc_ga_par,
             "historically_invariant_border": False, "area_km2": max(50000.0, len(rr) * 60.0), "rr": rr, "cc": cc,
           })
     return units
 
   def get_spm_and_as_units(arg0_yr):
     out = []
-    # Saint Pierre & Miquelon
+    # Saint Pierre & Miquelon (attested permanent settlement from 1604/1660s)
     spm_tot = interp_series((cc1_j5["cc1_newfoundland_labrador_st_pierre"] if arg0_yr <= 1763 else (cc2_j5["cc2_saint_pierre_miquelon"] if arg0_yr <= 1867 else ca_j5["can_saint_pierre_miquelon"]))["population"], arg0_yr)
     if arg0_yr <= 1763:
       spm_tot *= 0.08
-    if "Saint-Pierre" in ne1_pm and "Miquelon-Langlade" in ne1_pm and spm_tot > 0:
+    if arg0_yr >= 1604 and "Saint-Pierre" in ne1_pm and "Miquelon-Langlade" in ne1_pm and spm_tot > 0:
       rr1, cc1 = get_px(("ne1_pm", "Saint-Pierre"))
       rr2, cc2 = get_px(("ne1_pm", "Miquelon-Langlade"))
       out.append({
@@ -2587,6 +2694,40 @@ def build_all():
 
     # Fill enclosed interior pinholes/sliver gaps (<= 80 px) so zero interior land holes remain
     id_grid = vsu.fill_interior_land_holes(id_grid, dom_mask, 80)
+
+    # Absorb detached unattested inland exclaves (1700-1760 New France/Greenland) cleanly
+    id_grid = vsu.absorb_inland_exclaves(id_grid, uid_map)
+
+    # Build canonical surveyed parallel/meridian table and snap cleanly
+    survey_lines_yr = []
+    if yr >= 1790:
+      survey_lines_yr.extend([
+        {"axis": "lat", "value": 45.0, "lon_range": [-74.75, -71.50], "tol_deg": 0.22},
+        {"axis": "lat", "value": 42.0, "lon_range": [-79.75, -75.25], "tol_deg": 0.22},
+        {"axis": "lat", "value": 36.5, "lon_range": [-88.50, -76.00], "tol_deg": 0.22},
+      ])
+    if yr >= 1800:
+      survey_lines_yr.append({"axis": "lat", "value": 35.0, "lon_range": [-90.00, -84.30], "tol_deg": 0.22})
+    if yr >= 1820:
+      lon_hi_49 = -95.25
+      lon_lo_49 = -114.00 if yr < 1850 else -122.75
+      survey_lines_yr.append({"axis": "lat", "value": 49.0, "lon_range": [lon_lo_49, lon_hi_49], "tol_deg": 0.22})
+    if yr >= 1850:
+      survey_lines_yr.append({"axis": "lat", "value": 42.0, "lon_range": [-124.20, -111.00], "tol_deg": 0.22})
+    if yr >= 1860:
+      survey_lines_yr.append({"axis": "lat", "value": 37.0, "lon_range": [-114.00, -102.00], "tol_deg": 0.22})
+    if yr >= 1870:
+      survey_lines_yr.extend([
+        {"axis": "lat", "value": 41.0, "lon_range": [-111.00, -104.05], "tol_deg": 0.22},
+        {"axis": "lat", "value": 45.0, "lon_range": [-111.00, -104.05], "tol_deg": 0.22},
+        {"axis": "lon", "value": -104.05, "lat_range": [41.0, 49.0], "tol_deg": 0.22},
+        {"axis": "lon", "value": -109.04, "lat_range": [31.4, 41.0], "tol_deg": 0.22},
+      ])
+    if yr >= 1900:
+      survey_lines_yr.append({"axis": "lon", "value": -141.0, "lat_range": [60.3, 69.6], "tol_deg": 0.25})
+    if survey_lines_yr:
+      vsu.snap_id_grid_survey_lines(id_grid, dom_mask, survey_lines_yr)
+      vsu.clean_survey_edge_teeth(id_grid, uid_map)
 
     # Conservation check: any small urban unit / IC with 0 pixels transfers pop to touching/centroid pixel unit
     present_ids = set(np.unique(id_grid).tolist()) - {0}
@@ -2665,7 +2806,18 @@ def build_all():
     png_p = str(RASTER_DIR / f"subadmin_id_{yr}.png")
     meta_p = str(RASTER_DIR / f"subadmin_meta_{yr}.json")
     sources_yr = sorted({u["source"] for u in ordered if u["id"] in set(unique_ids2.tolist())})
-    meta = vsu.write_subadmin_raster_and_meta(id_grid, ordered, png_p, meta_p, "CENTAUR", yr, sources_yr)
+    extra_meta = {}
+    if survey_lines_yr:
+      extra_meta["canonical_survey_lines"] = survey_lines_yr
+    if yr <= 1869:
+      extra_meta["has_unadministered_interior"] = True
+      if yr == 1600:
+        extra_meta["unadministered_interior_note"] = "Pre-colonial North American & Greenland interiors outside Spanish Florida (1565), Nuevo México (1598), and attested Hawaiian/Samoan chiefdoms."
+      elif yr <= 1760:
+        extra_meta["unadministered_interior_note"] = "High Arctic archipelago, Mackenzie/Yukon barrens, interior Alaska, and uncolonised North/East Greenland outside HBC Hudson Bay drainage and West Greenland missions."
+      else:
+        extra_meta["unadministered_interior_note"] = "Unadministered Arctic archipelago and interior Greenland ice sheet outside colonial/territorial census districts."
+    meta = vsu.write_subadmin_raster_and_meta(id_grid, ordered, png_p, meta_p, "CENTAUR", yr, sources_yr, extra_meta or None)
     tot_p = sum(u["population"] for u in meta["units"] if u["population"] is not None)
     summary[yr] = {"units": meta["unit_count"], "pop": round(tot_p)}
     if yr in (1700, 1750, 1790, 1850, 1870, 1900, 1930, 1950, 1975, 2000, 2020, 2026):
@@ -2681,7 +2833,7 @@ def build_all():
   # 9. Purge stale QA visuals and re-render clean unwrapped, aspect-corrected QA snapshots
   for old_png in QA_DIR.glob("*.png"):
     old_png.unlink()
-  qa_years = [1700, 1720, 1730, 1750, 1770, 1780, 1790, 1820, 1850, 1870, 1890, 1900, 1930, 1950, 1960, 1975, 2000, 2026]
+  qa_years = [1600, 1700] + list(range(1710, 1951, 10)) + [1960, 1970, 1975, 1980, 1990, 2000, 2010, 2020, 2026]
   print("Rendering dual-panel QA visuals...")
   for qy in qa_years:
     vsu.render_subadmin_qa_visual(
