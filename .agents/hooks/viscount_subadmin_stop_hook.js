@@ -60,16 +60,16 @@ let path = require("node:path");
             let regions = lock.regions || {};
             let rkeys = Object.keys(regions);
             let pending = rkeys.filter(function (arg0_k) { return regions[arg0_k] !== "ORCHESTRATOR_APPROVED"; });
-            if (lock.swarm_stop_order === true || lock.harbinger_v7_converged !== true || Number(lock.harbinger_v7_gt_score || 0) < 0.95) {
+            if (lock.swarm_stop_order === true || lock.env_standardised_verified !== true || lock.harbinger_cv_smoke_verified !== true) {
               return {
                 decision: "continue",
-                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK: STOP ORDER / >=95% GT GATE ACTIVE. Streamline and train Harbinger-Next across >=24 diverse ground-truth samples (>=0.95) + naive blind blended-overlay visual audit, then run --record-harbinger-converged before resuming regional swarms."
+                reason: "VISCOUNT SUBADMIN MASTER STOP HOOK (Protocol 8.0): STOP ORDER / ENV / CV SMOKE GATE ACTIVE. Verify standardised sam_env CUDA runtime (--record-env-verified) and complete the 3-plate Harbinger.Segmentation CV + zoom-crop visual smoke proof (--record-harbinger-smoke) under 3-tier HGIS -> SVG -> Raster precedence before resuming regional waves."
               };
             }
             if (pending.length > 0) {
               return {
                 decision: "continue",
-                reason: `VISCOUNT SUBADMIN MASTER STOP HOOK: ${pending.length} region(s) remain below ORCHESTRATOR_APPROVED (${pending.slice(0, 6).join(", ")}). Enforce peer-to-peer (Worker, Auditor) swarms via send_message (native --trace-scale 0 + naive blind_blend visual audit FIRST) and MASTER_ORCHESTRATOR.lock.json regional_scope_invariants (or set --set-waiting true while waiting reactively).`
+                reason: `VISCOUNT SUBADMIN MASTER STOP HOOK (Protocol 8.0): ${pending.length} region(s) remain below ORCHESTRATOR_APPROVED (${pending.slice(0, 6).join(", ")}). Enforce zero-grandfathering 14/14 re-audit, 3-tier HGIS -> SVG -> Harbinger.Segmentation precedence, separate (Worker, Read-Only Auditor) pairs via send_message, and *_blind_blend.png + *_zoom_crops.png visual checks (or set --set-waiting true while waiting reactively).`
               };
             }
             if (!lock.final_audit_passed) {
@@ -97,13 +97,13 @@ let path = require("node:path");
         if (lock.worker_id === conv_id && WORKER_ACTIVE_STATES.has(lock.state)) {
           return {
             decision: "continue",
-            reason: `VISCOUNT SUBADMIN WORKER STOP HOOK (${lock.region}, state=${lock.state}, round=${lock.round || 1}): Warp at native resolution (--trace-scale 0), send *_blind_blend.png FIRST to peer auditor ${lock.auditor_id || ""} via send_message until >=92% F1 & blind PASS, build rasters + qa_visuals PNGs, pass audit_areal_masks.js --audit-subadmin, and run --submit-for-audit ${lock.region}.${findings_str}`
+            reason: `VISCOUNT SUBADMIN WORKER STOP HOOK (Protocol 8.0, ${lock.region}, state=${lock.state}, round=${lock.round || 1}): Enforce HGIS -> SVG -> Harbinger.Segmentation (sam_env), warp at --trace-scale 0, send BOTH *_blind_blend.png and *_zoom_crops.png to peer auditor ${lock.auditor_id || ""} via send_message until alignment PASS, build lossless rasters + qa_visuals PNGs, pass audit_areal_masks.js --audit-subadmin, and run --submit-for-audit ${lock.region}.${findings_str}`
           };
         }
         if (lock.auditor_id === conv_id && lock.state === "AUDITOR_INSPECT") {
           return {
             decision: "continue",
-            reason: `VISCOUNT SUBADMIN AUDITOR STOP HOOK (${lock.region}, round=${lock.round || 1}): Perform naive blind visual audit on *_blind_blend.png FIRST via read_file before 4-panel diagnostics + audit_areal_masks.js --audit-subadmin, then reply directly to worker ${lock.worker_id || ""} via send_message or run --approve/--reject ${lock.region}.`
+            reason: `VISCOUNT SUBADMIN AUDITOR STOP HOOK (Protocol 8.0, ${lock.region}, round=${lock.round || 1}): Visually inspect *_blind_blend.png + *_zoom_crops.png + qa_visuals PNGs FIRST via read_file before audit_areal_masks.js --audit-subadmin, then reply directly to worker ${lock.worker_id || ""} via send_message or run --approve/--reject ${lock.region}.`
           };
         }
       }

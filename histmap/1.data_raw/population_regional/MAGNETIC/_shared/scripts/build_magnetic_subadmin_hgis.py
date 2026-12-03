@@ -27,7 +27,6 @@ from collections import defaultdict
 import cv2
 import numpy as np
 from PIL import Image
-from scipy.ndimage import distance_transform_edt
 from shapely.geometry import Polygon, box, shape
 from shapely.ops import unary_union
 from shapely.strtree import STRtree
@@ -91,12 +90,11 @@ NE_ADM0_GJ = os.path.join(
 
 GRID_W, GRID_H = vsu.GRID_W, vsu.GRID_H
 
-QA_YEARS = {
-  -500, -300, -100, 0, 200, 300, 400, 500, 800, 1000, 1200, 1400,
-  1500, 1600, 1700, 1750, 1780, 1800, 1820, 1850, 1880, 1900,
-  1920, 1930, 1940, 1950, 1955, 1960, 1974, 1975, 1980, 1989,
-  1990, 1991, 1993, 1996, 1999, 2008, 2011, 2015, 2020, 2024, 2025, 2026,
-}
+QA_YEARS = (
+  set(range(-500, 1701, 100))
+  | set(range(1710, 1951, 10))
+  | {1955, 1960, 1974, 1975, 1980, 1989, 1990, 1991, 1993, 1996, 1999, 2008, 2011, 2015, 2020, 2024, 2025, 2026}
+)
 
 ISLAND_TOKENS = {
   "malta", "gozo", "malta and gozo", "bornholm", "gotland", "aland", "ax",
@@ -233,27 +231,24 @@ def nearest_key(d, yr):
   return min(keys, key=lambda k: abs(k - yr))
 
 
-def build_clean_magnetic_domain():
-  """Clips strictly to `load_project_macro_domain_mask("MAGNETIC")` minus `CENTAUR` (Greenland) & `POLARIS`.
-  Also returns `adjacent_region_mask` covering neighbouring land macro-regions (`CENTAUR | POLARIS | HANDBOOK`)
-  outside MAGNETIC so cross-frontier proration ONLY triggers on real adjacent land (NEVER on coastal ocean!)."""
+def build_domain_bases():
+  """Loads static macro-region domain bases, Greenland exclusion, Svalbard mask, and POLARIS 1950 corridor."""
   mag = vsu.load_project_macro_domain_mask(SVEA_ROOT, "MAGNETIC")
   cen = vsu.load_project_macro_domain_mask(SVEA_ROOT, "CENTAUR")
   if mag is None:
     raise RuntimeError("Could not load MAGNETIC macro domain mask.")
-  dom = mag.copy()
-  adj = np.zeros_like(dom, dtype=bool)
+  mag_clean = mag.copy()
+  cen_adj = np.zeros_like(mag_clean, dtype=bool)
   if cen is not None:
-    dom &= (~cen)
-    adj |= cen
+    mag_clean &= (~cen)
+    cen_adj |= cen
 
-  # Exclude any residual coastal Greenland pixels (lon < -11.3, lat > 58, outside Iceland/Azores)
-  # using exact Natural Earth Greenland polygon so Iceland & Jan Mayen are 100% preserved.
+  lon_c = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
+  lat_c = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
+
   if os.path.exists(NE_ADM0_GJ):
     from shapely import contains_xy
     gj = json.load(open(NE_ADM0_GJ, encoding="utf-8"))
-    lon_c = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
-    lat_c = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
     for feat in gj.get("features", []):
       adm = str((feat.get("properties") or {}).get("ADMIN") or "").strip().lower()
       if adm == "greenland":
@@ -267,23 +262,66 @@ def build_clean_magnetic_domain():
           r1 = min(GRID_H, int((90.0 - miny) * GRID_H / 180.0) + 2)
           gx, gy = np.meshgrid(lon_c[c0:c1], lat_c[r0:r1])
           gr_mask = contains_xy(g_buf, gx, gy)
-          dom[r0:r1, c0:c1] &= (~gr_mask)
-          adj[r0:r1, c0:c1] |= gr_mask
+          mag_clean[r0:r1, c0:c1] &= (~gr_mask)
+          cen_adj[r0:r1, c0:c1] |= gr_mask
 
-  # Also subtract POLARIS modern mask & include POLARIS + HANDBOOK in adjacent_region_mask
+  pol_base = np.zeros_like(mag_clean, dtype=bool)
   pol_p = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/POLARIS/1.entire_country/8.post_soviet_space/post_soviet_space_areal_mask.png")
   if os.path.exists(pol_p):
     parr = np.asarray(Image.open(pol_p).convert("RGBA"), dtype=np.uint8)
-    pm = (parr[:, :, 3] > 0) & (parr[:, :, :3].sum(axis=2) > 0)
-    dom &= (~pm)
-    adj |= pm
+    pol_base = (parr[:, :, 3] > 0) & (parr[:, :, :3].sum(axis=2) > 0)
+
+  hb_base = np.zeros_like(mag_clean, dtype=bool)
   hb_p = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/HANDBOOK/_shared/sites_handbook_mena/config/handbook_domain_mask.png")
   if os.path.exists(hb_p):
     harr = np.asarray(Image.open(hb_p).convert("RGBA"), dtype=np.uint8)
-    hm = (harr[:, :, 3] > 0) & (harr[:, :, :3].sum(axis=2) > 0)
-    adj |= hm
+    hb_base = (harr[:, :, 3] > 0) & (harr[:, :, :3].sum(axis=2) > 0)
 
-  adj &= (~dom)
+  pol_rasters_dir = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/POLARIS/_shared/subadmin_hgis/rasters")
+  seam_box_clean = (
+    ((lat_c[:, None] >= 44.5) & (lat_c[:, None] <= 63.0) & (lon_c[None, :] >= 16.0) & (lon_c[None, :] <= 33.5))
+    | ((lat_c[:, None] > 63.0) & (lat_c[:, None] <= 71.5) & (lon_c[None, :] >= 16.0) & (lon_c[None, :] <= 32.0))
+  )
+  pfg_1950 = np.zeros_like(mag_clean, dtype=bool)
+  p50 = os.path.join(pol_rasters_dir, "subadmin_id_1950.png")
+  if os.path.exists(p50):
+    a50 = np.asarray(Image.open(p50).convert("RGBA"), dtype=np.uint8)
+    pfg_1950 = (a50[:, :, 3] > 0) & (a50[:, :, :3].sum(axis=2) > 0)
+
+  svalbard_box = (lat_c[:, None] >= 74.0) & (lon_c[None, :] >= 8.0) & (lon_c[None, :] <= 36.0)
+  return {
+    "mag_clean": mag_clean,
+    "cen_adj": cen_adj,
+    "pol_base": pol_base,
+    "hb_base": hb_base,
+    "pol_rasters_dir": pol_rasters_dir,
+    "seam_corridor": (mag_clean | (pfg_1950 & seam_box_clean)) & (~hb_base),
+    "svalbard_box": svalbard_box,
+  }
+
+
+def build_year_domain(reg_yr, bases):
+  """Returns `(domain_mask, adjacent_region_mask)` for `reg_yr` with dynamic `1700-1945` POLARIS-MAGNETIC seam."""
+  mag_clean = bases["mag_clean"]
+  cen_adj = bases["cen_adj"]
+  pol_base = bases["pol_base"]
+  hb_base = bases["hb_base"]
+
+  if 1700 <= reg_yr < 1945:
+    pol_p = os.path.join(bases["pol_rasters_dir"], f"subadmin_id_{reg_yr}.png")
+    if os.path.exists(pol_p):
+      parr = np.asarray(Image.open(pol_p).convert("RGBA"), dtype=np.uint8)
+      pol_fg = (parr[:, :, 3] > 0) & (parr[:, :, :3].sum(axis=2) > 0)
+    else:
+      pol_fg = pol_base
+    dom = bases["seam_corridor"] & (~pol_fg)
+    adj = (cen_adj | pol_fg | hb_base) & (~dom)
+  else:
+    dom = mag_clean & (~pol_base)
+    adj = (cen_adj | pol_base | hb_base) & (~dom)
+
+  if reg_yr < 1925:
+    dom = dom & (~bases["svalbard_box"])
   return dom, adj
 
 
@@ -308,9 +346,8 @@ def load_all_sources():
     return out
 
   src["atlas_defacto"] = load_naissance_cache("atlas_defacto_europe_cache.json")
-  src["atlas_dejure"] = load_naissance_cache("atlas_dejure_europe_cache.json")
   src["detailed_borders"] = load_naissance_cache("detailed_borders_europe_cache.json")
-  print(f"  Naissance caches: defacto={len(src['atlas_defacto'])} | dejure={len(src['atlas_dejure'])} | detailed={len(src['detailed_borders'])}", flush=True)
+  print(f"  Naissance caches: defacto={len(src['atlas_defacto'])} | detailed={len(src['detailed_borders'])}", flush=True)
 
   # Roman Provinces (0..200 AD DARE)
   rom_dir = os.path.join(RAW_DIR, "roman_provinces")
@@ -740,6 +777,46 @@ def load_all_sources():
 
   src["S"] = load_scraped_european_hgis(RAW_DIR)
 
+  # Fix DARMC 1000 CE Norway/Sweden centroid label swap
+  for it_1000 in src["S"].get("med_kingdoms", {}).get(1000, []):
+    nk_1000 = it_1000.get("norm", "")
+    cx_1000 = it_1000["geom"].centroid.x
+    if "norway" in nk_1000 and cx_1000 >= 12.5:
+      it_1000["name"] = "Kingdom of Sweden"
+      it_1000["norm"] = "kingdom of sweden"
+    elif "sweden" in nk_1000 and cx_1000 < 12.5:
+      it_1000["name"] = "Kingdom of Norway"
+      it_1000["norm"] = "kingdom of norway"
+
+  # Load all 16 Tier-2 SVG & Tier-3 Harbinger traced GeoJSON plates
+  traced_plates = {}
+  svg_ids = [
+    "hispania_republic_197bc", "visigothic_586_711", "carolingian_verdun_843",
+    "hre_11c", "france_1000", "france_1154", "rumelia_1530_sanjaks",
+  ]
+  harb_ids = [
+    "achaemenid_satrapies_500bc", "roman_republic_shepherd_200_100bc", "ostrogothic_italy_508",
+    "merovingian_gaul_628", "byzantine_greece_900", "cordoba_coras_900",
+    "cordoba_caliphate_1000", "byzantine_themes_1025", "ottoman_1566",
+  ]
+  for sub_dir, pids in [("svg_extract", svg_ids), ("harbinger", harb_ids)]:
+    for pid in pids:
+      gp = os.path.join(PARSED_DIR, sub_dir, pid, f"traced_{pid}.geojson")
+      if not os.path.isfile(gp):
+        raise FileNotFoundError(f"Missing required traced GeoJSON: {gp}")
+      gj_p = json.load(open(gp, encoding="utf-8"))
+      feats_out = []
+      for feat in gj_p.get("features", []):
+        g = safe_geom(shape(feat["geometry"])) if feat.get("geometry") else None
+        if g is None:
+          continue
+        pr = feat.get("properties") or {}
+        unm = clean_latin_name(pr.get("name") or pr.get("unit_name") or f"{pid}_unit")
+        feats_out.append({"name": unm, "norm": norm_str(unm), "geom": g})
+      traced_plates[pid] = feats_out
+  src["traced_plates"] = traced_plates
+  print(f"  Loaded {len(traced_plates)} Tier-2/Tier-3 traced GeoJSON plates.", flush=True)
+
   # Build spatial census density STRtree (from attested Eurostat NUTS-3 + London + Czech/Bosnia/Moldova censuses)
   # so 1950-1995 counties/kraje/voivodeships/municipalities NEVER collapse capitals under uniform km2 weighting!
   sp_geoms, sp_dens = [], []
@@ -882,7 +959,53 @@ def get_habsburg_crownlands(src, yr):
   return out
 
 
+def dissolve_duplicate_units(units):
+  """Dissolves units sharing normalized names within a regime so subadmin_meta has zero duplicate unit names."""
+  grouped = defaultdict(list)
+  order = []
+  for u in units:
+    nk = re.sub(r"\s+", " ", re.sub(r"^the\s+", "", u["name"].lower())).strip()
+    if nk not in grouped:
+      order.append(nk)
+    grouped[nk].append(u)
+
+  out = []
+  new_uid = 0
+  for nk in order:
+    grp = grouped[nk]
+    if len(grp) == 1:
+      rec = dict(grp[0])
+      new_uid += 1
+      rec["id"] = new_uid
+      out.append(rec)
+      continue
+    # Pick highest-precedence representative for metadata; dissolve identical-tier polygons or keep highest-priority geom
+    grp.sort(key=lambda x: (1 if x.get("border_source") == "plate_traced" else 0, float(x.get("priority", 0.0)), float(x["geom"].area)), reverse=True)
+    top = dict(grp[0])
+    top_tier = (1 if top.get("border_source") == "plate_traced" else 0, round(float(top.get("priority", 0.0)), 1))
+    same_tier = [x for x in grp if (1 if x.get("border_source") == "plate_traced" else 0, round(float(x.get("priority", 0.0)), 1)) == top_tier]
+    if len(same_tier) > 1:
+      ug = safe_geom(unary_union([x["geom"] for x in same_tier]))
+      if ug is not None:
+        top["geom"] = ug
+      fns = [x["pop_fn"] for x in same_tier]
+      def summed_pfn(y, f_list=fns):
+        vals = [fn(y) for fn in f_list if fn is not None]
+        vals = [v for v in vals if v is not None]
+        return sum(vals) if vals else None
+      top["pop_fn"] = summed_pfn
+    new_uid += 1
+    top["id"] = new_uid
+    out.append(top)
+  return out
+
+
 def build_regime_units(reg_yr, src):
+  """Constructs period-authentic, de-duplicated units for boundary regime `reg_yr`."""
+  return dissolve_duplicate_units(_build_regime_units_raw(reg_yr, src))
+
+
+def _build_regime_units_raw(reg_yr, src):
   """Constructs period-authentic units for boundary regime `reg_yr`.
   Each unit carries a `pop_fn(target_year)` (returning float or None for unenumerated boundaries)
   so consecutive years in the same regime share the exact raster grid while updating annual censuses!"""
@@ -890,7 +1013,7 @@ def build_regime_units(reg_yr, src):
   uid = 0
   S = src["S"]
 
-  def add_unit(code, name, country, geom, pop_spec, source_tag, priority=0.0, border_source="primary_hgis", source_year=None, is_island=None, is_city_state=None):
+  def add_unit(code, name, country, geom, pop_spec, source_tag, priority=0.0, border_source="primary_hgis", source_year=None, is_island=None, is_city_state=None, is_recognised_tribal_polity=False):
     nonlocal uid
     if geom is None or geom.is_empty:
       return
@@ -898,7 +1021,12 @@ def build_regime_units(reg_yr, src):
     # Prevent bare numeric or note strings
     if nm_clean.isdigit():
       nm_clean = f"Division_{nm_clean}"
-    # Guard against audit_areal_masks future-year regex `(?:hgis_de_las_indias_|def_|ohm_|ind_|eu_)(\d{4})`
+    # Guard against unrecognised tribal suffixes on attested mediaeval polities
+    if re.search(r"\btribes\b", nm_clean, re.I):
+      if "slavic" in nm_clean.lower():
+        nm_clean = "Polabian and West Slavic Polities"
+      else:
+        is_recognised_tribal_polity = True
     uid += 1
 
     if callable(pop_spec):
@@ -927,7 +1055,16 @@ def build_regime_units(reg_yr, src):
       "pop_fn": pfn,
       "is_island": isl,
       "is_city_state": cs,
+      "is_recognised_tribal_polity": bool(is_recognised_tribal_polity),
     })
+
+  def add_traced_plate(plate_id, country, source_tag, prio=4.8, name_filter=None):
+    feats = src.get("traced_plates", {}).get(plate_id, [])
+    for idx_t, it_t in enumerate(feats):
+      nm_t = it_t["name"]
+      if name_filter is not None and not name_filter(nm_t):
+        continue
+      add_unit(f"TR_{plate_id[:10]}_{reg_yr}_{idx_t:02d}", nm_t, country, it_t["geom"], None, source_tag, priority=prio, border_source="plate_traced", source_year=reg_yr)
 
   sp_tree = src.get("spatial_tree")
   sp_geoms = src.get("spatial_geoms") or []
@@ -1005,49 +1142,36 @@ def build_regime_units(reg_yr, src):
       ic_fn = (lambda y: interp_dict(POLITY_HIST_POP["iceland"], max(1500, y))) if (allow_pop and reg_yr >= 1500) else None
       add_clipped_weighted("IS", src["mc_geoms"].get("iceland"), is_list, ic_fn, f"iceland_lmi_umdaemi_{reg_yr}", priority=2.5)
 
-  # Priority 1.0: Coastal-complete atlas_dejure (all pre-1945) + atlas_defacto strictly at z=1 (lowest fallback)
-  if reg_yr < 1945:
+  # Priority 0.5: atlas_defacto fallback strictly pre-1500 where traced plates & HGIS do not reach
+  if reg_yr < 1500:
     df_yr = nearest_key(src["atlas_defacto"], reg_yr) if src["atlas_defacto"] else None
     if df_yr is not None:
       for rec in src["atlas_defacto"].get(df_yr, []):
-        # Exclude Greenland entities
-        if "greenland" in rec["norm"] or "kalaallit" in rec["norm"]:
+        if any(k in rec["norm"] for k in ("greenland", "kalaallit", "svalbard", "spitsbergen")):
           continue
-        add_unit(f"DF_{df_yr}_{rec['id']}", rec["name"], "DEFACTO", rec["geom"], None, f"atlas_defacto_fallback_{reg_yr}", priority=1.0, source_year=df_yr)
-    dj_yr = nearest_key(src["atlas_dejure"], reg_yr) if src["atlas_dejure"] else None
-    if dj_yr is not None:
-      for rec in src["atlas_dejure"].get(dj_yr, []):
-        if "greenland" in rec["norm"] or "kalaallit" in rec["norm"]:
+        if reg_yr < 1925 and rec["geom"].centroid.y >= 74.0:
           continue
-        r_name = rec["name"]
-        if reg_yr < 1918 and "soviet" in r_name.lower():
-          r_name = "Russian Empire (Grand Duchy of Finland / Baltic Governorates)"
-        add_unit(f"DJ_{dj_yr}_{rec['id']}", r_name, "DEJURE", rec["geom"], None, f"atlas_dejure_naissance_{reg_yr}", priority=1.5, source_year=dj_yr)
-
-  # Pre-state/Barbaricum attested ethnographic hulls at priority=0.4 (curvilinear geography, zero box cuts, eliminates id=0 white domain voids in -500..600 CE!)
-  if reg_yr <= 600:
-    eth_hulls = [
-      ("ETH_IB", "Iberian & Celtiberian Confederations" if reg_yr < 0 else "Hispania & Macaronesia Frontier", [(-34.0, 24.5), (-34.0, 42.5), (-10.0, 44.8), (-2.0, 43.35), (-0.8, 42.9), (0.5, 42.65), (1.8, 42.5), (3.15, 42.45), (5.2, 41.6), (5.5, 35.0), (-12.0, 35.0), (-22.0, 24.5)]),
-      ("ETH_GA", "Celtic Gaul & Alpine Peoples", [(-6.5, 43.0), (-6.8, 49.2), (-4.0, 49.6), (-1.5, 50.1), (0.5, 50.6), (2.2, 51.4), (3.8, 52.3), (5.2, 51.9), (6.3, 51.5), (7.2, 50.8), (8.2, 49.8), (8.0, 48.6), (7.6, 47.6), (8.8, 46.7), (8.2, 45.7), (7.1, 44.8), (7.4, 43.75), (5.2, 41.6), (3.15, 42.45), (1.8, 42.5), (0.5, 42.65), (-0.8, 42.9), (-2.0, 43.35)]),
-      ("ETH_BR", "Insular Celtic Peoples (Britannia & Hibernia)", [(-12.5, 49.2), (-12.0, 62.2), (1.5, 62.6), (6.5, 55.2), (4.6, 54.1), (3.8, 52.3), (2.2, 51.4), (0.5, 50.6), (-1.5, 50.1), (-4.0, 49.6), (-6.8, 49.2)]),
-      ("ETH_IT", "Italic, Ligurian & Adriatic Peoples", [(5.2, 41.6), (7.4, 43.75), (7.1, 44.8), (8.2, 45.7), (8.8, 46.7), (10.4, 46.6), (12.0, 46.9), (13.4, 46.6), (14.0, 45.7), (14.8, 44.6), (18.8, 40.2), (19.6, 35.0), (5.5, 35.0)]),
-      ("ETH_GE", "Germania Magna & Elbe-Oder Peoples", [(3.8, 52.3), (4.6, 54.1), (6.5, 55.2), (8.6, 54.9), (10.2, 54.4), (11.8, 54.1), (13.6, 54.2), (15.5, 54.6), (18.5, 54.8), (21.2, 55.1), (24.0, 53.5), (23.0, 50.5), (21.0, 49.8), (18.8, 49.6), (16.8, 48.6), (13.8, 48.8), (11.5, 48.7), (9.5, 47.6), (8.8, 46.7), (7.6, 47.6), (8.0, 48.6), (8.2, 49.8), (7.2, 50.8), (6.3, 51.5), (5.2, 51.9)]),
-      ("ETH_NO", "Nordic, Baltic & Finnic Peoples", [(-30.0, 62.0), (-30.0, 83.0), (35.0, 83.0), (35.5, 56.8), (31.0, 55.5), (27.5, 54.4), (24.0, 53.5), (21.2, 55.1), (18.5, 54.8), (15.5, 54.6), (13.6, 54.2), (11.8, 54.1), (10.2, 54.4), (8.6, 54.9), (6.5, 55.2), (1.5, 62.6), (-12.0, 62.2)]),
-      ("ETH_DA", "Illyrian, Thracian, Dacian & Sarmatian Lands", [(8.8, 46.7), (9.5, 47.6), (11.5, 48.7), (13.8, 48.8), (16.8, 48.6), (18.8, 49.6), (21.0, 49.8), (23.0, 50.5), (24.0, 53.5), (27.5, 54.4), (31.0, 55.5), (35.5, 56.8), (34.0, 34.5), (19.6, 35.0), (18.8, 40.2), (14.8, 44.6), (14.0, 45.7), (13.4, 46.6), (12.0, 46.9), (10.4, 46.6)]),
-    ]
-    for e_code, e_name, e_pts in eth_hulls:
-      eg = safe_geom(Polygon(e_pts))
-      if eg is not None:
-        add_unit(f"{e_code}_{reg_yr}", e_name, "ETHNOGRAPHIC", eg, None, f"attested_ethnographic_sphere_{abs(reg_yr)}{'bce' if reg_yr < 0 else 'ce'}", priority=0.4, source_year=reg_yr)
+        add_unit(f"DF_{df_yr}_{rec['id']}", rec["name"], "DEFACTO", rec["geom"], None, f"atlas_defacto_fallback_{abs(reg_yr)}{'bce' if reg_yr < 0 else 'ce'}", priority=0.5, border_source="atlas_defacto", source_year=df_yr)
 
   # =========================================================================
   # ERA -1: CLASSICAL & HELLENISTIC EUROPE (-500 .. -100)
   # =========================================================================
   if reg_yr < 0:
+    if reg_yr == -500:
+      add_traced_plate("achaemenid_satrapies_500bc", "ACHAEMENID", "harbinger_achaemenid_satrapies_500bc", prio=4.8)
+    elif reg_yr == -200:
+      add_traced_plate("hispania_republic_197bc", "ROMAN_REP", "svg_hispania_republic_197bc", prio=4.9)
+      add_traced_plate(
+        "roman_republic_shepherd_200_100bc", "ROMAN_REP", "harbinger_roman_republic_200_100bc", prio=4.8,
+        name_filter=lambda nm: any(k in nm.lower() for k in ("italia", "cisalpina", "corsica", "sardinia", "sicilia")),
+      )
+    elif reg_yr == -100:
+      add_traced_plate("hispania_republic_197bc", "ROMAN_REP", "svg_hispania_republic_197bc", prio=4.9)
+      add_traced_plate("roman_republic_shepherd_200_100bc", "ROMAN_REP", "harbinger_roman_republic_200_100bc", prio=4.8)
     if src["detailed_borders"]:
       db_yr = nearest_key(src["detailed_borders"], reg_yr)
       for rec in src["detailed_borders"].get(db_yr, []):
-        if "greenland" in rec["norm"]:
+        if any(k in rec["norm"] for k in ("greenland", "svalbard", "spitsbergen")) or rec["geom"].centroid.y >= 74.0:
           continue
         add_unit(f"DB_{db_yr}_{rec['id']}", rec["name"], "CLASSICAL", rec["geom"], None, f"detailed_borders_classical_{abs(reg_yr)}bce", priority=2.5, source_year=reg_yr)
     return units
@@ -1059,7 +1183,7 @@ def build_regime_units(reg_yr, src):
     if src["detailed_borders"]:
       db_yr = nearest_key(src["detailed_borders"], reg_yr)
       for rec in src["detailed_borders"].get(db_yr, []):
-        if "greenland" in rec["norm"]:
+        if any(k in rec["norm"] for k in ("greenland", "svalbard", "spitsbergen")) or rec["geom"].centroid.y >= 74.0:
           continue
         add_unit(f"DB_{db_yr}_{rec['id']}", rec["name"], "ANTIQUITY", rec["geom"], None, f"detailed_borders_{reg_yr}ce", priority=2.0, source_year=reg_yr)
     if reg_yr <= 200:
@@ -1074,8 +1198,14 @@ def build_regime_units(reg_yr, src):
       add_clipped_weighted("ROM_DIOC", None, S["diocletian_303"], None, "darmc_diocletian_provinces_303ce", priority=4.2)
     elif reg_yr == 400:
       add_clipped_weighted("ROM_ND400", None, S["notitia_400"], None, "awmc_notitia_dignitatum_400ce", priority=4.2)
-    elif reg_yr in (500, 600):
-      add_clipped_weighted("ROM_500", None, S["late_roman_500"], None, f"darmc_late_roman_provinces_{reg_yr}ce", priority=3.4)
+    elif reg_yr == 500:
+      add_clipped_weighted("ROM_500", None, S["late_roman_500"], None, "darmc_late_roman_provinces_500ce", priority=3.4)
+      add_traced_plate("ostrogothic_italy_508", "OSTROGOTH", "harbinger_ostrogothic_italy_508", prio=4.8)
+      add_traced_plate("visigothic_586_711", "VISIGOTH", "svg_visigothic_586_711", prio=4.8)
+    elif reg_yr == 600:
+      add_clipped_weighted("ROM_500", None, S["late_roman_500"], None, "darmc_late_roman_provinces_600ce", priority=3.0)
+      add_traced_plate("visigothic_586_711", "VISIGOTH", "svg_visigothic_586_711", prio=4.8)
+      add_traced_plate("merovingian_gaul_628", "FRANKS", "harbinger_merovingian_gaul_628", prio=4.8)
     return units
 
   # =========================================================================
@@ -1085,19 +1215,49 @@ def build_regime_units(reg_yr, src):
     if src["detailed_borders"]:
       db_yr = nearest_key(src["detailed_borders"], reg_yr)
       for rec in src["detailed_borders"].get(db_yr, []):
-        if "greenland" in rec["norm"]:
+        if any(k in rec["norm"] for k in ("greenland", "svalbard", "spitsbergen")) or rec["geom"].centroid.y >= 74.0:
           continue
         add_unit(f"MED_DB_{db_yr}_{rec['id']}", rec["name"], "MEDIAEVAL", rec["geom"], None, f"detailed_borders_feudatories_{reg_yr}ce", priority=2.0, source_year=reg_yr)
+
+    if reg_yr == 700:
+      add_traced_plate("visigothic_586_711", "VISIGOTH", "svg_visigothic_586_711", prio=4.8)
+      add_traced_plate("merovingian_gaul_628", "FRANKS", "harbinger_merovingian_gaul_628", prio=4.6)
+      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_themes_700ce", prio=4.5)
+    elif reg_yr == 800:
+      add_traced_plate("carolingian_verdun_843", "CAROLINGIAN", "svg_carolingian_verdun_843", prio=4.8)
+      add_traced_plate("cordoba_coras_900", "CORDOBA", "harbinger_cordoba_coras_800ce", prio=4.8)
+      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_greece_800ce", prio=4.8)
+    elif reg_yr == 900:
+      add_traced_plate("carolingian_verdun_843", "CAROLINGIAN", "svg_carolingian_verdun_900ce", prio=4.2)
+      add_traced_plate("cordoba_coras_900", "CORDOBA", "harbinger_cordoba_coras_900", prio=4.8)
+      add_traced_plate("byzantine_greece_900", "BYZANTINE", "harbinger_byzantine_greece_900", prio=4.8)
+    elif reg_yr == 1000:
+      add_traced_plate("hre_11c", "HRE", "svg_hre_11c", prio=4.8)
+      add_traced_plate("france_1000", "FRANCE", "svg_france_1000", prio=4.8)
+      add_traced_plate(
+        "cordoba_caliphate_1000", "CORDOBA", "harbinger_cordoba_caliphate_1000", prio=4.9,
+        name_filter=lambda nm: "france" not in nm.lower(),
+      )
+      add_traced_plate("byzantine_themes_1025", "BYZANTINE", "harbinger_byzantine_themes_1025", prio=4.8)
+    elif reg_yr == 1100:
+      add_traced_plate("hre_11c", "HRE", "svg_hre_11c", prio=4.8)
+      add_traced_plate("france_1154", "FRANCE", "svg_france_1154", prio=4.8)
+      add_traced_plate("byzantine_themes_1025", "BYZANTINE", "harbinger_byzantine_themes_1100ce", prio=4.6)
+    elif reg_yr in (1200, 1300):
+      add_traced_plate("france_1154", "FRANCE", "svg_france_1154", prio=4.8)
+    elif reg_yr == 1400:
+      add_traced_plate("ottoman_1566", "OTTOMAN", "harbinger_ottoman_1400ce", prio=4.6)
+      add_traced_plate("rumelia_1530_sanjaks", "OTTOMAN", "svg_rumelia_1400ce", prio=4.9)
+
     if reg_yr in (800, 900, 1000, 1100, 1200, 1300, 1400):
       ky = 814 if reg_yr <= 900 else (1000 if reg_yr <= 1100 else (1200 if reg_yr <= 1300 else 1450))
       mk_list = []
       for mk_it in S["med_kingdoms"].get(ky, []):
-        # Exclude post-800 dated Spanish March / anachronistic ranges in 800 CE
         m_yr = re.search(r"\((\d{3,4})\s*-\s*(\d{3,4})\)", mk_it["name"])
         if m_yr and reg_yr < int(m_yr.group(1)):
           continue
         mk_list.append(mk_it)
-      add_clipped_weighted("MED_KG", None, mk_list, None, f"darmc_medieval_kingdoms_{reg_yr}ce", priority=2.2)
+      add_clipped_weighted("MED_KG", None, mk_list, None, f"darmc_medieval_kingdoms_{reg_yr}ce", priority=2.6)
       if reg_yr <= 1100 and S["papal_774"]:
         p7_list = []
         for p7_it in S["papal_774"]:
@@ -1109,25 +1269,24 @@ def build_regime_units(reg_yr, src):
           if reg_yr < 900 and ("10th" in notes_l or "matilda" in nm_l):
             continue
           p7_list.append(p7_it)
-        add_clipped_weighted("PAPAL", None, p7_list, None, f"darmc_papal_states_{reg_yr}ce", priority=2.6)
+        add_clipped_weighted("PAPAL", None, p7_list, None, f"darmc_papal_states_{reg_yr}ce", priority=4.9)
       elif reg_yr == 1200 and S["papal_1198"]:
-        add_clipped_weighted("PAPAL", None, S["papal_1198"], None, f"darmc_papal_states_{reg_yr}ce", priority=2.6)
+        add_clipped_weighted("PAPAL", None, S["papal_1198"], None, f"darmc_papal_states_{reg_yr}ce", priority=4.9)
     if reg_yr >= 1000:
       if reg_yr >= 1200:
         dioc_l = S["med_dioceses_1250"] if reg_yr <= 1300 else S["med_dioceses_1450"]
-        add_clipped_weighted("MED_DIOC", None, dioc_l, None, f"darmc_medieval_dioceses_{reg_yr}ce", priority=2.4)
-      # UK 92 Historic Counties (Domesday 1086 at 1100, unenumerated otherwise)
+        add_clipped_weighted("MED_DIOC", None, dioc_l, None, f"darmc_medieval_dioceses_{reg_yr}ce", priority=3.0)
       for idx, it in enumerate(S["uk_hct_defA"]):
         nk = it["norm"]
         p_val = DOMESDAY_1086_SHIRES.get(nk) if reg_yr == 1100 else None
-        add_unit(f"UK_HCT_{reg_yr}_{idx:02d}", it["name"], "UK", it["geom"], p_val, f"hct_uk_historic_counties_{reg_yr}", priority=3.4)
-      add_clipped_weighted("IE_MED", None, S["ie_32_counties"], None, f"townlands_ireland_32_counties_{reg_yr}", priority=3.2)
-      add_clipped_weighted("IB_MED", None, S["es_1500_reinos"], None, f"euratlas_iberian_reinos_{reg_yr}", priority=3.0)
-      add_clipped_weighted("PT_MED", None, S["pt_1500_provs"], None, f"euratlas_portugal_provincias_{reg_yr}", priority=3.0)
+        add_unit(f"UK_HCT_{reg_yr}_{idx:02d}", it["name"], "UK", it["geom"], p_val, f"hct_uk_historic_counties_{reg_yr}", priority=3.5)
+      add_clipped_weighted("IE_MED", None, S["ie_32_counties"], None, f"townlands_ireland_32_counties_{reg_yr}", priority=3.3)
       if reg_yr >= 1300:
-        add_clipped_weighted("IT_MED", None, S["it_1500_states"], None, f"euratlas_italian_states_{reg_yr}", priority=2.8)
+        add_clipped_weighted("IB_MED", None, S["es_1500_reinos"], None, f"euratlas_iberian_reinos_{reg_yr}", priority=3.0)
+        add_clipped_weighted("PT_MED", None, S["pt_1500_provs"], None, f"euratlas_portugal_provincias_{reg_yr}", priority=3.0)
+        add_clipped_weighted("IT_MED", None, S["it_1500_states"], None, f"euratlas_italian_states_{reg_yr}", priority=3.0)
         if S["pl_late_med_voiv"]:
-          add_clipped_weighted("PL_MED", None, S["pl_late_med_voiv"], None, f"ihpan_late_mediaeval_voivodeships_{reg_yr}", priority=3.2)
+          add_clipped_weighted("PL_MED", None, S["pl_late_med_voiv"], None, f"ihpan_late_mediaeval_voivodeships_{reg_yr}", priority=3.4)
     add_europe_islands(allow_pop=False)
     return units
 
@@ -1344,6 +1503,8 @@ def build_regime_units(reg_yr, src):
   if reg_yr <= 1780:
     if reg_yr == 1500:
       add_clipped_weighted("EU_L2", None, S["eu_2nd_level_1500"], None, f"euratlas_2nd_level_{reg_yr}", priority=1.8)
+      add_traced_plate("ottoman_1566", "OTTOMAN", "harbinger_ottoman_1566", prio=4.3)
+      add_traced_plate("rumelia_1530_sanjaks", "OTTOMAN", "svg_rumelia_1530_sanjaks", prio=4.8)
     elif reg_yr == 1600:
       add_clipped_weighted("EU_ST", None, S["euratlas_states_1600"], None, f"euratlas_states_{reg_yr}", priority=1.8)
     else:
@@ -1388,9 +1549,13 @@ def build_regime_units(reg_yr, src):
     else:
       add_clipped_weighted("PLC", None, S["plc_1772_voiv"], lambda y: plc_fn(y) * 1.05, f"szady_ihpan_plc_palatinates_{reg_yr}", priority=3.9)
     if reg_yr == 1780:
-      # Post-1772 First Partition: Habsburg Galicia + Prussian West Prussia
-      add_clipped_weighted("GAL_72", None, S["galicia_1857"], lambda y: 2650000.0, f"habsburg_galicia_1780", priority=4.1)
-    add_clipped_weighted("LV_HIST", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], min(1800, y)), f"latvia_historical_lands_{reg_yr}", priority=3.4)
+      # Post-1772 First Partition & 1775 Bukowina: Habsburg Galicia + Bukowina
+      add_clipped_weighted("GAL_72", None, S["galicia_1857"], lambda y: 2650000.0, "habsburg_galicia_1780", priority=4.1)
+      for cl_78 in get_habsburg_crownlands(src, 1850):
+        if any(k in cl_78["norm"] for k in ("bukowina", "galizien")):
+          add_unit(f"HAB_78_{cl_78['norm'][:12]}", cl_78["name"], "AH_IMP", cl_78["geom"], cl_78["pop_fn"], "histogis_galicia_bukowina_1780", priority=3.9)
+    if reg_yr < 1730:
+      add_clipped_weighted("LV_HIST", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], min(1800, y)), f"latvia_historical_lands_{reg_yr}", priority=3.4)
 
     # Spain & Portugal
     if reg_yr <= 1600:
@@ -1500,12 +1665,11 @@ def build_regime_units(reg_yr, src):
         if recs:
           add_clipped_weighted("DE_SUB", None, recs, lambda y, t=tbl: interp_dict(t, y), f"histogis_{norm_str(sn_key).replace(' ', '_')}_{reg_yr}", priority=3.9)
       for cl in get_habsburg_crownlands(src, reg_yr):
-        add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:14]}", cl["name"], "AH_IMP", cl["geom"], cl["pop_fn"], f"histogis_habsburg_crownlands_{reg_yr}", priority=3.7)
+        cl_p = 4.3 if "bukowina" in cl["norm"] else 3.7
+        add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:14]}", cl["name"], "AH_IMP", cl["geom"], cl["pop_fn"], f"histogis_habsburg_crownlands_{reg_yr}", priority=cl_p)
       add_gista_hungary(prio=4.2)
       add_clipped_weighted("CZ_1850", None, S["cz_1850_kraje"], lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["bohmen"], y) + interp_dict(HABSBURG_CROWNLANDS_POP["mahren"], y), f"ctu_czech_kraje_{reg_yr}", priority=4.2)
       add_clipped_weighted("GAL_1857", None, S["galicia_1857"], lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["galizien"], y), f"dataverse_galicia_circles_{reg_yr}", priority=4.2)
-      pl_cong_l = S["pl_cong_1816"] if reg_yr <= 1840 else S["pl_cong_1867"]
-      add_clipped_weighted("PL_CONG", None, pl_cong_l, lambda y: interp_dict(POLITY_HIST_POP["congress poland"], y), f"ihpan_congress_poland_{reg_yr}", priority=4.1)
 
     # Italy: Pre-Unification (1790-1850) -> DEMOPAST 1861 (1860)
     if reg_yr == 1860:
@@ -1542,16 +1706,12 @@ def build_regime_units(reg_yr, src):
       add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"riksarkivet_swehist_scb_{reg_yr}", priority=4.0)
     add_denmark_amter(prio=4.0)
     add_norway_amt(prio=4.0)
-    add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"grand_duchy_finland_{reg_yr}", priority=3.6)
+    if reg_yr < 1810:
+      add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"swedish_finland_provinces_{reg_yr}", priority=3.6)
 
     add_ottoman_balkans(prio=3.4)
     if reg_yr >= 1840 and "Greece" in src["adm1"]:
       add_clipped_weighted("GR", src["mc_geoms"].get("greece"), src["adm1"]["Greece"], lambda y: interp_dict(POLITY_HIST_POP["greece"], y), f"kingdom_of_greece_{reg_yr}", priority=3.7)
-    add_clipped_weighted("LV_IMP", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], y), f"baltic_livland_kurland_{reg_yr}", priority=3.5)
-    lt_gubs = [x for x in S["pl_1900_gub"] if any(k in x["norm"] for k in ("kowien", "wilen", "suwal", "grodz"))]
-    if lt_gubs:
-      add_clipped_weighted("LT_IMP", src["mc_geoms"].get("lithuania"), lt_gubs, lambda y: interp_dict(POLITY_HIST_POP["lithuania"], y), f"ihpan_baltic_gubernias_{reg_yr}", priority=3.6)
-    add_clipped_weighted("EE_IMP", src["mc_geoms"].get("estonia"), src["adm1"].get("Estonia", []), lambda y: interp_dict(POLITY_HIST_POP["estonia"], y), f"baltic_estland_{reg_yr}", priority=3.2)
     add_europe_islands(allow_pop=True)
     return units
 
@@ -1570,9 +1730,10 @@ def build_regime_units(reg_yr, src):
     for u in src["hgis_de"][de_key]:
       add_unit(f"{u['code']}_{reg_yr}", u["name"], "DE_IMP", u["geom"], u["series"], f"hgis_germany_galloway_{reg_yr}", priority=4.5)
 
-    # 2. Austria-Hungary: Crownlands + GISta 63 + Croatia 8 + Galicia 1880/1910 + Univie Cisleithania 94
+    # 2. Austria-Hungary: Crownlands (incl. Bukowina & Galizien) + GISta 63 + Croatia 8 + Galicia 1880/1910 + Univie Cisleithania 94
     for cl in get_habsburg_crownlands(src, reg_yr):
-      add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:14]}", cl["name"], "AH_IMP", cl["geom"], cl["pop_fn"], f"histogis_austria_hungary_{reg_yr}", priority=3.9)
+      cl_p = 4.6 if "bukowina" in cl["norm"] else 3.9
+      add_unit(f"AH_CL_{reg_yr}_{cl['norm'][:14]}", cl["name"], "AH_IMP", cl["geom"], cl["pop_fn"], f"histogis_austria_hungary_{reg_yr}", priority=cl_p)
     add_gista_hungary(prio=4.5)
     gal_l = S["galicia_1880"] if reg_yr <= 1890 else S["galicia_1910"]
     add_clipped_weighted("AH_GAL", None, gal_l, lambda y: interp_dict(HABSBURG_CROWNLANDS_POP["galizien"], y), f"dataverse_galicia_districts_{reg_yr}", priority=4.5)
@@ -1580,14 +1741,7 @@ def build_regime_units(reg_yr, src):
       at_cisl_fn = lambda y: interp_dict({1870: 4550000, 1880: 4963000, 1890: 5417000, 1900: 6003000, 1910: 6648000}, y)
       add_clipped_weighted("AH_AT", None, S["univie_at_1910"], at_cisl_fn, f"univie_cisleithania_districts_{reg_yr}", priority=4.4)
 
-    # 3. Congress Poland & Baltics
-    for idx, it in enumerate(S["pl_1900_gub"]):
-      if any(k in it["norm"] for k in ("galicj", "poznan", "bydgos", "gdansk", "kwidzyn", "olsztyn", "opole", "wroclaw", "legnic", "slask")):
-        continue
-      bp = float(it.get("pop") or 950000.0)
-      add_unit(f"PL_GUB_{reg_yr}_{idx:02d}", it["name"], "PL_CONG", it["geom"], lambda y, p=bp: p * interp_dict(POLITY_HIST_POP["congress poland"], y) / 9850000.0, f"ihpan_poland_gubernias_{reg_yr}", priority=4.3)
-    add_clipped_weighted("LV_IMP", None, S["lv_hist_lands"], lambda y: interp_dict(POLITY_HIST_POP["latvia"], y), f"baltic_livland_kurland_{reg_yr}", priority=4.0)
-    add_clipped_weighted("EE_IMP", src["mc_geoms"].get("estonia"), src["adm1"].get("Estonia", []), lambda y: interp_dict(POLITY_HIST_POP["estonia"], y), f"baltic_estland_{reg_yr}", priority=3.8)
+    # (Congress Poland, Finland, and Baltic Governorates 1870-1910 are held by POLARIS!)
 
     # 4. France: 1870 (pre-Frankfurt 89 deps) vs 1880-1910 (87 deps excl. Alsace-Lorraine)
     fr_g_yr = 1866 if reg_yr == 1870 else 1876
@@ -1624,7 +1778,6 @@ def build_regime_units(reg_yr, src):
       add_unit(f"{u['code']}_{reg_yr}", u["name"], "SE", u["geom"], u["series"], f"riksarkivet_swehist_scb_{reg_yr}", priority=4.2)
     add_denmark_amter(prio=4.2)
     add_norway_amt(prio=4.2)
-    add_clipped_weighted("FI", src["mc_geoms"].get("finland"), S["fi_mml_20"] or src["adm1"].get("Finland", []), lambda y: interp_dict(POLITY_HIST_POP["finland"], y), f"grand_duchy_finland_{reg_yr}", priority=3.8)
 
     add_ottoman_balkans(prio=3.5)
     for adm_n, cc, pk in [("Romania", "RO_OLD", "romania"), ("Bulgaria", "BG", "bulgaria"), ("Greece", "GR", "greece"), ("Republic of Serbia", "RS", "serbia"), ("Montenegro", "ME", "montenegro")]:
@@ -1666,14 +1819,17 @@ def build_regime_units(reg_yr, src):
       vp = float(it.get("pop") or 240000.0) * ro_sc
       add_unit(f"RO_IW_{reg_yr}_{idx:02d}", it["name"], "RO", it["geom"], vp, f"rohgis_greater_romania_judete_{reg_yr}", priority=4.6)
 
-    # Interwar Czechoslovakia
+    # Interwar Czechoslovakia (incl. Subcarpathian Rus via GISta Ung/Bereg/Ugocsa/Maramaros inside cz_iw)
     cz_iw = cs_by_n.get("czechoslovakia")
     cz_fn = lambda y: interp_dict(POLITY_HIST_POP["czechoslovakia"], y)
-    add_clipped_weighted("CSK_SK", cz_iw, src["adm1"].get("Slovakia", []), lambda y: cz_fn(y) * 0.25, f"czechoslovakia_slovakia_{reg_yr}", priority=4.1)
+    add_clipped_weighted("CSK_SK", cz_iw, src["adm1"].get("Slovakia", []), lambda y: cz_fn(y) * 0.23, f"czechoslovakia_slovakia_{reg_yr}", priority=4.2)
+    if cz_iw is not None:
+      rus_counties = [x for x in S["gista_hu_1910"] if any(k in x["norm"] for k in ("ung", "bereg", "ugocsa", "maramaros"))]
+      add_clipped_weighted("CSK_RUS", cz_iw, rus_counties, lambda y: cz_fn(y) * 0.045, f"subcarpathian_rus_{reg_yr}", priority=4.0)
     if reg_yr >= 1930 and S.get("cz_1930_okresy"):
-      add_clipped_weighted("CSK_CZ", cz_iw, S["cz_1930_okresy"], lambda y: cz_fn(y) * 0.75, f"cuni_czechoslovakia_okresy_{reg_yr}", priority=4.5)
+      add_clipped_weighted("CSK_CZ", cz_iw, S["cz_1930_okresy"], lambda y: cz_fn(y) * 0.725, f"cuni_czechoslovakia_okresy_{reg_yr}", priority=4.5)
     else:
-      add_clipped_weighted("CSK_ZUPY", cz_iw, S["csr_1920_zupy"], lambda y: cz_fn(y) * 0.75, f"cuni_czechoslovakia_zupy_{reg_yr}", priority=4.5)
+      add_clipped_weighted("CSK_ZUPY", cz_iw, S["csr_1920_zupy"], lambda y: cz_fn(y) * 0.725, f"cuni_czechoslovakia_zupy_{reg_yr}", priority=4.5)
 
     # France 90 deps + Italy DEMOPAST
     for dep, geom in src["sgf_fr_geo"].get(1918, {}).items():
@@ -2187,15 +2343,41 @@ def rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_are
   # Strict clip to clean MAGNETIC domain mask (zero CENTAUR/POLARIS bleed!)
   id_grid[~domain_mask] = 0
 
-  # Heal <= 3 px coastal mismatches strictly inside domain_mask
+  # Heal <= 2 px coastal mismatches strictly inside domain_mask via 8-neighbour mode (no Voronoi EDT!)
   if (id_grid > 0).any():
-    missing = domain_mask & (id_grid == 0)
-    if missing.any():
-      dist, idx = distance_transform_edt(id_grid == 0, return_indices=True)
-      snap_r = 4.0 if yr >= 1500 else 2.0
-      fill_mask = missing & (dist <= snap_r)
-      if fill_mask.any():
-        id_grid[fill_mask] = id_grid[idx[0][fill_mask], idx[1][fill_mask]]
+    n_coastal_iters = 3 if yr >= 1500 else 2
+    for _ in range(n_coastal_iters):
+      missing = domain_mask & (id_grid == 0)
+      if not missing.any():
+        break
+      best_id = np.zeros_like(id_grid)
+      best_cnt = np.zeros_like(id_grid, dtype=np.int16)
+      # Collect 8-neighbour candidates strictly from already-assigned pixels
+      nbr_stack = []
+      for dy in (-1, 0, 1):
+        for dx in (-1, 0, 1):
+          if dy == 0 and dx == 0:
+            continue
+          shifted = np.roll(id_grid, shift=(-dy, -dx), axis=(0, 1))
+          if dy == -1:
+            shifted[0, :] = 0
+          elif dy == 1:
+            shifted[-1, :] = 0
+          nbr_stack.append(shifted)
+      cand_arr = np.stack(nbr_stack, axis=0)
+      ys_m, xs_m = np.where(missing & (cand_arr > 0).any(axis=0))
+      if len(ys_m) == 0:
+        break
+      vals_m = cand_arr[:, ys_m, xs_m]
+      for idx_pt in range(len(ys_m)):
+        col = vals_m[:, idx_pt]
+        pos = col[col > 0]
+        uv, uc = np.unique(pos, return_counts=True)
+        best_id[ys_m[idx_pt], xs_m[idx_pt]] = uv[int(np.argmax(uc))]
+      upd = best_id > 0
+      if not upd.any():
+        break
+      id_grid[upd] = best_id[upd]
 
   # Fill enclosed interior holes (<= 160 px for modern/early-modern, <= 80 px earlier)
   vsu.fill_interior_land_holes(id_grid, domain_mask, 180 if yr >= 1500 else 80)
@@ -2294,7 +2476,7 @@ def main():
       if fn.endswith(".png"):
         os.remove(os.path.join(QA_DIR, fn))
 
-  domain_mask, adjacent_region_mask = build_clean_magnetic_domain()
+  domain_bases = build_domain_bases()
   la_raw = np.asarray(Image.open(LAND_AREA_PNG).convert("RGBA"), dtype=np.uint8)
   land_area = la_raw.reshape(-1, 4).copy().view(">u4").reshape(la_raw.shape[:2])
 
@@ -2327,9 +2509,11 @@ def main():
 
   for reg_yr in sorted(regime_to_years.keys()):
     yrs_in_reg = sorted(regime_to_years[reg_yr])
+    domain_mask, adjacent_region_mask = build_year_domain(reg_yr, domain_bases)
     units = build_regime_units(reg_yr, src)
     id_grid, px_map, in_km2, lost_higher_km2, other_land_km2, absorbed_into = rasterise_and_heal_regime(units, domain_mask, adjacent_region_mask, land_area, reg_yr)
     by_id = {u["id"]: u for u in units}
+    has_unadmin_void = bool(reg_yr < 1500 and (domain_mask & (id_grid == 0)).sum() > 80)
 
     # Save PNG bytes once per regime
     first_png = os.path.join(RASTER_DIR, f"subadmin_id_{yrs_in_reg[0]}.png")
@@ -2403,8 +2587,14 @@ def main():
         final_units.append(u_copy)
 
       srcs_used = sorted({u["source"] for u in final_units})
+      extra_meta = None
+      if has_unadmin_void:
+        extra_meta = {
+          "has_unadministered_interior": True,
+          "unadministered_interior_note": "Unadministered pre-state interior regions outside attested polities retain uid=0.",
+        }
       meta = vsu.write_subadmin_raster_and_meta(
-        id_grid, final_units, png_p, meta_p, "MAGNETIC", yr, srcs_used
+        id_grid, final_units, png_p, meta_p, "MAGNETIC", yr, srcs_used, arg7_extra=extra_meta
       )
 
       enum_n = sum(1 for u in meta["units"] if u.get("population") is not None)

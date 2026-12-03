@@ -117,14 +117,14 @@ def load_hr_ne_land_mask(arg0_svea_root, arg1_bbox_grid, arg2_scale, arg3_domain
         if (maxx + sh) < lon0 or (minx + sh) > lon1 or maxy < lat0 or miny > lat1:
           continue
         px_ext = np.round(np.column_stack([
-          (ext_arr[:, 0] + sh - lon0) * sx,
-          (lat1 - ext_arr[:, 1]) * sy,
+          (ext_arr[:, 0] + sh - lon0) * sx - 0.5,
+          (lat1 - ext_arr[:, 1]) * sy - 0.5,
         ])).astype(np.int32)
         cv2.fillPoly(land_u8, [px_ext], 1)
         for h_arr in holes:
           px_h = np.round(np.column_stack([
-            (h_arr[:, 0] + sh - lon0) * sx,
-            (lat1 - h_arr[:, 1]) * sy,
+            (h_arr[:, 0] + sh - lon0) * sx - 0.5,
+            (lat1 - h_arr[:, 1]) * sy - 0.5,
           ])).astype(np.int32)
           cv2.fillPoly(land_u8, [px_h], 0)
     hr_land = land_u8 > 0
@@ -151,10 +151,22 @@ def load_hr_ne_land_mask(arg0_svea_root, arg1_bbox_grid, arg2_scale, arg3_domain
   return hr_land
 
 
-def _eval_color_rule_mask(arg0_rgb, arg1_hsv, arg2_lab, arg3_gray, arg4_blackhat, arg5_rules, arg6_scale=1):
-  """Evaluates a list of VLM-tunable HSV/RGB/Lab/blackhat class dicts into a union boolean mask."""
+def _parse_hex_rgb(arg0_hex):
+  """Parses `#rrggbb` or `#rgb` string into `[r, g, b]` uint8 list, or `None`."""
+  raw = str(arg0_hex or "").strip().lstrip("#")
+  if len(raw) == 6:
+    return [int(raw[0:2], 16), int(raw[2:4], 16), int(raw[4:6], 16)]
+  if len(raw) == 3:
+    return [int(raw[0] * 2, 16), int(raw[1] * 2, 16), int(raw[2] * 2, 16)]
+  return None
+
+
+def _eval_color_rule_mask(arg0_rgb, arg1_hsv, arg2_lab, arg3_gray, arg4_blackhat, arg5_rules, arg6_scale=1, arg7_chroma_dev=None, arg8_extra_maps=None):
+  """Evaluates a list of VLM-tunable HSV/RGB/Lab/hex/blackhat/ensemble class dicts into a union boolean mask."""
   #Convert from parameters
   blackhat = arg4_blackhat
+  chroma_dev = arg7_chroma_dev
+  extra_maps = arg8_extra_maps if isinstance(arg8_extra_maps, dict) else {}
   gray = arg3_gray
   hsv = arg1_hsv
   lab = arg2_lab
@@ -178,6 +190,36 @@ def _eval_color_rule_mask(arg0_rgb, arg1_hsv, arg2_lab, arg3_gray, arg4_blackhat
     if not isinstance(rule, dict):
       continue
     m = np.ones((h_img, w_img), dtype=bool)
+    tgt_rgb = rule.get("rgb")
+    if tgt_rgb is None and "hex" in rule:
+      tgt_rgb = _parse_hex_rgb(rule["hex"])
+    if tgt_rgb is not None and len(tgt_rgb) >= 3:
+      r0, g0, b0 = int(tgt_rgb[0]), int(tgt_rgb[1]), int(tgt_rgb[2])
+      if "lab_tol" in rule:
+        t_lab = cv2.cvtColor(np.uint8([[[r0, g0, b0]]]), cv2.COLOR_RGB2LAB).astype(np.float32)[0, 0]
+        lw = float(rule.get("l_weight", 1.0))
+        d_lab = (
+          (lw * (lab[:, :, 0].astype(np.float32) - float(t_lab[0]))) ** 2
+          + (lab[:, :, 1].astype(np.float32) - float(t_lab[1])) ** 2
+          + (lab[:, :, 2].astype(np.float32) - float(t_lab[2])) ** 2
+        )
+        m &= d_lab <= (float(rule["lab_tol"]) ** 2)
+      elif "hsv_tol" in rule:
+        t_hsv = cv2.cvtColor(np.uint8([[[r0, g0, b0]]]), cv2.COLOR_RGB2HSV)[0, 0]
+        th, ts, tv = float(t_hsv[0]), float(t_hsv[1]), float(t_hsv[2])
+        htol = rule["hsv_tol"]
+        dh, ds, dv = float(htol[0]), float(htol[1]), float(htol[2])
+        h_diff = np.abs(hsv[:, :, 0].astype(np.float32) - th)
+        h_diff = np.minimum(h_diff, 180.0 - h_diff)
+        m &= (
+          (h_diff <= dh)
+          & (np.abs(hsv[:, :, 1].astype(np.float32) - ts) <= ds)
+          & (np.abs(hsv[:, :, 2].astype(np.float32) - tv) <= dv)
+        )
+      else:
+        tol = float(rule.get("rgb_tol", rule.get("tol", 28.0)))
+        d2 = (r_f - float(r0)) ** 2 + (g_f - float(g0)) ** 2 + (b_f - float(b0)) ** 2
+        m &= d2 <= (tol * tol)
     if "hsv_min" in rule and "hsv_max" in rule:
       lo = [int(v) for v in rule["hsv_min"]]
       hi = [int(v) for v in rule["hsv_max"]]
@@ -204,17 +246,50 @@ def _eval_color_rule_mask(arg0_rgb, arg1_hsv, arg2_lab, arg3_gray, arg4_blackhat
       m &= hsv[:, :, 2] >= int(rule["min_val"])
     if "max_val" in rule:
       m &= hsv[:, :, 2] <= int(rule["max_val"])
+    if "min_gray" in rule:
+      m &= gray >= float(rule["min_gray"])
+    if "max_gray" in rule:
+      m &= gray <= float(rule["max_gray"])
     if "blackhat_min" in rule:
-      m &= blackhat >= float(rule["blackhat_min"])
+      bh_src = np.maximum(blackhat, extra_maps["blackhat_ms"]) if (bool(rule.get("multiscale_blackhat", True)) and "blackhat_ms" in extra_maps) else blackhat
+      m &= bh_src >= float(rule["blackhat_min"])
+    if "min_bg_lum_drop" in rule and "bg_lum_drop" in extra_maps:
+      m &= extra_maps["bg_lum_drop"] >= float(rule["min_bg_lum_drop"])
+    if "min_bg_lum_drop_med" in rule and "bg_lum_drop_med" in extra_maps:
+      m &= extra_maps["bg_lum_drop_med"] >= float(rule["min_bg_lum_drop_med"])
+    if "min_rel_lum_drop" in rule and "rel_lum_drop" in extra_maps:
+      m &= extra_maps["rel_lum_drop"] >= float(rule["min_rel_lum_drop"])
+    if "min_bg_lab_dist" in rule and "bg_lab_dist" in extra_maps:
+      m &= extra_maps["bg_lab_dist"] >= float(rule["min_bg_lab_dist"])
+    if "min_bg_ab_dist" in rule and "bg_ab_dist" in extra_maps:
+      m &= extra_maps["bg_ab_dist"] >= float(rule["min_bg_ab_dist"])
+    if "min_ridge" in rule and "ridge_resp" in extra_maps:
+      m &= extra_maps["ridge_resp"] >= float(rule["min_ridge"])
+    if "chroma_dev_min" in rule and chroma_dev is not None:
+      m &= chroma_dev >= float(rule["chroma_dev_min"])
     if "min_r_minus_gb" in rule:
       m &= r_minus_gb >= float(rule["min_r_minus_gb"])
+    if "max_r_minus_gb" in rule:
+      m &= r_minus_gb <= float(rule["max_r_minus_gb"])
     if "min_b_minus_r" in rule:
       m &= (b_f - r_f) >= float(rule["min_b_minus_r"])
+    if "max_b_minus_r" in rule:
+      m &= (b_f - r_f) <= float(rule["max_b_minus_r"])
+    if "min_r_minus_g" in rule:
+      m &= (r_f - g_f) >= float(rule["min_r_minus_g"])
+    if "min_b_minus_g" in rule:
+      m &= (b_f - g_f) >= float(rule["min_b_minus_g"])
     min_cc = int(rule.get("min_cc_px", 0)) * (scale if scale > 1 and rule.get("scale_min_cc", True) else 1)
-    if min_cc > 1 and np.any(m):
+    max_cc = int(rule.get("max_cc_px", 0))
+    if (min_cc > 1 or max_cc > 0) and np.any(m):
       nl, lbl, stats, _ = cv2.connectedComponentsWithStats(m.astype(np.uint8), connectivity=8)
-      keep = stats[:, cv2.CC_STAT_AREA] >= min_cc
+      areas = stats[:, cv2.CC_STAT_AREA]
+      keep = np.ones(nl, dtype=bool)
       keep[0] = False
+      if min_cc > 1:
+        keep &= areas >= min_cc
+      if max_cc > 0:
+        keep &= areas <= max_cc
       m = keep[lbl]
     out_mask |= m
 
@@ -361,57 +436,139 @@ def repair_labels_knn_5d(
     #Return statement
     return labels
 
-  #Restrict training pool to boundary band within `band_px` of unassigned pixels for ultra-fast GPU/CPU queries
-  dt_u = ndimage.distance_transform_edt(~unassigned)
-  train_mask = assigned & (dt_u <= band_px)
-  if int(np.count_nonzero(train_mask)) < k_nbrs:
-    train_mask = assigned
+  #Function body
+  assigned = (labels > 0) & assignable
+  unassigned = (labels == 0) & assignable
+  if not np.any(unassigned) or not np.any(assigned):
+    #Return statement
+    return labels
 
   lab_img = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
   lab_img[:, :, 0] *= l_weight
-  ty, tx = np.where(train_mask)
-  qy, qx = np.where(unassigned)
-  train_feat = np.column_stack([lab_img[ty, tx], ty.astype(np.float32) * sp_scale, tx.astype(np.float32) * sp_scale])
-  query_feat = np.column_stack([lab_img[qy, qx], qy.astype(np.float32) * sp_scale, qx.astype(np.float32) * sp_scale])
-  train_lbl = labels[ty, tx]
-  k_use = min(k_nbrs, len(train_lbl))
 
-  use_cuda = bool(torch is not None and torch.cuda.is_available() and len(query_feat) >= 200)
+  use_cuda = bool(torch is not None and torch.cuda.is_available())
   if use_cuda:
     try:
       dev = torch.device("cuda")
-      t_f = torch.from_numpy(train_feat).to(dev)
-      t_l = torch.from_numpy(train_lbl.astype(np.int64)).to(dev)
-      repaired_chunks = []
-      q_f = torch.from_numpy(query_feat).to(dev)
-      chunk = 2048
-      for s_i in range(0, q_f.shape[0], chunk):
-        dists = torch.cdist(q_f[s_i:s_i + chunk], t_f)
-        _, idx = torch.topk(dists, k=k_use, dim=1, largest=False)
-        nbrs = t_l[idx]
-        if k_use == 1:
-          repaired_chunks.append(nbrs[:, 0])
-        else:
-          vals, _ = torch.mode(nbrs, dim=1)
-          repaired_chunks.append(vals)
-      repaired_vals = torch.cat(repaired_chunks, dim=0).detach().cpu().numpy().astype(labels.dtype)
-      labels[qy, qx] = repaired_vals
+      ch, cw = labels.shape[:2]
+      lab_t = torch.from_numpy(np.ascontiguousarray(lab_img.transpose(2, 0, 1))).to(dev)  # (3, H, W)
+      lbl_t = torch.from_numpy(np.ascontiguousarray(np.where(assigned, labels, 0).astype(np.int32))).to(dev)
+      assign_t = torch.from_numpy(np.ascontiguousarray(assignable)).to(dev)
+      ys_t = torch.arange(ch, device=dev, dtype=torch.float32)[:, None].expand(ch, cw)
+      xs_t = torch.arange(cw, device=dev, dtype=torch.float32)[None, :].expand(ch, cw)
+
+      seed_lab = lab_t.clone()
+      seed_y = ys_t.clone()
+      seed_x = xs_t.clone()
+      sp2 = float(sp_scale * sp_scale)
+
+      # Phase A: Ultra-fast GPU 5x5 local 5D wavefront propagation (Fills border & OCR text gaps cleanly)
+      offsets_5x5 = [(dy, dx) for dy in range(-2, 3) for dx in range(-2, 3) if not (dy == 0 and dx == 0)]
+      max_iters = min(64, max(8, int(math.ceil(band_px / 2.0)) + 6))
+      inf_val = 1.0e12
+
+      for _ in range(max_iters):
+        need = assign_t & (lbl_t == 0)
+        if not bool(torch.any(need)):
+          break
+        p_lbl = torch.nn.functional.pad(lbl_t.unsqueeze(0).unsqueeze(0), (2, 2, 2, 2), mode="constant", value=0).squeeze(0).squeeze(0)
+        p_lab = torch.nn.functional.pad(seed_lab.unsqueeze(0), (2, 2, 2, 2), mode="replicate").squeeze(0)
+        p_y = torch.nn.functional.pad(seed_y.unsqueeze(0).unsqueeze(0), (2, 2, 2, 2), mode="replicate").squeeze(0).squeeze(0)
+        p_x = torch.nn.functional.pad(seed_x.unsqueeze(0).unsqueeze(0), (2, 2, 2, 2), mode="replicate").squeeze(0).squeeze(0)
+
+        best_cost = torch.full((ch, cw), inf_val, device=dev, dtype=torch.float32)
+        best_lbl = torch.zeros((ch, cw), device=dev, dtype=torch.int32)
+        best_lab = torch.zeros_like(seed_lab)
+        best_y = torch.zeros_like(seed_y)
+        best_x = torch.zeros_like(seed_x)
+
+        for dy, dx in offsets_5x5:
+          y0, x0 = 2 + dy, 2 + dx
+          nl = p_lbl[y0:y0 + ch, x0:x0 + cw]
+          valid_n = need & (nl > 0)
+          if not bool(torch.any(valid_n)):
+            continue
+          nlab = p_lab[:, y0:y0 + ch, x0:x0 + cw]
+          ny = p_y[y0:y0 + ch, x0:x0 + cw]
+          nx = p_x[y0:y0 + ch, x0:x0 + cw]
+          dc2 = (lab_t[0] - nlab[0]) ** 2 + (lab_t[1] - nlab[1]) ** 2 + (lab_t[2] - nlab[2]) ** 2
+          ds2 = sp2 * ((ys_t - ny) ** 2 + (xs_t - nx) ** 2)
+          cost = torch.where(valid_n, dc2 + ds2, inf_val)
+          better = cost < best_cost
+          best_cost = torch.where(better, cost, best_cost)
+          best_lbl = torch.where(better, nl, best_lbl)
+          best_lab = torch.where(better.unsqueeze(0), nlab, best_lab)
+          best_y = torch.where(better, ny, best_y)
+          best_x = torch.where(better, nx, best_x)
+
+        progressed = need & (best_lbl > 0)
+        if not bool(torch.any(progressed)):
+          break
+        lbl_t = torch.where(progressed, best_lbl, lbl_t)
+        seed_lab = torch.where(progressed.unsqueeze(0), best_lab, seed_lab)
+        seed_y = torch.where(progressed, best_y, seed_y)
+        seed_x = torch.where(progressed, best_x, seed_x)
+
+      # Phase B: Zero-OOM GPU Jump-Flooding (JFA) for any wide isolated voids > band_px
+      rem_need = assign_t & (lbl_t == 0)
+      if bool(torch.any(rem_need)):
+        step = 1
+        max_dim = max(ch, cw)
+        while step * 2 < max_dim:
+          step *= 2
+        steps_jfa = []
+        s_cur = step
+        while s_cur >= 1:
+          steps_jfa.append(s_cur)
+          s_cur //= 2
+        steps_jfa.extend([2, 1])
+
+        j_lbl = lbl_t.clone()
+        j_lab = seed_lab.clone()
+        j_y = seed_y.clone()
+        j_x = seed_x.clone()
+        j_cost = torch.where(j_lbl > 0, torch.zeros((ch, cw), device=dev, dtype=torch.float32), inf_val)
+
+        for st in steps_jfa:
+          p_lbl = torch.nn.functional.pad(j_lbl.unsqueeze(0).unsqueeze(0), (st, st, st, st), mode="constant", value=0).squeeze(0).squeeze(0)
+          p_lab = torch.nn.functional.pad(j_lab.unsqueeze(0), (st, st, st, st), mode="replicate").squeeze(0)
+          p_y = torch.nn.functional.pad(j_y.unsqueeze(0).unsqueeze(0), (st, st, st, st), mode="replicate").squeeze(0).squeeze(0)
+          p_x = torch.nn.functional.pad(j_x.unsqueeze(0).unsqueeze(0), (st, st, st, st), mode="replicate").squeeze(0).squeeze(0)
+          for dy in (-st, 0, st):
+            for dx in (-st, 0, st):
+              if dy == 0 and dx == 0:
+                continue
+              y0, x0 = st + dy, st + dx
+              nl = p_lbl[y0:y0 + ch, x0:x0 + cw]
+              valid_n = rem_need & (nl > 0)
+              if not bool(torch.any(valid_n)):
+                continue
+              nlab = p_lab[:, y0:y0 + ch, x0:x0 + cw]
+              ny = p_y[y0:y0 + ch, x0:x0 + cw]
+              nx = p_x[y0:y0 + ch, x0:x0 + cw]
+              dc2 = (lab_t[0] - nlab[0]) ** 2 + (lab_t[1] - nlab[1]) ** 2 + (lab_t[2] - nlab[2]) ** 2
+              ds2 = sp2 * ((ys_t - ny) ** 2 + (xs_t - nx) ** 2)
+              cost = torch.where(valid_n, dc2 + ds2, inf_val)
+              better = cost < j_cost
+              j_cost = torch.where(better, cost, j_cost)
+              j_lbl = torch.where(better, nl, j_lbl)
+              j_lab = torch.where(better.unsqueeze(0), nlab, j_lab)
+              j_y = torch.where(better, ny, j_y)
+              j_x = torch.where(better, nx, j_x)
+
+        lbl_t = torch.where(rem_need & (j_lbl > 0), j_lbl, lbl_t)
+
+      out_np = lbl_t.detach().cpu().numpy().astype(labels.dtype)
+      labels[assignable] = out_np[assignable]
       #Return statement
       return labels
     except Exception:
       pass
 
-  tree = cKDTree(train_feat)
-  _, indices = tree.query(query_feat, k=k_use)
-  if k_use == 1:
-    labels[qy, qx] = train_lbl[indices]
-  else:
-    nbrs = train_lbl[indices]
-    out_lbl = np.empty(len(qy), dtype=labels.dtype)
-    for idx_q in range(len(qy)):
-      u_v, cnts = np.unique(nbrs[idx_q], return_counts=True)
-      out_lbl[idx_q] = u_v[int(np.argmax(cnts))]
-    labels[qy, qx] = out_lbl
+  # Fast vectorised CPU fallback (nearest valid assigned pixel without O(Q) Python loops)
+  _, idx = ndimage.distance_transform_edt(~assigned, return_indices=True)
+  repaired = labels[idx[0], idx[1]]
+  labels[unassigned] = repaired[unassigned]
 
   #Return statement
   return labels

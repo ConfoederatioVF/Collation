@@ -902,12 +902,12 @@ def _load_traced_geojson_units(arg0_filename, arg1_year, arg2_default_source, ar
 
 
 def build_precolumbian_units(arg0_store, arg1_year):
-  """Builds uniform wamani-level Pre-Columbian Andean units at 1500 AD from traced plate/OHM."""
+  """Builds uniform Pre-Columbian Andean Suyo units at 1500 AD from Harbinger-traced Tahuantinsuyo plate."""
   return _load_traced_geojson_units(
     "traced_1500.geojson",
     1500,
-    "ohm_inca_wamani",
-    "ohm_historical_wamani",
+    "harbinger_segmentation_cv",
+    "plate_1500_tahuantinsuyo",
   )
 
 
@@ -937,6 +937,8 @@ def build_colonial_1600_units(arg0_store):
       u["source_year"] = sy
     if "chile" in nk:
       u["is_island"] = False
+    if "quito" in nk or "charcas" in nk:
+      u["is_historically_straight_parallel"] = True
   return units
 
 
@@ -2640,48 +2642,57 @@ def export_literature_summary(arg0_years_built):
 
 
 def main():
-  """Rebuilds all 219 HYDE sub-administrative epochs for QUIPU (`-10000..2026`)."""
+  """Rebuilds all 219 HYDE sub-administrative epochs for QUIPU (`-10000..2026`), or specific `--years`."""
+  import argparse
+  parser = argparse.ArgumentParser(description="Build QUIPU sub-administrative rasters and QA overlays.")
+  parser.add_argument("--years", type=int, nargs="*", default=[], help="Optional subset of years to rebuild.")
+  cli_args = parser.parse_args()
+
   os.makedirs(RASTERS_DIR, exist_ok=True)
   os.makedirs(QA_DIR, exist_ok=True)
 
   all_years = vsu.get_canonical_hyde_years()
   skip_years = [y for y in all_years if y < 1500]
   build_years = [y for y in all_years if y >= 1500]
+  target_years = [y for y in build_years if y in set(cli_args.years)] if cli_args.years else build_years
 
-  # Remove stale rasters/metas outside attested range (e.g. legacy 100..1400 CE)
-  keep_png = {f"subadmin_id_{y}.png" for y in build_years}
-  keep_meta = {f"subadmin_meta_{y}.json" for y in build_years}
-  for p in RASTERS_DIR.iterdir():
-    if p.name.startswith("subadmin_id_") and p.name not in keep_png:
-      p.unlink()
-    elif p.name.startswith("subadmin_meta_") and p.name not in keep_meta:
-      p.unlink()
+  if not cli_args.years:
+    # Remove stale rasters/metas outside attested range (e.g. legacy 100..1400 CE)
+    keep_png = {f"subadmin_id_{y}.png" for y in build_years}
+    keep_meta = {f"subadmin_meta_{y}.json" for y in build_years}
+    for p in RASTERS_DIR.iterdir():
+      if p.name.startswith("subadmin_id_") and p.name not in keep_png:
+        p.unlink()
+      elif p.name.startswith("subadmin_meta_") and p.name not in keep_meta:
+        p.unlink()
 
-  # Remove stale QA PNGs outside QA_YEARS (leaving overlay_checks/ intact)
-  keep_qa = {f"qa_quipu_{y}.png" for y in QA_YEARS}
-  for p in QA_DIR.iterdir():
-    if p.is_file() and p.name.startswith("qa_quipu_") and p.name.endswith(".png") and p.name not in keep_qa:
-      p.unlink()
+    # Remove stale QA PNGs outside QA_YEARS (leaving overlay_checks/ intact)
+    keep_qa = {f"qa_quipu_{y}.png" for y in QA_YEARS}
+    for p in QA_DIR.iterdir():
+      if p.is_file() and p.name.startswith("qa_quipu_") and p.name.endswith(".png") and p.name not in keep_qa:
+        p.unlink()
 
-  skipped_rows = [
-    {
-      "year": y,
-      "reason": "Pre-Tawantinsuyu era lacking continuous province-level sub-administrative territorial divisions across QUIPU prior to c. 1500 CE.",
-      "attested_earliest_year": 1500,
-    }
-    for y in skip_years
-  ]
-  vsu.write_skipped_years_json(str(SUBADMIN_DIR), "QUIPU", skipped_rows)
+    skipped_rows = [
+      {
+        "year": y,
+        "reason": "Pre-Tawantinsuyu era lacking continuous province-level sub-administrative territorial divisions across QUIPU prior to c. 1500 CE.",
+        "attested_earliest_year": 1500,
+      }
+      for y in skip_years
+    ]
+    vsu.write_skipped_years_json(str(SUBADMIN_DIR), "QUIPU", skipped_rows)
+  else:
+    skipped_rows = []
 
   land_mask = vsu.load_domain_land_mask(SVEA_ROOT, QUIPU_MACRO_MASK)
   store = QuipuDataStore()
   preta_splits_ref = _load_preta_splits_ref()
   regime_raster_cache = {}
 
-  for yr in build_years:
+  for yr in target_years:
     if yr <= 1500:
       units = build_precolumbian_units(store, yr)
-      srcs = ["openhistoricalmap_inca_wamani", "plate_1500_tahuantinsuyo"]
+      srcs = ["plate_1500_tahuantinsuyo", "harbinger_segmentation_cv"]
     elif yr == 1600:
       units = build_colonial_1600_units(store)
       srcs = ["hgis_indias_1600_audiencias", "plate_1600_audiencias_peru"]
@@ -2690,7 +2701,7 @@ def main():
       srcs = ["hgis_de_las_indias_1701_1808", "colonial_censuses_1776_1813"]
     elif yr == 1820:
       units = build_ohm_1820_units(store)
-      srcs = ["hgis_plate_traced_1820", "plate_1824_gran_colombia", "hgis_de_las_indias_1808"]
+      srcs = ["hgis_plate_traced_1820", "plate_1824_gran_colombia", "plate_1821_argentina", "hgis_de_las_indias_1808"]
     else:
       units = build_post_independence_units(store, yr)
       srcs = [
@@ -2751,6 +2762,23 @@ def main():
           "outside attested pre-1884 jurisdictions are intentionally unassigned (uid=0)."
         ),
       }
+      if yr == 1600:
+        extra_meta["canonical_survey_lines"] = [
+          {
+            "axis": "lat",
+            "value": 2.083,
+            "lon_range": [-66.9, -64.9],
+            "tol_deg": 0.45,
+            "label": "Audiencia de Quito - Santa Fe de Bogota 2.08N eastern jungle divider (plate_1600_audiencias_peru)",
+          },
+          {
+            "axis": "lon",
+            "value": -68.75,
+            "lat_range": [-21.17, -19.42],
+            "tol_deg": 0.45,
+            "label": "Audiencia de Lima - Charcas Western Cordillera segment 68.75W (plate_1600_audiencias_peru)",
+          },
+        ]
       if 1866 <= yr <= 1883:
         extra_meta["canonical_survey_lines"] = [
           {

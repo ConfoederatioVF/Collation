@@ -37,6 +37,7 @@ if TRACE_DIR not in sys.path:
 
 import viscount_subadmin_utils as vs_u  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
+import verify_georef_env as vge  # noqa: E402
 
 
 def lonlat_to_crop_rc(arg0_lon, arg1_lat, arg2_bbox_grid, arg3_scale=1):
@@ -218,13 +219,13 @@ def unit_touches_survey_line(arg0_geom, arg1_survey_lines):
   return False
 
 
-def _mask_to_shapely_polygon(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplify_deg=0.004):
-  """Vectorises binary HR mask via `cv2.findContours` (`RETR_CCOMP`) preserving dense curves and antimeridian splits."""
+def _mask_to_shapely_polygon(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplify_deg=0.0):
+  """Vectorises binary HR mask via `cv2.findContours` (`RETR_CCOMP`, lossless `CHAIN_APPROX_NONE`)."""
   #Convert from parameters
   bbox_grid = [int(v) for v in arg1_bbox_grid]
   mask_u8 = (arg0_mask > 0).astype(np.uint8)
   scale = max(1, int(arg2_scale))
-  simp_deg = float(arg3_simplify_deg)
+  simp_deg = max(0.0, min(0.0008, float(arg3_simplify_deg)))
 
   if not np.any(mask_u8):
     #Return statement
@@ -233,7 +234,7 @@ def _mask_to_shapely_polygon(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
   r0, r1, c0, c1 = bbox_grid
   dlon_hr = 360.0 / float(GRID_W * scale)
   dlat_hr = 180.0 / float(GRID_H * scale)
-  contours, hierarchy = cv2.findContours(mask_u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_TC89_L1)
+  contours, hierarchy = cv2.findContours(mask_u8, cv2.RETR_CCOMP, cv2.CHAIN_APPROX_NONE)
   if not contours or hierarchy is None:
     #Return statement
     return None
@@ -463,7 +464,7 @@ def extract_plate_watershed_polygons(
 
   #Clean tiny disconnected specks per unit (< min_component_px) and bridge narrow 1x pixels cleanly
   min_comp = max(4, int(params.get("min_component_px", 6 * scale * scale)))
-  simp_deg = float(params.get("simplify_tol_deg", 0.005))
+  simp_deg = max(0.0, min(0.0008, float(params.get("simplify_tol_deg", 0.0))))
   geoms = {}
   for uid in valid_seeds:
     u_mask = (ws == uid)
@@ -530,8 +531,9 @@ def load_geometry_for_unit(arg0_unit, arg1_geojson_cache, arg2_atlas_defacto_cac
 
 
 def main():
-  """CLI entrypoint tracing and rasterising a guided spec via Harbinger+VLM v5 without coarse manual cheating."""
-  parser = argparse.ArgumentParser(description="Guided historical subadmin polygon tracer and rasteriser (Trace v5).")
+  """CLI entrypoint tracing and rasterising guided specs (HGIS Tier-1, SVG Tier-2, or Harbinger.Segmentation Tier-3)."""
+  vge.assert_standardised_runtime()
+  parser = argparse.ArgumentParser(description="Guided historical subadmin polygon tracer and rasteriser (Protocol 8.0).")
   parser.add_argument("--region", required=True)
   parser.add_argument("--year", type=int, required=True)
   parser.add_argument("--spec", required=True)
@@ -540,7 +542,7 @@ def main():
   parser.add_argument("--out-meta", default="")
   parser.add_argument("--warped-plate", default="")
   parser.add_argument("--warped-meta", default="")
-  parser.add_argument("--trace-params", default="", help="Optional VLM-tuned trace_params.json controlling Harbinger/VLM segmentation.")
+  parser.add_argument("--trace-params", default="", help="Optional VLM-tuned harbinger_params.json / trace_params.json.")
   parser.add_argument("--out-calib", default="", help="Optional 4-panel VLM diagnostic calibration PNG path.")
   parser.add_argument("--out-report", default="", help="Optional symmetric trace QA JSON report path.")
   parser.add_argument("--allow-manual-polygon", action="store_true", default=False, help="Allow explicit_polygon on non-survey units when no watershed segmentation applies.")
@@ -549,6 +551,71 @@ def main():
 
   with open(args.spec, "r", encoding="utf-8-sig") as fh:
     spec = json.load(fh)
+
+  raw_units = spec.get("units", [])
+  modes_present = {str(u.get("mode") or "explicit_polygon").strip().lower() for u in raw_units}
+  w_png = args.warped_plate or spec.get("warped_plate", "")
+  w_meta = args.warped_meta or spec.get("warped_meta", "")
+
+  #Delegate Tier-2 svg_vector or Tier-3 harbinger_merge specs cleanly to Harbinger.Segmentation / SVG combiner
+  if "harbinger_merge" in modes_present or "svg_vector" in modes_present or spec.get("merge_map"):
+    import harbinger_segmenter as hseg
+    import harbinger_polygon_combiner as hcomb
+    import svg_vector_extractor as svgex
+
+    work_dir = os.path.join(os.path.dirname(os.path.abspath(args.out_geojson)), "_harbinger_work")
+    os.makedirs(work_dir, exist_ok=True)
+    acq_tier = "svg_vector" if ("svg_vector" in modes_present or spec.get("svg_path")) else "raster_traced"
+    atomic_npy = str(spec.get("atomic_id_npy") or "").strip()
+    if not atomic_npy or not os.path.exists(atomic_npy):
+      if acq_tier == "svg_vector":
+        svg_p = str(spec.get("svg_path") or "").strip()
+        s_res = svgex.extract_and_fuzz_svg(svg_p, w_png, w_meta, args.region, work_dir, arg5_options=spec.get("svg_options") or {})
+        atomic_npy = s_res["atomic_id_npy"]
+      else:
+        hp = {}
+        tp_p = args.trace_params or spec.get("harbinger_params") or spec.get("trace_params", "")
+        if tp_p and os.path.exists(tp_p):
+          with open(tp_p, "r", encoding="utf-8-sig") as fh:
+            hp = json.load(fh)
+        h_res = hseg.segment_warped_plate(w_png, w_meta, args.region, hp, work_dir)
+        atomic_npy = h_res["atomic_id_npy"]
+
+    merge_map_path = str(spec.get("merge_map") or "").strip()
+    if not merge_map_path:
+      merge_map_path = os.path.join(work_dir, f"unit_merge_map_{args.year}.json")
+      with open(merge_map_path, "w", encoding="utf-8") as fh:
+        json.dump({
+          "absorb_enclosed_specks_px": spec.get("absorb_enclosed_specks_px", 30),
+          "allow_peer_domain": spec.get("allow_peer_domain"),
+          "canonical_survey_lines": spec.get("canonical_survey_lines") or [],
+          "clip_to_domain_mask": spec.get("clip_to_domain_mask", True),
+          "has_unadministered_interior": spec.get("has_unadministered_interior", False),
+          "simplify_tol_deg": spec.get("simplify_tol_deg", 0.0),
+          "sources": spec.get("sources"),
+          "unadministered_interior_note": spec.get("unadministered_interior_note"),
+          "unassigned_segment_ids": spec.get("unassigned_segment_ids") or [],
+          "units": raw_units,
+        }, fh, indent=2)
+
+    ov_stem, _ = os.path.splitext(args.out_calib or args.out_geojson)
+    rep = hcomb.combine_atomic_polygons(
+      atomic_npy, w_png, w_meta, args.region, args.year, merge_map_path,
+      arg6_options={
+        "acquisition_tier": acq_tier,
+        "harbinger_params": args.trace_params or spec.get("harbinger_params") or spec.get("trace_params", ""),
+        "out_blind_overlay": f"{ov_stem}_blind_blend.png",
+        "out_geojson": args.out_geojson,
+        "out_meta": args.out_meta,
+        "out_raster": args.out_raster,
+        "out_report": args.out_report,
+        "out_zoom_crops": f"{ov_stem}_zoom_crops.png",
+      },
+    )
+    print(json.dumps(rep))
+    if args.strict and not rep.get("ok", True):
+      sys.exit(2)
+    return
 
   trace_params = {}
   tp_path = args.trace_params or spec.get("trace_params", "")

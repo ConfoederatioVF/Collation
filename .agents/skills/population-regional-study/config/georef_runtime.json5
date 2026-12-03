@@ -1,0 +1,21 @@
+{
+  // Standardised Python + CUDA runtime for deprojection, SVG vector extraction, and Harbinger.Segmentation
+  "version": "8.0",
+  "env_name": "sam_env",
+  "python_exe": "C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe",
+  "require_cuda": true,
+  "expected_gpu_hint": "RTX",
+  "required_packages": [
+    "torch",
+    "cv2",
+    "numpy",
+    "scipy",
+    "easyocr",
+    "shapely",
+    "pyproj",
+    "PIL",
+    "matplotlib",
+    "skimage",
+    "svgpathtools"
+  ]
+}

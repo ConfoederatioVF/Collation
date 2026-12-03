@@ -20,6 +20,7 @@ if TRACE_DIR not in sys.path:
 
 import viscount_subadmin_utils as vs_u  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
+import verify_georef_env as vge  # noqa: E402
 
 
 def _measure_segment_wobble(arg0_coords, arg1_axis_idx, arg2_val_idx, arg3_min_span=25, arg4_max_ptp=22.0):
@@ -338,9 +339,9 @@ def render_blind_blended_overlay(arg0_orig_rgb_u8, arg1_crop_ids, arg2_units, ar
 
   disp_w = float(cw)
   disp_h = float(ch) * px_aspect
-  scale_fig = max(1.0, min(14.0, max(disp_w, disp_h) / 95.0))
-  fig_w = max(6.5, scale_fig * (disp_w / max(disp_w, disp_h)) * 10.0)
-  fig_h = max(4.5, fig_w * (disp_h / max(1.0, disp_w)))
+  long_in = max(8.0, min(16.0, max(disp_w, disp_h) / 140.0))
+  fig_w = max(5.5, long_in * (disp_w / max(1.0, disp_w, disp_h)))
+  fig_h = max(4.5, long_in * (disp_h / max(1.0, disp_w, disp_h)))
   fig, ax = plt.subplots(1, 1, figsize=(fig_w, fig_h), dpi=150)
   ax.imshow(np.clip(blended, 0.0, 1.0), interpolation="nearest", aspect=px_aspect)
   for u in units:
@@ -358,6 +359,158 @@ def render_blind_blended_overlay(arg0_orig_rgb_u8, arg1_crop_ids, arg2_units, ar
   plt.tight_layout(pad=0.05)
   os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
   fig.savefig(out_path, bbox_inches="tight", pad_inches=0.04)
+  plt.close(fig)
+
+  #Return statement
+  return os.path.abspath(out_path)
+
+
+def render_zoom_crops(
+  arg0_orig_rgb_u8,
+  arg1_crop_ids,
+  arg2_units,
+  arg3_land_eval,
+  arg4_bbox_lonlat,
+  arg5_out_path,
+  arg6_n_crops=4,
+):
+  """Renders side-by-side (Base Raster | Blind Blended Overlay) high-DPI zoom crops on dense boundary junctions."""
+  #Convert from parameters
+  bbox_lonlat = arg4_bbox_lonlat
+  crop_ids = arg1_crop_ids
+  land_eval = arg3_land_eval
+  n_crops = max(1, min(6, int(arg6_n_crops)))
+  orig_u8 = arg0_orig_rgb_u8
+  out_path = str(arg5_out_path)
+  units = arg2_units or []
+
+  import math
+  import matplotlib
+  matplotlib.use("Agg")
+  import matplotlib.pyplot as plt
+
+  #Declare local instance variables.
+  ch, cw = crop_ids.shape[:2]
+  lat0, lat1 = float(bbox_lonlat[1]), float(bbox_lonlat[3])
+  mid_lat = 0.5 * (lat0 + lat1)
+  px_aspect = 1.0 / max(0.30, math.cos(math.radians(mid_lat)))
+  palette = [plt.cm.tab20(i % 20)[:3] for i in range(24)]
+
+  tint_rgb = np.zeros((ch, cw, 3), dtype=np.float32)
+  unit_names = {}
+  for u in units:
+    if u and u.get("id") is not None:
+      uid = int(u["id"])
+      unit_names[uid] = str(u.get("name") or uid)[:20]
+      tint_rgb[crop_ids == uid] = np.array(palette[uid % len(palette)][:3], dtype=np.float32)
+
+  orig_f = orig_u8.astype(np.float32) / 255.0
+  fg = crop_ids > 0
+  blended = orig_f.copy()
+  blended[fg] = 0.56 * orig_f[fg] + 0.44 * tint_rgb[fg]
+
+  b_r = (crop_ids[:, :-1] > 0) & (crop_ids[:, 1:] > 0) & (crop_ids[:, :-1] != crop_ids[:, 1:])
+  b_d = (crop_ids[:-1, :] > 0) & (crop_ids[1:, :] > 0) & (crop_ids[:-1, :] != crop_ids[1:, :])
+  b_out_r = (crop_ids[:, :-1] > 0) != (crop_ids[:, 1:] > 0)
+  b_out_d = (crop_ids[:-1, :] > 0) != (crop_ids[1:, :] > 0)
+  b_all = np.zeros((ch, cw), dtype=bool)
+  b_all[:, :-1] |= b_r | b_out_r
+  b_all[:-1, :] |= b_d | b_out_d
+
+  coast_1px = land_eval & (~(cv2.erode(land_eval.astype(np.uint8), np.ones((3, 3), dtype=np.uint8), iterations=1) > 0))
+  b_clean = b_all & (~coast_1px)
+  blended[b_clean] = np.array([0.85, 0.08, 0.08], dtype=np.float32)
+  blended[coast_1px] = np.array([0.08, 0.09, 0.12], dtype=np.float32)
+
+  #Function body — locate dense boundary junction windows with non-maximum suppression
+  win_h = max(48, min(ch, int(round(max(72.0, min(360.0, ch * 0.28))))))
+  win_w = max(48, min(cw, int(round(max(72.0, min(360.0, cw * 0.28))))))
+  step_y = max(16, win_h // 2)
+  step_x = max(16, win_w // 2)
+
+  cands = []
+  y_starts = list(range(0, max(1, ch - win_h + 1), step_y))
+  if y_starts[-1] != max(0, ch - win_h):
+    y_starts.append(max(0, ch - win_h))
+  x_starts = list(range(0, max(1, cw - win_w + 1), step_x))
+  if x_starts[-1] != max(0, cw - win_w):
+    x_starts.append(max(0, cw - win_w))
+
+  for y0 in y_starts:
+    y1 = min(ch, y0 + win_h)
+    for x0 in x_starts:
+      x1 = min(cw, x0 + win_w)
+      sub_b = b_clean[y0:y1, x0:x1]
+      sub_id = crop_ids[y0:y1, x0:x1]
+      u_ids = np.unique(sub_id[sub_id > 0])
+      b_cnt = int(np.count_nonzero(sub_b))
+      score = float(b_cnt) * (1.0 + 0.35 * float(len(u_ids)))
+      if b_cnt == 0:
+        score = 0.01 * float(len(u_ids))
+      cands.append((score, y0, y1, x0, x1, len(u_ids)))
+
+  cands.sort(key=lambda t: t[0], reverse=True)
+  selected = []
+  min_sep_y = max(12.0, 0.45 * float(win_h))
+  min_sep_x = max(12.0, 0.45 * float(win_w))
+  for item in cands:
+    _, y0, y1, x0, x1, _ = item
+    cy = 0.5 * (y0 + y1)
+    cx = 0.5 * (x0 + x1)
+    too_close = False
+    for _, sy0, sy1, sx0, sx1, _ in selected:
+      if abs(cy - 0.5 * (sy0 + sy1)) < min_sep_y and abs(cx - 0.5 * (sx0 + sx1)) < min_sep_x:
+        too_close = True
+        break
+    if not too_close:
+      selected.append(item)
+    if len(selected) >= n_crops:
+      break
+  if len(selected) < n_crops:
+    for item in cands:
+      if item not in selected:
+        selected.append(item)
+      if len(selected) >= n_crops:
+        break
+
+  n_rows = max(1, len(selected))
+  fig_w = 12.0
+  row_h = max(2.6, min(4.2, 5.2 * (float(win_h) * px_aspect / max(1.0, float(win_w)))))
+  fig, axes = plt.subplots(n_rows, 2, figsize=(fig_w, row_h * n_rows), dpi=180, squeeze=False)
+  for ri, (_, y0, y1, x0, x1, n_u) in enumerate(selected):
+    ax_l = axes[ri, 0]
+    ax_r = axes[ri, 1]
+    ax_l.imshow(orig_u8[y0:y1, x0:x1], interpolation="nearest", aspect=px_aspect)
+    ax_l.set_title(f"Zoom {ri + 1} [{y0}:{y1}, {x0}:{x1}] Base Raster", fontsize=8.5, pad=3)
+    ax_l.axis("off")
+
+    ax_r.imshow(np.clip(blended[y0:y1, x0:x1], 0.0, 1.0), interpolation="nearest", aspect=px_aspect)
+    ax_r.set_title(f"Zoom {ri + 1} Blind Overlay ({n_u} units)", fontsize=8.5, pad=3)
+    sub_ids = crop_ids[y0:y1, x0:x1]
+    for uid in np.unique(sub_ids):
+      if uid <= 0:
+        continue
+      lys, lxs = np.where(sub_ids == uid)
+      if len(lys) < 16:
+        continue
+      lcy, lcx = float(np.median(lys)), float(np.median(lxs))
+      if sub_ids[int(round(lcy)), int(round(lcx))] != uid:
+        lcy, lcx = float(lys[len(lys) // 2]), float(lxs[len(lxs) // 2])
+      ax_r.text(
+        lcx,
+        lcy,
+        unit_names.get(int(uid), str(uid)),
+        fontsize=6.0,
+        color="#111111",
+        ha="center",
+        va="center",
+        bbox=dict(boxstyle="round,pad=0.12", fc="white", ec="#64748b", alpha=0.82, lw=0.35),
+      )
+    ax_r.axis("off")
+
+  plt.tight_layout(pad=0.35)
+  os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+  fig.savefig(out_path, bbox_inches="tight", pad_inches=0.05)
   plt.close(fig)
 
   #Return statement
@@ -476,13 +629,17 @@ def render_three_panel_overlay(
   )
   ov_stem, ov_ext = os.path.splitext(arg6_out_overlay)
   blind_out = f"{ov_stem}_blind_blend{ov_ext or '.png'}"
+  zoom_out = f"{ov_stem}_zoom_crops{ov_ext or '.png'}"
   blind_abs = render_blind_blended_overlay(warped_u8, crop_eval, units, land_eval, bbox_lonlat, blind_out)
+  zoom_abs = render_zoom_crops(warped_u8, crop_eval, units, land_eval, bbox_lonlat, zoom_out, arg6_n_crops=4)
   native_ratio = float(wmeta.get("native_src_px_per_grid_px") or scale)
   req_native_min = min(4, max(2, int(round(native_ratio)))) if native_ratio >= 1.5 else 1
   u_list_chk = [u for u in units if u and u.get("id") not in (None, 0)]
   all_straight = len(u_list_chk) > 0 and all(bool(u.get("is_survey_border") or u.get("is_historically_straight_parallel")) for u in u_list_chk)
   qa_met["survey_straight_only"] = all_straight
   qa_met["blind_overlay_png"] = blind_abs
+  qa_met["zoom_crops_png"] = zoom_abs
+  qa_met["harbinger_engine"] = "harbinger_segmentation_cv"
   qa_met["native_hr_resolution"] = [int(target_w), int(target_h)]
   qa_met["native_src_px_per_grid_px"] = round(native_ratio, 3)
   qa_met["native_resolution_normalised"] = bool(scale >= req_native_min or all_straight or max(target_w, target_h) >= 2200)
@@ -512,6 +669,7 @@ def render_three_panel_overlay(
 
 def main():
   """CLI entrypoint rendering clean QA PNG and 4-panel Trace v5 diagnostic + symmetric report."""
+  vge.assert_standardised_runtime()
   parser = argparse.ArgumentParser(description="Render clean QA visual and 4-panel Harbinger+VLM Trace v5 diagnostic.")
   parser.add_argument("--region", required=True)
   parser.add_argument("--year", type=int, required=True)
@@ -578,6 +736,7 @@ def main():
     "trace_precision_3px": qa_met.get("trace_precision_3px"),
     "trace_recall_3px": qa_met.get("trace_recall_3px"),
     "worst_tile_recall_3px": qa_met.get("worst_tile_recall_3px"),
+    "zoom_crops_png": qa_met.get("zoom_crops_png"),
   }))
   if args.strict and args.out_report and not qa_met.get("ok", True):
     sys.exit(2)

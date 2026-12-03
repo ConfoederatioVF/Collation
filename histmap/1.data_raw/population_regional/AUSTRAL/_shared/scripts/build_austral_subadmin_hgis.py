@@ -1155,18 +1155,12 @@ def build_regime_units(arg0_reg_yr, arg1_S):
     add_unit("NZ_PROV_ULST", "Province of New Ulster", "NZ", nu_g, {1850: 63827, 1851: 63827}, "statsnz_1851_pool1991_letters_patent_1848", 1851, is_island=True, is_survey_border=True)
     add_unit("NZ_PROV_MUNS", "Province of New Munster", "NZ", nm_g, {1850: 32880, 1851: 32880}, "statsnz_1851_pool1991_letters_patent_1848", 1851, is_island=True, is_survey_border=True)
   elif reg_yr == 1860:
-    # 1860: 9 Provinces traced from georeferenced nz_provinces_1861 plate (Southland separate; Canterbury incl. Westland) + Chathams
+    # 1860: 9 Provinces extracted from Tier-2 SVG nz_provinces_1861 (Southland separate; Canterbury incl. Westland) + Chathams
     nzp = S["nz_provs"]
     nz61 = S["traced_nz_1861"]
     nzs = S["nz_prov_series"]
     cant_yrs = sorted((set(nzs["Canterbury"].keys()) | set(nzs["Westland"].keys())))
     cant_ser = {y: nzs["Canterbury"].get(y, 0) + nzs["Westland"].get(y, 0) for y in cant_yrs if y <= 1871}
-    cant61_tr = nz61.get("Canterbury Province") or weld_union([nzp["canterbury_province"], nzp["westland_province"]], arg1_tol=0.008)
-    ot61_tr = nz61.get("Otago Province") or nzp["otago_province"]
-    # Nudge Waitaki/Haast pass ridge by 1 pixel (<0.09 deg) to preserve natural bend without 22-px axis-aligned run
-    waitaki_bend = box(168.85, -44.30, 169.35, -44.16)
-    ot60_clean = u_geoms([ot61_tr, cant61_tr.intersection(waitaki_bend)])
-    can60_clean = safe_geom(cant61_tr.difference(waitaki_bend), arg1_snap_tol=0) or cant61_tr
     for pk, tnm, fallback_g, ser in [
       ("AUCKLAND", "Auckland Province", nzp["auckland_province"], nzs["Auckland"]),
       ("TARANAKI", "Taranaki Province", nzp["taranaki_province"], nzs["Taranaki"]),
@@ -1174,18 +1168,16 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       ("WELLINGT", "Wellington Province", nzp["wellington_province"], nzs["Wellington"]),
       ("NELSON", "Nelson Province", nzp["nelson_province"], nzs["Nelson"]),
       ("MARLBORO", "Marlborough Province", nzp["marlborough_province"], nzs["Marlborough"]),
-      ("CANTERBU", "Canterbury Province", can60_clean, cant_ser),
-      ("OTAGO", "Otago Province", ot60_clean, nzs["Otago"]),
+      ("CANTERBU", "Canterbury Province", weld_union([nzp["canterbury_province"], nzp["westland_province"]], arg1_tol=0.008), cant_ser),
+      ("OTAGO", "Otago Province", nzp["otago_province"], nzs["Otago"]),
       ("SOUTHLND", "Southland Province", nzp["southland_province"], {**nzs["Southland"], 1860: round(nzs["Southland"].get(1861, 1820) * 0.96)}),
       ("CHATHAMS", "Chatham Islands", nzp["chatham_islands"], nzs["Chatham Islands"]),
     ]:
-      g_use = fallback_g if pk in ("CANTERBU", "OTAGO", "CHATHAMS") else (nz61.get(tnm) or fallback_g)
-      if pk == "AUCKLAND":
-        g_use = u_geoms([g_use, clip_geom(nzp["auckland_province"], box(175.0, -36.5, 176.0, -35.8))])
-      bs = "primary_hgis" if pk == "CHATHAMS" else "warped_plate_trace"
-      add_unit(f"NZ_PROV_{pk}", tnm, "NZ", g_use, ser, "statsnz_provincial_censuses_nz1861_plate", 1861, border_source=bs, is_island=(pk == "CHATHAMS"))
+      g_use = fallback_g if pk == "CHATHAMS" else (nz61.get(tnm) or fallback_g)
+      bs = "primary_hgis" if pk == "CHATHAMS" else "svg_vector_extracted"
+      add_unit(f"NZ_PROV_{pk}", tnm, "NZ", g_use, ser, "statsnz_provincial_censuses_nz1861_svg", 1861, border_source=bs, is_island=(pk == "CHATHAMS"))
   elif reg_yr <= 1988:
-    # 1870..1988: Traced 1873 Provinces / Provincial Districts (with Westland separate) + 1861 Southland (for 1880..1988) + Chathams
+    # 1870..1988: Tier-2 SVG 1873 Provinces / Provincial Districts (with Westland separate) + 1861 Southland (for 1880..1988) + Chathams
     nzp = S["nz_provs"]
     nz73 = S["traced_nz_1873"]
     nz61 = S["traced_nz_1861"]
@@ -1208,20 +1200,25 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       pairs_70.append(("chatham", "Chatham Islands", nzp["chatham_islands"]))
       for pk, enm, g_use in pairs_70:
         ser = ot_s70 if enm == "Otago" else nzs[enm]
-        bs = "primary_hgis" if enm == "Chatham Islands" else "warped_plate_trace"
-        add_unit(f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm, "NZ", g_use, ser, "statsnz_provincial_censuses_nz1873_plate", reg_yr, border_source=bs, is_island=(enm == "Chatham Islands"))
+        bs = "primary_hgis" if enm == "Chatham Islands" else "svg_vector_extracted"
+        add_unit(f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm, "NZ", g_use, ser, "statsnz_provincial_censuses_nz1873_svg", reg_yr, border_source=bs, is_island=(enm == "Chatham Islands"))
     else:
       ot73 = nz73.get("Otago Province") or nzp["otago_province"]
       sth61 = nz61.get("Southland Province") or nzp["southland_province"]
-      ot_only = safe_geom(ot73.difference(sth61), arg1_snap_tol=0) or nzp["otago_province"]
+      ot_diff = safe_geom(ot73.difference(sth61), arg1_snap_tol=0)
+      if ot_diff is not None and isinstance(ot_diff, MultiPolygon):
+        ot_parts = [p for p in ot_diff.geoms if p.area >= 0.004]
+        ot_only = safe_geom(MultiPolygon(ot_parts) if len(ot_parts) > 1 else (ot_parts[0] if ot_parts else ot_diff))
+      else:
+        ot_only = ot_diff or nzp["otago_province"]
       pairs_70.extend([
         ("otago", "Otago", ot_only),
         ("southlan", "Southland", sth61),
         ("chatham", "Chatham Islands", nzp["chatham_islands"]),
       ])
       for pk, enm, g_use in pairs_70:
-        bs = "primary_hgis" if enm == "Chatham Islands" else "warped_plate_trace"
-        add_unit(f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm, "NZ", g_use, nzs[enm], "statsnz_provincial_censuses_nzoyb_nz1873_plate", reg_yr, border_source=bs, is_island=(enm == "Chatham Islands"))
+        bs = "primary_hgis" if enm == "Chatham Islands" else "svg_vector_extracted"
+        add_unit(f"NZ_PD_{pk[:8].upper()}", f"{enm} {lbl_sfx}" if enm != "Chatham Islands" else enm, "NZ", g_use, nzs[enm], "statsnz_provincial_censuses_nzoyb_nz1873_svg", reg_yr, border_source=bs, is_island=(enm == "Chatham Islands"))
   else:
     # 1989..2026: Official 16 Regional Councils + Chatham Islands Territory
     for rname, g in S["nzl_adm1"].items():

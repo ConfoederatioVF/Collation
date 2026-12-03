@@ -106,12 +106,12 @@ let path = require("node:path");
         }
         if (tool_name === "run_command") {
           let cmd = String(tool_args.CommandLine || "");
-          let is_allowed_cmd = /audit_areal_masks\.js|inspect_subadmin_summary\.js|viscount_subadmin_controller\.js\s+--(?:approve|reject|record-plate-audit)|^(?:\s*(?:Get-ChildItem|dir|ls)\b)/i.test(cmd);
+          let is_allowed_cmd = /audit_areal_masks\.js|inspect_subadmin_summary\.js|verify_georef_env\.py|viscount_subadmin_controller\.js\s+--(?:approve|reject|record-plate-audit)|^(?:\s*(?:Get-ChildItem|dir|ls)\b)/i.test(cmd);
           let has_shell_write = />\s*[^&|]|Set-Content|Out-File|Add-Content|Remove-Item|Move-Item|Copy-Item|\b(?:rm|mv|cp)\b|python\s+-c|node\s+-e/i.test(cmd);
           if (!is_allowed_cmd || has_shell_write) {
             return {
               decision: "deny",
-              reason: "Viscount subadmin auditor run_command is restricted to read-only directory listings, audit_areal_masks.js, inspect_subadmin_summary.js, and viscount_subadmin_controller.js --approve/--reject/--record-plate-audit."
+              reason: "Viscount subadmin auditor run_command is restricted to read-only directory listings, verify_georef_env.py, audit_areal_masks.js, inspect_subadmin_summary.js, and viscount_subadmin_controller.js --approve/--reject/--record-plate-audit."
             };
           }
         }
@@ -119,25 +119,25 @@ let path = require("node:path");
         if (tool_name === "write_file" || tool_name === "edit_file") {
           let raw_path = String(tool_args.Path || tool_args.path || "");
           let norm = path.resolve(raw_path).replace(/\\/g, "/").toLowerCase();
-          if (norm.includes("subadmin_stop_hooks/") || norm.includes("subadmin_audit_signoff.json")) {
+          if (norm.includes("subadmin_stop_hooks/") || norm.includes("subadmin_audit_signoff.json") || norm.includes("georef_runtime.json5")) {
             return {
               decision: "deny",
-              reason: "Worker cannot modify subadmin_stop_hooks locks or auditor signoff files."
+              reason: "Worker cannot modify subadmin_stop_hooks locks, auditor signoff files, or georef_runtime.json5."
             };
           }
         }
         if (tool_name === "run_command") {
           let cmd = String(tool_args.CommandLine || "");
-          if (/viscount_subadmin_controller\.js.*--(?:approve|reject|orchestrator-approve|record-plate-audit|record-harbinger-converged|bind-auditor|init-master|init-region|invalidate-region|set-stop-order|set-waiting|lift-master-hook|record-final-audit|record-nwm-verify)/i.test(cmd)) {
+          if (/viscount_subadmin_controller\.js.*--(?:approve|reject|orchestrator-approve|record-plate-audit|record-env-verified|record-harbinger-smoke|reset-all-for-reaudit|bind-auditor|init-master|init-region|invalidate-region|set-stop-order|set-waiting|lift-master-hook|record-final-audit|record-nwm-verify)/i.test(cmd)) {
             return {
               decision: "deny",
               reason: "Worker cannot call privileged auditor/orchestrator flags on viscount_subadmin_controller.js; coordinate per-plate passes with peer auditor via send_message and use --submit-for-audit only."
             };
           }
-          if (/subadmin_audit_signoff\.json|MASTER_ORCHESTRATOR\.lock\.json/i.test(cmd)) {
+          if (/subadmin_audit_signoff\.json|MASTER_ORCHESTRATOR\.lock\.json|georef_runtime\.json5/i.test(cmd)) {
             return {
               decision: "deny",
-              reason: "Worker cannot mutate signoff or master lock files via shell."
+              reason: "Worker cannot mutate signoff, georef_runtime.json5, or master lock files via shell."
             };
           }
         }

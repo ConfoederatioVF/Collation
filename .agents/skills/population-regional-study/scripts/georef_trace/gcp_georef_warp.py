@@ -34,6 +34,11 @@ from scipy import ndimage
 from scipy.interpolate import RBFInterpolator, RectBivariateSpline
 from skimage.morphology import skeletonize
 
+TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
+if TRACE_DIR not in sys.path:
+  sys.path.insert(0, TRACE_DIR)
+import verify_georef_env as vge  # noqa: E402
+
 GRID_W = 4320
 GRID_H = 2160
 GRATICULE_LABEL_RE = re.compile(r"^(?:grat|grid|sh_\d|\d+[ns][_-]\d+[ew])", re.IGNORECASE)
@@ -686,7 +691,25 @@ def masks_from_map_xy(arg0_ocean_src, arg1_river_src, arg2_frame_excl_src, arg3_
   frame_excl_w = cv2.remap(arg2_frame_excl_src.astype(np.uint8), arg4_map_x, arg5_map_y, interpolation=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
   box_excl_w = cv2.remap(arg3_box_excl_src.astype(np.uint8), arg4_map_x, arg5_map_y, interpolation=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
   excl_w = frame_excl_w | box_excl_w
-  river_w = cv2.remap(arg1_river_src.astype(np.uint8), arg4_map_x, arg5_map_y, interpolation=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
+  if np.any(arg1_river_src):
+    rv_u8 = arg1_river_src.astype(np.uint8)
+    vx_r = (arg4_map_x[:, :-1] >= 0.0) & (arg4_map_x[:, :-1] < src_w - 1) & (arg4_map_x[:, 1:] >= 0.0) & (arg4_map_x[:, 1:] < src_w - 1)
+    vy_r = (arg5_map_y[:-1, :] >= 0.0) & (arg5_map_y[:-1, :] < src_h - 1) & (arg5_map_y[1:, :] >= 0.0) & (arg5_map_y[1:, :] < src_h - 1)
+    r_steps = []
+    if np.any(vx_r):
+      r_steps.append(np.abs(np.diff(arg4_map_x, axis=1))[vx_r])
+    if np.any(vy_r):
+      r_steps.append(np.abs(np.diff(arg5_map_y, axis=0))[vy_r])
+    src_step = float(np.median(np.concatenate(r_steps))) if r_steps else 1.0
+    if src_step > 1.35:
+      rad = max(1, min(16, int(math.ceil(0.72 * src_step))))
+      k_rv = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * rad + 1, 2 * rad + 1))
+      rv_u8 = cv2.dilate(rv_u8, k_rv)
+    river_w = cv2.remap(rv_u8, arg4_map_x, arg5_map_y, interpolation=cv2.INTER_NEAREST, borderMode=cv2.BORDER_CONSTANT, borderValue=0) > 0
+    if src_step > 1.35 and np.any(river_w):
+      river_w = skeletonize(river_w)
+  else:
+    river_w = np.zeros((ch, cw), dtype=bool)
 
   valid_mask = (arg4_map_x >= 1.0) & (arg4_map_x <= src_w - 2.0) & (arg5_map_y >= 1.0) & (arg5_map_y <= src_h - 2.0)
   eroded_valid = ndimage.binary_erosion(valid_mask, iterations=5)
@@ -2370,14 +2393,25 @@ def save_highres_warped_plate(arg0_img_rgb, arg1_map_x, arg2_map_y, arg3_out_war
   all_steps = np.concatenate(samples) if samples else np.empty((0,), dtype=np.float32)
   src_scale = float(np.median(all_steps)) if all_steps.size >= 16 else 1.0
 
-  native_s = max(1, int(round(src_scale)))
+  native_s = max(2, int(round(src_scale)))
   if req_scale <= 0:
     s = min(16, native_s)
   else:
-    s = max(1, min(16, req_scale, native_s))
+    s = max(1, min(16, req_scale))
+  stem, ext = os.path.splitext(out_warped)
+  wf_path = f"{stem}_warp_field.npz"
+  os.makedirs(os.path.dirname(os.path.abspath(wf_path)), exist_ok=True)
   while s > 1 and max(ch * s, cw * s) > 2400:
     s -= 1
   if s <= 1:
+    np.savez_compressed(
+      wf_path,
+      map_x=map_x.astype(np.float32),
+      map_y=map_y.astype(np.float32),
+      scale=np.int32(1),
+      src_w=np.int32(src_w),
+      src_h=np.int32(src_h),
+    )
     #Return statement
     if return_info:
       return {
@@ -2387,11 +2421,32 @@ def save_highres_warped_plate(arg0_img_rgb, arg1_map_x, arg2_map_y, arg3_out_war
         "hr_width_px": int(cw),
         "native_resolution_normalised": bool(native_s <= 1),
         "native_src_px_per_grid_px": round(src_scale, 3),
+        "warp_field_path": os.path.abspath(wf_path),
       }
     return None, 1
 
   valid_lr = (map_x >= 0.0) & (map_y >= 0.0) & (map_x < float(src_w)) & (map_y < float(src_h))
+  if np.any(valid_lr):
+    nl_v, lbl_v, st_v, _ = cv2.connectedComponentsWithStats(valid_lr.astype(np.uint8), connectivity=8)
+    if nl_v > 2:
+      v_areas = st_v[1:, cv2.CC_STAT_AREA]
+      max_va = int(np.max(v_areas))
+      keep_v = np.zeros(nl_v, dtype=bool)
+      for ci in range(1, nl_v):
+        cx, cy, cw_c, ch_c, ca = [int(v) for v in st_v[ci, :5]]
+        touches_edge = (cx <= 1) or (cy <= 1) or ((cx + cw_c) >= (cw - 1)) or ((cy + ch_c) >= (ch - 1))
+        if ca >= max(16, int(0.02 * max_va)) or (not touches_edge and min(cw_c, ch_c) > 4):
+          keep_v[ci] = True
+      valid_lr = keep_v[lbl_v]
   if not np.any(valid_lr):
+    np.savez_compressed(
+      wf_path,
+      map_x=map_x.astype(np.float32),
+      map_y=map_y.astype(np.float32),
+      scale=np.int32(1),
+      src_w=np.int32(src_w),
+      src_h=np.int32(src_h),
+    )
     #Return statement
     if return_info:
       return {
@@ -2401,6 +2456,7 @@ def save_highres_warped_plate(arg0_img_rgb, arg1_map_x, arg2_map_y, arg3_out_war
         "hr_width_px": int(cw),
         "native_resolution_normalised": False,
         "native_src_px_per_grid_px": round(src_scale, 3),
+        "warp_field_path": os.path.abspath(wf_path),
       }
     return None, 1
 
@@ -2415,9 +2471,16 @@ def save_highres_warped_plate(arg0_img_rgb, arg1_map_x, arg2_map_y, arg3_out_war
   hr_valid = cv2.resize(valid_lr.astype(np.uint8), (hr_w, hr_h), interpolation=cv2.INTER_NEAREST) > 0
   hr_mx[~hr_valid] = -999.0
   hr_my[~hr_valid] = -999.0
+  np.savez_compressed(
+    wf_path,
+    map_x=hr_mx.astype(np.float32),
+    map_y=hr_my.astype(np.float32),
+    scale=np.int32(s),
+    src_w=np.int32(src_w),
+    src_h=np.int32(src_h),
+  )
 
   hr_rgb = warp_rgb_preserving_thin_lines(img_rgb, hr_mx, hr_my)
-  stem, ext = os.path.splitext(out_warped)
   hr_path = f"{stem}_hr{ext}"
   os.makedirs(os.path.dirname(os.path.abspath(hr_path)), exist_ok=True)
   Image.fromarray(hr_rgb, mode="RGB").save(hr_path, compress_level=1)
@@ -2431,6 +2494,7 @@ def save_highres_warped_plate(arg0_img_rgb, arg1_map_x, arg2_map_y, arg3_out_war
       "hr_width_px": int(hr_w),
       "native_resolution_normalised": True,
       "native_src_px_per_grid_px": round(src_scale, 3),
+      "warp_field_path": os.path.abspath(wf_path),
     }
   return os.path.abspath(hr_path), int(s)
 
@@ -2502,6 +2566,7 @@ def warp_rgb_preserving_thin_lines(arg0_img_rgb, arg1_map_x, arg2_map_y):
 
 def main():
   """CLI entrypoint for VLM-driven dense binary coastline georeferencing & partition verification."""
+  vge.assert_standardised_runtime()
   parser = argparse.ArgumentParser(description="Warp historical plate to SVEA WGS84 grid via VLM-tuned dense binary coastline matching.")
   parser.add_argument("--image", required=True, help="Input historical plate PNG/JPG path.")
   parser.add_argument("--gcps", required=True, help="JSON file with plate_id, year, and >=8 gcps.")
@@ -2843,6 +2908,7 @@ def main():
     "per_method_loo_rms": per_method_loo,
     "plate_id": plate_id,
     "source_image": os.path.abspath(args.image),
+    "warp_field_path": hr_info.get("warp_field_path"),
     "water_params_path": os.path.abspath(water_params_out),
     "width_px": cw,
     "year": gcp_doc.get("year") if isinstance(gcp_doc, dict) else None,
@@ -2894,6 +2960,7 @@ def main():
         "ok": pr["ok"],
         "piece_id": pr["id"],
         "plate_id": f"{plate_id}::{pr['id']}",
+        "warp_field_path": p_hr_info.get("warp_field_path"),
         "width_px": int(pc1 - pc0),
       }
       if pr["antimeridian_unwrapped"] and pc0 < GRID_W < pc1:

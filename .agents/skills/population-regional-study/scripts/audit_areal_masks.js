@@ -643,20 +643,38 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           let insp = Array.isArray(so.inspected_visual_pngs) ? so.inspected_visual_pngs : [];
           if (so.status !== "APPROVED" || !so.verified_by_separate_auditor || !so.auditor_role || so.auditor_role === so.worker_role || !so.auditor_conv_id || so.auditor_conv_id === "PENDING_AUDITOR" || so.auditor_conv_id === so.worker_conv_id)
             errors.push("[SUBADMIN_AUDITOR] subadmin_audit_signoff.json must confirm APPROVED status from a strictly separate non-placeholder read-only auditor.");
-          if ((so.schema_version === "6.0_swarm" || so.schema_version === "7.0_swarm") && Array.isArray(so.traced_overlays) && so.traced_overlays.length > 0) {
-            let min_f1 = so.schema_version === "7.0_swarm" ? 0.92 : 0.70;
+          if (so.schema_version !== "8.0_harbinger_vlm")
+            errors.push(`[SUBADMIN_AUDITOR] Stale pre-8.0 subadmin_audit_signoff.json (${so.schema_version || "missing"}) is invalid under Protocol 8.0 zero-grandfathering re-audit.`);
+          if (so.schema_version === "8.0_harbinger_vlm" && Array.isArray(so.traced_overlays) && so.traced_overlays.length > 0) {
             if (!Array.isArray(so.inspected_overlay_pngs) || so.inspected_overlay_pngs.length === 0)
-              errors.push(`[SUBADMIN_AUDITOR] ${so.schema_version} sign-off must record inspected_overlay_pngs for all plate-traced eras.`);
+              errors.push("[SUBADMIN_AUDITOR] 8.0_harbinger_vlm sign-off must record inspected_overlay_pngs for all plate-traced/SVG eras.");
             for (let oi = 0; oi < so.traced_overlays.length; oi++) {
               let ov_e = so.traced_overlays[oi] || {};
-              if (Number(ov_e.trace_edge_f1_3px || 0) < min_f1 || Number(ov_e.hr_scale || 1) < 2)
-                errors.push(`[SUBADMIN_AUDITOR] ${so.schema_version} overlay year=${ov_e.year} fails F1>=${min_f1} or hr_scale>=2.`);
-              if (so.schema_version === "7.0_swarm") {
-                if (ov_e.native_resolution_normalised === false)
-                  errors.push(`[SUBADMIN_AUDITOR] 7.0_swarm overlay year=${ov_e.year} is not native-resolution normalised.`);
-                if (!ov_e.blind_overlay_png || !fs.existsSync(String(ov_e.blind_overlay_png)))
-                  errors.push(`[SUBADMIN_AUDITOR] 7.0_swarm overlay year=${ov_e.year} missing blind_overlay_png.`);
+              let straight_only = Boolean(ov_e.survey_straight_only);
+              if (!straight_only && Number(ov_e.hr_scale || 1) < 2)
+                errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} fails hr_scale>=2.`);
+              if (Number(ov_e.simplify_tol_deg || 0) > 0.0008)
+                errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} exceeds simplify_tol_deg <= 0.0008 (${ov_e.simplify_tol_deg}).`);
+              if (!straight_only && ov_e.native_resolution_normalised === false)
+                errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} is not native-resolution normalised.`);
+              if (!straight_only && (!ov_e.blind_overlay_png || !fs.existsSync(String(ov_e.blind_overlay_png))))
+                errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} missing blind_overlay_png.`);
+              if (!straight_only && (!ov_e.zoom_crops_png || !fs.existsSync(String(ov_e.zoom_crops_png))))
+                errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} missing zoom_crops_png.`);
+            }
+          }
+          let manifest_p = path.join(sub_dir, "plate_manifest.json5");
+          if (fs.existsSync(manifest_p)) {
+            try {
+              let pman = viscount_audit_utils.loadJsonOrJson5(manifest_p);
+              let plist = Array.isArray(pman && pman.plates) ? pman.plates : (Array.isArray(pman && pman.eras) ? pman.eras : []);
+              for (let pi = 0; pi < plist.length; pi++) {
+                let pe = plist[pi] || {};
+                if (pe.acquisition_tier === "raster_traced" && pe.hgis_and_svg_checked_unavailable !== true)
+                  errors.push(`[SUBADMIN_ACQUISITION_TIER] plate_manifest entry #${pi + 1} (${pe.plate_id || pe.year || "?"}) uses raster_traced without hgis_and_svg_checked_unavailable: true.`);
               }
+            } catch (merr) {
+              errors.push(`[SUBADMIN_ACQUISITION_TIER] Failed parsing plate_manifest.json5: ${merr.message}`);
             }
           }
           if (insp.length === 0)

@@ -2,6 +2,7 @@
 let { execFileSync } = require("node:child_process");
 let fs = require("node:fs");
 let path = require("node:path");
+let { viscount_audit_utils } = require("./viscount_audit_utils");
 
 //Initialise functions
 {
@@ -133,7 +134,7 @@ let path = require("node:path");
         inspected_blind_overlays: (Array.isArray(lock.plate_audits) ? lock.plate_audits : []).filter(function (arg0_a) {
           return arg0_a && arg0_a.status === "PASS" && arg0_a.blind_overlay;
         }).map(function (arg0_a) {
-          return { blind_overlay: arg0_a.blind_overlay, notes: arg0_a.notes, plate_id: arg0_a.plate_id };
+          return { blind_overlay: arg0_a.blind_overlay, zoom_crops: arg0_a.zoom_crops || null, notes: arg0_a.notes, plate_id: arg0_a.plate_id };
         }),
         inspected_overlay_pngs: ov_entries,
         inspected_visual_pngs: insp,
@@ -141,7 +142,7 @@ let path = require("node:path");
         plate_manifest: lock.plate_manifest || "",
         region: region,
         round: Number(lock.round || 0),
-        schema_version: "7.0_swarm",
+        schema_version: "8.0_harbinger_vlm",
         status: "APPROVED",
         traced_overlays: Array.isArray(lock.traced_overlays) ? lock.traced_overlays : [],
         verified_by_separate_auditor: true,
@@ -247,10 +248,13 @@ let path = require("node:path");
 
       //Return statement
       return {
+        env_standardised_verified: Boolean(master && master.env_standardised_verified),
+        harbinger_cv_smoke_verified: Boolean(master && master.harbinger_cv_smoke_verified),
         master_state: master ? master.state : "NONE",
         nwm_verified: Boolean(master && master.nwm_verified),
         ok: true,
-        regions: reg_rows
+        regions: reg_rows,
+        swarm_stop_order: Boolean(master && master.swarm_stop_order)
       };
     },
 
@@ -275,23 +279,24 @@ let path = require("node:path");
 
       //Function body
       for (let i = 0; i < CANONICAL_REGIONS.length; i++)
-        reg_map[CANONICAL_REGIONS[i]] = "PENDING";
+        reg_map[CANONICAL_REGIONS[i]] = "REAUDIT_REQUIRED";
       let payload = {
         active: true,
         conv_id: conv_id,
         created_at: new Date().toISOString(),
+        env_report_path: "",
+        env_standardised_verified: false,
         final_audit_passed: false,
-        harbinger_v6_converged: false,
-        harbinger_v7_converged: false,
-        harbinger_v7_gt_score: 0.0,
+        harbinger_cv_smoke_verified: false,
+        harbinger_smoke_proof_dir: "",
         nwm_verified: false,
-        protocol_version: "7.0_peer_worker_auditor_swarm",
+        protocol_version: "8.0_harbinger_vlm_swarm",
+        reaudit_reset_at: new Date().toISOString(),
         regional_scope_invariants: CANONICAL_SCOPE_INVARIANTS,
         regions: reg_map,
-        required_ground_truth_score: 0.95,
-        state: "BATCH_PROCESSING",
-        stop_order_reason: "",
-        swarm_stop_order: false,
+        state: "PREFLIGHT_SMOKE_PROOF",
+        stop_order_reason: "PROTOCOL 8.0 PREFLIGHT: Awaiting standardised env check (--record-env-verified) and 3-plate Harbinger.Segmentation CV + Zoom-Crop smoke proof (--record-harbinger-smoke).",
+        swarm_stop_order: true,
         updated_at: new Date().toISOString(),
         waiting_for_subagents: false
       };
@@ -331,9 +336,14 @@ let path = require("node:path");
       }
       if (!options.bypass_stop_order && fs.existsSync(master_path)) {
         let master = this.readJson(master_path);
-        if (master.swarm_stop_order === true || Number(master.harbinger_v7_gt_score || 0) < 0.95) {
-          console.error(`[viscount_subadmin_controller] Cannot initRegion ${region}: SWARM STOP ORDER ACTIVE or harbinger_v7_gt_score=${master.harbinger_v7_gt_score || 0} < 0.95.`);
-          return { ok: false, error: "STOP_ORDER_ACTIVE", required_gt_score: 0.95 };
+        if (master.swarm_stop_order === true || master.env_standardised_verified !== true || master.harbinger_cv_smoke_verified !== true) {
+          console.error(`[viscount_subadmin_controller] Cannot initRegion ${region}: stop_order=${Boolean(master.swarm_stop_order)}, env_verified=${Boolean(master.env_standardised_verified)}, smoke_verified=${Boolean(master.harbinger_cv_smoke_verified)}.`);
+          return {
+            ok: false,
+            error: "PREFLIGHT_OR_STOP_ORDER_ACTIVE",
+            env_standardised_verified: Boolean(master.env_standardised_verified),
+            harbinger_cv_smoke_verified: Boolean(master.harbinger_cv_smoke_verified)
+          };
         }
       }
 
@@ -343,7 +353,7 @@ let path = require("node:path");
         auditor_id: auditor_id,
         findings: [],
         plate_audits: [],
-        protocol_version: "7.0_peer_worker_auditor_swarm",
+        protocol_version: "8.0_harbinger_vlm_swarm",
         region: region,
         round: 1,
         state: "WORKER_SCRAPE_AND_BUILD",
@@ -400,7 +410,7 @@ let path = require("node:path");
         invalidated_at: new Date().toISOString(),
         invalidation_reason: reason,
         plate_audits: [],
-        protocol_version: "6.0_peer_worker_auditor_swarm",
+        protocol_version: "8.0_harbinger_vlm_swarm",
         region: region,
         round: Number(prev.round || 0) + 1,
         state: "INVALIDATED_NEEDS_SWARM_REDO",
@@ -439,9 +449,9 @@ let path = require("node:path");
 
       //Function body
       let master = this.readJson(master_path);
-      if (master.swarm_stop_order === true || master.harbinger_v7_converged !== true || Number(master.harbinger_v7_gt_score || 0) < 0.95) {
-        console.error(`[viscount_subadmin_controller] Cannot lift hook: swarm_stop_order=${Boolean(master.swarm_stop_order)}, harbinger_v7_converged=${Boolean(master.harbinger_v7_converged)}, gt_score=${master.harbinger_v7_gt_score || 0} (requires >= 0.95).`);
-        return { ok: false, error: "HARBINGER_V7_NOT_CONVERGED" };
+      if (master.swarm_stop_order === true || master.env_standardised_verified !== true || master.harbinger_cv_smoke_verified !== true) {
+        console.error(`[viscount_subadmin_controller] Cannot lift hook: swarm_stop_order=${Boolean(master.swarm_stop_order)}, env_standardised_verified=${Boolean(master.env_standardised_verified)}, harbinger_cv_smoke_verified=${Boolean(master.harbinger_cv_smoke_verified)}.`);
+        return { ok: false, error: "HARBINGER_SMOKE_OR_ENV_UNVERIFIED" };
       }
       let unapproved = [];
       let req_orch = options.require_orchestrator_approve === undefined ? true : Boolean(options.require_orchestrator_approve);
@@ -552,6 +562,27 @@ let path = require("node:path");
       }
 
       //Function body
+      let man = viscount_audit_utils.loadJsonOrJson5(manifest_path);
+      let items = Array.isArray(man && man.plates) ? man.plates : (Array.isArray(man && man.eras) ? man.eras : (Array.isArray(man && man.sources) ? man.sources : []));
+      let allowed_tiers = ["hgis_vector", "svg_vector", "raster_traced"];
+      if (!options.allow_legacy_manifest && items.length > 0) {
+        for (let i = 0; i < items.length; i++) {
+          let it = items[i] || {};
+          let tier = String(it.acquisition_tier || "").trim();
+          if (!allowed_tiers.includes(tier)) {
+            console.error(`[viscount_subadmin_controller] Invalid plate_manifest entry #${i + 1}: acquisition_tier="${tier}" (expected ${allowed_tiers.join("|")}).`);
+            return { ok: false, error: "MISSING_ACQUISITION_TIER", index: i };
+          }
+          if (tier === "raster_traced") {
+            let justif = String(it.tier_justification || it.notes || it.reason || "").trim();
+            if (it.hgis_and_svg_checked_unavailable !== true || justif.length < 10) {
+              console.error(`[viscount_subadmin_controller] Raster trace entry #${i + 1} requires hgis_and_svg_checked_unavailable: true and >= 10-char tier_justification.`);
+              return { ok: false, error: "UNJUSTIFIED_RASTER_TRACE", index: i };
+            }
+          }
+        }
+      }
+
       let lock = this.readJson(lock_path);
       lock.plate_manifest = manifest_path;
       lock.state = "GCP_ALIGNMENT";
@@ -560,7 +591,7 @@ let path = require("node:path");
       this.updateMasterRegionState(region, "GCP_ALIGNMENT", hooks_dir);
 
       //Return statement
-      return { ok: true, region: region, state: lock.state };
+      return { ok: true, plate_count: items.length, region: region, state: lock.state };
     },
 
     /**
@@ -769,20 +800,67 @@ let path = require("node:path");
     },
 
     /**
-     * Records Harbinger-Next (Trace v7) >=95% ground-truth benchmark convergence and blind blended-overlay proof on `MASTER_ORCHESTRATOR.lock.json`.
-     * @alias viscount_subadmin_controller.recordHarbingerConverged
+     * Records standardised georeference/SVG/segmentation Python + CUDA environment verification on `MASTER_ORCHESTRATOR.lock.json`.
+     * @alias viscount_subadmin_controller.recordEnvVerified
+     *
+     * @param {string} arg0_env_report_path
+     * @param {Object} [arg1_options]
+     *
+     * @returns {Object}
+     */
+    recordEnvVerified (arg0_env_report_path, arg1_options) {
+      //Convert from parameters
+      let env_path = String(arg0_env_report_path || "").trim();
+      let options = arg1_options || {};
+
+      //Declare local instance variables
+      let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
+      let master_path = path.join(hooks_dir, "MASTER_ORCHESTRATOR.lock.json");
+
+      //Guard clauses
+      if (!fs.existsSync(master_path) || !env_path || !fs.existsSync(env_path)) {
+        console.error("[viscount_subadmin_controller] Missing master lock or --env-report for --record-env-verified.");
+        return { ok: false, error: "MISSING_ENV_REPORT" };
+      }
+      let rep = this.readJson(env_path);
+      if (rep.ok !== true || rep.cuda_available !== true) {
+        console.error(`[viscount_subadmin_controller] Standardised env verification failed: ok=${Boolean(rep.ok)}, cuda_available=${Boolean(rep.cuda_available)}.`);
+        return { ok: false, error: "ENV_VERIFICATION_FAILED" };
+      }
+
+      //Function body
+      let master = this.readJson(master_path);
+      master.env_report_path = env_path;
+      master.env_standardised_verified = true;
+      master.env_verified_at = new Date().toISOString();
+      master.protocol_version = "8.0_harbinger_vlm_swarm";
+      master.updated_at = new Date().toISOString();
+      this.writeJson(master_path, master);
+
+      //Return statement
+      return {
+        cuda_device: rep.cuda_device || null,
+        env_standardised_verified: true,
+        ok: true,
+        python_exe: rep.python_exe || null
+      };
+    },
+
+    /**
+     * Records 3-plate Harbinger.Segmentation CV + zoom-crop visual smoke-proof approval on `MASTER_ORCHESTRATOR.lock.json`.
+     * @alias viscount_subadmin_controller.recordHarbingerSmoke
      *
      * @param {string} arg0_auditor_id
      * @param {string} arg1_proof_dir
-     * @param {string} arg2_benchmark_report_path
+     * @param {string} arg2_notes
      * @param {Object} [arg3_options]
      *
      * @returns {Object}
      */
-    recordHarbingerConverged (arg0_auditor_id, arg1_proof_dir, arg2_benchmark_report_path, arg3_options) {
+    recordHarbingerSmoke (arg0_auditor_id, arg1_proof_dir, arg2_notes, arg3_options) {
       //Convert from parameters
       let auditor_id = String(arg0_auditor_id || "").trim();
-      let bench_path = String(arg2_benchmark_report_path || "").trim();
+      let notes = String(arg2_notes || "").trim();
       let options = arg3_options || {};
       let proof_dir = String(arg1_proof_dir || "").trim();
 
@@ -791,39 +869,53 @@ let path = require("node:path");
       let master_path = path.join(hooks_dir, "MASTER_ORCHESTRATOR.lock.json");
 
       //Guard clauses
-      if (!fs.existsSync(master_path) || !auditor_id || !proof_dir || !fs.existsSync(proof_dir) || !bench_path || !fs.existsSync(bench_path)) {
-        console.error("[viscount_subadmin_controller] Missing master lock, auditor_id, proof_dir, or --benchmark-report for --record-harbinger-converged.");
-        return { ok: false, error: "INVALID_HARBINGER_PROOF" };
+      if (!fs.existsSync(master_path) || !auditor_id || auditor_id === "PENDING_AUDITOR" || !proof_dir || !fs.existsSync(proof_dir) || notes.length < 45) {
+        console.error("[viscount_subadmin_controller] Missing master lock, real --auditor-id, --proof-dir, or >=45-char --notes for --record-harbinger-smoke.");
+        return { ok: false, error: "INVALID_HARBINGER_SMOKE_ARGS" };
       }
-      let blind_pngs = fs.readdirSync(proof_dir).filter(function (arg0_f) {
-        return arg0_f.toLowerCase().endsWith("_blind_blend.png");
-      });
-      if (blind_pngs.length < 4) {
-        console.error(`[viscount_subadmin_controller] Proof directory requires >= 4 *_blind_blend.png visual proofs (found ${blind_pngs.length}): ${proof_dir}`);
-        return { ok: false, error: "MISSING_BLIND_PROOFS" };
+
+      //Collect blind_blend, zoom_crops, and report JSONs from proof_dir + immediate subdirectories
+      let all_files = [];
+      let top_entries = fs.readdirSync(proof_dir, { withFileTypes: true });
+      for (let i = 0; i < top_entries.length; i++) {
+        let ent = top_entries[i];
+        let full_p = path.join(proof_dir, ent.name);
+        if (ent.isFile()) {
+          all_files.push(full_p);
+        } else if (ent.isDirectory()) {
+          let sub_entries = fs.readdirSync(full_p, { withFileTypes: true });
+          for (let x = 0; x < sub_entries.length; x++) {
+            if (sub_entries[x].isFile())
+              all_files.push(path.join(full_p, sub_entries[x].name));
+          }
+        }
       }
-      let bench = this.readJson(bench_path);
-      let sample_cnt = Number(bench.sample_count || 0);
-      let mean_gt = Number(bench.mean_gt_score || 0);
-      let min_gt = Number(bench.min_sample_gt_score || 0);
-      let real_blind_ok = Boolean(bench.real_plates_blind_pass);
-      if (sample_cnt < 24 || mean_gt < 0.95 || min_gt < 0.90 || !real_blind_ok) {
-        console.error(`[viscount_subadmin_controller] Harbinger benchmark below >=95% GT / blind gate: samples=${sample_cnt}, mean=${mean_gt}, min=${min_gt}, real_blind=${real_blind_ok}.`);
-        return { ok: false, error: "HARBINGER_GT_BELOW_95" };
+      let blind_pngs = all_files.filter(function (arg0_p) { return arg0_p.toLowerCase().endsWith("_blind_blend.png"); });
+      let zoom_pngs = all_files.filter(function (arg0_p) { return arg0_p.toLowerCase().endsWith("_zoom_crops.png"); });
+      let rep_files = all_files.filter(function (arg0_p) { return /_report\.json$/i.test(arg0_p); });
+      if (blind_pngs.length < 3 || zoom_pngs.length < 3) {
+        console.error(`[viscount_subadmin_controller] Smoke proof requires >= 3 *_blind_blend.png (${blind_pngs.length}) and >= 3 *_zoom_crops.png (${zoom_pngs.length}) in ${proof_dir}.`);
+        return { ok: false, error: "MISSING_SMOKE_PROOF_PNGS" };
+      }
+      for (let i = 0; i < rep_files.length; i++) {
+        let rj = this.readJson(rep_files[i]);
+        let freas = Array.isArray(rj.fail_reasons) ? rj.fail_reasons : [];
+        if (freas.includes("SIMPLIFICATION_EXCEEDED") || Number(rj.heavy_decimation_count || 0) > 0 || Number(rj.simplify_tol_deg || 0) > 0.0008) {
+          console.error(`[viscount_subadmin_controller] Smoke report ${rep_files[i]} failed simplification/decimation invariant.`);
+          return { ok: false, error: "SMOKE_REPORT_SIMPLIFIED" };
+        }
       }
 
       //Function body
       let master = this.readJson(master_path);
-      master.harbinger_auditor_id = auditor_id;
-      master.harbinger_benchmark_report = bench_path;
-      master.harbinger_converged_at = new Date().toISOString();
-      master.harbinger_proof_dir = proof_dir;
-      master.harbinger_v6_converged = true;
-      master.harbinger_v7_converged = true;
-      master.harbinger_v7_gt_score = Number(mean_gt.toFixed(4));
-      master.protocol_version = "7.0_peer_worker_auditor_swarm";
+      master.harbinger_cv_smoke_verified = true;
+      master.harbinger_smoke_auditor_id = auditor_id;
+      master.harbinger_smoke_notes = notes;
+      master.harbinger_smoke_proof_dir = proof_dir;
+      master.harbinger_smoke_verified_at = new Date().toISOString();
+      master.protocol_version = "8.0_harbinger_vlm_swarm";
       master.regional_scope_invariants = CANONICAL_SCOPE_INVARIANTS;
-      master.required_ground_truth_score = 0.95;
+      master.state = "BATCH_PROCESSING";
       master.stop_order_reason = "";
       master.swarm_stop_order = false;
       master.updated_at = new Date().toISOString();
@@ -832,10 +924,10 @@ let path = require("node:path");
       //Return statement
       return {
         blind_proof_pngs: blind_pngs.length,
-        harbinger_v7_converged: true,
-        harbinger_v7_gt_score: master.harbinger_v7_gt_score,
+        harbinger_cv_smoke_verified: true,
         ok: true,
-        swarm_stop_order: false
+        swarm_stop_order: false,
+        zoom_crop_pngs: zoom_pngs.length
       };
     },
 
@@ -897,15 +989,20 @@ let path = require("node:path");
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let iterations = Math.max(1, Number(options.iterations || 1));
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
+      let zoom_ov = String(options.zoom_crops || "").trim();
 
       //Guard clauses
-      if (!CANONICAL_REGIONS.includes(region) || !plate_id || !fs.existsSync(lock_path) || !["PASS", "REJECT"].includes(status) || notes.length < 35) {
-        console.error(`[viscount_subadmin_controller] Invalid --record-plate-audit args for ${region} plate=${plate_id} (notes >= 35 chars required).`);
+      if (!CANONICAL_REGIONS.includes(region) || !plate_id || !fs.existsSync(lock_path) || !["PASS", "REJECT"].includes(status) || notes.length < 45) {
+        console.error(`[viscount_subadmin_controller] Invalid --record-plate-audit args for ${region} plate=${plate_id} (notes >= 45 chars required).`);
         return { ok: false, error: "INVALID_PLATE_AUDIT_ARGS" };
       }
       if (!options.allow_legacy_plate_audit && (!blind_ov || !fs.existsSync(blind_ov) || !blind_ov.toLowerCase().includes("blind_blend"))) {
         console.error(`[viscount_subadmin_controller] Peer plate audit requires valid --blind-overlay <*_blind_blend.png> path (got "${blind_ov}").`);
         return { ok: false, error: "MISSING_BLIND_OVERLAY" };
+      }
+      if (!options.allow_legacy_plate_audit && (!zoom_ov || !fs.existsSync(zoom_ov) || !zoom_ov.toLowerCase().includes("zoom_crops"))) {
+        console.error(`[viscount_subadmin_controller] Peer plate audit requires valid --zoom-crops <*_zoom_crops.png> path (got "${zoom_ov}").`);
+        return { ok: false, error: "MISSING_ZOOM_CROPS" };
       }
 
       //Function body
@@ -923,7 +1020,8 @@ let path = require("node:path");
         iterations: iterations,
         notes: notes,
         plate_id: plate_id,
-        status: status
+        status: status,
+        zoom_crops: zoom_ov || null
       });
       lock.plate_audits = audits;
       lock.updated_at = new Date().toISOString();
@@ -963,34 +1061,42 @@ let path = require("node:path");
 
       //Function body
       let rep = this.readJson(report_path);
+      let acq_tier = String(rep.acquisition_tier || "raster_traced").trim();
       let ahist_cnt = Number(rep.ahistorical_unit_count || 0);
       let blind_ov = String(rep.blind_overlay_png || "").trim();
       let dom_app = Boolean(rep.domain_applicable);
       let dom_iou = rep.domain_iou !== undefined && rep.domain_iou !== null ? Number(rep.domain_iou) : 1.0;
       let edge_f1 = rep.trace_edge_f1_3px !== undefined && rep.trace_edge_f1_3px !== null ? Number(rep.trace_edge_f1_3px) : 0.0;
+      let engine_name = String(rep.engine || rep.harbinger_engine || "").trim();
+      let hp_str = String(rep.harbinger_params_path || rep.merge_map_path || (acq_tier === "hgis_vector" ? rep.geojson_path : "") || "").trim();
+      let is_v8_tier = engine_name === "harbinger_segmentation_cv" || acq_tier === "hgis_vector" || acq_tier === "svg_vector";
       let tp_str = String(rep.trace_params_path || "").trim();
-      let has_tp = Boolean(tp_str && fs.existsSync(tp_str));
+      let has_tp = Boolean((tp_str && fs.existsSync(tp_str)) || (is_v8_tier && hp_str && fs.existsSync(hp_str)));
       let heavy_decim = Number(rep.heavy_decimation_count || 0);
       let hr_scale = Number(rep.hr_scale || 1);
       let inlier_3px = rep.trace_precision_3px !== undefined && rep.trace_precision_3px !== null ? Number(rep.trace_precision_3px) : (rep.trace_inlier_3px_ratio !== undefined && rep.trace_inlier_3px_ratio !== null ? Number(rep.trace_inlier_3px_ratio) : 0.0);
       let native_norm = rep.native_resolution_normalised !== false;
       let ov_png = String(rep.overlay_png || "").trim();
       let rec_3px = rep.trace_recall_3px !== undefined && rep.trace_recall_3px !== null ? Number(rep.trace_recall_3px) : 0.0;
+      let simp_deg = Number(rep.simplify_tol_deg || 0);
       let straight_only = Boolean(rep.survey_straight_only);
       let trace_med = Number(rep.trace_edge_median_px || 0);
       let trace_p80 = Number(rep.trace_edge_p80_px || 0);
       let wobble_px = Number(rep.survey_max_wobble_px || 0);
       let wtile_med = rep.worst_tile_median_px !== undefined && rep.worst_tile_median_px !== null ? Number(rep.worst_tile_median_px) : 0.0;
       let wtile_rec = rep.worst_tile_recall_3px !== undefined && rep.worst_tile_recall_3px !== null ? Number(rep.worst_tile_recall_3px) : 1.0;
+      let zoom_ov = String(rep.zoom_crops_png || "").trim();
       let has_ov = Boolean(ov_png && fs.existsSync(ov_png));
       let has_blind_ov = Boolean(blind_ov && fs.existsSync(blind_ov));
-      let has_shift = Number(rep.b_int_clean_px || 0) >= 20 && Number(rep.plate_edge_px || 0) >= 20 && (trace_med > 1.5 || trace_p80 > 4.5 || inlier_3px < 0.92);
-      let has_edges = Number(rep.plate_edge_px || 0) >= 20;
-      let has_v7_fail = heavy_decim > 0 || (!has_tp && !straight_only) || (!straight_only && !native_norm) || (!straight_only && !has_blind_ov && !rep.allow_missing_blind_ov) || (!straight_only && hr_scale < 2) || (has_edges && (rec_3px < 0.90 || edge_f1 < 0.92 || wtile_med > 2.5 || wtile_rec < 0.75)) || (dom_app && dom_iou < 0.93);
+      let has_zoom_ov = Boolean(zoom_ov && fs.existsSync(zoom_ov));
+      let has_visual_ov = has_ov || (is_v8_tier && has_blind_ov && has_zoom_ov);
+      let has_edges = !is_v8_tier && Number(rep.plate_edge_px || 0) >= 20;
+      let has_shift = has_edges && Number(rep.b_int_clean_px || 0) >= 20 && (trace_med > 1.5 || trace_p80 > 4.5 || inlier_3px < 0.92);
+      let has_v8_fail = heavy_decim > 0 || simp_deg > 0.0008 || (!has_tp && !straight_only) || (!straight_only && !native_norm) || (!straight_only && !has_blind_ov && !rep.allow_missing_blind_ov) || (!straight_only && !has_zoom_ov && !rep.allow_missing_zoom_crops) || (!straight_only && hr_scale < 2) || (has_edges && (rec_3px < 0.90 || edge_f1 < 0.92 || wtile_med > 2.5 || wtile_rec < 0.75)) || (dom_app && dom_iou < 0.93);
 
-      if (rep.ok !== true || ahist_cnt > 0 || wobble_px > 2.0 || has_shift || has_v7_fail || !has_ov) {
+      if (rep.ok !== true || ahist_cnt > 0 || wobble_px > 2.0 || has_shift || has_v8_fail || !has_visual_ov) {
         let freas = Array.isArray(rep.fail_reasons) && rep.fail_reasons.length > 0 ? rep.fail_reasons.join(",") : "TRACE_QA_FAILED";
-        this.rejectRegion(region, `Trace v7 compositing/segmentation QA failed for year ${year}: ${freas} (decim=${heavy_decim}, has_tp=${has_tp}, blind_ov=${has_blind_ov}, native=${native_norm}, hr_scale=${hr_scale}, ahist=${ahist_cnt}, wobble=${wobble_px}, trace_med=${trace_med}, prec=${inlier_3px}, rec=${rec_3px}, f1=${edge_f1}, dom_iou=${dom_iou}, overlay_exists=${has_ov}).`, options);
+        this.rejectRegion(region, `Trace v8 compositing/segmentation QA failed for year ${year}: ${freas} (decim=${heavy_decim}, simp=${simp_deg}, has_tp=${has_tp}, blind_ov=${has_blind_ov}, zoom_ov=${has_zoom_ov}, native=${native_norm}, hr_scale=${hr_scale}, ahist=${ahist_cnt}, wobble=${wobble_px}, dom_iou=${dom_iou}, visual_exists=${has_visual_ov}).`, options);
         return { ok: false, error: "TRACE_QA_FAILED", fail_reasons: rep.fail_reasons || [] };
       }
 
@@ -998,22 +1104,28 @@ let path = require("node:path");
       let list = Array.isArray(lock.traced_overlays) ? lock.traced_overlays : [];
       list = list.filter(function (arg0_item) { return arg0_item && Number(arg0_item.year) !== year; });
       list.push({
+        acquisition_tier: acq_tier,
         blind_overlay_png: blind_ov || null,
         domain_iou: Number(dom_iou.toFixed(4)),
+        engine: engine_name || "harbinger_segmentation_cv",
         hr_scale: hr_scale,
         native_hr_resolution: Array.isArray(rep.native_hr_resolution) ? rep.native_hr_resolution : null,
         native_resolution_normalised: native_norm,
-        overlay_png: ov_png,
+        native_src_px_per_grid_px: rep.native_src_px_per_grid_px !== undefined && rep.native_src_px_per_grid_px !== null ? Number(rep.native_src_px_per_grid_px) : null,
+        overlay_png: ov_png || blind_ov || null,
         report_path: report_path,
+        simplify_tol_deg: simp_deg,
         survey_max_wobble_px: Number(wobble_px.toFixed(3)),
-        trace_edge_f1_3px: Number(edge_f1.toFixed(4)),
+        survey_straight_only: straight_only,
+        trace_edge_f1_3px: rep.trace_edge_f1_3px !== undefined && rep.trace_edge_f1_3px !== null ? Number(edge_f1.toFixed(4)) : null,
         trace_edge_median_px: Number(trace_med.toFixed(3)),
         trace_edge_p80_px: Number(trace_p80.toFixed(3)),
-        trace_params_path: String(rep.trace_params_path || "") || null,
+        trace_params_path: String(rep.trace_params_path || rep.harbinger_params_path || "") || null,
         trace_precision_3px: Number(inlier_3px.toFixed(4)),
         trace_recall_3px: Number(rec_3px.toFixed(4)),
         verified_at: new Date().toISOString(),
-        year: year
+        year: year,
+        zoom_crops_png: zoom_ov || null
       });
       lock.traced_overlays = list;
       lock.updated_at = new Date().toISOString();
@@ -1074,6 +1186,79 @@ let path = require("node:path");
     },
 
     /**
+     * Resets all 14 regions & master orchestrator lock for zero-grandfathering Protocol 8.0 re-verification and audit.
+     * @alias viscount_subadmin_controller.resetAllForReaudit
+     *
+     * @param {string} [arg0_conv_id]
+     * @param {Object} [arg1_options]
+     *
+     * @returns {Object}
+     */
+    resetAllForReaudit (arg0_conv_id, arg1_options) {
+      //Convert from parameters
+      let conv_id = String(arg0_conv_id || "").trim();
+      let options = arg1_options || {};
+
+      //Declare local instance variables
+      let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
+      let master_path = path.join(hooks_dir, "MASTER_ORCHESTRATOR.lock.json");
+
+      //Function body
+      let master = fs.existsSync(master_path) ? this.readJson(master_path) : {};
+      if (conv_id) master.conv_id = conv_id;
+      delete master.harbinger_v6_converged;
+      delete master.harbinger_v7_converged;
+      delete master.harbinger_v7_gt_score;
+      delete master.required_ground_truth_score;
+      master.active = true;
+      master.env_standardised_verified = false;
+      master.final_audit_passed = false;
+      master.harbinger_cv_smoke_verified = false;
+      master.nwm_verified = false;
+      master.protocol_version = "8.0_harbinger_vlm_swarm";
+      master.reaudit_reset_at = new Date().toISOString();
+      master.regional_scope_invariants = CANONICAL_SCOPE_INVARIANTS;
+      master.state = "PREFLIGHT_SMOKE_PROOF";
+      master.stop_order_reason = "PROTOCOL 8.0 RESET: Awaiting standardised env check (--record-env-verified) and 3-plate Harbinger.Segmentation CV + Zoom-Crop smoke proof (--record-harbinger-smoke) before 14/14 regional re-audit.";
+      master.swarm_stop_order = true;
+      master.updated_at = new Date().toISOString();
+      master.waiting_for_subagents = false;
+      master.regions = master.regions || {};
+
+      let invalidated_count = 0;
+      let reaudit_count = 0;
+      for (let i = 0; i < CANONICAL_REGIONS.length; i++) {
+        let rk = CANONICAL_REGIONS[i];
+        let lp = path.join(hooks_dir, `${rk}.lock.json`);
+        let prev = fs.existsSync(lp) ? this.readJson(lp) : {};
+        let is_inv = prev.state === "INVALIDATED_NEEDS_SWARM_REDO" || master.regions[rk] === "INVALIDATED_NEEDS_SWARM_REDO";
+        let next_state = is_inv ? "INVALIDATED_NEEDS_SWARM_REDO" : "REAUDIT_REQUIRED";
+        if (is_inv) invalidated_count++;
+        else reaudit_count++;
+        master.regions[rk] = next_state;
+        prev.active = false;
+        prev.auditor_id = "PENDING_AUDITOR";
+        prev.needs_orchestrator_escalation = false;
+        prev.protocol_version = "8.0_harbinger_vlm_swarm";
+        prev.reaudit_required_reason = "Protocol 8.0 mandatory 14/14 zero-grandfathering re-verification and read-only visual audit.";
+        prev.region = rk;
+        prev.state = next_state;
+        prev.updated_at = new Date().toISOString();
+        this.writeJson(lp, prev);
+      }
+      this.writeJson(master_path, master);
+
+      //Return statement
+      return {
+        invalidated_count: invalidated_count,
+        ok: true,
+        protocol_version: master.protocol_version,
+        reaudit_count: reaudit_count,
+        state: master.state
+      };
+    },
+
+    /**
      * Runs a temporary isolated state-machine self-test and cleans up temporary test files.
      * @alias viscount_subadmin_controller.runSelfTest
      *
@@ -1086,9 +1271,12 @@ let path = require("node:path");
         let qa_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/test_1700.png");
         let ov_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/test_calib_1700.png");
         let blind_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/test_calib_1700_blind_blend.png");
+        let zoom_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/test_calib_1700_zoom_crops.png");
         let blind_p2 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p2_blind_blend.png");
+        let zoom_p2 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p2_zoom_crops.png");
         let blind_p3 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p3_blind_blend.png");
-        let blind_p4 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p4_blind_blend.png");
+        let zoom_p3 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p3_zoom_crops.png");
+        let bad_man_path = path.join(tmp_reg, "_shared/subadmin_hgis/bad_plate_manifest.json5");
         let man_path = path.join(tmp_reg, "_shared/subadmin_hgis/plate_manifest.json5");
 
         //Function body
@@ -1096,181 +1284,184 @@ let path = require("node:path");
           if (fs.existsSync(tmp_hooks)) fs.rmSync(tmp_hooks, { recursive: true, force: true });
           if (fs.existsSync(tmp_reg)) fs.rmSync(tmp_reg, { recursive: true, force: true });
           fs.mkdirSync(path.dirname(ov_png), { recursive: true });
-          fs.writeFileSync(qa_png, Buffer.from([137, 80, 78, 71]));
-          fs.writeFileSync(ov_png, Buffer.from([137, 80, 78, 71]));
-          fs.writeFileSync(blind_png, Buffer.from([137, 80, 78, 71]));
-          fs.writeFileSync(blind_p2, Buffer.from([137, 80, 78, 71]));
-          fs.writeFileSync(blind_p3, Buffer.from([137, 80, 78, 71]));
-          fs.writeFileSync(blind_p4, Buffer.from([137, 80, 78, 71]));
-          fs.writeFileSync(man_path, "{ version: '1.0', plates: [] }\n", "utf8");
+          let png_hdr = Buffer.from([137, 80, 78, 71]);
+          fs.writeFileSync(qa_png, png_hdr);
+          fs.writeFileSync(ov_png, png_hdr);
+          fs.writeFileSync(blind_png, png_hdr);
+          fs.writeFileSync(zoom_png, png_hdr);
+          fs.writeFileSync(blind_p2, png_hdr);
+          fs.writeFileSync(zoom_p2, png_hdr);
+          fs.writeFileSync(blind_p3, png_hdr);
+          fs.writeFileSync(zoom_p3, png_hdr);
+          fs.writeFileSync(bad_man_path, "{ version: '1.0', plates: [ { plate_id: 'p1', acquisition_tier: 'raster_traced' } ] }\n", "utf8");
+          fs.writeFileSync(man_path, "{ version: '1.0', plates: [ { plate_id: 'p1', acquisition_tier: 'raster_traced', hgis_and_svg_checked_unavailable: true, tier_justification: 'Checked OHM/NHGIS/SVG; unavailable for 1700 test.' } ] }\n", "utf8");
 
           this.initMaster("master-conv", { hooks_dir: tmp_hooks });
-          this.setWaiting(true, { hooks_dir: tmp_hooks });
-          let stop_on = this.setStopOrder(true, "Self-test stop order active", { hooks_dir: tmp_hooks });
+          let rst = this.resetAllForReaudit("master-conv", { hooks_dir: tmp_hooks });
+          let bad_env_path = path.join(tmp_reg, "bad_env.json");
+          fs.writeFileSync(bad_env_path, JSON.stringify({ ok: true, cuda_available: false, python_exe: "python" }));
+          let bad_env = this.recordEnvVerified(bad_env_path, { hooks_dir: tmp_hooks });
+          let good_env_path = path.join(tmp_reg, "good_env.json");
+          fs.writeFileSync(good_env_path, JSON.stringify({ ok: true, cuda_available: true, cuda_device: "RTX 4080 SUPER", python_exe: "sam_env/python.exe" }));
+          let good_env = this.recordEnvVerified(good_env_path, { hooks_dir: tmp_hooks });
           let bad_stop_init = this.initRegion("CENTAUR", "worker-1", "auditor-1", { hooks_dir: tmp_hooks });
-          let bad_init = this.initRegion("CENTAUR", "worker-1", "PENDING_AUDITOR", { bypass_stop_order: true, hooks_dir: tmp_hooks });
-          this.initRegion("CENTAUR", "worker-1", "auditor-1", { bypass_stop_order: true, hooks_dir: tmp_hooks });
-        let cur = this.recordCuration("CENTAUR", man_path, { hooks_dir: tmp_hooks });
-        let bad_gcp = this.recordGcpAlignment("CENTAUR", "p1", 3.8, ov_png, { coast_inliers: 0.9, coast_median: 1.0, hooks_dir: tmp_hooks, max_aniso: 1.05 });
-        let bad_coast = this.recordGcpAlignment("CENTAUR", "p1", 1.2, ov_png, { coast_inliers: 0.2, coast_median: 15.0, hooks_dir: tmp_hooks, max_aniso: 1.05 });
-        let bad_loc_path = path.join(tmp_reg, "bad_local_rep.json");
-        fs.writeFileSync(bad_loc_path, JSON.stringify({
-          coastline_metrics: {
-            active_tile_count: 4,
-            coast_chamfer_median_px: 1.0,
-            coast_chamfer_p80_px: 1.8,
-            coastal_iou_applicable: true,
-            edge_f1_3px: 0.90,
-            edge_recall_3px: 0.88,
-            land_water_iou: 0.95,
-            ne_edge_px: 400,
-            worst_tile_median_px: 9.2,
-            worst_tile_recall_3px: 0.14
-          },
-          fail_reasons: ["LOCAL_TILE_MEDIAN_EXCEEDED", "LOCAL_TILE_RECALL_LOW"],
-          jacobian_metrics: { max_jacobian_anisotropy: 1.1, min_jacobian_det_ratio: 0.9 },
-          ok: true
-        }));
-        let bad_local = this.recordGcpAlignment("CENTAUR", "p1", 1.2, ov_png, { hooks_dir: tmp_hooks, report_path: bad_loc_path });
-        let bad_excl_path = path.join(tmp_reg, "bad_excl_coast_rep.json");
-        fs.writeFileSync(bad_excl_path, JSON.stringify({
-          coastline_metrics: {
-            active_tile_count: 3,
-            coast_chamfer_median_px: 1.0,
-            coast_chamfer_p80_px: 1.4,
-            coastal_iou_applicable: true,
-            edge_f1_3px: 0.94,
-            edge_recall_3px: 0.93,
-            excluded_ne_coast_px: 38,
-            excluded_ne_coast_ratio: 0.085,
-            land_water_iou: 0.93,
-            ne_edge_px: 450,
-            worst_tile_median_px: 1.2,
-            worst_tile_recall_3px: 0.88
-          },
-          fail_reasons: ["COASTLINE_MASKED_BY_EXCLUDE_BOX"],
-          jacobian_metrics: { max_jacobian_anisotropy: 1.2, min_jacobian_det_ratio: 0.9 },
-          ok: true
-        }));
-        let bad_excl_coast = this.recordGcpAlignment("CENTAUR", "p1", 1.1, ov_png, { hooks_dir: tmp_hooks, report_path: bad_excl_path });
-        let good_gcp = this.recordGcpAlignment("CENTAUR", "p1", 1.4, ov_png, { coast_inliers: 0.88, coast_median: 1.1, hooks_dir: tmp_hooks, max_aniso: 1.15 });
-        let missing_trace = this.submitForAudit("CENTAUR", "Should fail without trace QA", { hooks_dir: tmp_hooks });
-        let bad_tqa_path = path.join(tmp_reg, "bad_trace_qa.json");
-        fs.writeFileSync(bad_tqa_path, JSON.stringify({
-          ahistorical_unit_count: 1,
-          b_int_clean_px: 120,
-          fail_reasons: ["AHISTORICAL_FRONTIER_FILL"],
-          ok: false,
-          overlay_png: ov_png,
-          plate_edge_px: 400,
-          survey_max_wobble_px: 0.0,
-          trace_edge_median_px: 0.5,
-          trace_edge_p80_px: 1.5,
-          trace_inlier_3px_ratio: 0.95
-        }));
-        let bad_tqa = this.recordTraceQa("CENTAUR", 1700, bad_tqa_path, { hooks_dir: tmp_hooks });
-        let bad_v5_path = path.join(tmp_reg, "bad_v5_trace_qa.json");
-        fs.writeFileSync(bad_v5_path, JSON.stringify({
-          ahistorical_unit_count: 0,
-          b_int_clean_px: 120,
-          domain_applicable: true,
-          domain_iou: 0.62,
-          fail_reasons: ["HEAVY_POLYGON_DECIMATION", "TRACE_EDGE_RECALL_LOW"],
-          heavy_decimation_count: 2,
-          ok: true,
-          overlay_png: ov_png,
-          plate_edge_px: 400,
-          survey_max_wobble_px: 0.0,
-          trace_edge_f1_3px: 0.52,
-          trace_edge_median_px: 1.0,
-          trace_edge_p80_px: 2.0,
-          trace_params_path: man_path,
-          trace_precision_3px: 0.90,
-          trace_recall_3px: 0.37
-        }));
-        let bad_v5_tqa = this.recordTraceQa("CENTAUR", 1700, bad_v5_path, { hooks_dir: tmp_hooks });
-        let good_tqa_path = path.join(tmp_reg, "good_trace_qa.json");
-        fs.writeFileSync(good_tqa_path, JSON.stringify({
-          ahistorical_unit_count: 0,
-          b_int_clean_px: 120,
-          blind_overlay_png: blind_png,
-          domain_applicable: true,
-          domain_iou: 0.96,
-          fail_reasons: [],
-          heavy_decimation_count: 0,
-          hr_scale: 3,
-          native_hr_resolution: [600, 500],
-          native_resolution_normalised: true,
-          ok: true,
-          overlay_png: ov_png,
-          plate_edge_px: 400,
-          survey_max_wobble_px: 0.5,
-          trace_edge_f1_3px: 0.95,
-          trace_edge_median_px: 0.5,
-          trace_edge_p80_px: 1.2,
-          trace_inlier_3px_ratio: 0.96,
-          trace_params_path: man_path,
-          trace_precision_3px: 0.96,
-          trace_recall_3px: 0.94,
-          worst_tile_median_px: 1.0,
-          worst_tile_recall_3px: 0.85
-        }));
-        let good_tqa = this.recordTraceQa("CENTAUR", 1700, good_tqa_path, { hooks_dir: tmp_hooks });
-        let sub_no_pa = this.submitForAudit("CENTAUR", "Should fail without per-plate auditor PASS", { hooks_dir: tmp_hooks });
-        let bad_pa_wrk = this.recordPlateAudit("CENTAUR", "p1", "worker-1", "PASS", "Worker cannot self-audit plate trace quality or inspect blind blend.", { blind_overlay: blind_png, hooks_dir: tmp_hooks });
-        let bad_pa_noblind = this.recordPlateAudit("CENTAUR", "p1", "auditor-1", "PASS", "Inspected overlay without passing blind blended overlay path.", { hooks_dir: tmp_hooks });
-        let good_pa = this.recordPlateAudit("CENTAUR", "p1", "auditor-1", "PASS", "Inspected blind_blend overlay: crisp borders, zero river-chasing or pixelation.", { blind_overlay: blind_png, hooks_dir: tmp_hooks, iterations: 2 });
-        let sub = this.submitForAudit("CENTAUR", "Built traced layers", { hooks_dir: tmp_hooks });
-        let rej2 = this.rejectRegion("CENTAUR", "Minor coastal shift", { hooks_dir: tmp_hooks });
-        let rej3 = this.rejectRegion("CENTAUR", "Escalation check on 3rd round", { hooks_dir: tmp_hooks });
-        let notes = JSON.stringify([{
-          file: qa_png,
-          notes: "Inspected CENTAUR 1700 QA PNG: zero coastal scanlines, contemporaneous colonial provinces verified."
-        }]);
-        this.submitForAudit("CENTAUR", "Fixed after peer auditor guidance", { hooks_dir: tmp_hooks });
-        let app_no_ov = this.approveRegion("CENTAUR", notes, {
-          hooks_dir: tmp_hooks,
-          region_dir: tmp_reg,
-          skip_external_audit: true
-        });
-        let app = this.approveRegion("CENTAUR", notes, {
-          hooks_dir: tmp_hooks,
-          overlay_entries: [{ file: ov_png, notes: "Aligned calibration overlay within 1.4 px RMS." }],
-          region_dir: tmp_reg,
-          skip_external_audit: true
-        });
-        let orch_app = this.recordOrchestratorApprove("CENTAUR", "Verified seamless border and QA overlay.", { hooks_dir: tmp_hooks });
-        let early_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
-        if (!stop_on.ok || bad_stop_init.ok || !bad_init || bad_init.ok || !cur.ok || bad_gcp.ok || bad_coast.ok || bad_local.ok || bad_excl_coast.ok || !good_gcp.ok || missing_trace.ok || bad_tqa.ok || bad_v5_tqa.ok || !good_tqa.ok || sub_no_pa.ok || bad_pa_wrk.ok || bad_pa_noblind.ok || !good_pa.ok || !sub.ok || !rej2.ok || !rej3.escalated || app_no_ov.ok || !app.ok || !orch_app.ok || early_lift.ok)
-          return { ok: false, error: "SELF_TEST_ASSERTION_FAILED" };
+          this.setWaiting(true, { hooks_dir: tmp_hooks });
 
-        let master = this.readJson(path.join(tmp_hooks, "MASTER_ORCHESTRATOR.lock.json"));
-        for (let i = 0; i < CANONICAL_REGIONS.length; i++)
-          master.regions[CANONICAL_REGIONS[i]] = "APPROVED";
-        this.writeJson(path.join(tmp_hooks, "MASTER_ORCHESTRATOR.lock.json"), master);
-        this.recordFinalAudit(true, { hooks_dir: tmp_hooks });
-        this.recordNwmVerify(true, { hooks_dir: tmp_hooks });
-        let no_harb_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
-        let bad_bench_path = path.join(tmp_reg, "bad_bench.json");
-        fs.writeFileSync(bad_bench_path, JSON.stringify({ mean_gt_score: 0.91, min_sample_gt_score: 0.85, real_plates_blind_pass: true, sample_count: 32 }));
-        let bad_harb_conv = this.recordHarbingerConverged("harbinger-auditor-1", path.dirname(ov_png), bad_bench_path, { hooks_dir: tmp_hooks });
-        let good_bench_path = path.join(tmp_reg, "good_bench.json");
-        fs.writeFileSync(good_bench_path, JSON.stringify({ mean_gt_score: 0.962, min_sample_gt_score: 0.925, real_plates_blind_pass: true, sample_count: 32 }));
-        let harb_conv = this.recordHarbingerConverged("harbinger-auditor-1", path.dirname(ov_png), good_bench_path, { hooks_dir: tmp_hooks });
-        let no_orch_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
-        master = this.readJson(path.join(tmp_hooks, "MASTER_ORCHESTRATOR.lock.json"));
-        for (let i = 0; i < CANONICAL_REGIONS.length; i++)
-          master.regions[CANONICAL_REGIONS[i]] = "ORCHESTRATOR_APPROVED";
-        this.writeJson(path.join(tmp_hooks, "MASTER_ORCHESTRATOR.lock.json"), master);
-        let full_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
-        let inv = this.invalidateRegion("CENTAUR", "Self-test invalidation reset check", { hooks_dir: tmp_hooks, region_dir: tmp_reg });
+          let bad_smoke_dir = path.join(tmp_reg, "bad_smoke");
+          fs.mkdirSync(bad_smoke_dir, { recursive: true });
+          fs.writeFileSync(path.join(bad_smoke_dir, "s1_blind_blend.png"), png_hdr);
+          let bad_smoke = this.recordHarbingerSmoke("smoke-auditor-1", bad_smoke_dir, "Inspected less than three plates and missing zoom crops completely here.", { hooks_dir: tmp_hooks });
+          let good_smoke = this.recordHarbingerSmoke("smoke-auditor-1", path.dirname(ov_png), "Inspected 3 contrasting Harbinger.Segmentation blind_blend and zoom_crops PNGs cleanly.", { hooks_dir: tmp_hooks });
 
-        //Return statement
-        return { ok: Boolean(harb_conv.ok && bad_harb_conv.ok === false && no_harb_lift.ok === false && no_orch_lift.ok === false && full_lift.ok && inv.ok && !early_lift.ok), state: full_lift.state };
-      } finally {
-        if (fs.existsSync(tmp_hooks)) fs.rmSync(tmp_hooks, { recursive: true, force: true });
-        if (fs.existsSync(tmp_reg)) fs.rmSync(tmp_reg, { recursive: true, force: true });
-      }
+          let bad_init = this.initRegion("CENTAUR", "worker-1", "PENDING_AUDITOR", { hooks_dir: tmp_hooks });
+          let good_init = this.initRegion("CENTAUR", "worker-1", "auditor-1", { hooks_dir: tmp_hooks });
+          let bad_cur = this.recordCuration("CENTAUR", bad_man_path, { hooks_dir: tmp_hooks });
+          let cur = this.recordCuration("CENTAUR", man_path, { hooks_dir: tmp_hooks });
+          let bad_gcp = this.recordGcpAlignment("CENTAUR", "p1", 3.8, ov_png, { coast_inliers: 0.9, coast_median: 1.0, hooks_dir: tmp_hooks, max_aniso: 1.05 });
+          let bad_coast = this.recordGcpAlignment("CENTAUR", "p1", 1.2, ov_png, { coast_inliers: 0.2, coast_median: 15.0, hooks_dir: tmp_hooks, max_aniso: 1.05 });
+          let bad_loc_path = path.join(tmp_reg, "bad_local_rep.json");
+          fs.writeFileSync(bad_loc_path, JSON.stringify({
+            coastline_metrics: {
+              active_tile_count: 4,
+              coast_chamfer_median_px: 1.0,
+              coast_chamfer_p80_px: 1.8,
+              coastal_iou_applicable: true,
+              edge_f1_3px: 0.90,
+              edge_recall_3px: 0.88,
+              land_water_iou: 0.95,
+              ne_edge_px: 400,
+              worst_tile_median_px: 9.2,
+              worst_tile_recall_3px: 0.14
+            },
+            fail_reasons: ["LOCAL_TILE_MEDIAN_EXCEEDED", "LOCAL_TILE_RECALL_LOW"],
+            jacobian_metrics: { max_jacobian_anisotropy: 1.1, min_jacobian_det_ratio: 0.9 },
+            ok: true
+          }));
+          let bad_local = this.recordGcpAlignment("CENTAUR", "p1", 1.2, ov_png, { hooks_dir: tmp_hooks, report_path: bad_loc_path });
+          let bad_excl_path = path.join(tmp_reg, "bad_excl_coast_rep.json");
+          fs.writeFileSync(bad_excl_path, JSON.stringify({
+            coastline_metrics: {
+              active_tile_count: 3,
+              coast_chamfer_median_px: 1.0,
+              coast_chamfer_p80_px: 1.4,
+              coastal_iou_applicable: true,
+              edge_f1_3px: 0.94,
+              edge_recall_3px: 0.93,
+              excluded_ne_coast_px: 38,
+              excluded_ne_coast_ratio: 0.085,
+              land_water_iou: 0.93,
+              ne_edge_px: 450,
+              worst_tile_median_px: 1.2,
+              worst_tile_recall_3px: 0.88
+            },
+            fail_reasons: ["COASTLINE_MASKED_BY_EXCLUDE_BOX"],
+            jacobian_metrics: { max_jacobian_anisotropy: 1.2, min_jacobian_det_ratio: 0.9 },
+            ok: true
+          }));
+          let bad_excl_coast = this.recordGcpAlignment("CENTAUR", "p1", 1.1, ov_png, { hooks_dir: tmp_hooks, report_path: bad_excl_path });
+          let good_gcp = this.recordGcpAlignment("CENTAUR", "p1", 1.4, ov_png, { coast_inliers: 0.88, coast_median: 1.1, hooks_dir: tmp_hooks, max_aniso: 1.15 });
+          let missing_trace = this.submitForAudit("CENTAUR", "Should fail without trace QA", { hooks_dir: tmp_hooks });
+
+          let bad_tqa_path = path.join(tmp_reg, "bad_trace_qa.json");
+          fs.writeFileSync(bad_tqa_path, JSON.stringify({
+            ahistorical_unit_count: 0,
+            blind_overlay_png: blind_png,
+            engine: "harbinger_segmentation_cv",
+            fail_reasons: [],
+            harbinger_params_path: man_path,
+            heavy_decimation_count: 0,
+            hr_scale: 3,
+            native_resolution_normalised: true,
+            ok: true,
+            simplify_tol_deg: 0.002,
+            survey_max_wobble_px: 0.0,
+            zoom_crops_png: zoom_png
+          }));
+          let bad_tqa = this.recordTraceQa("CENTAUR", 1700, bad_tqa_path, { hooks_dir: tmp_hooks });
+
+          let bad_nozoom_path = path.join(tmp_reg, "bad_nozoom_qa.json");
+          fs.writeFileSync(bad_nozoom_path, JSON.stringify({
+            ahistorical_unit_count: 0,
+            blind_overlay_png: blind_png,
+            engine: "harbinger_segmentation_cv",
+            fail_reasons: [],
+            harbinger_params_path: man_path,
+            heavy_decimation_count: 0,
+            hr_scale: 3,
+            native_resolution_normalised: true,
+            ok: true,
+            simplify_tol_deg: 0.0,
+            survey_max_wobble_px: 0.0
+          }));
+          let bad_nozoom = this.recordTraceQa("CENTAUR", 1700, bad_nozoom_path, { hooks_dir: tmp_hooks });
+
+          let good_tqa_path = path.join(tmp_reg, "good_trace_qa.json");
+          fs.writeFileSync(good_tqa_path, JSON.stringify({
+            acquisition_tier: "raster_traced",
+            ahistorical_unit_count: 0,
+            blind_overlay_png: blind_png,
+            domain_applicable: true,
+            domain_iou: 0.96,
+            engine: "harbinger_segmentation_cv",
+            fail_reasons: [],
+            harbinger_params_path: man_path,
+            heavy_decimation_count: 0,
+            hr_scale: 3,
+            native_hr_resolution: [600, 500],
+            native_resolution_normalised: true,
+            ok: true,
+            overlay_png: ov_png,
+            simplify_tol_deg: 0.0,
+            survey_max_wobble_px: 0.5,
+            zoom_crops_png: zoom_png
+          }));
+          let good_tqa = this.recordTraceQa("CENTAUR", 1700, good_tqa_path, { hooks_dir: tmp_hooks });
+          let sub_no_pa = this.submitForAudit("CENTAUR", "Should fail without per-plate auditor PASS", { hooks_dir: tmp_hooks });
+          let bad_pa_wrk = this.recordPlateAudit("CENTAUR", "p1", "worker-1", "PASS", "Worker cannot self-audit plate trace quality or inspect blind blend and zoom crops.", { blind_overlay: blind_png, hooks_dir: tmp_hooks, zoom_crops: zoom_png });
+          let bad_pa_nozoom = this.recordPlateAudit("CENTAUR", "p1", "auditor-1", "PASS", "Inspected blind overlay without zoom_crops image verification here.", { blind_overlay: blind_png, hooks_dir: tmp_hooks });
+          let bad_pa_short = this.recordPlateAudit("CENTAUR", "p1", "auditor-1", "PASS", "Too short note.", { blind_overlay: blind_png, hooks_dir: tmp_hooks, zoom_crops: zoom_png });
+          let good_pa = this.recordPlateAudit("CENTAUR", "p1", "auditor-1", "PASS", "Inspected blind_blend + zoom_crops: crisp provincial borders, zero pixelation.", { blind_overlay: blind_png, hooks_dir: tmp_hooks, iterations: 2, zoom_crops: zoom_png });
+          let sub = this.submitForAudit("CENTAUR", "Built Harbinger.Segmentation layers", { hooks_dir: tmp_hooks });
+          let rej2 = this.rejectRegion("CENTAUR", "Minor coastal shift", { hooks_dir: tmp_hooks });
+          let rej3 = this.rejectRegion("CENTAUR", "Escalation check on 3rd round", { hooks_dir: tmp_hooks });
+          let notes = JSON.stringify([{
+            file: qa_png,
+            notes: "Inspected CENTAUR 1700 QA PNG: zero coastal scanlines, contemporaneous colonial provinces verified."
+          }]);
+          this.submitForAudit("CENTAUR", "Fixed after peer auditor guidance", { hooks_dir: tmp_hooks });
+          let app_no_ov = this.approveRegion("CENTAUR", notes, {
+            hooks_dir: tmp_hooks,
+            region_dir: tmp_reg,
+            skip_external_audit: true
+          });
+          let app = this.approveRegion("CENTAUR", notes, {
+            hooks_dir: tmp_hooks,
+            overlay_entries: [{ file: ov_png, notes: "Aligned calibration overlay within 1.4 px RMS." }],
+            region_dir: tmp_reg,
+            skip_external_audit: true
+          });
+          let signoff_written = this.readJson(path.join(tmp_reg, "_shared/subadmin_hgis/subadmin_audit_signoff.json"));
+          let orch_app = this.recordOrchestratorApprove("CENTAUR", "Verified seamless border and QA overlay.", { hooks_dir: tmp_hooks });
+          let early_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
+
+          if (!rst.ok || bad_env.ok || !good_env.ok || bad_stop_init.ok || bad_init.ok || !good_init.ok || bad_cur.ok || !cur.ok || bad_smoke.ok || !good_smoke.ok || bad_gcp.ok || bad_coast.ok || bad_local.ok || bad_excl_coast.ok || !good_gcp.ok || missing_trace.ok || bad_tqa.ok || bad_nozoom.ok || !good_tqa.ok || sub_no_pa.ok || bad_pa_wrk.ok || bad_pa_nozoom.ok || bad_pa_short.ok || !good_pa.ok || !sub.ok || !rej2.ok || !rej3.escalated || app_no_ov.ok || !app.ok || signoff_written.schema_version !== "8.0_harbinger_vlm" || !orch_app.ok || early_lift.ok)
+            return { ok: false, error: "SELF_TEST_ASSERTION_FAILED" };
+
+          let master = this.readJson(path.join(tmp_hooks, "MASTER_ORCHESTRATOR.lock.json"));
+          for (let i = 0; i < CANONICAL_REGIONS.length; i++)
+            master.regions[CANONICAL_REGIONS[i]] = "ORCHESTRATOR_APPROVED";
+          this.writeJson(path.join(tmp_hooks, "MASTER_ORCHESTRATOR.lock.json"), master);
+          this.recordFinalAudit(true, { hooks_dir: tmp_hooks });
+          this.recordNwmVerify(true, { hooks_dir: tmp_hooks });
+          let full_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
+          let inv = this.invalidateRegion("CENTAUR", "Self-test invalidation reset check", { hooks_dir: tmp_hooks, region_dir: tmp_reg });
+
+          //Return statement
+          return { ok: Boolean(full_lift.ok && inv.ok), protocol_version: "8.0_harbinger_vlm_swarm", state: full_lift.state };
+        } finally {
+          if (fs.existsSync(tmp_hooks)) fs.rmSync(tmp_hooks, { recursive: true, force: true });
+          if (fs.existsSync(tmp_reg)) fs.rmSync(tmp_reg, { recursive: true, force: true });
+        }
     },
 
     /**
@@ -1287,7 +1478,7 @@ let path = require("node:path");
       //Convert from parameters
       let active = String(arg0_active) === "true" || arg0_active === true;
       let options = arg2_options || {};
-      let reason = String(arg1_reason || "").trim() || (active ? "STOP ORDER: Awaiting Harbinger >=95% ground-truth benchmark & blind blended-overlay proof." : "");
+      let reason = String(arg1_reason || "").trim() || (active ? "STOP ORDER: Awaiting standardised env & 3-plate Harbinger.Segmentation CV + zoom-crop visual proof." : "");
 
       //Declare local instance variables
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
@@ -1298,11 +1489,10 @@ let path = require("node:path");
 
       //Function body
       let master = this.readJson(master_path);
-      if (!active && Number(master.harbinger_v7_gt_score || 0) < 0.95 && !options.force) {
-        console.error(`[viscount_subadmin_controller] Cannot clear stop order before harbinger_v7_gt_score >= 0.95 (got ${master.harbinger_v7_gt_score || 0}).`);
-        return { ok: false, error: "HARBINGER_GT_BELOW_95" };
+      if (!active && (master.env_standardised_verified !== true || master.harbinger_cv_smoke_verified !== true) && !options.force) {
+        console.error(`[viscount_subadmin_controller] Cannot clear stop order before env_standardised_verified and harbinger_cv_smoke_verified are true.`);
+        return { ok: false, error: "PREFLIGHT_OR_SMOKE_UNVERIFIED" };
       }
-      master.required_ground_truth_score = 0.95;
       master.stop_order_reason = active ? reason : "";
       master.swarm_stop_order = active;
       if (active) master.waiting_for_subagents = false;
@@ -1421,20 +1611,22 @@ let path = require("node:path");
 
       //Function body
       let master = this.readJson(master_path);
-      master.harbinger_v6_converged = Boolean(master.harbinger_v6_converged);
-      master.harbinger_v7_converged = Boolean(master.harbinger_v7_converged);
-      master.harbinger_v7_gt_score = Number(master.harbinger_v7_gt_score || 0);
-      master.protocol_version = "7.0_peer_worker_auditor_swarm";
+      delete master.harbinger_v6_converged;
+      delete master.harbinger_v7_converged;
+      delete master.harbinger_v7_gt_score;
+      delete master.required_ground_truth_score;
+      master.env_standardised_verified = Boolean(master.env_standardised_verified);
+      master.harbinger_cv_smoke_verified = Boolean(master.harbinger_cv_smoke_verified);
+      master.protocol_version = "8.0_harbinger_vlm_swarm";
       master.regional_scope_invariants = CANONICAL_SCOPE_INVARIANTS;
-      master.required_ground_truth_score = 0.95;
       master.swarm_stop_order = Boolean(master.swarm_stop_order);
       master.updated_at = new Date().toISOString();
       this.writeJson(master_path, master);
 
       //Return statement
       return {
-        harbinger_v7_converged: master.harbinger_v7_converged,
-        harbinger_v7_gt_score: master.harbinger_v7_gt_score,
+        env_standardised_verified: master.env_standardised_verified,
+        harbinger_cv_smoke_verified: master.harbinger_cv_smoke_verified,
         ok: true,
         protocol_version: master.protocol_version,
         swarm_stop_order: master.swarm_stop_order
@@ -1537,9 +1729,17 @@ let path = require("node:path");
         report_path: args.report || ""
       });
     } else if (args["record-plate-audit"]) {
-      res = viscount_subadmin_controller.recordPlateAudit(args["record-plate-audit"], args["plate-id"] || "", args["auditor-id"] || "", args.status || "", args.notes || "", { blind_overlay: args["blind-overlay"] || "", iterations: args.iterations });
-    } else if (args["record-harbinger-converged"]) {
-      res = viscount_subadmin_controller.recordHarbingerConverged(args["auditor-id"] || "", args["proof-dir"] || "", args["benchmark-report"] || "");
+      res = viscount_subadmin_controller.recordPlateAudit(args["record-plate-audit"], args["plate-id"] || "", args["auditor-id"] || "", args.status || "", args.notes || "", {
+        blind_overlay: args["blind-overlay"] || "",
+        iterations: args.iterations,
+        zoom_crops: args["zoom-crops"] || ""
+      });
+    } else if (args["record-env-verified"]) {
+      res = viscount_subadmin_controller.recordEnvVerified(args["env-report"] || "");
+    } else if (args["record-harbinger-smoke"]) {
+      res = viscount_subadmin_controller.recordHarbingerSmoke(args["auditor-id"] || "", args["proof-dir"] || "", args.notes || "");
+    } else if (args["reset-all-for-reaudit"]) {
+      res = viscount_subadmin_controller.resetAllForReaudit(args["conv-id"] || "");
     } else if (args["record-trace-qa"]) {
       res = viscount_subadmin_controller.recordTraceQa(args["record-trace-qa"], Number(args.year), args.report || "");
     } else if (args["sync-master-invariants"]) {

@@ -69,12 +69,12 @@ OHM_SA_PATH = QUIPU_RAW_DIR / "ohm_sa_admin.geojson"
 OHM_EXTRA_CACHE = RAW_DIR / "ohm_preta_extra_cache.geojson"
 HGIS_GEOM_GPKG = QUIPU_RAW_DIR / "hgis_indias/the_geom.gpkg"
 HGIS_DEMO_GPKG = QUIPU_RAW_DIR / "hgis_indias/demografia_territorios.gpkg"
-TRACED_CAP_1600 = PLATES_DIR / "traced_capitanias_1600.geojson"
-TRACED_BRA_1750 = PLATES_DIR / "traced_brasil_1750.geojson"
-WARPED_1534_PNG = PLATES_DIR / "warped_1534.png"
-WARPED_1534_META = PLATES_DIR / "warped_1534.png.meta.json"
-WARPED_1750_PNG = PLATES_DIR / "warped_1750.png"
-WARPED_1750_META = PLATES_DIR / "warped_1750.png.meta.json"
+TRACED_CAP_1600 = SUBADMIN_DIR / "parsed/plates/capitanias_cintra_1534/traced_capitanias_1600.geojson"
+TRACED_BRA_1750 = SUBADMIN_DIR / "parsed/plates/brasil_colonial_1750/traced_brasil_1750.geojson"
+WARPED_1534_PNG = SUBADMIN_DIR / "parsed/plates/capitanias_cintra_1534/warped.png"
+WARPED_1534_META = SUBADMIN_DIR / "parsed/plates/capitanias_cintra_1534/warped.png.meta.json"
+WARPED_1750_PNG = SUBADMIN_DIR / "parsed/plates/brasil_colonial_1750/warped.png"
+WARPED_1750_META = SUBADMIN_DIR / "parsed/plates/brasil_colonial_1750/warped.png.meta.json"
 AMAZON_WATERSHED_GJ = RAW_DIR / "amazon_basin_watershed.geojson"
 UCAYALI_WATERSHED_GJ = RAW_DIR / "ucayali_southern_amazon_watershed.geojson"
 GUAIRA_WATERSHED_GJ = RAW_DIR / "guaira_uruguay_watershed.geojson"
@@ -463,17 +463,36 @@ def load_all_sources():
       })
   src["ohm"] = ohm_feats
 
-  # 5. Werner Stangl HGIS de las Indias (the_geom.gpkg LCG)
+  # 5. Werner Stangl HGIS de las Indias (the_geom.gpkg LCG filtered strictly by LCG_All_levels.tab to exclude unadministered Fronteras)
+  lcg_levels = {}
+  lcg_levels_tab = QUIPU_RAW_DIR / "national_hgis/hgis_indias_1701_1808/LCG_All_levels.tab"
+  if lcg_levels_tab.exists():
+    with open(lcg_levels_tab, "r", encoding="utf-8-sig", errors="replace") as fh:
+      for line in fh:
+        parts = line.strip().strip('"').split(";")
+        if len(parts) >= 8 and parts[0] != "ID":
+          lcg_levels.setdefault(parts[1].strip(), set()).add(parts[7].strip())
+
   hgis_provs = {}
   hgis_ext = {}
   hgis_per_sub = {}
   con = sqlite3.connect(str(HGIS_GEOM_GPKG))
-  for reg, prov, nm, blob in con.execute("SELECT Region, Province_1, Name, geom FROM LCG").fetchall():
+  for reg, prov, nm, ilcg, blob in con.execute("SELECT Region, Province_1, Name, ILCG_ID, geom FROM LCG").fetchall():
+    nivs = lcg_levels.get(str(ilcg or "").strip(), set())
+    nm_s = str(nm or "").strip()
+    prov_s = str(prov or reg).strip()
+    if nivs:
+      # Strictly exclude Fronteras-only unadministered interior fillers (Paititi, Chaco, Caguan, Bajo Putumayo, etc.) and lakes/extranjero
+      if ("Fronteras" in nivs or "Extranjero" in nivs) and "Jurisdiccion" not in nivs and "Intendencia" not in nivs:
+        continue
+      if "Jurisdiccion" not in nivs and "Intendencia" not in nivs and "Partido" not in nivs:
+        continue
+    if prov_s in ("Paititi", "Chaco", "Caguan") or nm_s in ("Guaycurus", "Lago Titicaca", "Lago Poopo"):
+      continue
     if reg in ("CHA", "RPL", "QUI", "NGR", "PER"):
       g = safe_clip(parse_gpkg_wkb(blob), PRETA_BBOX)
       if g is None or g.area <= 0.002:
         continue
-      nm_s = str(nm or "").strip()
       if reg == "PER" and prov == "Trujillo" and nm_s in ("Chachapoyas", "Moyobamba", "Luya y Chillaos", "Luya y Chillaos a Pimpincos"):
         sub_k = "Luya y Chillaos" if "Luya" in nm_s else nm_s
         hgis_per_sub[sub_k] = safe_union([hgis_per_sub[sub_k], g]) if sub_k in hgis_per_sub else g
@@ -1287,10 +1306,10 @@ def build_colonial_year_units(arg0_src, arg1_year):
     span_groups = [
       ("Real Audiencia de Charcas (Altiplano)", [("CHA", "La Paz"), ("CHA", "Cochabamba"), ("CHA", "Charcas")], []),
       ("Gobernacion de Santa Cruz, Moxos y Chiquitos", [("CHA", "Moxos"), ("CHA", "Chiquitos")], []),
-      ("Gobernacion del Paraguay y Rio de la Plata", [("RPL", "Paraguay"), ("RPL", "Misiones"), ("RPL", "Chaco")], []),
-      ("Real Audiencia de Quito (Quijos y Maynas)", [("QUI", "Quijos"), ("QUI", "Maynas"), ("QUI", "Quito"), ("QUI", "Jaen"), ("QUI", "Popayan")], []),
-      ("Nuevo Reino de Granada (Llanos y Caguan)", [("NGR", "Caguan"), ("NGR", "Llanos")], []),
-      ("Real Audiencia de Lima (Sierra y Paititi)", [("PER", "Cuzco"), ("PER", "Puno"), ("PER", "Arequipa"), ("PER", "Huamanga"), ("PER", "Tarma"), ("PER", "Trujillo"), ("PER", "Paititi")], lima_extra),
+      ("Gobernacion del Paraguay y Rio de la Plata", [("RPL", "Paraguay"), ("RPL", "Misiones")], []),
+      ("Real Audiencia de Quito (Quijos y Maynas)", [("QUI", "Quijos"), ("QUI", "Maynas"), ("QUI", "Jaen")], []),
+      ("Nuevo Reino de Granada (Llanos)", [("NGR", "Llanos")], []),
+      ("Real Audiencia de Lima (Sierra)", [("PER", "Cuzco"), ("PER", "Puno"), ("PER", "Arequipa"), ("PER", "Huamanga"), ("PER", "Tarma"), ("PER", "Trujillo")], lima_extra),
     ]
     for sname, keys, extra_gs in span_groups:
       g = safe_union([hgis[k] for k in keys if k in hgis] + extra_gs)
@@ -1314,7 +1333,7 @@ def build_colonial_year_units(arg0_src, arg1_year):
     from shapely import contains_xy
     full_preta_keys = {("CHA", "La Paz"), ("CHA", "Cochabamba"), ("CHA", "Charcas"),
                        ("CHA", "Moxos"), ("CHA", "Chiquitos"), ("RPL", "Paraguay"), ("RPL", "Misiones"),
-                       ("RPL", "Chaco"), ("QUI", "Maynas"), ("QUI", "Quijos"), ("QUI", "Jaen")}
+                       ("QUI", "Maynas"), ("QUI", "Quijos"), ("QUI", "Jaen")}
     skip_1700_keys = {("PER", "Puno"), ("PER", "Arequipa"), ("PER", "Cuzco"), ("CHA", "Potosi"), ("NGR", "Llanos")}
     lead_tol = 16 if arg1_year >= 1760 else 10
     for (reg, prov), geom in sorted(hgis.items()):
@@ -2502,18 +2521,24 @@ def main():
 
   print(f"[3] Building {len(active_years)} attested HYDE subadmin rasters ({active_years[0]}..{active_years[-1]})...", flush=True)
   survey_lines_1600 = [
-    {"axis": "lon", "value": -48.792, "lat_range": [-28.4, -6.7], "tol_deg": 0.45},
-    {"axis": "lat", "value": -6.708, "lon_range": [-48.8, -34.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -7.833, "lon_range": [-48.8, -34.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -10.458, "lon_range": [-48.8, -36.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -13.125, "lon_range": [-48.8, -36.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -15.375, "lon_range": [-48.8, -36.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -18.042, "lon_range": [-48.8, -36.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -20.958, "lon_range": [-48.8, -36.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -22.958, "lon_range": [-48.8, -39.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -23.833, "lon_range": [-48.8, -43.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -25.542, "lon_range": [-48.8, -44.0], "tol_deg": 0.35},
-    {"axis": "lat", "value": -28.375, "lon_range": [-48.8, -46.0], "tol_deg": 0.35},
+    {"axis": "lon", "value": -48.7917, "lat_range": [-28.5, -6.65], "tol_deg": 0.25},
+    {"axis": "lon", "value": -45.2917, "lat_range": [-6.72, -1.4], "tol_deg": 0.25},
+    {"axis": "lon", "value": -44.4167, "lat_range": [-6.72, -2.5], "tol_deg": 0.25},
+    {"axis": "lon", "value": -43.5000, "lat_range": [-6.72, -2.4], "tol_deg": 0.25},
+    {"axis": "lon", "value": -40.8333, "lat_range": [-6.72, -2.9], "tol_deg": 0.25},
+    {"axis": "lon", "value": -38.5417, "lat_range": [-6.72, -3.5], "tol_deg": 0.25},
+    {"axis": "lon", "value": -36.8333, "lat_range": [-6.72, -5.0], "tol_deg": 0.25},
+    {"axis": "lat", "value": -6.7083, "lon_range": [-48.85, -34.5], "tol_deg": 0.25},
+    {"axis": "lat", "value": -7.8333, "lon_range": [-48.85, -34.5], "tol_deg": 0.25},
+    {"axis": "lat", "value": -10.4583, "lon_range": [-48.85, -35.0], "tol_deg": 0.25},
+    {"axis": "lat", "value": -13.1250, "lon_range": [-48.85, -38.5], "tol_deg": 0.25},
+    {"axis": "lat", "value": -15.3750, "lon_range": [-48.85, -38.5], "tol_deg": 0.25},
+    {"axis": "lat", "value": -18.0417, "lon_range": [-48.85, -39.0], "tol_deg": 0.25},
+    {"axis": "lat", "value": -20.9583, "lon_range": [-48.85, -40.5], "tol_deg": 0.25},
+    {"axis": "lat", "value": -22.9583, "lon_range": [-48.85, -45.7], "tol_deg": 0.25},
+    {"axis": "lat", "value": -23.8333, "lon_range": [-48.85, -45.8], "tol_deg": 0.25},
+    {"axis": "lat", "value": -25.5417, "lon_range": [-48.85, -48.0], "tol_deg": 0.25},
+    {"axis": "lat", "value": -28.3333, "lon_range": [-48.85, -48.2], "tol_deg": 0.25},
   ]
 
   for yr in active_years:
@@ -2550,15 +2575,23 @@ def main():
         ),
         "canonical_survey_lines": survey_lines_1600,
       }
-    elif yr == 1750:
-      # Authentic 1750 Treaty of Madrid Madeira-Javari parallel line traced from warped_1750.png
-      survey_lines_y = [{"axis": "lat", "value": -7.0833, "lon_range": [-73.5, -63.2], "tol_deg": 0.25}]
-      extra_meta = {"canonical_survey_lines": survey_lines_y}
+    elif 1700 <= yr <= 1820:
+      extra_meta = {
+        "has_unadministered_interior": True,
+        "unadministered_interior_note": (
+          "Unadministered Amazonian Fronteras (Paititi, Chaco Boreal/Sur, Caguan, Bajo Putumayo, Pais de la Canela) "
+          "remain unassigned (uid=0) outside HGIS de las Indias Jurisdiccion/Intendencia provinces and Portuguese Captaincies."
+        ),
+      }
+      if yr == 1750:
+        # Authentic 1750 Treaty of Madrid Madeira-Javari parallel line traced from brasil_colonial_1750/warped.png
+        survey_lines_y = [{"axis": "lat", "value": -7.0833, "lon_range": [-73.5, -63.2], "tol_deg": 0.25}]
+        extra_meta["canonical_survey_lines"] = survey_lines_y
     elif 1870 <= yr <= 1940:
       survey_lines_y = [{"axis": "lat", "value": -8.8333, "lon_range": [-65.25, -60.15], "tol_deg": 0.45}]
       extra_meta = {"canonical_survey_lines": survey_lines_y}
 
-    if yr >= 1700 and int(np.sum(land_mask & (id_grid == 0))) > 0:
+    if yr >= 1822 and int(np.sum(land_mask & (id_grid == 0))) > 0:
       id_grid = fill_interior_land_holes_4nbr(id_grid, land_mask, arg2_max_hole_px=300)
 
     if survey_lines_y:
@@ -2567,10 +2600,40 @@ def main():
       id_grid = vsu.clean_survey_edge_teeth(id_grid, uid_map_y)
       grid_cache[rkey] = id_grid
 
+    # Enforce strict PRETA-QUIPU seam parity against ORCHESTRATOR_APPROVED QUIPU rasters
+    id_grid_out = id_grid.copy()
+    q_png = QUIPU_RASTER_DIR / f"subadmin_id_{yr}.png"
+    q_meta_p = QUIPU_RASTER_DIR / f"subadmin_meta_{yr}.json"
+    if q_png.exists() and q_meta_p.exists():
+      q_arr = np.array(Image.open(q_png), dtype=np.int32)
+      q_grid = (q_arr[..., 0] << 16) + (q_arr[..., 1] << 8) + q_arr[..., 2]
+      with open(q_meta_p, "r", encoding="utf-8") as fh:
+        q_meta_obj = json.load(fh)
+      q_links = {int(qu["id"]): qu.get("linked_entity_id") for qu in q_meta_obj.get("units", [])}
+      p_links = {int(pu["id"]): pu.get("linked_entity_id") for pu in units}
+      ov_mask = (id_grid_out > 0) & (q_grid > 0)
+      if np.any(ov_mask):
+        oy, ox = np.where(ov_mask)
+        for ry, cx in zip(oy, ox):
+          pid_v = int(id_grid_out[ry, cx])
+          qid_v = int(q_grid[ry, cx])
+          pl = p_links.get(pid_v)
+          ql = q_links.get(qid_v)
+          if not (pl and ql and pl == ql):
+            id_grid_out[ry, cx] = 0
+      # Prune any sub-4px residual sliver units reduced by QUIPU seam subtraction
+      u_vals, u_cnts = np.unique(id_grid_out[id_grid_out > 0], return_counts=True)
+      dead_uids = {int(uv) for uv, cnt in zip(u_vals, u_cnts) if int(cnt) < 4}
+      if dead_uids:
+        for du in dead_uids:
+          id_grid_out[id_grid_out == du] = 0
+      kept_uids = set(int(v) for v in np.unique(id_grid_out) if int(v) > 0)
+      units = [u for u in units if int(u["id"]) in kept_uids]
+
     png_path = RASTER_DIR / f"subadmin_id_{yr}.png"
     meta_path = RASTER_DIR / f"subadmin_meta_{yr}.json"
     meta = vsu.write_subadmin_raster_and_meta(
-      id_grid, units, str(png_path), str(meta_path), "PRETA", yr, sources, arg7_extra=extra_meta or None
+      id_grid_out, units, str(png_path), str(meta_path), "PRETA", yr, sources, arg7_extra=extra_meta or None
     )
 
     if yr in qa_years:
