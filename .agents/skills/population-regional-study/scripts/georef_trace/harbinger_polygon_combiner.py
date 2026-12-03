@@ -1,9 +1,11 @@
 """Lossless polygon combiner & zoom-crop visual verifier for Harbinger.Segmentation and Tier-2 SVG atomic segments."""
 
 import argparse
+import glob
 import json
 import math
 import os
+import re
 import sys
 
 import cv2
@@ -18,6 +20,10 @@ from shapely.ops import unary_union
 
 GRID_W = 4320
 GRID_H = 2160
+SOVEREIGN_UMBRELLA_RE = re.compile(
+  r"\b(empire|kingdom|caliphate|sultanate|khanate|shogunate|dynasty|confederation|triple alliance|francia|tsardom|republic of)\b",
+  re.I,
+)
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -245,6 +251,7 @@ def write_draft_merge_map(arg0_catalog_path, arg1_out_path, arg2_region, arg3_ye
       "source": "harbinger_draft",
     })
   payload = {
+    "_policy_reminder": "Preserve EVERY depicted sub-administrative division as its own unit even when population is null; NEVER collapse internal provinces into a single sovereign Empire/Kingdom/Caliphate blob.",
     "absorb_enclosed_specks_px": 30,
     "canonical_survey_lines": [],
     "region": str(arg2_region).upper(),
@@ -257,6 +264,88 @@ def write_draft_merge_map(arg0_catalog_path, arg1_out_path, arg2_region, arg3_ye
   with open(arg1_out_path, "w", encoding="utf-8") as fh:
     json.dump(payload, fh, indent=2)
   return os.path.abspath(arg1_out_path)
+
+
+def _audit_sovereign_collapse(arg0_units, arg1_atomic_id, arg2_land_hr):
+  """Flags units that collapse multiple substantial depicted sub-administrative polygons into one sovereign or compound blob."""
+  #Convert from parameters
+  atomic_id = arg1_atomic_id
+  land_hr = arg2_land_hr > 0
+  units = arg0_units or []
+
+  #Declare local instance variables.
+  area_map = {}
+  collapsed = []
+  min_sub_12 = 2500
+  min_sub_15 = 3000
+
+  #Guard clauses
+  if not units or not np.any(land_hr):
+    #Return statement
+    return collapsed
+
+  #Function body
+  vals, cnts = np.unique(atomic_id[land_hr & (atomic_id > 0)], return_counts=True)
+  for sv, sc in zip(vals, cnts):
+    area_map[int(sv)] = int(sc)
+  assigned_ids = {int(sid) for u in units for sid in (u.get("segment_ids") or []) if int(sid) > 0}
+  tot_assigned = max(1, sum(area_map.get(sid, 0) for sid in assigned_ids))
+  min_sub_12 = max(2500, int(0.012 * tot_assigned))
+  min_sub_15 = max(3000, int(0.015 * tot_assigned))
+
+  for u in units:
+    if bool(u.get("allow_sovereign_merge", False)) and len(str(u.get("sovereign_merge_justification") or "").strip()) >= 35:
+      continue
+    name = str(u.get("name") or u.get("id") or "")
+    sids = [int(v) for v in (u.get("segment_ids") or []) if int(v) > 0]
+    if not sids:
+      continue
+    sub_12 = [sid for sid in sids if area_map.get(sid, 0) >= min_sub_12]
+    sub_15 = [sid for sid in sids if area_map.get(sid, 0) >= min_sub_15]
+    clean_name = re.sub(r"\([^)]*\)", "", name).strip()
+    compound_parts = [p.strip() for p in re.split(r"\s*(?:,|&|\band\b)\s*", clean_name, flags=re.I) if p.strip()]
+    reason = ""
+    if SOVEREIGN_UMBRELLA_RE.search(name) and len(sub_12) >= 3:
+      reason = "SOVEREIGN_MULTI_PROVINCE_COLLAPSE"
+    elif len(compound_parts) >= 3 and len(sub_12) >= 2:
+      reason = "COMPOUND_MULTI_UNIT_COLLAPSE"
+    elif len(units) <= 8 and len(sub_15) >= 6:
+      reason = "SUBADMIN_OVER_MERGE"
+    if reason:
+      collapsed.append({
+        "name": name,
+        "reason": reason,
+        "segment_count": len(sids),
+        "substantial_segment_count": len(sub_12),
+      })
+
+  #Return statement
+  return collapsed
+
+
+def _find_pre_merge_overview(arg0_atomic_npy, arg1_merge_map_path):
+  """Locates the pre-merge numbered overview PNG next to atomic_id_hr.npy or unit_merge_map.json."""
+  #Convert from parameters
+  atomic_dir = os.path.dirname(os.path.abspath(arg0_atomic_npy)) if arg0_atomic_npy else ""
+  merge_dir = os.path.dirname(os.path.abspath(arg1_merge_map_path)) if arg1_merge_map_path else ""
+
+  #Declare local instance variables.
+  cands = []
+
+  #Function body
+  for d in [atomic_dir, merge_dir, os.path.join(merge_dir, "seg")]:
+    if d and os.path.isdir(d):
+      cands.extend(glob.glob(os.path.join(d, "*numbered_overview*.png")))
+  if not cands:
+    #Return statement
+    return ""
+
+  def _iter_key(arg0_path):
+    m = re.search(r"iter_(\d+)_", os.path.basename(arg0_path))
+    return (int(m.group(1)) if m else 0, os.path.getmtime(arg0_path))
+
+  #Return statement
+  return os.path.abspath(max(set(cands), key=_iter_key))
 
 
 def combine_atomic_polygons(
@@ -365,6 +454,9 @@ def combine_atomic_polygons(
               uv, cnts = np.unique(pos, return_counts=True)
               unit_grid[cm] = int(uv[int(np.argmax(cnts))])
               u_mask = (unit_grid == uid) & land_hr
+            elif mmap.get("has_unadministered_interior") and int(st_u[ci, cv2.CC_STAT_AREA]) <= max(8, scale):
+              unit_grid[cm] = 0
+              u_mask = (unit_grid == uid) & land_hr
             else:
               exclave_units.append(str(u.get("name") or uid))
     geom = _vectorise_mask_lossless(u_mask, [r0, r1, c0, c1], scale, arg3_simplify_tol_deg=simp_deg)
@@ -419,17 +511,24 @@ def combine_atomic_polygons(
 
   decim = tsc.measure_polygon_decimation(out_geojson) if out_geojson else {"heavy_decimation_count": 0, "min_verts_per_deg": 99.0, "worst_p75_chord_deg": 0.0, "flagged_units": []}
   ahist_names = [str(u.get("name") or u.get("id")) for u in final_units if vs_u.is_ahistorical_frontier_unit(u)]
+  collapsed_units = _audit_sovereign_collapse(units, atomic_id, land_hr)
+  pre_overview_png = _find_pre_merge_overview(atomic_npy, merge_map_path)
   wobble_px, worst_pair = rqa._compute_survey_wobble(crop_1x, final_units, survey_lines, [r0, r1, c0, c1], (GRID_H, GRID_W))
   land_px = max(1, int(np.count_nonzero(land_hr)))
   unassigned_ratio = round(float(np.count_nonzero(land_hr & (unit_grid == 0))) / float(land_px), 4)
+  base_max = max(1, int(r1 - r0), int(c1 - c0))
+  cap_max_scale = max(1, 2400//base_max)
+  capped_at_2400 = bool(scale >= 2 and scale >= cap_max_scale and base_max*(scale + 1) > 2400)
   native_ratio = float(wmeta.get("native_src_px_per_grid_px") or scale)
   req_native_min = min(4, max(2, int(round(native_ratio)))) if native_ratio >= 1.5 else 1
   all_straight = len(final_units) > 0 and all(bool(u.get("is_survey_border") or u.get("is_historically_straight_parallel")) for u in final_units)
-  native_norm = bool(scale >= req_native_min or all_straight or max(ch, cw) >= 2200)
+  native_norm = bool(scale >= req_native_min or all_straight or max(ch, cw) >= 2200 or capped_at_2400)
 
   fail_reasons = []
   if ahist_names:
     fail_reasons.append("AHISTORICAL_FRONTIER_FILL")
+  if collapsed_units:
+    fail_reasons.append("SUBADMIN_SOVEREIGN_COLLAPSE")
   if wobble_px > 2.0:
     fail_reasons.append("SURVEY_EDGE_WOBBLE")
   if decim["heavy_decimation_count"] > 0:
@@ -462,7 +561,10 @@ def combine_atomic_polygons(
     "native_resolution_normalised": native_norm,
     "native_src_px_per_grid_px": round(native_ratio, 3),
     "ok": len(fail_reasons) == 0,
+    "pre_merge_overview_png": pre_overview_png,
     "simplify_tol_deg": simp_deg,
+    "sovereign_collapse_count": len(collapsed_units),
+    "sovereign_collapse_units": collapsed_units,
     "survey_max_wobble_px": round(float(wobble_px), 3),
     "survey_straight_only": all_straight,
     "survey_worst_pair": worst_pair,

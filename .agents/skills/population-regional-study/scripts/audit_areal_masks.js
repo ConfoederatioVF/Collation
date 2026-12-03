@@ -661,6 +661,16 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
                 errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} missing blind_overlay_png.`);
               if (!straight_only && (!ov_e.zoom_crops_png || !fs.existsSync(String(ov_e.zoom_crops_png))))
                 errors.push(`[SUBADMIN_AUDITOR] 8.0_harbinger_vlm overlay year=${ov_e.year} missing zoom_crops_png.`);
+              if (Number(ov_e.sovereign_collapse_count || 0) > 0)
+                errors.push(`[SUBADMIN_SOVEREIGN_COLLAPSE] 8.0_harbinger_vlm overlay year=${ov_e.year} collapsed ${ov_e.sovereign_collapse_count} unit(s) into sovereign/compound blobs.`);
+              if (ov_e.report_path && fs.existsSync(String(ov_e.report_path))) {
+                try {
+                  let rj = viscount_audit_utils.loadJsonOrJson5(String(ov_e.report_path));
+                  let rf = Array.isArray(rj && rj.fail_reasons) ? rj.fail_reasons : [];
+                  if (Number((rj && rj.sovereign_collapse_count) || 0) > 0 || rf.includes("SUBADMIN_SOVEREIGN_COLLAPSE"))
+                    errors.push(`[SUBADMIN_SOVEREIGN_COLLAPSE] Trace report ${ov_e.report_path} flagged collapsed sovereign/compound polygons.`);
+                } catch (_err) {}
+              }
             }
           }
           let manifest_p = path.join(sub_dir, "plate_manifest.json5");

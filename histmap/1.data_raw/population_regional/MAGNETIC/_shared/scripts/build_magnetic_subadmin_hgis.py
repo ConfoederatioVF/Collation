@@ -153,8 +153,12 @@ def get_boundary_regime_key(yr):
   """Maps each non-skipped canonical HYDE year (`-500..2026`) to its historical geometry regime."""
   if yr <= 1700:
     return yr
-  if yr <= 1740:
+  if yr == 1710:
     return 1710
+  if yr == 1720:
+    return 1720
+  if yr <= 1740:
+    return 1730
   if yr <= 1770:
     return 1750
   if yr == 1780:
@@ -175,8 +179,10 @@ def get_boundary_regime_key(yr):
     return 1860
   if yr == 1870:
     return 1870
-  if yr <= 1890:
+  if yr == 1880:
     return 1880
+  if yr == 1890:
+    return 1890
   if yr <= 1910:
     return 1900
   if yr == 1920:

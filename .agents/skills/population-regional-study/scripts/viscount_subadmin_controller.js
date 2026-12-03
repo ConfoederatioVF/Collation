@@ -989,6 +989,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let iterations = Math.max(1, Number(options.iterations || 1));
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
+      let pre_ov = String(options.pre_merge_overview || "").trim();
       let zoom_ov = String(options.zoom_crops || "").trim();
 
       //Guard clauses
@@ -1011,6 +1012,23 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         console.error(`[viscount_subadmin_controller] Peer plate audit denied: auditor_id="${auditor_id}" does not match locked separate auditor "${lock.auditor_id}".`);
         return { ok: false, error: "AUDITOR_MISMATCH" };
       }
+      if (status === "PASS" && blind_ov && fs.existsSync(blind_ov)) {
+        let scan_dirs = [path.dirname(blind_ov), path.dirname(path.dirname(blind_ov))];
+        for (let di = 0; di < scan_dirs.length; di++) {
+          let sdir = scan_dirs[di];
+          if (!sdir || !fs.existsSync(sdir)) continue;
+          let sibs = fs.readdirSync(sdir);
+          for (let si = 0; si < sibs.length; si++) {
+            if (!/^trace_qa.*\.json$/i.test(sibs[si])) continue;
+            let rj = this.readJson(path.join(sdir, sibs[si]));
+            let r_fails = Array.isArray(rj.fail_reasons) ? rj.fail_reasons : [];
+            if (Number(rj.sovereign_collapse_count || 0) > 0 || r_fails.includes("SUBADMIN_SOVEREIGN_COLLAPSE")) {
+              console.error(`[viscount_subadmin_controller] Peer PASS blocked for "${plate_id}": trace report ${sibs[si]} flagged SUBADMIN_SOVEREIGN_COLLAPSE.`);
+              return { ok: false, error: "SOVEREIGN_COLLAPSE_BLOCKED" };
+            }
+          }
+        }
+      }
       let audits = Array.isArray(lock.plate_audits) ? lock.plate_audits : [];
       audits = audits.filter(function (arg0_item) { return arg0_item && arg0_item.plate_id !== plate_id; });
       audits.push({
@@ -1020,6 +1038,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         iterations: iterations,
         notes: notes,
         plate_id: plate_id,
+        pre_merge_overview: pre_ov || null,
         status: status,
         zoom_crops: zoom_ov || null
       });
@@ -1077,8 +1096,11 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let inlier_3px = rep.trace_precision_3px !== undefined && rep.trace_precision_3px !== null ? Number(rep.trace_precision_3px) : (rep.trace_inlier_3px_ratio !== undefined && rep.trace_inlier_3px_ratio !== null ? Number(rep.trace_inlier_3px_ratio) : 0.0);
       let native_norm = rep.native_resolution_normalised !== false;
       let ov_png = String(rep.overlay_png || "").trim();
+      let pre_ov_png = String(rep.pre_merge_overview_png || "").trim();
       let rec_3px = rep.trace_recall_3px !== undefined && rep.trace_recall_3px !== null ? Number(rep.trace_recall_3px) : 0.0;
       let simp_deg = Number(rep.simplify_tol_deg || 0);
+      let sov_collapse = Number(rep.sovereign_collapse_count || 0);
+      let freas_arr = Array.isArray(rep.fail_reasons) ? rep.fail_reasons : [];
       let straight_only = Boolean(rep.survey_straight_only);
       let trace_med = Number(rep.trace_edge_median_px || 0);
       let trace_p80 = Number(rep.trace_edge_p80_px || 0);
@@ -1092,11 +1114,12 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let has_visual_ov = has_ov || (is_v8_tier && has_blind_ov && has_zoom_ov);
       let has_edges = !is_v8_tier && Number(rep.plate_edge_px || 0) >= 20;
       let has_shift = has_edges && Number(rep.b_int_clean_px || 0) >= 20 && (trace_med > 1.5 || trace_p80 > 4.5 || inlier_3px < 0.92);
-      let has_v8_fail = heavy_decim > 0 || simp_deg > 0.0008 || (!has_tp && !straight_only) || (!straight_only && !native_norm) || (!straight_only && !has_blind_ov && !rep.allow_missing_blind_ov) || (!straight_only && !has_zoom_ov && !rep.allow_missing_zoom_crops) || (!straight_only && hr_scale < 2) || (has_edges && (rec_3px < 0.90 || edge_f1 < 0.92 || wtile_med > 2.5 || wtile_rec < 0.75)) || (dom_app && dom_iou < 0.93);
+      let has_sov_fail = sov_collapse > 0 || freas_arr.includes("SUBADMIN_SOVEREIGN_COLLAPSE");
+      let has_v8_fail = has_sov_fail || heavy_decim > 0 || simp_deg > 0.0008 || (!has_tp && !straight_only) || (!straight_only && !native_norm) || (!straight_only && !has_blind_ov && !rep.allow_missing_blind_ov) || (!straight_only && !has_zoom_ov && !rep.allow_missing_zoom_crops) || (!straight_only && hr_scale < 2) || (has_edges && (rec_3px < 0.90 || edge_f1 < 0.92 || wtile_med > 2.5 || wtile_rec < 0.75)) || (dom_app && dom_iou < 0.93);
 
       if (rep.ok !== true || ahist_cnt > 0 || wobble_px > 2.0 || has_shift || has_v8_fail || !has_visual_ov) {
-        let freas = Array.isArray(rep.fail_reasons) && rep.fail_reasons.length > 0 ? rep.fail_reasons.join(",") : "TRACE_QA_FAILED";
-        this.rejectRegion(region, `Trace v8 compositing/segmentation QA failed for year ${year}: ${freas} (decim=${heavy_decim}, simp=${simp_deg}, has_tp=${has_tp}, blind_ov=${has_blind_ov}, zoom_ov=${has_zoom_ov}, native=${native_norm}, hr_scale=${hr_scale}, ahist=${ahist_cnt}, wobble=${wobble_px}, dom_iou=${dom_iou}, visual_exists=${has_visual_ov}).`, options);
+        let freas = freas_arr.length > 0 ? freas_arr.join(",") : "TRACE_QA_FAILED";
+        this.rejectRegion(region, `Trace v8 compositing/segmentation QA failed for year ${year}: ${freas} (sov_collapse=${sov_collapse}, decim=${heavy_decim}, simp=${simp_deg}, has_tp=${has_tp}, blind_ov=${has_blind_ov}, zoom_ov=${has_zoom_ov}, native=${native_norm}, hr_scale=${hr_scale}, ahist=${ahist_cnt}, wobble=${wobble_px}, dom_iou=${dom_iou}, visual_exists=${has_visual_ov}).`, options);
         return { ok: false, error: "TRACE_QA_FAILED", fail_reasons: rep.fail_reasons || [] };
       }
 
@@ -1113,8 +1136,10 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         native_resolution_normalised: native_norm,
         native_src_px_per_grid_px: rep.native_src_px_per_grid_px !== undefined && rep.native_src_px_per_grid_px !== null ? Number(rep.native_src_px_per_grid_px) : null,
         overlay_png: ov_png || blind_ov || null,
+        pre_merge_overview_png: pre_ov_png || null,
         report_path: report_path,
         simplify_tol_deg: simp_deg,
+        sovereign_collapse_count: sov_collapse,
         survey_max_wobble_px: Number(wobble_px.toFixed(3)),
         survey_straight_only: straight_only,
         trace_edge_f1_3px: rep.trace_edge_f1_3px !== undefined && rep.trace_edge_f1_3px !== null ? Number(edge_f1.toFixed(4)) : null,
@@ -1732,6 +1757,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       res = viscount_subadmin_controller.recordPlateAudit(args["record-plate-audit"], args["plate-id"] || "", args["auditor-id"] || "", args.status || "", args.notes || "", {
         blind_overlay: args["blind-overlay"] || "",
         iterations: args.iterations,
+        pre_merge_overview: args["pre-merge-overview"] || "",
         zoom_crops: args["zoom-crops"] || ""
       });
     } else if (args["record-env-verified"]) {

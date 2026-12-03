@@ -1765,13 +1765,13 @@ def _build_early_imperial_year(arg0_pool, arg1_yr):
     pop_buckets = [arg0_pool.zgrks["han_2"]] if yr == 0 else [arg0_pool.zgrks["han_140"], arg0_pool.zgrks["han_2"]]
     src_yr = 2 if yr == 0 else 140
     # Foreground: Auditor-verified Jian'an 219 CE 123 Han Commanderies (clipped strictly inside JADE domain!)
-    ejene_g = arg0_pool.get_traced_by_name("qing_mongolia_1911_svg").get("Ejene Torghud")
+    c_steppe_g = arg0_pool.steppe_pool.get("c_steppe")
     for idx, rec in enumerate(arg0_pool.load_traced_plate("jianan_219ce_svg"), start=1):
       nm = rec["name"]
       g_h = rec["geometry"]
-      # Trim Jiuquan's flat northern Gobi frame edge (42.17N) cleanly along Ejene Torghud's natural Hexi rim
-      if nm.lower() == "jiuquan" and ejene_g is not None:
-        g_h = V.repair_polygon_geometry(g_h.difference(ejene_g)) or g_h
+      # Trim Jiuquan's flat northern Gobi frame edge (42.17N) cleanly along Xiongnu/Xianbei steppe southern rim
+      if nm.lower() == "jiuquan" and c_steppe_g is not None:
+        g_h = V.repair_polygon_geometry(g_h.difference(c_steppe_g)) or g_h
       pop_v = lookup_zgrks_pop(nm, "", g_h, pop_buckets)
       units.append(_make_unit(
         f"han{yr}_{idx:03d}", nm, g_h,
@@ -2228,11 +2228,12 @@ def _build_middle_imperial_year(arg0_pool, arg1_yr):
       if "rmc" in f["name"].lower() or "liaodong" in f["name"].lower():
         units.append(_make_unit(f"ming_rmc_{idx:02d}", f["name"], f["geometry"], "OpenHistoricalMap", yr, arg6_bsrc="primary_hgis"))
 
-    # 4. Lossless Hartwell 1391 frontier buffer (Ming China Proper/Liaodong/Nurgan only — excluding non-Ming steppe/Xinjiang blobs covered by mongolia_1636_svg!)
-    hw1391_skip = {"wusizang", "duogan", "dada", "duohuolati", "tulufan", "yilibali", "wala"}
+    # 4. Lossless Hartwell 1391 frontier buffer (Ming Liaodong/Nurgan/Taiwan only — never overwriting contemporaneous CHGIS v6 prefectures or steppe/Hexi/Xinjiang!)
+    hw1391_skip = {"wusizang", "duogan", "dada", "duohuolati", "tulufan", "yilibali", "wala", "handong", "anding wei", "chijinmenggu", "hami wei"}
+    ch_active_names = {r["name"].lower() for r in ch_active}
     for idx, hw in enumerate(arg0_pool.load_hartwell_year("1391"), start=1):
       nm = hw["name"]
-      if any(k in nm.lower() for k in hw1391_skip):
+      if any(k in nm.lower() for k in hw1391_skip) or nm.lower() in ch_active_names:
         continue
       d_cao = lookup_zgrks_pop(hw["raw_py"], hw["ch"], None, [arg0_pool.cao_fu])
       pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
@@ -2254,6 +2255,7 @@ def _build_middle_imperial_year(arg0_pool, arg1_yr):
         f"CHGIS v6 Time-Series Prefectures ({yr} CE) & Cao Shuji (2024)", yr,
         arg5_pop=pv, arg6_bsrc="primary_hgis",
         arg7_island=any(k in nm.lower() for k in ("qiongzhou", "taiwan", "zhoushan")),
+        arg11_parallel=(nm == "Handong Wei"),
       ))
     srcs = [f"CHGIS v6 Time-Series Prefectures ({yr} CE)", "Mongolia 1636 (SVG Traced)", "Harvard Hartwell 1391 Tibet & Frontier", "OpenHistoricalMap", "Cao Shuji (2024)"]
 
@@ -2660,6 +2662,12 @@ def main():
         "canonical_survey_lines": [
           {"axis": "lat", "value": 45.0000, "lon_range": [87.33, 89.92], "label": "Hartwell 1290 Gurbantunggut desert parallel (Yangdi-Beiting)"},
           {"axis": "lat", "value": 40.1667, "lon_range": [84.50, 86.67], "label": "Hartwell 1290 Lop Nor desert parallel (Halahuozhou-Chagatai)"},
+        ]
+      }
+    elif yr in (1400, 1500):
+      extra_meta = {
+        "canonical_survey_lines": [
+          {"axis": "lat", "value": 38.4167, "lon_range": [94.58, 96.67], "label": "CHGIS v6 Ming Qaidam-Qilian desert parallel (Handong Wei-Amdo)"},
         ]
       }
     elif 1890 <= yr <= 1910:

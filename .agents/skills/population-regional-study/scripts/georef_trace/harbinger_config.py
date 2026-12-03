@@ -384,9 +384,23 @@ def parse_vlm_segmentation_config(arg0_params):
   }
 
   #Dotted closure config (Step 4)
+  min_hole_def = max(40, min(140, fill_cfg["min_segment_area_px"]))
+  raw_b_radii = dot_sec.get("buffer_closure_radii_px")
   dotted_cfg = {
     "allow_bridges": [str(x).strip().lower() for x in (dot_sec.get("allow_bridges") or ["symbol", "text", "river"])],
     "allow_contrast_match": bool(dot_sec.get("allow_contrast_match", True)),
+    "buffer_closure_enabled": bool(dot_sec.get("buffer_closure_enabled", True)),
+    "buffer_closure_include_symbols": bool(dot_sec.get("buffer_closure_include_symbols", True)),
+    "buffer_closure_include_yellow": bool(dot_sec.get("buffer_closure_include_yellow", True)),
+    "buffer_closure_max_symbol_area_px": max(32, int(dot_sec.get("buffer_closure_max_symbol_area_px", 650))),
+    "buffer_closure_max_yellow_area_px": max(250, int(dot_sec.get("buffer_closure_max_yellow_area_px", 12000))),
+    "buffer_closure_min_face_area_px": max(12, int(dot_sec.get("buffer_closure_min_face_area_px", max(60, fill_cfg["min_segment_area_px"])))),
+    "buffer_closure_min_hole_px": max(16, int(dot_sec.get("buffer_closure_min_hole_px", min_hole_def))),
+    "buffer_closure_prune_spurs": bool(dot_sec.get("buffer_closure_prune_spurs", True)),
+    "buffer_closure_radii_px": [max(1, min(28, int(v))) for v in raw_b_radii] if isinstance(raw_b_radii, (list, tuple)) and len(raw_b_radii) > 0 else None,
+    "buffer_closure_radius_px": max(0, min(28, int(dot_sec.get("buffer_closure_radius_px", 10)))),
+    "buffer_closure_replace_raw": bool(dot_sec.get("buffer_closure_replace_raw", True)),
+    "buffer_closure_yellow_contact_px": max(1, min(16, int(dot_sec.get("buffer_closure_yellow_contact_px", 4)))),
     "dash_gap_max_px": max(5, int(dot_sec.get("dash_gap_max_px", stroke_cfg["dash_gap_max_px"]))),
     "dot_gap_max_px": max(5, int(dot_sec.get("dot_gap_max_px", dot_sec.get("max_gap_px", stroke_cfg["dot_gap_max_px"])))),
     "enabled": bool(dot_sec.get("enabled", stroke_cfg["close_dotted_edges"])),

@@ -4,9 +4,9 @@
 dual-panel QA visuals for Operation Viscount macro-region JAGUAR across all 219
 canonical HYDE years (-10000..2026).
 
-Primary Sources (OpenHistoricalMap, Academic HGIS, National Censuses):
+Primary Sources (OpenHistoricalMap, Academic HGIS, Wikimedia SVGs, Harbinger Traced Plates, National Censuses):
   - OpenHistoricalMap (OHM) Mesoamerica, Central America & Caribbean boundaries (-600..2024)
-  - SVEA `atlas_dejure` (Pre-Columbian & Early Colonial border-pool partitions)
+  - Harbinger v3.3 traced Pre-Columbian Maya & Toltec plates (-500..1400) and Wikimedia 1500/1840 SVGs
   - DECM 16th-century Mexico Historical Gazetteer (Acuna / Gerhard indigenous polities)
   - Werner Stangl HGIS de las Indias (1701-1808): `the_geom.gpkg`, `Niveles.tab`, `da_dem_territorios.csv`
   - Academic Mexico HGIS: Bexar 1824 Constitution States & Lurtz 1900 Porfirian States
@@ -29,10 +29,9 @@ from collections import defaultdict
 import numpy as np
 from PIL import Image
 from scipy.ndimage import binary_dilation
-from scipy.spatial import cKDTree
 import shapefile as pyshp
 from shapely import wkb
-from shapely.geometry import MultiPolygon, Polygon, box, shape
+from shapely.geometry import MultiPolygon, Polygon, shape
 from shapely.ops import unary_union
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
@@ -53,8 +52,11 @@ QA_DIR = SUBADMIN_DIR / "qa_visuals"
 JAG_GIS_DIR = JAGUAR_DIR / "_shared/_gis_cache"
 
 JAGUAR_DOMAIN_PNG = JAGUAR_DIR / "_shared/sites_jaguar_mesoamerica/config/jaguar_domain_mask.png"
+CENTAUR_NA_DOMAIN_PNG = POP_REG_DIR / "CENTAUR/_shared/sites_northern_america/config/centaur_na_domain_mask.png"
+CENTAUR_HP_DOMAIN_PNG = POP_REG_DIR / "CENTAUR/_shared/sites_hawaii_polynesia/config/centaur_hp_domain_mask.png"
+QUIPU_DOMAIN_PNG = POP_REG_DIR / "QUIPU/_shared/sites_quipu_andes_cone/config/quipu_domain_mask.png"
+PLATES_PARSED_DIR = SUBADMIN_DIR / "parsed/plates"
 OHM_PATH = RAW_DIR / "ohm_jaguar_boundaries.geojson"
-ATLAS_DEJURE_PATH = PARSED_DIR / "atlas_dejure_jaguar_cache.json"
 ENUM_PATH = PARSED_DIR / "jaguar_subadmin_enumerations.json"
 HGIS_GEOM_GPKG = RAW_DIR / "hgis_indias/the_geom.gpkg"
 HGIS_NIVELES_TAB = RAW_DIR / "hgis_indias/Niveles.tab"
@@ -65,7 +67,7 @@ LURTZ_1900_PATH = RAW_DIR / "academic_mexico_panama/lurtz_mexico_1900_states.geo
 GB_DIR = RAW_DIR / "geoboundaries"
 COUNTRIES_GEOJSON = JAG_GIS_DIR / "jaguar_countries.geojson"
 
-JAGUAR_BBOX = box(-119.5, 5.5, -58.5, 33.5)
+JAGUAR_BBOX = Polygon([(-119.5, 5.5), (-58.5, 5.5), (-58.5, 33.5), (-119.5, 33.5)])
 
 GB_ADM1_COUNTRIES = {
   "MEX": "Mexico", "GTM": "Guatemala", "BLZ": "Belize", "HND": "Honduras",
@@ -243,21 +245,19 @@ def fill_small_mask_pinholes(arg0_mask, arg1_max_px=20):
   return out
 
 
-def snap_coastal_and_fill(arg0_id_grid, arg1_land_mask, arg2_max_dist_px=4):
-  """Snaps remaining unmapped land pixels within `arg2_max_dist_px` of active units."""
-  if not np.any(arg0_id_grid > 0):
-    return arg0_id_grid
-  near_fg = binary_dilation(arg0_id_grid > 0, iterations=int(arg2_max_dist_px))
-  missing = arg1_land_mask & (arg0_id_grid == 0) & near_fg
-  if not np.any(missing):
-    return arg0_id_grid
-  sr, sc = np.where(arg0_id_grid > 0)
-  mr, mc = np.where(missing)
-  tree = cKDTree(np.column_stack([sr, sc]))
-  _, nn_idx = tree.query(np.column_stack([mr, mc]))
-  out = arg0_id_grid.copy()
-  out[mr, mc] = arg0_id_grid[sr[nn_idx], sc[nn_idx]]
-  return out
+def filter_parts_by_bounds(arg0_geom, arg1_min_lon, arg2_min_lat, arg3_max_lon, arg4_max_lat):
+  """Filters geometry polygon parts by representative point inside lat/lon limits (zero box() cuts)."""
+  if arg0_geom is None or arg0_geom.is_empty:
+    return None
+  parts = list(arg0_geom.geoms) if hasattr(arg0_geom, "geoms") else [arg0_geom]
+  kept = []
+  for p in parts:
+    if p is None or p.is_empty:
+      continue
+    rp = p.representative_point()
+    if arg1_min_lon <= rp.x <= arg3_max_lon and arg2_min_lat <= rp.y <= arg4_max_lat:
+      kept.append(p)
+  return safe_union(kept) if kept else None
 
 
 def absorb_sliver_pixels(arg0_id_grid, arg1_units, arg2_min_px=4):
@@ -292,8 +292,8 @@ def assign_non_colliding_ids(arg0_units):
   if n == 0:
     return
   bnds = [u["geometry"].bounds for u in arg0_units]
-  s_geoms = [u["geometry"].simplify(0.05, preserve_topology=True) for u in arg0_units]
-  b_geoms = [sg.buffer(0.06) for sg in s_geoms]
+  s_geoms = [u["geometry"] for u in arg0_units]
+  b_geoms = [Polygon([(x0 - 0.06, y0 - 0.06), (x1 + 0.06, y0 - 0.06), (x1 + 0.06, y1 + 0.06), (x0 - 0.06, y1 + 0.06)]) for (x0, y0, x1, y1) in bnds]
   adj = [set() for _ in range(n)]
   for i in range(n):
     ix0, iy0, ix1, iy1 = bnds[i]
@@ -327,6 +327,11 @@ def load_all_sources():
   domain_mask = fill_small_mask_pinholes(
     (dm_raw[:, :, 3] > 0) & (dm_raw[:, :, :3].sum(axis=2) > 0), arg1_max_px=15
   )
+  for nb_png in (CENTAUR_NA_DOMAIN_PNG, CENTAUR_HP_DOMAIN_PNG, QUIPU_DOMAIN_PNG):
+    if os.path.exists(nb_png):
+      nb_raw = np.asarray(Image.open(nb_png).convert("RGBA"), dtype=np.uint8)
+      nb_mask = (nb_raw[:, :, 3] > 0) & (nb_raw[:, :, :3].sum(axis=2) > 0)
+      domain_mask &= ~nb_mask
   src["domain_mask"] = domain_mask
 
   # 2. Country geometries
@@ -465,17 +470,48 @@ def load_all_sources():
       })
   src["enum_by_country"] = dict(enum_by_country)
 
-  # 4. atlas_dejure border-pool cache
-  dj_raw = json.load(open(ATLAS_DEJURE_PATH, encoding="utf-8"))
-  dj = {}
-  for yk, recs in dj_raw.items():
-    flist = []
-    for r in recs:
-      g = safe_clip(shape(r["geometry"]), jag_union)
-      if g is not None and g.area > 0.001:
-        flist.append({"id": r["id"], "name": r["name"], "geom": g})
-    dj[int(yk)] = flist
-  src["atlas_dejure"] = dj
+  # 4. Verified Tier-2 SVG & Tier-3 Harbinger traced plates
+  plate_ids = [
+    "maya_world_600bce",
+    "maya_world_100_200ce",
+    "maya_world_300ce",
+    "maya_world_535ce",
+    "toltec_culture_1000ce",
+    "maya_world_1221_1441ce",
+    "mesoamerica_16c_prehispanic_svg",
+    "aztec_empire_1519_svg",
+    "yucatan_cacicazgos_1500_svg",
+    "hispaniola_taino_1500_svg",
+    "mexico_1836_1846_svg",
+  ]
+  traced_plates = {}
+  for pid in plate_ids:
+    gp = PLATES_PARSED_DIR / pid / f"traced_{pid}.geojson"
+    if not gp.exists():
+      raise FileNotFoundError(f"Missing verified traced plate GeoJSON: {gp}")
+    pgj = json.load(open(gp, encoding="utf-8"))
+    clip_mask = countries["Mexico"] if pid == "mexico_1836_1846_svg" else jag_union
+    feats = []
+    for ft in pgj.get("features", []):
+      pr = ft.get("properties") or {}
+      nm = str(pr.get("name") or "").strip()
+      if not nm:
+        continue
+      g_raw = repair_geom(shape(ft["geometry"]))
+      g = safe_clip(g_raw, clip_mask)
+      min_area = 0.01 if pid == "mexico_1836_1846_svg" else 0.0002
+      if g is None or g.area < min_area:
+        continue
+      feats.append({
+        "id": int(pr.get("id") or (len(feats) + 1)),
+        "name": nm,
+        "source": str(pr.get("source") or pid),
+        "is_island": bool(pr.get("is_island", False)),
+        "is_attested_exclave": bool(pr.get("is_attested_exclave", False)),
+        "geom": g,
+      })
+    traced_plates[pid] = feats
+  src["traced_plates"] = traced_plates
 
   # 5. OHM Boundaries
   ohm_gj = json.load(open(OHM_PATH, encoding="utf-8"))
@@ -541,7 +577,7 @@ def load_all_sources():
       continue
     gc = safe_clip(g, jag_union)
     if gc is not None and gc.area > 1e-6:
-      lcg_geoms[pid] = repair_geom(gc.simplify(0.002, preserve_topology=True)) or gc
+      lcg_geoms[pid] = repair_geom(gc) or gc
   con.close()
 
   niveles = []
@@ -668,10 +704,10 @@ def load_all_sources():
     "MTQ": (load_adm0("MTQ"), "Martinique"),
     "BLM": (load_adm0("BLM") or countries.get("Saint Barthelemy"), "Saint Barthelemy"),
     "SXM_MAF": (safe_union([countries.get("Sint Maarten"), countries.get("Saint Martin")]), "Sint Maarten"),
-    "VIR_STX": (safe_clip(vir_full, box(-65.5, 17.4, -64.3, 18.0)), "United States Virgin Islands"),
-    "VIR_STT_STJ": (safe_clip(vir_full, box(-65.5, 18.01, -64.3, 18.6)), "United States Virgin Islands"),
-    "BES_BON": (safe_clip(bes_full, box(-69.0, 11.8, -67.8, 12.6)), "Caribbean Netherlands"),
-    "BES_SSS": (safe_clip(bes_full, box(-63.6, 17.2, -62.7, 17.8)), "Caribbean Netherlands"),
+    "VIR_STX": (filter_parts_by_bounds(vir_full, -65.5, 17.4, -64.3, 18.0), "United States Virgin Islands"),
+    "VIR_STT_STJ": (filter_parts_by_bounds(vir_full, -65.5, 18.01, -64.3, 18.6), "United States Virgin Islands"),
+    "BES_BON": (filter_parts_by_bounds(bes_full, -69.0, 11.8, -67.8, 12.6), "Caribbean Netherlands"),
+    "BES_SSS": (filter_parts_by_bounds(bes_full, -63.6, 17.2, -62.7, 17.8), "Caribbean Netherlands"),
   }
 
   # Unified Baja California geometry
@@ -798,55 +834,110 @@ def make_unit(
 
 
 def build_precolumbian_units(arg0_src, arg1_year):
-  """Constructs Pre-Columbian polities strictly from OHM + atlas_dejure + DECM (ZERO HydroBASINS)."""
+  """Constructs Pre-Columbian polities strictly from verified Tier-2/3 traced plates + OHM + DECM."""
   yr = int(arg1_year)
   units = []
+  seen_norms = set()
+  claimed_geoms = []
+  sources = []
 
-  # 1. atlas_dejure base polities (nearest pre-1500 snapshot within <= 100 yrs)
-  dj_yrs = [y for y in arg0_src["atlas_dejure"].keys() if y <= 1500]
-  dj_y = min(dj_yrs, key=lambda y: abs(y - yr))
-  if abs(dj_y - yr) <= 100:
-    for r in arg0_src["atlas_dejure"][dj_y]:
-      nm = r["name"]
-      if yr < 0 and "Olmec" not in nm and "Zapotec" not in nm:
-        continue
-      if yr >= -300 and "Zapotec" in nm:
-        continue
-      if yr >= -200 and "Teotihuacan" in nm:
-        continue
-      if 300 <= yr <= 800 and "Mayan City-States" in nm:
-        continue
-      if yr >= 1300 and "Michoac" in nm:
-        continue
-      units.append(make_unit(
-        f"adj_{dj_y}_{r['id']}", nm, r["geom"], None,
-        f"SVEA atlas_dejure ({dj_y})", min(yr, dj_y), "border_pool_reconstructed",
-      ))
+  def add_unit_disjoint(arg0_code, arg1_nm, arg2_geom, arg3_src_txt, arg4_bsrc, arg5_plate_id="", arg6_isl=False, arg7_prio=0.0):
+    nm_n = norm_text(arg1_nm)
+    if not nm_n or nm_n in seen_norms:
+      return
+    g = repair_geom(arg2_geom)
+    if g is None or g.area < 0.0002:
+      return
+    u = make_unit(arg0_code, arg1_nm, g, None, arg3_src_txt, yr, arg4_bsrc, arg7_is_island=arg6_isl)
+    u["priority"] = float(arg7_prio)
+    if arg5_plate_id:
+      u["plate_source_id"] = arg5_plate_id
+    units.append(u)
+    seen_norms.add(nm_n)
+    claimed_geoms.append(g)
 
-  # 2. OHM polities active in yr (sorted by admin_level ASC so specific states override empires)
+  # 1. Select active Tier-2 SVG & Tier-3 Harbinger traced plates in strict descending precedence
+  plate_stack = []
+  if yr <= -300:
+    plate_stack = [("maya_world_600bce", 15.0)]
+  elif yr <= 200:
+    plate_stack = [("maya_world_100_200ce", 15.0)]
+  elif yr <= 400:
+    plate_stack = [("maya_world_300ce", 15.0)]
+  elif yr <= 800:
+    plate_stack = [("maya_world_535ce", 15.0)]
+  elif yr <= 1100:
+    plate_stack = [("toltec_culture_1000ce", 15.0)]
+  elif yr <= 1300:
+    plate_stack = [("maya_world_1221_1441ce", 15.0)]
+  else:
+    if yr >= 1480:
+      plate_stack.append(("aztec_empire_1519_svg", 30.0))
+    if yr >= 1450:
+      plate_stack.append(("yucatan_cacicazgos_1500_svg", 30.0))
+    plate_stack.append(("hispaniola_taino_1500_svg", 30.0))
+    plate_stack.append(("mesoamerica_16c_prehispanic_svg", 20.0))
+
+  claimed_union = None
+  for pid, prio in plate_stack:
+    feats = arg0_src["traced_plates"].get(pid, [])
+    if feats:
+      sources.append(f"Viscount Traced Plate: {pid}")
+    prev_union = claimed_union
+    layer_geoms = []
+    for f in feats:
+      g = f["geom"]
+      if prev_union is not None:
+        g_diff = safe_diff(g, prev_union)
+        if g_diff is None or g_diff.area < 0.003 or (g.area > 0 and g_diff.area / g.area < 0.08):
+          continue
+        g = g_diff
+      is_isl = bool(f["is_island"] or pid == "hispaniola_taino_1500_svg")
+      add_unit_disjoint(
+        f"plt_{pid}_{f['id']:03d}", f["name"], g, f["source"], "plate_traced",
+        arg5_plate_id=pid, arg6_isl=is_isl, arg7_prio=prio,
+      )
+      layer_geoms.append(g)
+    if layer_geoms:
+      claimed_union = safe_union(([claimed_union] if claimed_union is not None else []) + layer_geoms)
+
+  # 2. Late Postclassic (1200..1500) DECM indigenous polities strictly outside traced plates
+  if 1200 <= yr <= 1500:
+    decm_geoms = []
+    for nm, g in sorted(arg0_src["decm_indig"].items()):
+      g_rem = safe_diff(g, claimed_union) if claimed_union is not None else g
+      if g_rem is None or g_rem.area < 0.01:
+        continue
+      add_unit_disjoint(
+        f"decm_{norm_text(nm).replace(' ', '_')}", nm, g_rem,
+        "DECM 16c Mexico Indigenous Polities (Murrieta-Flores et al. 2023)",
+        "primary_hgis", arg7_prio=8.0,
+      )
+      decm_geoms.append(g_rem)
+    if decm_geoms:
+      claimed_union = safe_union(([claimed_union] if claimed_union is not None else []) + decm_geoms)
+    sources.append("DECM Historical Gazetteer (Murrieta-Flores et al. 2023)")
+
+  # 3. OHM polities active in yr strictly outside traced plates & DECM
   ohm_active = [o for o in arg0_src["ohm"] if o["y0"] <= yr <= o["y1"]]
   ohm_active.sort(key=lambda o: (int(o["lvl"]) if o["lvl"].isdigit() else 4, -o["geom"].area))
+  ohm_added = False
   for idx, o in enumerate(ohm_active):
     nm = o["name"]
+    g_rem = safe_diff(o["geom"], claimed_union) if claimed_union is not None else o["geom"]
+    if g_rem is None or g_rem.area < 0.004:
+      continue
     is_isl = any(k in nm.lower() for k in ("bahamas", "santiago", "guadalupe", "santo domingo", "indias"))
-    units.append(make_unit(
-      f"ohm_{yr}_{idx:03d}", nm, o["geom"], None,
-      "OpenHistoricalMap Mesoamerica & Caribbean", yr, "primary_hgis",
-      arg7_is_island=is_isl,
-    ))
-
-  # 3. Late Postclassic (1200..1500) DECM indigenous polities (Tututepec, Mixteca, Yopes, Totonacapan, Huasteca)
-  if 1200 <= yr <= 1500:
-    for nm, g in sorted(arg0_src["decm_indig"].items()):
-      units.append(make_unit(
-        f"decm_{norm_text(nm).replace(' ', '_')}", nm, g, None,
-        "DECM 16c Mexico Indigenous Polities (Murrieta-Flores et al. 2023)", yr, "primary_hgis",
-      ))
+    add_unit_disjoint(
+      f"ohm_{yr}_{idx:03d}", nm, g_rem,
+      "OpenHistoricalMap Mesoamerica & Caribbean", "primary_hgis",
+      arg6_isl=is_isl, arg7_prio=4.0,
+    )
+    ohm_added = True
+  if ohm_added or not sources:
+    sources.append("OpenHistoricalMap Mesoamerica & Caribbean")
 
   assign_non_colliding_ids(units)
-  sources = ["OpenHistoricalMap Mesoamerica & Caribbean", "SVEA atlas_dejure"]
-  if 1200 <= yr <= 1500:
-    sources.append("DECM Historical Gazetteer (Murrieta-Flores et al. 2023)")
   return units, sources
 
 
@@ -1164,7 +1255,35 @@ def build_mexico_post1821_units(arg0_src, arg1_year):
       units.append(make_unit(f"mx24_{idx:02d}", b["name"], b["geom"], pop, "Bexar Mexico 1824 Constitution States & EHM 2014", yr, "primary_hgis"))
     return units
 
-  # 1836-1884 (1840, 1850, 1860, 1870, 1880): Era-exact Mexican federal states assembled from MEX_ADM1 / Lurtz 1900
+  # 1836-1846 (1840 snapshot): Tier-2 Wikimedia Centralist Republic Departments SVG
+  if 1836 <= yr <= 1846:
+    units = []
+    for f in arg0_src["traced_plates"].get("mexico_1836_1846_svg", []):
+      nm = f["name"]
+      nm_n = norm_text(nm)
+      if "nuevo mexico" in nm_n:
+        continue
+      if "californias" in nm_n:
+        ser = mx_19c["mx_baja_california"]["series"]
+      elif "yucatan" in nm_n:
+        ser = get_ser("mx_yucatan")
+      elif nm_n == "departamento de mexico":
+        ser = get_ser("mx_mexico")
+      elif "distrito federal" in nm_n:
+        ser = mx_19c["mx_distrito_federal"]["series"]
+      else:
+        ser = lookup_series(arg0_src, "Mexico", nm, {"mexico_republic_19c_1820_1889"}, arg4_strict_eras=True)
+      pop = log_interp(ser, yr) if ser else None
+      u = make_unit(
+        f"mx40_{f['id']:02d}", nm, f["geom"], pop,
+        "Wikimedia Mexico Centralist Republic 1836-1846 SVG & EHM 2014", yr, "plate_traced",
+        arg9_invariant=(nm_n in ("departamento de chihuahua", "departamento de durango")),
+      )
+      u["plate_source_id"] = "mexico_1836_1846_svg"
+      units.append(u)
+    return units
+
+  # 1836-1884 (1850, 1860, 1870, 1880): Era-exact Mexican federal states assembled from MEX_ADM1 / Lurtz 1900
   if yr <= 1884:
     lurtz = {u["norm"]: u["geom"] for u in arg0_src["lurtz_1900"]}
     units = []
@@ -1287,7 +1406,7 @@ def build_central_america_post1821_units(arg0_src, arg1_year):
       ("ca_bz", "British Honduras Settlement", bh_g, ca_early_reg["ca_early_belize"]["series"]),
     ]
     for code, nm, g, ser in ca_early:
-      units.append(make_unit(code, nm, g, log_interp(ser, yr), "OHM, Juarros/Jaen Suarez (1778) & Early National Censuses", yr, "primary_hgis"))
+      units.append(make_unit(code, nm, g, log_interp(ser, yr), "OHM, Juarros/Jaen Suarez (1778) & Early National Censuses", yr, "primary_hgis", arg9_invariant=(code == "ca_gt")))
     if mosq_g is not None:
       units.append(make_unit("ca_mosq", "Mosquito Kingdom / Protectorate", mosq_g, None, "OHM Mosquito Kingdom (1740-1860)", yr, "primary_hgis"))
     return units
@@ -1303,7 +1422,7 @@ def build_central_america_post1821_units(arg0_src, arg1_year):
       g = safe_union([g, gt_map["el progreso"]["geom"]])
     ser = lookup_series(arg0_src, "Guatemala", u["name"], {"central_america_modern_1864_2024"})
     pop = log_interp(ser, yr) if (ser and yr >= 1890) else None
-    units.append(make_unit(u["code"], u["name"], g, pop, "geoBoundaries GTM ADM1 & INE Guatemala Censuses", yr, "primary_hgis" if yr >= 1908 else "border_pool_reconstructed"))
+    units.append(make_unit(u["code"], u["name"], g, pop, "geoBoundaries GTM ADM1 & INE Guatemala Censuses", yr, "primary_hgis" if yr >= 1908 else "border_pool_reconstructed", arg9_invariant=(u["norm"] == "peten")))
 
   # 2. Belize (Colony 1850..1900 -> 6 districts 1910..2026)
   if yr <= 1900:
@@ -1821,12 +1940,6 @@ def main():
         "reason": "Pre-state Archaic and Early/Middle Formative Mesoamerican & Caribbean horizons prior to attested Olmec, Zapotec, and Maya territorial polities (-500 BCE onward).",
         "attested_earliest_year": -500,
       })
-    elif y == -400:
-      skipped_rows.append({
-        "year": -400,
-        "reason": "Transitional Late Formative horizon lacking contemporaneous multi-polity OHM or atlas_dejure vector slice between Olmec (-500 BCE) and Monte Alban/Maya (-300 BCE).",
-        "attested_earliest_year": -300,
-      })
     else:
       active_years.append(y)
 
@@ -1836,11 +1949,11 @@ def main():
   src = load_all_sources()
   domain_mask = src["domain_mask"]
   grid_cache = {}
-  qa_years = {
-    -500, -300, 0, 600, 1200, 1400, 1500, 1600, 1700, 1750, 1790,
-    1810, 1830, 1850, 1870, 1900, 1910, 1930, 1950, 1960, 1975,
-    1985, 2000, 2001, 2014, 2020, 2026,
-  }
+  qa_years = (
+    {y for y in active_years if y <= 1700 and y % 100 == 0}
+    | {y for y in active_years if 1710 <= y <= 1950 and y % 10 == 0}
+    | {1960, 1975, 1985, 2000, 2001, 2010, 2014, 2020, 2026}
+  )
 
   print(f"[3] Rasterising {len(active_years)} attested HYDE years...", flush=True)
   sample_audit = {}
@@ -1853,18 +1966,23 @@ def main():
       id_grid = vsu.rasterise_geometries_vectorised(
         units, domain_mask, arg2_min_non_island_px=4, arg3_max_hole_px=80
       )
-      if yr >= 1600:
-        id_grid = snap_coastal_and_fill(id_grid, domain_mask, arg2_max_dist_px=4)
       id_grid = vsu.fill_interior_land_holes(id_grid, domain_mask, arg2_max_hole_px=80)
       id_grid = absorb_sliver_pixels(id_grid, units, arg2_min_px=4)
+      id_grid[~domain_mask] = 0
       grid_cache[rkey] = id_grid
     else:
       id_grid = grid_cache[rkey]
 
+    extra_meta = None
+    if yr <= 1500 or np.any(domain_mask & (id_grid == 0)):
+      extra_meta = {
+        "has_unadministered_interior": True,
+        "unadministered_interior_note": "Unadministered Pre-Columbian frontier zones, decorative map margins, and sparsely inhabited tracts preserved strictly as uid=0.",
+      }
     png_path = RASTER_DIR / f"subadmin_id_{yr}.png"
     meta_path = RASTER_DIR / f"subadmin_meta_{yr}.json"
     meta = vsu.write_subadmin_raster_and_meta(
-      id_grid, units, str(png_path), str(meta_path), "JAGUAR", yr, sources
+      id_grid, units, str(png_path), str(meta_path), "JAGUAR", yr, sources, arg7_extra=extra_meta
     )
 
     if yr in audit_years:

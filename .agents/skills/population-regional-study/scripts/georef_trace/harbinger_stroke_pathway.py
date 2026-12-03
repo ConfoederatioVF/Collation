@@ -11,6 +11,7 @@ TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
 if TRACE_DIR not in sys.path:
   sys.path.insert(0, TRACE_DIR)
 
+import harbinger_closure_skeleton as hcs  # noqa: E402
 import harbinger_config as hc  # noqa: E402
 import harbinger_line_ensemble as hle  # noqa: E402
 
@@ -119,6 +120,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
     #Return statement
     return {
       "bridge_mask": empty,
+      "buffer_closure_stats": {"buffer_closure_enabled": False},
       "closed_strokes": empty,
       "dotted_stats": [],
       "ensemble_dash_count": 0,
@@ -167,6 +169,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
   bridge_mask = np.zeros((ch, cw), dtype=bool)
   closed_strokes = np.zeros((ch, cw), dtype=bool)
   dotted_stats = []
+  raw_used = np.zeros((ch, cw), dtype=bool)
 
   if stroke_mode in ("colour_ranges", "hybrid"):
     den_named = den_res["named_stroke_items"]
@@ -189,6 +192,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
         c_rule = caches
       if not np.any(m_i):
         continue
+      raw_used |= m_i
       if dotted_cfg["enabled"] and bool(r_i.get("close_dotted_edges", True)):
         cp_i, br_i, st_i = hle.point_to_repair_close_edges(
           m_i, fill_anchors, active_alpha, bridge_zone, c_rule, r_i, dotted_cfg,
@@ -213,6 +217,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       ca_m &= ~sym_sub_mask
       c_ca = caches
     if np.any(ca_m):
+      raw_used |= ca_m
       ca_cfg = stroke_cfg["catch_all"]
       if dotted_cfg["enabled"]:
         cp_ca, br_ca, st_ca = hle.point_to_repair_close_edges(
@@ -225,6 +230,25 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       else:
         closed_strokes |= ca_m
 
+  buf_stats = {"buffer_closure_enabled": False}
+  if dotted_cfg.get("buffer_closure_enabled", True) and np.any(closed_strokes):
+    txt_inp = stage0.get("text_inpaint_mask")
+    if txt_inp is not None and np.any(txt_inp):
+      yellow_cand = ((txt_inp > 0) | txt_gl) & (~protected_border) & active_alpha
+    elif np.any(txt_gl):
+      yellow_cand = (cv2.dilate(txt_gl.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~protected_border) & active_alpha
+    else:
+      yellow_cand = np.zeros((ch, cw), dtype=bool)
+    skel_closed, new_br, buf_stats = hcs.close_partial_edges_via_buffered_skeleton(
+      raw_used, bridge_mask, yellow_cand, active_alpha,
+      arg4_border_frame=border_frame, arg5_cfg=dotted_cfg, arg6_symbol_mask=sym_sub_mask,
+    )
+    if bool(dotted_cfg.get("buffer_closure_replace_raw", False)):
+      closed_strokes = skel_closed & active_alpha
+    else:
+      closed_strokes |= skel_closed
+    bridge_mask |= new_br
+
   if np.any(closed_strokes) and border_frame is not None and np.any(border_frame):
     closed_strokes |= (border_frame > 0) & active_alpha
 
@@ -234,6 +258,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
   #Return statement
   return {
     "bridge_mask": bridge_mask & active_alpha,
+    "buffer_closure_stats": buf_stats,
     "closed_strokes": closed_strokes & active_alpha,
     "dotted_stats": dotted_stats,
     "ensemble_dash_count": int(stroke_res.get("ensemble_dash_count", 0)),

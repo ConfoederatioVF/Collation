@@ -109,13 +109,14 @@ def clean_hispania_197bc():
   return kept
 
 
-def clean_by_layer_whitelist(arg0_src_name, arg1_out_name, arg2_allowed_layer_ids, arg3_unique_palette=False, arg4_skip_group_ids=None):
-  """Extracts only closed non-none filled paths inside whitelisted SVG layer IDs."""
+def clean_by_layer_whitelist(arg0_src_name, arg1_out_name, arg2_allowed_layer_ids, arg3_unique_palette=False, arg4_skip_group_ids=None, arg5_keep_stroked=False, arg6_split_subpath_ids=None):
+  """Extracts closed non-none filled paths (and optional stroked dividers / split multi-subpaths) inside whitelisted SVG layer IDs."""
   src_path = os.path.join(RAW_PLATES_DIR, arg0_src_name)
   src_root = ET.parse(src_path).getroot()
   clean_root = _make_clean_root(src_root)
   skip_ids = set(arg4_skip_group_ids or [])
   allowed_set = set(arg2_allowed_layer_ids)
+  split_ids = set(arg6_split_subpath_ids or [])
   kept = 0
 
   def _walk(node, in_allowed, parent_tx=""):
@@ -135,15 +136,49 @@ def clean_by_layer_whitelist(arg0_src_name, arg1_out_name, arg2_allowed_layer_id
       f = st.get("fill", "").lower()
       disp = st.get("display", "").lower()
       vis = st.get("visibility", "").lower()
-      if disp != "none" and vis != "hidden" and f not in ("", "none", "transparent") and node.attrib.get("d"):
-        use_fill = _deterministic_palette_hex(kept) if arg3_unique_palette else f
-        p_el = _clean_path_element(node, use_fill, gid or f"poly_{kept}")
-        if tx and "transform" not in p_el.attrib:
-          p_el.set("transform", tx)
-        elif tx and "transform" in p_el.attrib and tx != node.attrib.get("transform"):
-          p_el.set("transform", tx)
-        clean_root.append(p_el)
-        kept += 1
+      d_attr = node.attrib.get("d", "")
+      if disp != "none" and vis != "hidden" and d_attr:
+        if f not in ("", "none", "transparent"):
+          if gid in split_ids:
+            from svgpathtools import parse_path
+            for sp_idx, sp in enumerate(parse_path(d_attr).continuous_subpaths()):
+              use_fill = _deterministic_palette_hex(kept) if arg3_unique_palette else f
+              p_el = ET.Element(f"{{{SVG_NS}}}path")
+              p_el.set("id", f"{gid}_sp{sp_idx}")
+              p_el.set("d", sp.d())
+              if tx:
+                p_el.set("transform", tx)
+              p_el.set("fill", use_fill)
+              p_el.set("fill-opacity", "1")
+              p_el.set("stroke", "none")
+              clean_root.append(p_el)
+              kept += 1
+          else:
+            use_fill = _deterministic_palette_hex(kept) if arg3_unique_palette else f
+            p_el = _clean_path_element(node, use_fill, gid or f"poly_{kept}")
+            if tx:
+              p_el.set("transform", tx)
+            clean_root.append(p_el)
+            kept += 1
+        elif arg5_keep_stroked:
+          stroke_val = ""
+          for part in node.attrib.get("style", "").split(";"):
+            if ":" in part and part.split(":", 1)[0].strip().lower() == "stroke":
+              stroke_val = part.split(":", 1)[1].strip().lower()
+          if not stroke_val:
+            stroke_val = node.attrib.get("stroke", "").strip().lower()
+          if stroke_val and stroke_val not in ("none", "transparent"):
+            p_el = ET.Element(f"{{{SVG_NS}}}path")
+            p_el.set("id", gid or f"stroke_{kept}")
+            p_el.set("d", d_attr)
+            if tx:
+              p_el.set("transform", tx)
+            p_el.set("fill", "none")
+            p_el.set("stroke", "#000000")
+            p_el.set("stroke-width", "1.5")
+            p_el.set("stroke-opacity", "1")
+            clean_root.append(p_el)
+            kept += 1
       return
     for ch in node:
       _walk(ch, now_allowed, tx)
@@ -186,7 +221,7 @@ def main():
   results = {
     "hispania_197bc_clean.svg": clean_hispania_197bc(),
     "visigothic_586_711_clean.svg": clean_by_layer_whitelist("visigothic_586_711.svg", "visigothic_586_711_clean.svg", ["layer11"], arg3_unique_palette=True),
-    "hre_11c_clean.svg": clean_by_layer_whitelist("hre_11c.svg", "hre_11c_clean.svg", ["layer7"], arg3_unique_palette=True),
+    "hre_11c_clean.svg": clean_by_layer_whitelist("hre_11c.svg", "hre_11c_clean.svg", ["layer7"], arg3_unique_palette=True, arg6_split_subpath_ids=["path5187"]),
     "france_1000_clean.svg": clean_by_layer_whitelist(
       "france_1000.svg",
       "france_1000_clean.svg",
@@ -194,7 +229,7 @@ def main():
       arg3_unique_palette=True,
       arg4_skip_group_ids=["ocean", "large_masses_of_water", "dk_kingdom", "is", "nagorno-karabakh", "ru"],
     ),
-    "france_1154_clean.svg": clean_by_layer_whitelist("france_1154.svg", "france_1154_clean.svg", ["layer7"], arg3_unique_palette=True),
+    "france_1154_clean.svg": clean_by_layer_whitelist("france_1154.svg", "france_1154_clean.svg", ["layer7"], arg3_unique_palette=True, arg5_keep_stroked=True),
     "rumelia_1530_sanjaks_clean.svg": clean_by_layer_whitelist("rumelia_1530_sanjaks.svg", "rumelia_1530_sanjaks_clean.svg", ["birimler"], arg3_unique_palette=True),
     "carolingian_verdun_843_clean.svg": clean_carolingian_verdun_843(),
   }

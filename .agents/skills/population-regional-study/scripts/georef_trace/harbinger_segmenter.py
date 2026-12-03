@@ -123,6 +123,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
   else:
     p2 = {
       "bridge_mask": empty_b,
+      "buffer_closure_stats": {"buffer_closure_enabled": False},
       "closed_strokes": empty_b,
       "dotted_stats": [],
       "ensemble_dash_count": 0,
@@ -160,6 +161,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
   stage_telemetry = {
     "active_alpha_px": active_px,
     "bridge_px": int(np.count_nonzero(p2["bridge_mask"])),
+    "buffer_closure_stats": p2.get("buffer_closure_stats") or {},
     "dotted_stats": p2["dotted_stats"],
     "ensemble_dash_count": p2["ensemble_dash_count"],
     "explicit_fill_edges_px": int(np.count_nonzero(p1["explicit_fill_edges"])),

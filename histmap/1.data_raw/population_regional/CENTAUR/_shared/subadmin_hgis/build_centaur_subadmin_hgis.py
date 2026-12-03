@@ -1884,6 +1884,7 @@ def build_all():
         "code": "NL35_LAB", "name": f"Labrador ({title_sfx})",
         "population": raw_lab * sc, "source": src_nl, "source_year": arg0_yr,
         "border_source": "primary_hgis", "is_island": False, "is_city_state": False,
+        "is_survey_border": True,
         "historically_invariant_border": False, "area_km2": max(1000.0, len(rl) * 45.0), "rr": rl, "cc": cl,
       })
     return out
@@ -1971,7 +1972,7 @@ def build_all():
             units.append({
               "code": f"OHM_CA_{crid}", "name": cnm, "population": None,
               "source": "ohm_colonial_provinces", "source_year": arg0_yr, "border_source": "primary_hgis",
-              "is_island": False, "is_city_state": False, "historically_invariant_border": False,
+              "is_island": False, "is_city_state": False, "is_survey_border": True, "historically_invariant_border": False,
               "area_km2": max(800000.0, len(rr_c) * 45.0), "rr": rr_c, "cc": cc_c,
             })
         r_rl, c_rl = get_px(("ohm_rid", 2861322))
@@ -2040,12 +2041,15 @@ def build_all():
             disp_nm = f"Québec City ({p['pr']})"
           elif p["geosid"] == "QC085":
             disp_nm = f"Montréal City ({p['pr']})"
+          elif p["geosid"] == "ON058":
+            disp_nm = f"Peterborough, North / Nord ({p['pr']})"
           units.append({
             "code": f"CA_{p['geosid']}", "name": disp_nm, "population": val,
             "source": f"borealis_chgis_cd_{1851 if arg0_yr==1850 else (1861 if arg0_yr==1860 else 1871)}",
             "source_year": arg0_yr + 1, "border_source": "primary_hgis",
             "is_island": any(k in nm_l for k in ("magdalen", "magdeleine", "madeleine", "orleans", "orléans")),
             "is_city_state": p["areakm"] < 400.0 or any(k in nm_l for k in ("toronto", "montréal", "montreal", "québec", "quebec", "hamilton", "kingston", "bytown", "london")),
+            "is_survey_border": p["areakm"] >= 12000.0,
             "historically_invariant_border": False,
             "area_km2": p["areakm"], "rr": rr, "cc": cc,
           })
@@ -2077,7 +2081,7 @@ def build_all():
             units.append({
               "code": f"OHM_CA_{crid}", "name": cnm, "population": None,
               "source": "ohm_colonial_provinces", "source_year": arg0_yr, "border_source": "primary_hgis",
-              "is_island": False, "is_city_state": False, "historically_invariant_border": False,
+              "is_island": False, "is_city_state": False, "is_survey_border": True, "historically_invariant_border": False,
               "area_km2": max(800000.0, len(rr_c) * 45.0), "rr": rr_c, "cc": cc_c,
             })
         nt_pre_pop = interp_series(cc2_j5["cc2_ruperts_land_prairies"]["population"], arg0_yr) + interp_series(cc2_j5["cc2_north_western_territory_arctic"]["population"], arg0_yr)
@@ -2092,7 +2096,7 @@ def build_all():
           units.append({
             "code": f"CA_{p['geosid']}", "name": w_nm, "population": w_pop,
             "source": "borealis_colonial_canada_censuses", "source_year": arg0_yr, "border_source": "border_pool_reconstructed",
-            "is_island": False, "is_city_state": False, "is_survey_border": p["geosid"] == "MB999",
+            "is_island": False, "is_city_state": False, "is_survey_border": p["geosid"] in ("BC999", "MB999", "NT999"),
             "historically_invariant_border": False,
             "area_km2": p["areakm"], "rr": rr, "cc": cc,
           })
@@ -2113,7 +2117,7 @@ def build_all():
           units.append({
             "code": f"CA_{p['geosid']}", "name": w_nm, "population": w_pop,
             "source": "borealis_chgis_cd_1871", "source_year": 1871, "border_source": "primary_hgis",
-            "is_island": False, "is_city_state": False, "is_survey_border": p["geosid"] == "MB999",
+            "is_island": False, "is_city_state": False, "is_survey_border": p["geosid"] in ("BC999", "MB999", "NT999"),
             "historically_invariant_border": False,
             "area_km2": p["areakm"], "rr": rr, "cc": cc,
           })
@@ -2231,14 +2235,20 @@ def build_all():
         v = v * (prov_targets[pr] / raw_by_pr[pr])
       rr, cc = get_px((f"ca_{gpkg_yr}", gid))
       nm = p["geoname"]
+      if gid == "2403" and nm.startswith("La C"):
+        nm = "La Côte-de-Gaspé"
+      elif gid == "2421" and nm.startswith("La C"):
+        nm = "La Côte-de-Beaupré"
       nm_l = nm.lower()
+      ca_pr_map = {"10": "NL", "11": "PE", "12": "NS", "13": "NB", "24": "QC", "35": "ON", "46": "MB", "47": "SK", "48": "AB", "59": "BC", "60": "YT", "61": "NT", "62": "NU"}
+      pr_sfx = ca_pr_map.get(pr, "CA")
       is_isl = gid.startswith("11") or gid.startswith("2401") or any(k in nm_l for k in ("magd", "madeleine", "manitoulin", "cape breton"))
       is_cs = p["areakm"] < 400.0 or any(k in nm_l for k in ("toronto", "montréal", "montreal", "laval", "longueuil", "gatineau", "québec", "quebec", "mirabel"))
       units.append({
-        "code": f"CA_{gid}", "name": f"{nm} (CA)", "population": v,
+        "code": f"CA_{gid}", "name": f"{nm} ({pr_sfx})", "population": v,
         "source": src_tag, "source_year": arg0_yr if arg0_yr >= 1951 else gpkg_yr,
         "border_source": b_src, "is_island": is_isl, "is_city_state": is_cs,
-        "is_survey_border": pr in ("46", "47", "48", "61"),
+        "is_survey_border": pr in ("46", "47", "48", "59", "60", "61", "62") or p["areakm"] >= 12000.0,
         "historically_invariant_border": False, "area_km2": p["areakm"], "rr": rr, "cc": cc,
       })
 
@@ -2270,6 +2280,7 @@ def build_all():
             "code": f"GL_{code}", "name": label, "population": pop,
             "source": "statbank_greenland_bexstc", "source_year": arg0_yr,
             "border_source": "primary_hgis", "is_island": is_isl, "is_city_state": False,
+            "is_historically_straight_parallel": True,
             "historically_invariant_border": False, "area_km2": 100000.0, "rr": rr, "cc": cc,
           })
       return out
@@ -2292,6 +2303,7 @@ def build_all():
             "code": code, "name": nm, "population": pop,
             "source": "statbank_greenland_bexstc", "source_year": arg0_yr,
             "border_source": "primary_hgis", "is_island": False, "is_city_state": False,
+            "is_historically_straight_parallel": True,
             "historically_invariant_border": False, "area_km2": 100000.0, "rr": rr, "cc": cc,
           })
       return out
@@ -2335,7 +2347,7 @@ def build_all():
           out.append({
             "code": code_g, "name": nm_g, "population": pop_g,
             "source": src_gl, "source_year": arg0_yr, "border_source": "primary_hgis",
-            "is_island": False, "is_city_state": False, "historically_invariant_border": False,
+            "is_island": False, "is_city_state": False, "is_historically_straight_parallel": True, "historically_invariant_border": False,
             "area_km2": area_g, "rr": rr, "cc": cc,
           })
       if arg0_yr >= 1974 and "Nationalparken" in ne1_gl:
@@ -2344,7 +2356,7 @@ def build_all():
           "code": "GL_NPK", "name": "Northeast Greenland National Park",
           "population": p_outside * (0.3 if p_outside > 0 else 0.0),
           "source": src_gl, "source_year": arg0_yr, "border_source": "primary_hgis",
-          "is_island": False, "is_city_state": False, "historically_invariant_border": False,
+          "is_island": False, "is_city_state": False, "is_historically_straight_parallel": True, "historically_invariant_border": False,
           "area_km2": 972000.0, "rr": rr_np, "cc": cc_np,
         })
       if 2870633 in ohm_by_rid:
@@ -2608,7 +2620,7 @@ def build_all():
         rr, cc = get_px(("ohm", ob["id"]))
         if len(rr) > 0:
           ohm_slug = re.sub(r"[^A-Z0-9]+", "_", norm_name(ob["name"])).strip("_")
-          is_sc_ga_par = ob["id"] in (2847710, 2847709, 2919897, 2918617, 2847712, 2847706, 2919895, 2918614)
+          is_sc_ga_par = ob["id"] in (2847710, 2847709, 2919897, 2918617, 2847712, 2847706, 2919895, 2918614) or "california" in nml
           units.append({
             "code": f"OHM_{ohm_slug}", "name": ob["name"], "population": pop,
             "source": "ohm_colonial_provinces", "source_year": arg0_yr,
@@ -2695,36 +2707,35 @@ def build_all():
     # Fill enclosed interior pinholes/sliver gaps (<= 80 px) so zero interior land holes remain
     id_grid = vsu.fill_interior_land_holes(id_grid, dom_mask, 80)
 
-    # Absorb detached unattested inland exclaves (1700-1760 New France/Greenland) cleanly
-    id_grid = vsu.absorb_inland_exclaves(id_grid, uid_map)
-
     # Build canonical surveyed parallel/meridian table and snap cleanly
     survey_lines_yr = []
     if yr >= 1790:
       survey_lines_yr.extend([
-        {"axis": "lat", "value": 45.0, "lon_range": [-74.75, -71.50], "tol_deg": 0.22},
-        {"axis": "lat", "value": 42.0, "lon_range": [-79.75, -75.25], "tol_deg": 0.22},
-        {"axis": "lat", "value": 36.5, "lon_range": [-88.50, -76.00], "tol_deg": 0.22},
+        {"axis": "lat", "value": 45.0, "lon_range": [-74.75, -71.50], "tol_deg": 0.16},
+        {"axis": "lat", "value": 42.0, "lon_range": [-79.75, -75.25], "tol_deg": 0.16},
+        {"axis": "lat", "value": 36.5, "lon_range": [-88.50, -76.00], "tol_deg": 0.16},
       ])
     if yr >= 1800:
-      survey_lines_yr.append({"axis": "lat", "value": 35.0, "lon_range": [-90.00, -84.30], "tol_deg": 0.22})
+      survey_lines_yr.append({"axis": "lat", "value": 35.0, "lon_range": [-90.00, -84.30], "tol_deg": 0.16})
     if yr >= 1820:
       lon_hi_49 = -95.25
-      lon_lo_49 = -114.00 if yr < 1850 else -122.75
-      survey_lines_yr.append({"axis": "lat", "value": 49.0, "lon_range": [lon_lo_49, lon_hi_49], "tol_deg": 0.22})
+      lon_lo_49 = -113.40 if yr < 1850 else -122.75
+      survey_lines_yr.append({"axis": "lat", "value": 49.0, "lon_range": [lon_lo_49, lon_hi_49], "tol_deg": 0.16})
     if yr >= 1850:
-      survey_lines_yr.append({"axis": "lat", "value": 42.0, "lon_range": [-124.20, -111.00], "tol_deg": 0.22})
+      survey_lines_yr.append({"axis": "lat", "value": 42.0, "lon_range": [-124.20, -111.00], "tol_deg": 0.16})
     if yr >= 1860:
-      survey_lines_yr.append({"axis": "lat", "value": 37.0, "lon_range": [-114.00, -102.00], "tol_deg": 0.22})
+      lon_lo_37 = -103.00 if yr < 1861 else -114.00
+      lon_hi_37 = -94.60 if yr < 1861 else -102.00
+      survey_lines_yr.append({"axis": "lat", "value": 37.0, "lon_range": [lon_lo_37, lon_hi_37], "tol_deg": 0.16})
     if yr >= 1870:
       survey_lines_yr.extend([
-        {"axis": "lat", "value": 41.0, "lon_range": [-111.00, -104.05], "tol_deg": 0.22},
-        {"axis": "lat", "value": 45.0, "lon_range": [-111.00, -104.05], "tol_deg": 0.22},
-        {"axis": "lon", "value": -104.05, "lat_range": [41.0, 49.0], "tol_deg": 0.22},
-        {"axis": "lon", "value": -109.04, "lat_range": [31.4, 41.0], "tol_deg": 0.22},
+        {"axis": "lat", "value": 41.0, "lon_range": [-111.00, -104.05], "tol_deg": 0.16},
+        {"axis": "lat", "value": 45.0, "lon_range": [-111.00, -104.05], "tol_deg": 0.16},
+        {"axis": "lon", "value": -104.05, "lat_range": [41.0, 49.0], "tol_deg": 0.16},
+        {"axis": "lon", "value": -109.04, "lat_range": [31.4, 41.0], "tol_deg": 0.16},
       ])
     if yr >= 1900:
-      survey_lines_yr.append({"axis": "lon", "value": -141.0, "lat_range": [60.3, 69.6], "tol_deg": 0.25})
+      survey_lines_yr.append({"axis": "lon", "value": -141.0, "lat_range": [60.3, 69.6], "tol_deg": 0.20})
     if survey_lines_yr:
       vsu.snap_id_grid_survey_lines(id_grid, dom_mask, survey_lines_yr)
       vsu.clean_survey_edge_teeth(id_grid, uid_map)
@@ -2740,7 +2751,73 @@ def build_all():
           if uid_map[recv_id].get("population") is not None:
             uid_map[recv_id]["population"] += u["population"]
 
-    # Absorb tiny non-island, non-city-state slivers (< 4 px) AND transfer population
+    # Fill 1-px 4-enclosed interior pinholes cleanly (zero SUBADMIN_HOLE gaps)
+    pin_m = (id_grid[1:-1, 1:-1] == 0) & (id_grid[:-2, 1:-1] > 0) & (id_grid[2:, 1:-1] > 0) & (id_grid[1:-1, :-2] > 0) & (id_grid[1:-1, 2:] > 0)
+    if np.any(pin_m):
+      id_grid[1:-1, 1:-1][pin_m] = id_grid[:-2, 1:-1][pin_m]
+
+    # Absorb detached unattested inland exclaves cleanly (O(bbox))
+    from scipy import ndimage as ndi_ex
+
+    def absorb_detached_exclaves(arg0_grid, arg1_umap, arg2_passes=2):
+      for _ex_pass in range(arg2_passes):
+        absorbed_any = False
+        ex_slices = ndi_ex.find_objects(arg0_grid)
+        for uid_ex, sl_ex in enumerate(ex_slices, start=1):
+          if sl_ex is None:
+            continue
+          u_ex = arg1_umap.get(uid_ex, {})
+          if u_ex.get("is_attested_exclave") or u_ex.get("is_island"):
+            continue
+          sr0, sr1 = max(0, sl_ex[0].start - 1), min(GRID_H, sl_ex[0].stop + 1)
+          sc0, sc1 = max(0, sl_ex[1].start - 1), min(GRID_W, sl_ex[1].stop + 1)
+          win_ids = arg0_grid[sr0:sr1, sc0:sc1]
+          lbl_ex, n_comp = ndi_ex.label(win_ids == uid_ex)
+          if n_comp <= 1:
+            continue
+          sizes_ex = np.bincount(lbl_ex.ravel())
+          main_cid = int(np.argmax(sizes_ex[1:])) + 1
+          comp_sls = ndi_ex.find_objects(lbl_ex)
+          for cid_ex in range(1, n_comp + 1):
+            if cid_ex == main_cid:
+              continue
+            csz = int(sizes_ex[cid_ex])
+            if csz > 35:
+              continue
+            csl = comp_sls[cid_ex - 1]
+            if csl is None:
+              continue
+            cr0, cr1 = max(0, csl[0].start - 1), min(win_ids.shape[0], csl[0].stop + 1)
+            cc0, cc1 = max(0, csl[1].start - 1), min(win_ids.shape[1], csl[1].stop + 1)
+            sub_lbl = lbl_ex[cr0:cr1, cc0:cc1]
+            sub_ids = win_ids[cr0:cr1, cc0:cc1]
+            cm_ex = (sub_lbl == cid_ex)
+            nbr_counts = {}
+            nbr_zero = 0
+            nbr_other = 0
+            for py_e, px_e in np.argwhere(cm_ex):
+              for dy_e, dx_e in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                ny_e, nx_e = py_e + dy_e, px_e + dx_e
+                if 0 <= ny_e < sub_ids.shape[0] and 0 <= nx_e < sub_ids.shape[1]:
+                  if cm_ex[ny_e, nx_e]:
+                    continue
+                  nid_e = int(sub_ids[ny_e, nx_e])
+                  if nid_e == 0:
+                    nbr_zero += 1
+                  elif nid_e != uid_ex:
+                    nbr_other += 1
+                    nbr_counts[nid_e] = nbr_counts.get(nid_e, 0) + 1
+            tot_b = nbr_other + nbr_zero
+            if tot_b > 0 and (nbr_other / float(tot_b)) >= 0.70 and nbr_counts:
+              best_nbr = max(nbr_counts, key=nbr_counts.get)
+              win_ids[lbl_ex == cid_ex] = best_nbr
+              absorbed_any = True
+        if not absorbed_any:
+          break
+
+    absorb_detached_exclaves(id_grid, uid_map, 2)
+
+    # Absorb tiny non-island, non-city-state slivers (< 4 px) AFTER exclave pass AND transfer population
     unique_ids, counts = np.unique(id_grid, return_counts=True)
     for uid, cnt in zip(unique_ids, counts):
       if uid <= 0 or cnt >= 4:
@@ -2776,6 +2853,56 @@ def build_all():
         id_grid[id_grid == uid] = best_nbr
         if u.get("population") is not None and uid_map[best_nbr].get("population") is not None:
           uid_map[best_nbr]["population"] += u["population"]
+
+    # Pin any remaining >1-px survey border wobble after exclave & sliver cleanup
+    if survey_lines_yr:
+      for sl_spec in survey_lines_yr:
+        ax_s = sl_spec["axis"]
+        s_val = float(sl_spec["value"])
+        t_deg = float(sl_spec["tol_deg"])
+        if ax_s == "lat":
+          r_ln = int(round((90.0 - s_val) / 180.0 * GRID_H))
+          t_px = max(3, int(round(t_deg * (GRID_H / 180.0))))
+          ca_s = max(0, int(round((min(sl_spec["lon_range"]) + 180.0) / 360.0 * GRID_W)))
+          cb_s = min(GRID_W, int(round((max(sl_spec["lon_range"]) + 180.0) / 360.0 * GRID_W)))
+          ra_s, rb_s = max(0, r_ln - t_px), min(GRID_H - 2, r_ln + t_px)
+          for cc_s in range(ca_s, cb_s):
+            best_d, best_r, bu1, bu2 = 999, -1, 0, 0
+            for rr_s in range(ra_s, rb_s + 1):
+              u1_s, u2_s = int(id_grid[rr_s, cc_s]), int(id_grid[rr_s + 1, cc_s])
+              if u1_s > 0 and u2_s > 0 and u1_s != u2_s:
+                d_s = abs((rr_s + 1) - r_ln)
+                if d_s < best_d:
+                  best_d, best_r, bu1, bu2 = d_s, rr_s, u1_s, u2_s
+            if 1 < best_d <= t_px:
+              if (best_r + 1) > r_ln:
+                seg = id_grid[r_ln:best_r + 1, cc_s]
+                seg[seg > 0] = bu2
+              elif (best_r + 1) < r_ln:
+                seg = id_grid[best_r + 1:r_ln, cc_s]
+                seg[seg > 0] = bu1
+        elif ax_s == "lon":
+          c_ln = int(round((s_val + 180.0) / 360.0 * GRID_W))
+          t_px = max(3, int(round(t_deg * (GRID_W / 360.0))))
+          ra_s = max(0, int(round((90.0 - max(sl_spec["lat_range"])) / 180.0 * GRID_H)))
+          rb_s = min(GRID_H, int(round((90.0 - min(sl_spec["lat_range"])) / 180.0 * GRID_H)))
+          ca_s, cb_s = max(0, c_ln - t_px), min(GRID_W - 2, c_ln + t_px)
+          for rr_s in range(ra_s, rb_s):
+            best_d, best_c, bu1, bu2 = 999, -1, 0, 0
+            for cc_s in range(ca_s, cb_s + 1):
+              u1_s, u2_s = int(id_grid[rr_s, cc_s]), int(id_grid[rr_s, cc_s + 1])
+              if u1_s > 0 and u2_s > 0 and u1_s != u2_s:
+                d_s = abs((cc_s + 1) - c_ln)
+                if d_s < best_d:
+                  best_d, best_c, bu1, bu2 = d_s, cc_s, u1_s, u2_s
+            if 1 < best_d <= t_px:
+              if (best_c + 1) > c_ln:
+                seg = id_grid[rr_s, c_ln:best_c + 1]
+                seg[seg > 0] = bu2
+              elif (best_c + 1) < c_ln:
+                seg = id_grid[rr_s, best_c + 1:c_ln]
+                seg[seg > 0] = bu1
+      absorb_detached_exclaves(id_grid, uid_map, 2)
 
     # Guard against >25,000/km2 density on non-city-state units (flag genuine dense metro cores if needed)
     unique_ids2, counts2 = np.unique(id_grid, return_counts=True)
