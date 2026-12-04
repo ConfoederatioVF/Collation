@@ -249,8 +249,11 @@ def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, 
   k3 = np.ones((3, 3), np.uint8)
   dev = torch.device("cuda") if use_cuda else None
 
-  def _box_mean(arg0_arr, arg1_win):
+  def _box_mean(arg0_arr, arg1_win, arg2_kernel="box", arg3_sigma=None):
     w_k = int(arg1_win)
+    if str(arg2_kernel).lower() == "gaussian":
+      sig = float(arg3_sigma) if arg3_sigma is not None else max(1.0, float(w_k) / 2.0)
+      return ndimage.gaussian_filter(arg0_arr.astype(np.float32), sigma=sig, mode="nearest")
     if use_cuda:
       t = torch.from_numpy(np.ascontiguousarray(arg0_arr.astype(np.float32)))[None, None, :, :].to(dev)
       pad = w_k // 2
@@ -268,6 +271,8 @@ def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, 
         matched_info.append({"name": pname, "px_count": 0})
         continue
       win = max(9, int(pat.get("window_px", 21)) | 1)
+      kern = str(pat.get("kernel", "box"))
+      gsig = pat.get("gaussian_sigma")
       min_pres = float(pat.get("min_presence_each", 0.12))
       min_cov = float(pat.get("min_total_coverage", 0.50))
       min_trans = float(pat.get("min_transition_frac", 0.04))
@@ -283,7 +288,7 @@ def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, 
         ) & active_alpha & (~excl_m)
         comp_masks.append(m_k)
         union_m |= m_k
-        min_pres_map = np.minimum(min_pres_map, _box_mean(m_k, win))
+        min_pres_map = np.minimum(min_pres_map, _box_mean(m_k, win, kern, gsig))
 
       trans_m = np.zeros((ch, cw), dtype=bool)
       dils = [cv2.dilate(m_k.astype(np.uint8), k3) > 0 for m_k in comp_masks]
@@ -291,7 +296,7 @@ def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, 
         for ib in range(ia + 1, len(comp_masks)):
           trans_m |= (dils[ia] & comp_masks[ib]) | (dils[ib] & comp_masks[ia])
 
-      raw_p = alpha_er & (min_pres_map >= min_pres) & (_box_mean(union_m, win) >= min_cov) & (_box_mean(trans_m, win) >= min_trans) & (~excl_m)
+      raw_p = alpha_er & (min_pres_map >= min_pres) & (_box_mean(union_m, win, kern, gsig) >= min_cov) & (_box_mean(trans_m, win, kern, gsig) >= min_trans) & (~excl_m)
       if not np.any(raw_p):
         matched_info.append({"name": pname, "px_count": 0})
         continue

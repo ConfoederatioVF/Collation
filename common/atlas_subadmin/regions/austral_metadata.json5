@@ -1,0 +1,352 @@
+{
+  // Operation Viscount — AUSTRAL Subadministrative HGIS Metadata
+  "version": "1.0",
+  "region": "AUSTRAL",
+  "raw_sources_dir": "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin_hgis/raw_sources",
+  "parsed_sources_dir": "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin_hgis/parsed",
+
+  // Geographic exclusion bounds (excludes Indian Ocean external territories in MANDALA)
+  "australia_min_lon": 110.0,
+  "australia_min_lat": -56.0,
+  "samoa_max_lon": -171.25,
+
+  // Transient military occupation / wartime hijack state_ids stripped over continuous civil units
+  "transient_occupation_state_ids": [4629, 4934, 5490, 5930, 6962],
+
+  // Authoritative scholarly source citations (no banned patterns or internal filenames)
+  "sources": {
+    "aus_colonial_early": "Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001); New South Wales Government Gazette & Letters Patent",
+    "aus_colonial_1836": "South Australia Act 1834 & Letters Patent (19 Feb 1836); Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001)",
+    "aus_colonial_1859": "Queensland Letters Patent (6 Jun 1859); Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001)",
+    "aus_sa_nt_1863": "Letters Patent Annexing the Northern Territory to South Australia (6 Jul 1863); Australian Bureau of Statistics (ABS)",
+    "aus_fed_adm1": "Commonwealth of Australia Constitution Act 1900; Australian Bureau of Statistics (ABS), ASGS States and Territories (geoBoundaries AUS ADM1)",
+    "aus_nt_split_1927": "Northern Australia Act 1926 (Cth); OpenHistoricalMap (OHM) Australian Territorial Boundaries",
+    "aus_lga_adm2": "Australian Bureau of Statistics (ABS), ASGS Local Government Areas (geoBoundaries AUS ADM2)",
+
+    "nzl_ulster_munster": "New Zealand Constitution Act 1846 & Letters Patent 1848; Pool, Ian (1991), Te Iwi Maori; Statistics New Zealand",
+    "nzl_prov_1852": "New Zealand Constitution Act 1852; Archives New Zealand Historical Provincial Boundaries; Statistics New Zealand Censuses",
+    "nzl_prov_1861": "New Provinces Act 1858; Archives New Zealand Historical Provincial Boundaries; Statistics New Zealand Censuses",
+    "nzl_prov_1873": "Abolition of Provinces Act 1875; New Zealand Official Year-Book; Archives New Zealand Historical Provincial Boundaries",
+    "nzl_adm1_modern": "Local Government Amendment Act 1989; Statistics New Zealand (Stats NZ) Regional Councils (geoBoundaries NZL ADM1)",
+    "nzl_adm2_modern": "Local Government Amendment Act 1989; Local Government (Auckland Council) Act 2009; Statistics New Zealand (geoBoundaries NZL ADM2)",
+
+    "png_tpng": "Papua and New Guinea Act 1949 (Cth); Territory of Papua and New Guinea Bureau of Statistics, Population Census 1966 & 1971",
+    "png_adm1": "National Statistical Office of Papua New Guinea (NSO), National Censuses (1980-2024); UN OCHA HDX COD-AB Papua New Guinea",
+    "png_adm2": "National Statistical Office of Papua New Guinea (NSO), District Censuses (2000-2024); UN OCHA HDX COD-AB Papua New Guinea",
+
+    "idn_tidore_papua": "OpenHistoricalMap (OHM) Sultanate of Tidore; Andaya, Leonard Y. (1993), The World of Maluku",
+    "idn_dutch_ng": "Nederlandsch-Indie Volkstelling 1930; OpenHistoricalMap (OHM) Dutch East Indies",
+    "idn_nng_afd": "Kantoor voor Bevolkingszaken Hollandia (1955); Badan Pusat Statistik (BPS) Indonesia Regency Boundaries",
+    "idn_papua_adm1": "Badan Pusat Statistik (BPS) Indonesia, Sensus Penduduk (1971-2020) & Provinsi Papua (2022); geoBoundaries IDN",
+    "idn_papua_adm2": "Badan Pusat Statistik (BPS) Indonesia, Kabupaten/Kota Papua 6 Provinsi (2022)",
+
+    "fji_colonial": "Derrick, R. A. (1946), A History of Fiji; Fiji Bureau of Statistics (FBoS), Colonial Censuses",
+    "fji_adm1": "Fiji Bureau of Statistics (FBoS), Population and Housing Censuses (1966-2017); geoBoundaries FJI",
+    "fji_adm2": "Fiji Bureau of Statistics (FBoS), Provincial Census Series (1996-2017); geoBoundaries FJI ADM2",
+
+    "slb_bsip": "Solomon Islands National Statistics Office (SINSO), British Solomon Islands Protectorate Censuses",
+    "slb_adm1": "Solomon Islands National Statistics Office (SINSO), National Censuses (1976-2019); geoBoundaries SLB ADM1",
+    "slb_adm2": "Solomon Islands National Statistics Office (SINSO), Constituency Censuses; geoBoundaries SLB ADM2",
+
+    "vut_adm1": "Vanuatu National Statistics Office (VNSO), National Censuses; UN OCHA HDX COD-AB Vanuatu ADM1",
+    "vut_adm2": "Vanuatu National Statistics Office (VNSO), Area Council Censuses; UN OCHA HDX COD-AB Vanuatu ADM2",
+
+    "ncl_adm1": "Institut de la statistique et des etudes economiques (ISEE), Nouvelle-Caledonie; Accords de Matignon (1988); GADM 4.1 NCL",
+    "ncl_adm2": "Loi no 69-5 du 3 janvier 1969; ISEE Nouvelle-Caledonie; GADM 4.1 NCL ADM2",
+
+    "pyf_precolonial": "Oliver, Douglas L. (1974), Ancient Tahitian Society; Kirch, Patrick V. (2017), On the Road of the Winds",
+    "pyf_adm1": "Institut de la statistique de la Polynesie francaise (ISPF), Recensements de la population; GADM 4.1 PYF",
+
+    "ton_precolonial": "Campbell, Ian C. (2015), Island Kingdom: Tonga Ancient and Modern; Gifford, E. W. (1929), Tongan Society",
+    "ton_adm1": "Tonga Statistics Department, Population and Housing Censuses (1956-2021); geoBoundaries TON ADM1",
+    "ton_adm2": "Tonga Statistics Department, District Censuses; geoBoundaries TON ADM2",
+
+    "wsm_precolonial": "Meleisea, Malama (1987), Lagaga: A Short History of Western Samoa; Kirch, Patrick V. (2017)",
+    "wsm_adm1": "Samoa Bureau of Statistics (SBS), Population and Housing Censuses; geoBoundaries WSM ADM1",
+    "wsm_adm2": "Samoa Bureau of Statistics (SBS), Faipule District Censuses; geoBoundaries WSM ADM2",
+
+    "fsm_adm1": "Federated States of Micronesia Division of Statistics (SBOC), Censuses; Trust Territory of the Pacific Islands Reports; geoBoundaries FSM",
+    "fsm_adm2": "FSM Division of Statistics (SBOC), Municipal Censuses; geoBoundaries FSM ADM2",
+    "plw_adm1": "Republic of Palau Office of Planning and Statistics, Censuses; Constitution of Palau (1981); geoBoundaries PLW",
+    "mhl_adm1": "Republic of the Marshall Islands EPPSO, Censuses; Kramer, Augustin (1906), Hawaii, Ostmikronesien und Samoa; geoBoundaries MHL",
+    "mhl_adm2": "Republic of the Marshall Islands EPPSO, Atoll Municipal Censuses; geoBoundaries MHL",
+    "mnp_adm1": "U.S. Census Bureau, Commonwealth of the Northern Mariana Islands Decennial Censuses; TIGER/Line Municipalities",
+    "gum_adm1": "U.S. Census Bureau, Guam Decennial Censuses; GADM 4.1 GUM",
+    "kir_adm1": "Kiribati National Statistics Office (KNSO), Population Censuses; geoBoundaries KIR",
+    "nru_adm1": "Nauru Bureau of Statistics (NBS), Population Censuses; geoBoundaries NRU",
+    "tuv_adm1": "Tuvalu Central Statistics Division (CSD), Population Censuses; geoBoundaries TUV",
+    "niu_adm1": "Statistics Niue, Population and Household Censuses; geoBoundaries NIU",
+    "tkl_adm1": "Tokelau National Statistics Office (TNSO), Population Censuses; GADM 4.1 TKL",
+    "wlf_adm1": "Service Territorial de la Statistique et des Etudes Economiques (STSEE) Wallis-et-Futuna; GADM 4.1 WLF",
+    "cok_adm1": "Cook Islands Statistics Office & Statistics New Zealand, Censuses; GADM 4.1 COK",
+    "rapanui_adm2": "Instituto Nacional de Estadisticas (INE) Chile, Censo de Poblacion y Vivienda; geoBoundaries CHL"
+  },
+
+  // Mojibake / encoding / shapefile typo fixes for New Zealand ADM2
+  "nzl_adm2_name_fixes": {
+    "Aotea/Great Barrier Local Board Area": "Aotea-Great Barrier Local Board Area",
+    "Å\u008ctorohanga District": "Otorohanga District",
+    "KaipÄ\u0081tiki Local Board Area": "Kaipatiki Local Board Area",
+    "WaitÄ\u0081kere Ranges Local Board Area": "Waitakere Ranges Local Board Area",
+    "Å\u008cpÅ\u008dtiki District": "Opotiki District",
+    "WaitematÄ\u0081 Local Board Area": "Waitemata Local Board Area",
+    "Å\u008crÄ\u0081kei Local Board Area": "Orakei Local Board Area",
+    "Maungakiekie-TÄ\u0081maki Local Board Area": "Maungakiekie-Tamaki Local Board Area",
+    "MÄ\u0081ngere-Å\u008ctÄ\u0081huhu Local Board Area": "Mangere-Otahuhu Local Board Area",
+    "Å\u008ctara-Papatoetoe Local Board Area": "Otara-Papatoetoe Local Board Area",
+    "PuketÄ\u0081papa Local Board Area": "Puketapapa Local Board Area"
+  },
+
+  "nzl_adm2_endonym_fixes": {
+    "Aotea-Great Barrier Local Board Area": "Aotea / Great Barrier Local Board Area",
+    "Chatham Islands Territory": "Wharekauri / Chatham Islands Territory",
+    "Kaikoura District": "Kaikōura District",
+    "Kaipatiki Local Board Area": "Kaipātiki Local Board Area",
+    "Kapiti Coast District": "Kāpiti Coast District",
+    "Manawatu District": "Manawatū District",
+    "Mangere-Otahuhu Local Board Area": "Māngere-Ōtāhuhu Local Board Area",
+    "Maungakiekie-Tamaki Local Board Area": "Maungakiekie-Tāmaki Local Board Area",
+    "Opotiki District": "Ōpōtiki District",
+    "Orakei Local Board Area": "Ōrākei Local Board Area",
+    "Otara-Papatoetoe Local Board Area": "Ōtara-Papatoetoe Local Board Area",
+    "Otorohanga District": "Ōtorohanga District",
+    "Puketapapa Local Board Area": "Puketāpapa Local Board Area",
+    "Rangitikei District": "Rangitīkei District",
+    "Taupo District": "Taupō District",
+    "Waipa District": "Waipā District",
+    "Waitakere Ranges Local Board Area": "Waitākere Ranges Local Board Area",
+    "Waitemata Local Board Area": "Waitematā Local Board Area",
+    "Whakatane District": "Whakatāne District",
+    "Whangarei District": "Whangārei District"
+  },
+
+  "nzl_adm1_endonyms": {
+    "Northland Region": "Te Taitokerau / Northland Region",
+    "Auckland Region": "Tāmaki Makaurau / Auckland Region",
+    "Waikato Region": "Waikato Region",
+    "Bay of Plenty Region": "Te Moana-a-Toi / Bay of Plenty Region",
+    "Gisborne Region": "Te Tairāwhiti / Gisborne Region",
+    "Hawke's Bay Region": "Te Matau-a-Māui / Hawke's Bay Region",
+    "Taranaki Region": "Taranaki Region",
+    "Manawatu-Wanganui Region": "Manawatū-Whanganui Region",
+    "Wellington Region": "Te Whanganui-a-Tara / Wellington Region",
+    "Tasman Region": "Te Tai o Aorere / Tasman Region",
+    "Nelson Region": "Whakatū / Nelson Region",
+    "Marlborough Region": "Te Tauihu-o-te-Waka / Marlborough Region",
+    "West Coast Region": "Te Tai Poutini / West Coast Region",
+    "Canterbury Region": "Waitaha / Canterbury Region",
+    "Otago Region": "Ōtākou / Otago Region",
+    "Southland Region": "Murihiku / Southland Region",
+    "Chatham Islands Territory": "Wharekauri / Chatham Islands Territory"
+  },
+
+  "png_adm2_fixes": {
+    "Aitape/Lumi District": "Aitape-Lumi District",
+    "Ambunti/Drekikier District": "Ambunti-Dreikikir District",
+    "Anglimp/South Waghi District": "Anglimp-South Waghi District",
+    "Finschafen District": "Finschhafen District",
+    "Ialibu/Pangia District": "Ialibu-Pangia District",
+    "Kagua/Erave District": "Kagua-Erave District",
+    "Kainanatu District": "Kainantu District",
+    "Kairuku - Hiri District": "Kairuku-Hiri District",
+    "Kandrian/Gloucester District": "Kandrian-Gloucester District",
+    "Karimui/Nomane District": "Karimui-Nomane District",
+    "Komo/Magarima District": "Komo-Magarima District",
+    "Koroba/Kopiago District": "Koroba-Kopiago District",
+    "Kundiawa/Gembogl District": "Kundiawa-Gembogl District",
+    "Lagaip/Pogera District": "Lagaip-Porgera District",
+    "Mendi/Munihu District": "Mendi-Munihu District",
+    "Mul/Baiyer District": "Mul-Baiyer District",
+    "Nipa/Kutubu District": "Nipa-Kutubu District",
+    "Obura/Wonenara District": "Obura-Wonenara District",
+    "Tambul/Nebilyer District": "Tambul-Nebilyer District",
+    "Tari/Pori District": "Tari-Pori District",
+    "Tawae/Siassi District": "Tawae-Siassi District",
+    "Unggai/Benna District": "Unggai-Benna District",
+    "Vanimo/Green River District": "Vanimo-Green River District"
+  },
+
+  "slb_adm2_fixes": {
+    "East AreAre": "East Are'are",
+    "Lau-Mbaelela": "Lau-Mbaelelea",
+    "Marigne-Kokota": "Maringe-Kokota",
+    "North West Guadalcanl": "North West Guadalcanal",
+    "Savo-Russull Islands": "Savo-Russell Islands",
+    "West Areare": "West Are'are"
+  },
+
+  "fsm_adm2_fixes": {
+    "PiisEmwar": { "name": "Piis-Emwar", "endonym": "Piis-Emwar" },
+    "PiisPenau": { "name": "Piis-Paneu", "endonym": "Piis-Paneu" },
+    "U": { "name": "U Municipality", "endonym": "U" }
+  },
+
+  "fji_division_endonyms": {
+    "Central": "Wasewase e Loma",
+    "Eastern": "Wasewase e Tokalau",
+    "Northern": "Wasewase e Vualiku",
+    "Western": "Wasewase e Ra",
+    "Rotuma": "Rotuma"
+  },
+
+  "mnp_adm1_endonyms": {
+    "Saipan": "Sa'ipan",
+    "Tinian": "Tini'an",
+    "Rota": "Luta",
+    "Northern Islands": "Sankattan"
+  },
+
+  "ton_adm2_fixes": {
+    "'Eua Prope": { "name": "'Eua Proper District", "endonym": "'Eua" },
+    "'Eua fo'ou": { "name": "'Eua Fo'ou District", "endonym": "'Eua Fo'ou" },
+    "Ha`ano": { "name": "Ha'ano District", "endonym": "Ha'ano" }
+  },
+
+  "wsm_adm1_fixes": {
+    "A'ana": { "name": "A'ana District", "endonym": "ʻAʻana" },
+    "Aiga-i-le-Tai": { "name": "Aiga-i-le-Tai District", "endonym": "ʻĀiga-i-le-Tai" },
+    "Atua": { "name": "Atua District", "endonym": "Atua" },
+    "Fa'asaleleage": { "name": "Fa'asaleleaga District", "endonym": "Faʻasaleleaga" },
+    "Gaga'emauga": { "name": "Gaga'emauga District", "endonym": "Gagaʻemauga" },
+    "Gaga'ifomauga": { "name": "Gaga'ifomauga District", "endonym": "Gagaʻifomauga" },
+    "Palauli": { "name": "Palauli District", "endonym": "Palauli" },
+    "Satupa'itea": { "name": "Satupa'itea District", "endonym": "Satupaʻitea" },
+    "Tuamasaga": { "name": "Tuamasaga District", "endonym": "Tuamasaga" },
+    "Va'a-o-Fonoti": { "name": "Va'a-o-Fonoti District", "endonym": "Vaʻa-o-Fonoti" },
+    "Vaisigano": { "name": "Vaisigano District", "endonym": "Vaisigano" }
+  },
+
+  "wsm_adm2_fixes": {
+    "Aana Alofi I": { "name": "A'ana Alofi I", "endonym": "ʻAʻana Alofi I" },
+    "Aana Alofi II": { "name": "A'ana Alofi II", "endonym": "ʻAʻana Alofi II" },
+    "Aana Alofi III": { "name": "A'ana Alofi III", "endonym": "ʻAʻana Alofi III" },
+    "Aiga i le Tai": { "name": "Aiga-i-le-Tai", "endonym": "ʻĀiga-i-le-Tai" },
+    "Alataua West": { "name": "Alataua West", "endonym": "Alataua Sisifo" },
+    "Aleipata itupa i Lalo": { "name": "Aleipata Itupa i Lalo", "endonym": "Aleipata Itūpā i Lalo" },
+    "Aleipata itupa i Luga": { "name": "Aleipata Itupa i Luga", "endonym": "Aleipata Itūpā i Luga" },
+    "Anoamaa East": { "name": "Anoamaa East", "endonym": "Anoamaʻa Sasaʻe" },
+    "Anoamaa West": { "name": "Anoamaa West", "endonym": "Anoamaʻa Sisifo" },
+    "Faasaleleaga I": { "name": "Fa'asaleleaga I", "endonym": "Faʻasaleleaga I" },
+    "Faasaleleaga II": { "name": "Fa'asaleleaga II", "endonym": "Faʻasaleleaga II" },
+    "Faasaleleaga III": { "name": "Fa'asaleleaga III", "endonym": "Faʻasaleleaga III" },
+    "Faasalelelaga IV": { "name": "Fa'asaleleaga IV", "endonym": "Faʻasaleleaga IV" },
+    "Falealili": { "name": "Falealili", "endonym": "Faleālili" },
+    "Falealupo": { "name": "Falealupo", "endonym": "Falealupo" },
+    "Faleata East": { "name": "Faleata East", "endonym": "Faleata Sasaʻe" },
+    "Faleata West": { "name": "Faleata West", "endonym": "Faleata Sisifo" },
+    "Falelatai & Samatau": { "name": "Falelatai and Samatau", "endonym": "Falelatai ma Samatau" },
+    "Gagaemauga I": { "name": "Gaga'emauga I", "endonym": "Gagaʻemauga I" },
+    "Gagaemauga II": { "name": "Gaga'emauga II", "endonym": "Gagaʻemauga II" },
+    "Gagaemauga III": { "name": "Gaga'emauga III", "endonym": "Gagaʻemauga III" },
+    "Gagaifomauga I": { "name": "Gaga'ifomauga I", "endonym": "Gagaʻifomauga I" },
+    "Gagaifomauga II": { "name": "Gaga'ifomauga II", "endonym": "Gagaʻifomauga II" },
+    "Gagaifomauga III": { "name": "Gaga'ifomauga III", "endonym": "Gagaʻifomauga III" },
+    "Lefaga & Faleseela": { "name": "Lefaga and Faleseela", "endonym": "Lefaga ma Faleseʻela" },
+    "Lepa": { "name": "Lepa", "endonym": "Lepa" },
+    "Lotofaga": { "name": "Lotofaga", "endonym": "Lotofaga" },
+    "Palauli East": { "name": "Palauli East", "endonym": "Palauli Sasaʻe" },
+    "Palauli West": { "name": "Palauli West", "endonym": "Palauli Sisifo" },
+    "Palauli le Falefa": { "name": "Palauli le Falefa", "endonym": "Palauli le Falefā" },
+    "Safata": { "name": "Safata", "endonym": "Safata" },
+    "Sagaga le Falefa": { "name": "Sagaga le Falefa", "endonym": "Sagaga le Falefā" },
+    "Sagaga le Usoga": { "name": "Sagaga le Usoga", "endonym": "Sagaga le Usoga" },
+    "Salega": { "name": "Salega", "endonym": "Salega" },
+    "Satuipaitea": { "name": "Satupa'itea", "endonym": "Satupaʻitea" },
+    "Siumu": { "name": "Siumu", "endonym": "Siumu" },
+    "Vaa o Fonoti": { "name": "Va'a-o-Fonoti", "endonym": "Vaʻa-o-Fonoti" },
+    "Vaimauga East": { "name": "Vaimauga East", "endonym": "Vaimauga Sasaʻe" },
+    "Vaimauga West": { "name": "Vaimauga West", "endonym": "Vaimauga Sisifo" },
+    "Vaisigano East": { "name": "Vaisigano East", "endonym": "Vaisigano Sasaʻe" },
+    "Vaisigano West": { "name": "Vaisigano West", "endonym": "Vaisigano Sisifo" }
+  },
+
+  "ncl_adm1_map": {
+    "Nord": { "name": "North Province", "endonym": "Province Nord" },
+    "Sud": { "name": "South Province", "endonym": "Province Sud" },
+    "ÎlesLoyauté": { "name": "Loyalty Islands Province", "endonym": "Province des îles Loyauté" }
+  },
+
+  "ncl_adm2_fixes": {
+    "CoralSeaIslands": { "name": "Chesterfield Islands", "endonym": "Îles Chesterfield" },
+    "l'ÎledesPins": { "name": "Isle of Pines", "endonym": "L'Île-des-Pins" },
+    "LaFoa": { "name": "La Foa", "endonym": "La Foa" },
+    "Poya(North)": { "name": "Poya (North)", "endonym": "Poya Nord" },
+    "Poya(South)": { "name": "Poya (South)", "endonym": "Poya Sud" }
+  },
+
+  "pyf_adm1_map": {
+    "ÎlesduVent": { "name": "Windward Islands", "endonym": "Îles du Vent" },
+    "ÎlesSous-le-Vent": { "name": "Leeward Islands", "endonym": "Îles Sous-le-Vent" },
+    "ÎlesMarquises": { "name": "Marquesas Islands", "endonym": "Îles Marquises" },
+    "ÎlesAustrales": { "name": "Austral Islands", "endonym": "Îles Australes" },
+    "ÎlesTuamotu-Gambier": { "name": "Tuamotu-Gambier Islands", "endonym": "Îles Tuamotu-Gambier" }
+  },
+
+  "gum_adm1_fixes": {
+    "AganaHeights": { "name": "Agana Heights", "endonym": "Tutuhan" },
+    "Agat": { "name": "Agat", "endonym": "Hågat" },
+    "Asan": { "name": "Asan-Maina", "endonym": "Assan-Ma'ina" },
+    "Barrigada": { "name": "Barrigada", "endonym": "Barigåda" },
+    "Chalan-Pago-Ordot": { "name": "Chalan Pago-Ordot", "endonym": "Chålan Pågu-Otdot" },
+    "Dededo": { "name": "Dededo", "endonym": "Dedidu" },
+    "Hagåtña": { "name": "Hagatna", "endonym": "Hagåtña" },
+    "Inarajan": { "name": "Inarajan", "endonym": "Inalåhan" },
+    "Mangilao": { "name": "Mangilao", "endonym": "Mangilao" },
+    "Merizo": { "name": "Merizo", "endonym": "Malesso'" },
+    "Mongmong-Toto-Maite": { "name": "Mongmong-Toto-Maite", "endonym": "Mongmong-Toto-Maite" },
+    "Piti": { "name": "Piti", "endonym": "Piti" },
+    "SantaRita": { "name": "Santa Rita", "endonym": "Sånta Rita-Sumai" },
+    "Sinajana": { "name": "Sinajana", "endonym": "Sinahånña" },
+    "Talofofo": { "name": "Talofofo", "endonym": "Talo'fo'fo" },
+    "Tamuning": { "name": "Tamuning", "endonym": "Tamuneng" },
+    "Umatac": { "name": "Umatac", "endonym": "Humåtak" },
+    "Yigo": { "name": "Yigo", "endonym": "Yigu" },
+    "Yona": { "name": "Yona", "endonym": "Yo'ña" }
+  },
+
+  "tkl_adm1_fixes": {
+    "Anafu": "Atafu",
+    "Fakaofo": "Fakaofo",
+    "Nukunonu": "Nukunonu"
+  },
+
+  "wlf_adm1_fixes": {
+    "Alo": { "name": "Kingdom of Alo", "endonym": "Alo (Tu'a)" },
+    "Singave": { "name": "Kingdom of Sigave", "endonym": "Sigave" },
+    "Uvéa": { "name": "Kingdom of 'Uvea", "endonym": "'Uvea" }
+  },
+
+  "cok_adm1_fixes": {
+    "Penhryn": "Penrhyn"
+  },
+
+  "fji_divisions": {
+    "Central": ["Naitasiri", "Namosi", "Rewa", "Serua", "Tailevu"],
+    "Western": ["Ba", "Nadroga-Navosa", "Ra"],
+    "Northern": ["Bua", "Cakaudrove", "Macuata"],
+    "Eastern": ["Kadavu", "Lau", "Lomaiviti"]
+  },
+
+  "idn_nng_afdelingen": {
+    "Hollandia": ["Jayapura", "Kota Jayapura", "Keerom", "Sarmi", "Mamberamo Raya"],
+    "Geelvinkbaai": ["Biak Numfor", "Supiori", "Kepulauan Yapen", "Waropen", "Nabire"],
+    "Centraal Nieuw-Guinea": [
+      "Paniai", "Deiyai", "Dogiyai", "Intan Jaya", "Puncak", "Puncak Jaya",
+      "Jayawijaya", "Lanny Jaya", "Tolikara", "Mamberamo Tengah", "Yalimo",
+      "Nduga", "Yahukimo", "Pegunungan Bintang"
+    ],
+    "Zuid Nieuw-Guinea": ["Merauke", "Boven Digoel", "Mappi", "Asmat"],
+    "Fak-Fak": ["Fak Fak", "Kaimana", "Mimika"],
+    "West Nieuw-Guinea": [
+      "Sorong", "Kota Sorong", "Raja Ampat", "Sorong Selatan", "Maybrat",
+      "Tambrauw", "Manokwari", "Manokwari Selatan", "Pegunungan Arfak",
+      "Teluk Bintuni", "Teluk Wondama"
+    ]
+  },
+
+  // Marshall Islands Ralik (west) vs Ratak (east) chain split
+  "mhl_ratak_atolls": [
+    "Majuro", "Arno", "Mili", "Maloelap", "Aur", "Wotje", "Erikub", "Likiep",
+    "Jemo", "Mejit", "Ailuk", "Utrik", "Taka", "Bikar", "Bokak"
+  ]
+}

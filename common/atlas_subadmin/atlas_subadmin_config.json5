@@ -1,0 +1,84 @@
+{
+  // Operation Viscount — Global Harmonised Subadministrative .naissance Configuration
+  version: "1.0",
+  input_defacto_naissance: "saves/atlas_defacto.naissance",
+  output_subadmin_naissance: "saves/atlas_subadmin.naissance",
+  regional_root: "histmap/1.data_raw/population_regional",
+  viscount_precedence_path: "histmap/2.data_cleaning/population_Stadester/config/viscount_precedence.json5",
+  pipeline_root: "histmap/2.data_cleaning/atlas_subadmin",
+
+  geometry_policy: {
+    coordinate_precision: 4,
+    simplify_tol_deg: 0.0008,
+    small_unit_simplify_tol_deg: 0.0004,
+    small_unit_area_km2_threshold: 500.0,
+    min_geom_area_deg2: 1e-8,
+    // Geometry delta thresholds: emit a new geometry keyframe only when geometry changed materially
+    delta_sym_diff_ratio: 0.005,
+    delta_sym_diff_min_km2: 5.0
+  },
+
+  state_matching_policy: {
+    // Occupation/enclave shield thresholds
+    occupation_override_min_ratio: 0.60,
+    micro_enclave_max_km2: 50.0,
+    coastal_buffer_deg: 0.15,
+    island_fallback_deg: 0.50,
+    remote_archipelago_fallback_deg: 1.50,
+    sovereign_duplicate_iou_threshold: 0.85
+  },
+
+  required_properties: [
+    "state_id",
+    "name",
+    "endonym",
+    "adm_level",
+    "source"
+  ],
+
+  endonym_standards: {
+    chinese_pre_1956_or_roc_hk_mo: "Traditional Hanzi (漢字)",
+    chinese_prc_1956_onwards: "Simplified Hanzi (汉字)",
+    japanese: "Kanji (漢字)",
+    korean_pre_1945: "Hanja (漢字)",
+    korean_post_1945: "Hangul (한글)",
+    russian_ukrainian_belarusian: "Cyrillic appropriate to era",
+    ottoman_empire: "Ottoman Turkish Latinised administrative orthography (e.g. Rumeli Eyaleti, Aydın Vilayeti)",
+    republic_of_turkey: "Modern Turkish administrative orthography (e.g. İstanbul İli)",
+    arab_states: "Arabic script",
+    iran_persia: "Persian script",
+    byzantine_empire: "Greek script",
+    roman_empire: "Classical Latin"
+  },
+
+  banned_source_patterns: [
+    "\\bEU4\\b",
+    "\\bVic2\\b",
+    "\\bVictoria\\s*2\\b",
+    "\\bCK[23]\\b",
+    "\\bHoI4\\b",
+    "aourednik",
+    "historical-basemaps",
+    "Nunn_Murdock",
+    "HydroBASINS",
+    "atlas_dejure"
+  ],
+
+  // Canonical 14 VISCOUNT macro-regions ordered by viscount_precedence.json5 z_priority
+  regions: [
+    { key: "CENTAUR", slug: "centaur", z_priority: 1, wave: 1 },
+    { key: "POLARIS", slug: "polaris", z_priority: 2, wave: 2 },
+    { key: "PRETA", slug: "preta", z_priority: 3, wave: 2 },
+    { key: "JADE", slug: "jade", z_priority: 4, wave: 1 },
+    { key: "INDUS", slug: "indus", z_priority: 5, wave: 1 },
+    { key: "CASTLE", slug: "castle", z_priority: 6, wave: 1 },
+    { key: "MANDALA", slug: "mandala", z_priority: 7, wave: 2 },
+    { key: "SARAY", slug: "saray", z_priority: 8, wave: 2 },
+    { key: "HANDBOOK", slug: "handbook", z_priority: 9, wave: 1 },
+    { key: "MAGNETIC", slug: "magnetic", z_priority: 10, wave: 2 },
+    { key: "QUIPU", slug: "quipu", z_priority: 11, wave: 2 },
+    { key: "JAGUAR", slug: "jaguar", z_priority: 12, wave: 1 },
+    { key: "AUSTRAL", slug: "austral", z_priority: 13, wave: 1 },
+    { key: "NICETHI", slug: "nicethi", z_priority: 14, wave: 2 }
+  ]
+}

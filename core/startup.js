@@ -274,6 +274,7 @@ global.l4p = "./livemap/4.view/politics/";
 			"!core/ui/rightbar/ui_wiki.css",
 			"histmap",
 			"!histmap/1.data_raw",
+			"!histmap/2.data_cleaning/atlas_subadmin/F_verify_naissance_node.js",
 			"!histmap/3.data_transform/age_sex_counterfactuals/archives",
 			"!histmap/**/_rasters",
 			"!histmap/**/stadester_*_rasters",

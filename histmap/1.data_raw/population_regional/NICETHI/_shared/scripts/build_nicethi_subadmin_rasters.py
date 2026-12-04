@@ -1,11 +1,12 @@
-"""Authoritative Academic-HGIS & Census-Reconciled Sub-Administrative Raster Builder for NICETHI.
+"""Authoritative Academic-HGIS, Traced-Plate & Census-Reconciled Sub-Administrative Raster Builder for NICETHI.
 
 Covers all 219 canonical HYDE years (-10000..1700 centennial, 1710..1950 decennial, 1951..2026 annual):
-  - Pre-state (-10000..-1100, 90 years): logged in `subadmin_skipped_years.json` (no fabricated watersheds).
-  - Pre-colonial (-1000..1880, 46 years): attested polities only from `atlas_defacto` (z=1),
-    coastal-complete `atlas_dejure` (z=2), OpenHistoricalMap (z=3), and Harvard WorldMap
-    African States (z=3), paired with early-modern Cape Colony, Mascarenes, Cabo Verde,
-    and Merina enumerations (`population: null` for unenumerated polities).
+  - Pre-state & pre-subadministrative antiquity (-10000..0): logged in `subadmin_skipped_years.json`
+    (no fabricated watersheds or monolithic sovereign-only fallback units inside NICETHI).
+  - Pre-colonial & HGIS Traced Plates (100..1880): 15 audited local `plate_traced` maps (`z=4`)
+    paired with OpenHistoricalMap (`z=3`), Harvard WorldMap (`z=3`), `atlas_defacto` (`z=1`), and
+    early-modern Cape Colony, Mascarenes, Cabo Verde, and Merina enumerations
+    (`has_unadministered_interior: true` preserves unshaded interior voids as `uid=0`).
   - Colonial Scramble & Censuses (1890..1959): contemporaneous colonial territories & provinces
     (Union of South Africa 4 provinces, Northern/Southern Nigeria -> 3 regions, AOF [excl. Upper
     Volta 1932-1947], AEF, Belgian Congo 6 provinces, Gold Coast 4 territories, Kenya/Uganda/
@@ -53,7 +54,6 @@ from nicethi_subadmin_census import NicethiCensusReconciler, _alias_key, norm_ke
 NI_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/NICETHI")
 GIS_DIR = os.path.join(NI_DIR, "_shared/_gis_cache")
 SCRAPED_DIR = os.path.join(GIS_DIR, "scraped_hgis")
-DEJURE_DIR = os.path.join(GIS_DIR, "atlas_dejure_nicethi")
 DEFACTO_DIR = os.path.join(GIS_DIR, "atlas_defacto_nicethi")
 GB_DIR = os.path.join(SCRAPED_DIR, "modern_admins/geoboundaries")
 HDX_DIR = os.path.join(SCRAPED_DIR, "modern_admins/hdx_codab")
@@ -82,11 +82,11 @@ CITY_STATE_NAMES = {
   "autonome d'abidjan", "abidjan", "zanzibar urban/west",
 }
 
-QA_YEARS = [
-  -1000, 0, 500, 1000, 1300, 1500, 1700, 1800, 1880,
-  1890, 1900, 1910, 1920, 1930, 1940, 1950, 1960, 1967,
-  1975, 1990, 1994, 2000, 2011, 2015, 2020, 2026,
-]
+QA_YEARS = sorted(set(
+  list(range(100, 1701, 100))
+  + list(range(1710, 1951, 10))
+  + [1960, 1967, 1975, 1990, 1994, 2000, 2011, 2015, 2020, 2026]
+))
 
 # Non-NICETHI external empires/polities to exclude when clipping pre-1890 layers
 EXCLUDE_EXTERNAL_POLITIES = (
@@ -99,7 +99,11 @@ EXCLUDE_EXTERNAL_POLITIES = (
   "umayyad", "ghurid", "white huns", "oman", "yemen", "aden", "mahra", "magan",
   "algiers", "morocco", "tunisia", "libya", "algeria", "sahara", "sahrawi", "medina",
   "hejaz", "neapolitan", "spanish", "castile", "denmark", "al kufra",
+  "mauritania", "mauritanie", "almoravid", "western sahara", "rio de oro",
+  "anglo-egyptian sudan", "republic of the sudan", "sennar", "kingdom of kush", "makuria", "alodia", "nobatia",
 )
+
+EXCLUDED_TERRITORIES = {"MRT", "ESH", "SDN"}
 
 HW_STATE_DATES = {
   "asante": (1670, 1885),
@@ -168,14 +172,28 @@ def load_all_sources():
   print("[1] Loading NICETHI macro domain mask, GIS layers & census enumerations...", flush=True)
   domain_mask = vsu.load_project_macro_domain_mask(SVEA_ROOT, "NICETHI")
   assert domain_mask is not None and np.any(domain_mask), "Failed loading NICETHI domain mask!"
+  hb_dir = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/HANDBOOK/_shared/subadmin_hgis/rasters")
+  hb_occ = np.zeros_like(domain_mask, dtype=bool)
+  for hb_yr in (1100, 1900, 1950, 1960, 2020):
+    hb_p = os.path.join(hb_dir, f"subadmin_id_{hb_yr}.png")
+    if os.path.exists(hb_p):
+      hb_occ |= (np.array(Image.open(hb_p).convert("RGBA"))[:, :, 3] > 0)
+  if np.any(hb_occ):
+    domain_mask = domain_mask & (~hb_occ)
 
   adm0 = {}
+  iso_names = {
+    "MYT": "Mayotte", "REU": "La Reunion", "SHN": "Saint Helena",
+    "IOT": "British Indian Ocean Territory", "ATF": "French Southern Territories",
+  }
   for pr, g in load_geojson(os.path.join(SCRAPED_DIR, "ne_10m_nicethi_admin0.geojson"), arg2_min_area=0.0):
     iso = norm_str(pr.get("ADM0_A3") or pr.get("ISO_A3") or pr.get("SOV_A3"))
     if iso == "SDS":
       iso = "SSD"
-    if iso:
+    if iso and iso not in EXCLUDED_TERRITORIES:
       adm0[iso] = u_union(adm0.get(iso), g)
+      if iso not in iso_names:
+        iso_names[iso] = sanitize_ascii_name(pr.get("NAME_EN") or pr.get("NAME") or pr.get("ADMIN") or iso)
 
   myt_f = load_geojson(os.path.join(GADM_DIR, "gadm41_MYT_1.geojson"), arg2_min_area=0.0)
   reu_f = load_geojson(os.path.join(GADM_DIR, "gadm41_REU_1.geojson"), arg2_min_area=0.0)
@@ -197,6 +215,8 @@ def load_all_sources():
     if not fn.endswith("_ADM1.geojson"):
       continue
     iso = fn.split("_")[0]
+    if iso in EXCLUDED_TERRITORIES:
+      continue
     by_nm = defaultdict(list)
     for pr, g in load_geojson(os.path.join(GB_DIR, fn), arg2_min_area=0.0):
       nm = norm_str(pr.get("shapeName") or pr.get("name") or f"{iso}_ADM1")
@@ -362,11 +382,37 @@ def load_all_sources():
   gb_adm1["IOT"] = {"Chagos Archipelago": adm0["IOT"]}
   gb_adm1["ATF"] = {"Iles Eparses": adm0["ATF"]}
 
-  # Pre-colonial GIS caches
-  dejure_years = sorted([
-    int(re.search(r"dejure_(-?\d+)\.geojson$", os.path.basename(p)).group(1))
-    for p in glob.glob(os.path.join(DEJURE_DIR, "dejure_*.geojson"))
-  ])
+  # Pre-colonial GIS caches & audited local traced plates
+  traced_plates = {}
+  parsed_dir = os.path.join(HGIS_ROOT, "parsed")
+  plate_specs = {
+    "abyssinia_1300": (1200, 1499, None, 4.2),
+    "abyssinia_1510": (1500, 1799, None, 4.2),
+    "abyssinia_1880": (1860, 1889, (29.0, 0.3, 46.0, 17.2), 4.3),
+    "west_africa_1300": (1200, 1450, None, 4.0),
+    "west_africa_1500": (1460, 1599, (-8.0, 4.0, 19.2, 25.0), 4.1),
+    "west_africa_1700": (1650, 1789, (-18.0, 4.0, 9.0, 19.0), 4.2),
+    "bight_benin_1800": (1790, 1859, (-3.5, 4.0, 16.0, 18.0), 4.3),
+    "senegal_1880": (1860, 1879, (-18.0, 12.0, -8.0, 17.0), 4.3),
+    "west_africa_1884": (1880, 1889, (-18.0, 3.8, 11.5, 18.0), 4.4),
+    "kongo_1650": (1500, 1799, (12.0, -9.0, 16.5, -3.8), 4.9),
+    "central_africa_1700": (1600, 1859, (9.0, -17.2, 30.8, 7.6), 4.1),
+    "southern_africa_1750": (1700, 1799, (8.5, -35.0, 40.0, -0.5), 4.4),
+    "east_africa_1885": (1860, 1889, (27.5, -14.8, 41.2, 2.5), 4.4),
+    "madagascar_merina_1885": (1800, 1895, (42.5, -26.0, 51.0, -11.5), 4.5),
+    "south_africa_1890": (1890, 1899, (8.0, -35.2, 37.8, -15.2), 4.5),
+  }
+  for pid, (y0, y1, sbox, pz) in plate_specs.items():
+    gp = os.path.join(parsed_dir, pid, f"{pid}.geojson")
+    up = os.path.join(parsed_dir, pid, "unit_merge_map.json")
+    feats = load_geojson(gp, arg1_clip=ni_union, arg2_min_area=0.0005)
+    um = json.load(open(up, "r", encoding="utf-8")) if os.path.exists(up) else {}
+    sup_poly = shapely.box(*sbox) if sbox is not None else u_union(*[g for _, g in feats])
+    traced_plates[pid] = {
+      "y0": y0, "y1": y1, "z": pz, "sup_poly": sup_poly,
+      "has_unadministered_interior": bool(um.get("has_unadministered_interior", False)),
+      "features": feats,
+    }
   defacto_years = sorted([
     int(re.search(r"defacto_(-?\d+)\.geojson$", os.path.basename(p)).group(1))
     for p in glob.glob(os.path.join(DEFACTO_DIR, "defacto_*.geojson"))
@@ -414,7 +460,7 @@ def load_all_sources():
     "tza_adm1_2016": tza_adm1_2016,
     "moz_adm1_1984": moz_adm1_1984,
     "nw_cape_g": nw_cape_g,
-    "dejure_years": dejure_years,
+    "traced_plates": traced_plates,
     "defacto_years": defacto_years,
     "ohm_all": ohm_all,
     "hw_states": hw_states,
@@ -428,19 +474,24 @@ def load_all_sources():
     "col_1950": col_1950,
     "lineage": lineage,
     "census": census,
+    "iso_names": iso_names,
   }
 
 
 def _is_external_polity(arg0_name):
   nl = arg0_name.lower()
-  return any(k in nl for k in EXCLUDE_EXTERNAL_POLITIES)
+  if any(k in nl for k in EXCLUDE_EXTERNAL_POLITIES):
+    return True
+  if "sudan" in nl and "south sudan" not in nl and "french sudan" not in nl and "soudan" not in nl:
+    return True
+  return False
 
 
 def _lookup_precolonial_enum(arg0_name, arg1_yr, arg2_enum_raw):
   """Attaches attested early-modern populations (Cape Colony, Mascarenes, Merina, Cabo Verde)."""
   nl = arg0_name.lower()
   yr = int(arg1_yr)
-  if yr < 1650 or yr > 1889:
+  if yr < 1650 or yr > 1895:
     return None, None, None
 
   def interp_series(series_dict, src_lbl):
@@ -464,7 +515,7 @@ def _lookup_precolonial_enum(arg0_name, arg1_yr, arg2_enum_raw):
     if 1860 <= yr <= 1885:
       return 99317.0, "Anuario Estatistico do Ultramar (1878)", 1878
     return None, None, None
-  if ("cape" in nl and "verde" not in nl) and ("colony" in nl or "dutch" in nl or "british" in nl or "good hope" in nl):
+  if ("dutch south africa" in nl) or (("cape" in nl and "verde" not in nl) and ("colony" in nl or "dutch" in nl or "british" in nl or "good hope" in nl)):
     s = {int(k): v[0]["population"] for k, v in arg2_enum_raw.get("ZAF_CAPE", {}).items() if int(k) <= 1880}
     return interp_series(s, "VOC Opgaafrollen & Cape Colony Censuses")
   if "mauritius" in nl or "ile de france" in nl:
@@ -479,14 +530,18 @@ def _lookup_precolonial_enum(arg0_name, arg1_yr, arg2_enum_raw):
 
 
 def _canon_precolonial_key(arg0_name):
-  """Canonicalises variant pre-colonial polity names (e.g. Empire of Mali == Mali Empire) for deduplication."""
-  nl = norm_key(arg0_name)
+  """Canonicalises variant lower-z pre-colonial polity names for deduplication."""
+  nl = re.sub(r"^the\s+", "", norm_key(arg0_name)).strip()
   if "mali" in nl and ("empire" in nl or "kingdom" in nl or nl == "mali"):
     return "mali empire"
   if "aksum" in nl or "axum" in nl:
     return "kingdom of aksum"
-  if "kanem" in nl and "bornu" not in nl:
-    return "empire of kanem"
+  if "kanem" in nl:
+    return "kanem-bornu empire"
+  if nl == "ethiopia" or nl == "ethiopian empire":
+    return "ethiopian empire"
+  if "ajuran" in nl or "ajuuraan" in nl:
+    return "ajuuraan sultanate"
   if "cape" in nl and "verde" not in nl and ("colony" in nl or "good hope" in nl):
     return "cape colony"
   if "cabo verde" in nl or "cape verde" in nl:
@@ -509,55 +564,133 @@ def _is_precolonial_island(arg0_name):
 
 
 def build_precolonial_units(arg0_yr, arg1_src):
-  """Attested polities ONLY for -1000..1880 (no unattested watershed or ethnographic background)."""
+  """Attested polities & audited local traced plates for 100..1880 (zero synthetic/ethnographic fill)."""
   yr = int(arg0_yr)
   src = arg1_src
-  raw_units = []
+  fallback_units = []
+  traced_units = []
 
-  # 1. Early -1000..-100: Kush + D'mt (skipping -10000..-1100 as pre-state)
-  # z=1: atlas_defacto_nicethi fallback
+  # Active audited local raster-traced plates (z >= 4, authoritative inside their domain & era)
+  traced_plates = src.get("traced_plates", {})
+  active_plates = {
+    pid: pdata for pid, pdata in traced_plates.items()
+    if pdata["y0"] <= yr <= pdata["y1"]
+  }
+  # Suppress lower-z fallback units covered by active traced plates so interior voids remain uid=0
+  sup_polys = [p["sup_poly"] for p in active_plates.values() if p.get("sup_poly") is not None]
+  sa_1750_union = u_union(*[g for _, g in active_plates["southern_africa_1750"]["features"]]) if "southern_africa_1750" in active_plates else None
+  kongo_1650_active = "kongo_1650" in active_plates
+  wa1300_active = "west_africa_1300" in active_plates
+
+  def _is_suppressed_by_plates(arg0_g, arg1_nm):
+    nl_u = arg1_nm.lower()
+    if wa1300_active and any(k in nl_u for k in ("mali", "manding", "songhay", "songhai", "kanem", "borno", "bornu", "ghana empire", "takrur")):
+      return True
+    if "warsangali" in nl_u:
+      return False
+    rp_u = arg0_g.representative_point()
+    ga = max(1e-9, float(arg0_g.area))
+    for sp in sup_polys:
+      if not arg0_g.intersects(sp):
+        continue
+      if sp.contains(rp_u) or (arg0_g.intersection(sp).area / ga) >= 0.30:
+        return True
+    return False
+
+  eth_som_org = None
+  df_ajuran_g = None
+  if "abyssinia_1510" in active_plates:
+    eth_som_org = u_union(
+      src["adm0"].get("ETH"), src["adm0"].get("SOM"), src["adm0"].get("SOL"),
+      src["adm0"].get("DJI"), src["adm0"].get("ERI"),
+    )
+    dys_a = src["defacto_years"]
+    if dys_a:
+      ndf_a = min(dys_a, key=lambda d: abs(d - yr))
+      for pr_d, g_d in load_geojson(os.path.join(DEFACTO_DIR, f"defacto_{ndf_a}.geojson"), arg1_clip=src["ni_union"], arg2_min_area=0.05):
+        if "ajuran" in sanitize_ascii_name(pr_d.get("name") or "").lower():
+          df_ajuran_g = u_union(df_ajuran_g, g_d)
+
+  # 1. z=4+: Local audited plate_traced units (100% local Africa Research Files sources)
+  for pid, pdata in sorted(active_plates.items()):
+    for i, (pr, g) in enumerate(pdata["features"]):
+      nm = sanitize_ascii_name(pr.get("name") or f"{pid}_{i}")
+      nl_t = nm.lower()
+      # Clip abyssinia_1510 open inset-frame margins organically (no rectangular 2.67N / 32.67E cutout)
+      if pid == "abyssinia_1510" and eth_som_org is not None:
+        if nl_t == "luo clans":
+          continue
+        if nl_t in ("funj kingdom", "oromo confederation", "ajuuraan sultanate"):
+          g_clip = vsu.repair_polygon_geometry(g.intersection(eth_som_org))
+          if nl_t == "ajuuraan sultanate" and df_ajuran_g is not None:
+            g = u_union(g_clip, df_ajuran_g)
+          elif g_clip is not None and not g_clip.is_empty:
+            g = g_clip
+          else:
+            continue
+      # When Kongo 6 provinces (kongo_1650) are active, suppress undivided Kongo in adjacent plates
+      if kongo_1650_active and pid in ("central_africa_1700", "southern_africa_1750") and nl_t == "kongo":
+        continue
+      # In 1700..1799, southern_africa_1750 replaces overlapping southern polities of central_africa_1700
+      if pid == "central_africa_1700" and sa_1750_union is not None:
+        if sa_1750_union.contains(g.representative_point()) or (g.intersection(sa_1750_union).area / max(1e-9, float(g.area))) >= 0.35:
+          continue
+      pop, psrc, psy = _lookup_precolonial_enum(nm, yr, src["census"].raw)
+      traced_units.append({
+        "code": f"PT_{pid}_{i:03d}", "name": nm, "country": f"PT_{pid.upper()}",
+        "geometry": g, "source": psrc or f"plate_traced:{pid}",
+        "source_year": psy or yr, "border_source": "plate_traced",
+        "population": pop, "z_index": pdata["z"], "is_island": _is_precolonial_island(nm),
+      })
+
+  # Deduplicate traced_units by canonical name (preferring higher z_index) so cross-plate overlaps never duplicate names
+  traced_best = {}
+  for tu in traced_units:
+    tk = re.sub(r"^the\s+", "", norm_key(tu["name"])).strip()
+    cur = traced_best.get(tk)
+    score_t = (float(tu["z_index"]), float(tu["geometry"].area))
+    if cur is None or score_t > cur[0]:
+      traced_best[tk] = (score_t, tu)
+  traced_units = [v[1] for v in traced_best.values()]
+
+  # 2. z=1: atlas_defacto_nicethi fallback outside traced plate envelopes
   dys = src["defacto_years"]
-  if dys and yr >= -1000:
+  if dys and yr >= 100:
     nearest_df = min(dys, key=lambda d: abs(d - yr))
     if abs(nearest_df - yr) <= 250:
       for i, (pr, g) in enumerate(load_geojson(os.path.join(DEFACTO_DIR, f"defacto_{nearest_df}.geojson"), arg1_clip=src["ni_union"], arg2_min_area=0.05)):
         nm = sanitize_ascii_name(pr.get("name") or f"Polity_{i}")
         if _is_external_polity(nm) or nm.isdigit():
           continue
+        if _is_suppressed_by_plates(g, nm):
+          continue
+        if nm == "Mbunda Kingdom":
+          def _smooth_mbunda_chord(arg0_poly):
+            ext = list(arg0_poly.exterior.coords)
+            new_ext = []
+            for idx_v in range(len(ext) - 1):
+              x0, y0 = ext[idx_v]
+              x1, y1 = ext[idx_v + 1]
+              new_ext.append((x0, y0))
+              if abs(x1 - x0) > 1.5 and abs(y1 - y0) < 0.08 and -12.2 <= y0 <= -11.9:
+                for t in (0.25, 0.50, 0.75):
+                  new_ext.append((x0 + (x1 - x0) * t, y0 + (y1 - y0) * t + 0.10 * math.sin(math.pi * t)))
+            new_ext.append(ext[-1])
+            return shapely.Polygon(new_ext, [list(r.coords) for r in arg0_poly.interiors])
+          if g.geom_type == "Polygon":
+            g = _smooth_mbunda_chord(g)
+          elif g.geom_type == "MultiPolygon":
+            g = shapely.MultiPolygon([_smooth_mbunda_chord(pg) for pg in g.geoms])
         pop, psrc, psy = _lookup_precolonial_enum(nm, yr, src["census"].raw)
-        raw_units.append({
+        fallback_units.append({
           "code": f"DF_{nearest_df}_{i:03d}", "name": nm, "country": "DEFACTO",
           "geometry": g, "source": psrc or f"atlas_defacto_{nearest_df}_z1",
           "source_year": psy or nearest_df, "border_source": "primary_hgis",
           "population": pop, "z_index": 1, "is_island": _is_precolonial_island(nm),
         })
 
-  # z=2: coastal-complete atlas_dejure_nicethi
-  djys = src["dejure_years"]
-  if djys and yr >= -1000:
-    nearest_dj = min(djys, key=lambda d: abs(d - yr))
-    if abs(nearest_dj - yr) <= 250:
-      for i, (pr, g) in enumerate(load_geojson(os.path.join(DEJURE_DIR, f"dejure_{nearest_dj}.geojson"), arg1_clip=src["ni_union"], arg2_min_area=0.05)):
-        nm = sanitize_ascii_name(pr.get("name") or pr.get("Name") or f"Polity_{i}")
-        if _is_external_polity(nm) or nm.isdigit():
-          continue
-        if yr >= 1875 and nm.lower() == "netherlands":
-          continue
-        g_use = g
-        if yr <= -100:
-          g_sm = vsu.repair_polygon_geometry(g.buffer(0.32).buffer(-0.32))
-          if g_sm is not None and not g_sm.is_empty:
-            g_use = g_sm.intersection(src["ni_union"])
-        pop, psrc, psy = _lookup_precolonial_enum(nm, yr, src["census"].raw)
-        raw_units.append({
-          "code": f"DJ_{nearest_dj}_{i:03d}", "name": nm, "country": "DEJURE",
-          "geometry": g_use, "source": psrc or f"atlas_dejure_{nearest_dj}",
-          "source_year": psy or nearest_dj, "border_source": "primary_hgis",
-          "population": pop, "z_index": 2, "is_island": _is_precolonial_island(nm),
-        })
-
-  # z=3: OHM dated African polities + Harvard WorldMap African States (from 0 CE onwards)
-  if yr >= 0:
+  # 3. z=3: OHM dated African polities + Harvard WorldMap African States (from 100 CE onwards)
+  if yr >= 100:
     pad = 25 if yr < 1500 else (10 if yr < 1850 else 0)
     for i, (pr, g) in enumerate(src["ohm_all"]):
       al = pr.get("admin_level")
@@ -572,14 +705,24 @@ def build_precolonial_units(arg0_yr, arg1_src):
         continue
       if any(ord(c) > 0x024F for c in nm):
         continue
-      # Suppress overlapping z=3 Mascarene/Cabo Verde slivers once dedicated z=4 ISL units are active
       nl = nm.lower()
+      # Suppress anachronistic full-colony Mozambique polygons prior to Scramble (1880+)
+      if yr <= 1880 and ("province of mozambique" in nl or ("captaincy" in nl and "mozambique" in nl and g.area > 12.0)):
+        continue
+      # Suppress OHM's rectangular Zoutpansberg polygon once atlas_defacto organic shape takes over (1858+)
+      if yr >= 1858 and "zoutpansberg" in nl:
+        continue
+      # Suppress OHM Songhai Empire after Tondibi collapse (1591), avoiding pad=10 bleed into 1600
+      if yr >= 1592 and "songha" in nl:
+        continue
       if yr >= 1730 and any(w in nl for w in ("mauritius", "ile de france", "reunion", "bourbon")):
         continue
       if yr >= 1880 and ("cabo verde" in nl or "cape verde" in nl):
         continue
+      if _is_suppressed_by_plates(g, nm):
+        continue
       pop, psrc, psy = _lookup_precolonial_enum(nm, yr, src["census"].raw)
-      raw_units.append({
+      fallback_units.append({
         "code": f"OHM_{yr}_{i:03d}", "name": nm, "country": "OHM",
         "geometry": g, "source": psrc or f"ohm_africa_{yr}",
         "source_year": psy or yr, "border_source": "primary_hgis",
@@ -590,30 +733,32 @@ def build_precolonial_units(arg0_yr, arg1_src):
       for i, (pr, g) in enumerate(src["hw_states"]):
         nm = sanitize_ascii_name(pr.get("Name") or f"State_{i}")
         sy_h, ey_h = HW_STATE_DATES.get(nm.lower(), (1200, 1850))
-        if sy_h <= yr <= ey_h:
-          raw_units.append({
+        if sy_h <= yr <= ey_h and not _is_suppressed_by_plates(g, nm):
+          fallback_units.append({
             "code": f"HWS_{yr}_{i:02d}", "name": nm, "country": "HARVARD_HGIS",
             "geometry": g, "source": "harvard_worldmap_african_states", "source_year": yr,
             "border_source": "primary_hgis", "population": None, "z_index": 3, "is_island": False,
           })
 
-  # Deduplicate overlapping polities across z=1/2/3 by canonical polity key (suppress smaller/lower-z duplicates & Cape/Island slivers)
+  # Deduplicate lower-z fallback polities across z=1/3 by canonical polity key
+  traced_names = {_canon_precolonial_key(u["name"]) for u in traced_units}
   best_by_ck = {}
-  for u in raw_units:
+  for u in fallback_units:
     nl = u["name"].lower()
-    if yr >= 1730 and u["z_index"] <= 3 and any(w in nl for w in ("mauritius", "ile de france", "reunion", "bourbon")):
+    if yr >= 1730 and any(w in nl for w in ("mauritius", "ile de france", "reunion", "bourbon")):
       continue
-    if yr >= 1880 and u["z_index"] <= 3 and ("cabo verde" in nl or "cape verde" in nl):
+    if yr >= 1880 and ("cabo verde" in nl or "cape verde" in nl):
       continue
     ck = _canon_precolonial_key(u["name"])
-    # Normalize "Empire of Mali" -> "Mali Empire" so consistent canonical name shows in metadata & QA
+    if ck in traced_names:
+      continue
     if ck == "mali empire":
       u["name"] = "Mali Empire"
     cur = best_by_ck.get(ck)
     score = (int(u["z_index"]), 1 if u.get("population") is not None else 0, float(u["geometry"].area))
     if cur is None or score > cur[0]:
       best_by_ck[ck] = (score, u)
-  units = [v[1] for v in best_by_ck.values()]
+  units = traced_units + [v[1] for v in best_by_ck.values()]
 
   # Early-modern islands (Mascarenes 1735+, Cabo Verde 1878+)
   if yr >= 1730:
@@ -624,7 +769,7 @@ def build_precolonial_units(arg0_yr, arg1_src):
           units.append({
             "code": f"ISL_{iso_i}_{yr}", "name": isl_nm, "country": iso_i,
             "geometry": src["adm0"][iso_i], "source": psrc, "source_year": psy,
-            "border_source": "primary_hgis", "population": pop, "z_index": 4,
+            "border_source": "primary_hgis", "population": pop, "z_index": 5,
             "is_island": True, "historically_invariant_border": True,
           })
   if yr == 1880 and src["adm0"].get("CPV") is not None:
@@ -633,7 +778,7 @@ def build_precolonial_units(arg0_yr, arg1_src):
       units.append({
         "code": "ISL_CPV_1880", "name": "Cabo Verde", "country": "CPV",
         "geometry": src["adm0"]["CPV"], "source": psrc, "source_year": psy,
-        "border_source": "primary_hgis", "population": pop, "z_index": 4,
+        "border_source": "primary_hgis", "population": pop, "z_index": 5,
         "is_island": True, "historically_invariant_border": True,
       })
 
@@ -824,13 +969,24 @@ def _build_eth_eri_units(arg0_yr, arg1_src):
   census = src["census"]
   out = []
 
-  # Eritrea
+  # Eritrea (incl. 1936-1941 AOI union with Tigray)
   eri_gb = src["gb_adm1"]["ERI"]
+  eth13 = src["eth_hist13"]
+  eth_hdx = src["hdx_eth"]
+  is_aoi = (1936 <= yr <= 1941)
   if yr <= 1992:
     g_eri = u_union(*eri_gb.values())
     if g_eri is not None:
       pop, psrc, psy = census.sum_unit_pop("ERI", list(eri_gb.keys()), yr)
-      lbl = "Eritrea (Italian Colony)" if yr < 1941 else ("Eritrea (British Military Adm.)" if yr < 1952 else ("Eritrea (Ethiopian Federation)" if yr < 1962 else "Eritrea Province (Ethiopia)"))
+      if is_aoi and "Tigray Province" in eth13:
+        g_eri = u_union(g_eri, eth13["Tigray Province"])
+        tot_eth_t, _, _ = census.sum_unit_pop("ETH", list(eth_hdx.keys()), yr)
+        if tot_eth_t is not None:
+          tig_p = round(float(tot_eth_t) * (2700921.0 / 44265839.0), 2)
+          pop = round(float(pop) + tig_p, 2) if pop is not None else tig_p
+        lbl = "Eritrea Governorate (AOI)"
+      else:
+        lbl = "Eritrea (Italian Colony)" if yr < 1941 else ("Eritrea (British Military Adm.)" if yr < 1952 else ("Eritrea (Ethiopian Federation)" if yr < 1962 else "Eritrea Province (Ethiopia)"))
       ctag = "ERI_COL" if yr < 1952 else "ETH_ERI"
       out.append({
         "code": f"ERI_{yr}", "name": lbl, "country": ctag,
@@ -847,7 +1003,6 @@ def _build_eth_eri_units(arg0_yr, arg1_src):
       })
 
   # Ethiopia
-  eth_hdx = src["hdx_eth"]
   if yr <= 1992:
     # 13 historical mainland Ethiopian governorates/provinces (1900-1992) dissolved from HDX ADM2 zones
     eth_1988_shares = {
@@ -866,13 +1021,22 @@ def _build_eth_eri_units(arg0_yr, arg1_src):
       "Illubabor Province": 1078308.0 / 44265839.0,
     }
     tot_eth, psrc, psy = census.sum_unit_pop("ETH", list(eth_hdx.keys()), yr)
-    eth13 = src["eth_hist13"]
+    ogaden_g = eth_hdx.get("Somali") if is_aoi else None
     for i, (nm, g) in enumerate(sorted(eth13.items())):
+      if is_aoi and nm == "Tigray Province":
+        continue
+      g_use = g
       sh = eth_1988_shares.get(nm, 1.0 / max(1, len(eth13)))
+      if is_aoi and ogaden_g is not None and nm in ("Hararghe Province", "Bale Province"):
+        g_diff = g.difference(ogaden_g)
+        if not g_diff.is_empty:
+          frac_kept = max(0.05, float(g_diff.area) / max(1e-9, float(g.area)))
+          sh = sh * frac_kept
+          g_use = g_diff
       pop_u = round(tot_eth * sh, 2) if tot_eth is not None else None
       out.append({
         "code": f"ETH_{yr}_{i:02d}", "name": nm, "country": "ETH",
-        "geometry": g, "source": psrc or f"Imperial_Derg_Ethiopia_{yr}", "source_year": psy or yr,
+        "geometry": g_use, "source": psrc or f"Imperial_Derg_Ethiopia_{yr}", "source_year": psy or yr,
         "border_source": "primary_hgis", "population": pop_u, "z_index": 4 if yr >= 1950 else 3, "is_island": False,
       })
   elif yr <= 2019:
@@ -935,40 +1099,19 @@ def _build_eth_eri_units(arg0_yr, arg1_src):
 def _build_sdn_ssd_units(arg0_yr, arg1_src):
   yr = int(arg0_yr)
   src = arg1_src
-  sdn_gb = src["gb_adm1"]["SDN"]
-  ssd_gb = src["gb_adm1"]["SSD"]
+  ssd_gb = src["gb_adm1"].get("SSD", {})
   census = src["census"]
   out = []
-
-  # Absorb Abyei PCA into West Kordofan cleanly so zero unpopulated gap exists
-  sdn_map = dict(sdn_gb)
-  abyei = sdn_map.pop("Abyei PCA", None)
-  if abyei is not None and "West Kordofan" in sdn_map:
-    sdn_map["West Kordofan"] = u_union(sdn_map["West Kordofan"], abyei)
+  if not ssd_gb:
+    return out
 
   if yr <= 1973:
-    n_groups = {
-      "Blue Nile": ["Gezira", "Blue Nile", "Sennar", "White Nile"],
-      "Darfur": ["North Darfur", "South Darfur", "West Darfur", "Central Darfur", "East Darfur"],
-      "Kassala": ["Kassala", "Gedaref", "Red Sea"],
-      "Khartoum": ["Khartoum"],
-      "Kordofan": ["North Kordofan", "South Kordofan", "West Kordofan"],
-      "Northern": ["Northern", "River Nile"],
-    }
     s_groups = {
       "Bahr el Ghazal": ["Northern Bahr el Ghazal", "Western Bahr el Ghazal", "Lakes", "Warrap"],
       "Equatoria": ["Central Equatoria", "Eastern Equatoria", "Western Equatoria"],
       "Upper Nile": ["Jonglei", "Unity", "Upper Nile"],
     }
   elif yr <= 1993:
-    n_groups = {
-      "Blue Nile": ["Blue Nile", "Sennar"], "Gezira": ["Gezira", "White Nile"],
-      "North Darfur": ["North Darfur"], "South Darfur": ["South Darfur", "East Darfur", "West Darfur", "Central Darfur"],
-      "Kassala": ["Kassala", "Gedaref"], "Red Sea": ["Red Sea"],
-      "Khartoum": ["Khartoum"], "North Kordofan": ["North Kordofan"],
-      "South Kordofan": ["South Kordofan", "West Kordofan"],
-      "Northern": ["Northern"], "River Nile": ["River Nile"],
-    }
     s_groups = {
       "Bahr el Ghazal": ["Northern Bahr el Ghazal", "Western Bahr el Ghazal", "Warrap"],
       "El Buhayrat (Lakes)": ["Lakes"],
@@ -977,40 +1120,16 @@ def _build_sdn_ssd_units(arg0_yr, arg1_src):
       "Jonglei": ["Jonglei"],
       "Upper Nile": ["Unity", "Upper Nile"],
     }
-  elif yr <= 2011:
-    n_groups = {
-      "Blue Nile": ["Blue Nile"], "Gezira": ["Gezira"], "Sennar": ["Sennar"], "White Nile": ["White Nile"],
-      "North Darfur": ["North Darfur"],
-      "South Darfur": ["South Darfur", "East Darfur"],
-      "West Darfur": ["West Darfur", "Central Darfur"],
-      "Kassala": ["Kassala"], "Gedaref": ["Gedaref"], "Red Sea": ["Red Sea"],
-      "Khartoum": ["Khartoum"], "North Kordofan": ["North Kordofan"],
-      "South Kordofan": ["South Kordofan", "West Kordofan"],
-      "Northern": ["Northern"], "River Nile": ["River Nile"],
-    }
-    s_groups = {nm: [nm] for nm in sorted(ssd_gb.keys())}
   else:
-    n_groups = {nm: [nm] for nm in sorted(sdn_map.keys())}
     s_groups = {nm: [nm] for nm in sorted(ssd_gb.keys())}
 
-  for i, (nm, members) in enumerate(sorted(n_groups.items())):
-    g = u_union(*[sdn_map[m] for m in members if m in sdn_map])
-    if g is None:
-      continue
-    pop, psrc, psy = census.sum_unit_pop("SDN", members, yr)
-    out.append({
-      "code": f"SDN_{yr}_{i:02d}", "name": nm, "country": "SDN",
-      "geometry": g, "source": psrc or f"Sudan_Census_{yr}", "source_year": psy or yr,
-      "border_source": "primary_hgis", "population": pop, "z_index": 4 if yr >= 1950 else 3, "is_island": False,
-    })
   for i, (nm, members) in enumerate(sorted(s_groups.items())):
     g = u_union(*[ssd_gb[m] for m in members if m in ssd_gb])
     if g is None:
       continue
     pop, psrc, psy = census.sum_unit_pop("SSD", members, yr)
-    ctag = "SDN" if yr <= 2010 else "SSD"
     out.append({
-      "code": f"SSD_{yr}_{i:02d}", "name": nm, "country": ctag,
+      "code": f"SSD_{yr}_{i:02d}", "name": nm, "country": "SSD",
       "geometry": g, "source": psrc or f"Sudan_South_Census_{yr}", "source_year": psy or yr,
       "border_source": "primary_hgis", "population": pop, "z_index": 4 if yr >= 1950 else 3, "is_island": False,
     })
@@ -1032,8 +1151,10 @@ def _build_lineage_country(arg0_iso, arg1_yr, arg2_src):
     return _build_nga_units(yr, src)
   if iso == "ZAF":
     return _build_zaf_units(yr, src)
-  if iso in ("SDN", "SSD"):
-    return _build_sdn_ssd_units(yr, src) if iso == "SDN" else []
+  if iso in EXCLUDED_TERRITORIES:
+    return []
+  if iso == "SSD":
+    return _build_sdn_ssd_units(yr, src)
 
   # Select base ADM1 polygons for year yr
   if iso == "MLI":
@@ -1048,34 +1169,22 @@ def _build_lineage_country(arg0_iso, arg1_yr, arg2_src):
     return []
 
   # Colonial pre-independence territory groupings (1890-1959/1963)
-  aof_isos = {"SEN", "MRT", "MLI", "BFA", "NER", "CIV", "BEN", "GIN"}
+  aof_isos = {"SEN", "MLI", "BFA", "NER", "CIV", "BEN", "GIN"}
   aef_isos = {"TCD", "CAF", "COG", "GAB"}
   frn_isos = {"ZMB", "ZWE", "MWI"}
   is_isl = iso in ISLAND_ISOS
   is_inv = iso in INVARIANT_PRE1945_ISOS
 
-  # Pre-1904 Senegal & Mauritania (Mauritania protectorate administered under Senegal until 1904)
-  if yr <= 1903 and iso in ("SEN", "MRT"):
-    if iso != "SEN":
-      return []
-    geoms_sm = [u_union(*src["gb_adm1"][c].values()) for c in ("SEN", "MRT") if c in src["gb_adm1"]]
-    gu = u_union(*[g for g in geoms_sm if g is not None])
+  # Pre-1904 Senegal (strictly excluding MRT)
+  if yr <= 1903 and iso == "SEN":
+    gu = u_union(*src["gb_adm1"].get("SEN", {}).values())
     if gu is not None:
-      tot_sm = 0.0
-      hits_sm = 0
-      psrc_sm, psy_sm = None, None
-      for c in ("SEN", "MRT"):
-        p_c, s_c, y_c = census.sum_unit_pop(c, list(src["gb_adm1"].get(c, {}).keys()), yr)
-        if p_c is not None:
-          tot_sm += p_c
-          hits_sm += 1
-          psrc_sm = psrc_sm or s_c
-          psy_sm = psy_sm or y_c
+      p_c, s_c, y_c = census.sum_unit_pop("SEN", list(src["gb_adm1"].get("SEN", {}).keys()), yr)
       return [{
-        "code": f"AOF_SENMRT_{yr}", "name": "Senegal and Mauritania Protectorate (AOF)",
-        "country": "AOF_SEN", "geometry": gu, "source": psrc_sm or f"AOF_Annuaire_{yr}",
-        "source_year": psy_sm or yr, "border_source": "primary_hgis",
-        "population": round(tot_sm, 2) if hits_sm else None, "z_index": 3, "is_island": False,
+        "code": f"AOF_SEN_{yr}", "name": "Senegal (AOF)",
+        "country": "AOF_SEN", "geometry": gu, "source": s_c or f"AOF_Annuaire_{yr}",
+        "source_year": y_c or yr, "border_source": "primary_hgis",
+        "population": round(p_c, 2) if p_c is not None else None, "z_index": 3, "is_island": False,
       }]
 
   # Pre-1910 Haut-Senegal-Niger (MLI + BFA + NER unified under Upper Senegal & Niger) and French Congo (GAB + COG + CAF + TCD)
@@ -1363,15 +1472,33 @@ def _build_lineage_country(arg0_iso, arg1_yr, arg2_src):
       })
     return out_n
 
+  if iso == "DJI" and yr < 1977:
+    gu = u_union(*gb.values())
+    if gu is not None:
+      pop, psrc, psy = census.sum_unit_pop("DJI", list(gb.keys()), yr)
+      lbl_d = "French Somaliland" if yr < 1967 else "Territory of the Afars and the Issas"
+      return [{
+        "code": f"DJI_{yr}", "name": lbl_d, "country": "DJI",
+        "geometry": gu, "source": psrc or f"Djibouti_{yr}", "source_year": psy or yr,
+        "border_source": "primary_hgis", "population": pop, "z_index": 4 if yr >= 1950 else 3, "is_island": False,
+      }]
+
   if iso == "SOM" and yr < 1960:
     sol_s = {"awdal", "woqooyi galbeed", "togdheer", "sanaag", "sool"}
     br_m = [k for k in gb if k.lower() in sol_s]
     it_m = [k for k in gb if k.lower() not in sol_s]
     out_s = []
-    for tag, lbl, mems in (("BR_SOM", "British Somaliland Protectorate", br_m), ("IT_SOM", "Italian Somaliland (AFIS)", it_m)):
+    it_lbl = "Somalia Governorate (AOI)" if (1936 <= yr <= 1941) else ("Italian Somaliland (AFIS)" if yr >= 1950 else "Italian Somaliland")
+    for tag, lbl, mems in (("BR_SOM", "British Somaliland Protectorate", br_m), ("IT_SOM", it_lbl, it_m)):
       gu = u_union(*[gb[m] for m in mems])
       if gu is not None:
         pop, psrc, psy = census.sum_unit_pop("SOM", mems, yr)
+        if tag == "IT_SOM" and 1936 <= yr <= 1941 and "Somali" in src.get("hdx_eth", {}):
+          gu = u_union(gu, src["hdx_eth"]["Somali"])
+          tot_eth_o, _, _ = census.sum_unit_pop("ETH", list(src["hdx_eth"].keys()), yr)
+          if tot_eth_o is not None:
+            og_p = round(float(tot_eth_o) * 0.068, 2)
+            pop = round(float(pop) + og_p, 2) if pop is not None else og_p
         out_s.append({
           "code": f"{tag}_{yr}", "name": lbl, "country": tag,
           "geometry": gu, "source": psrc or f"Somaliland_{yr}", "source_year": psy or yr,
@@ -1481,6 +1608,28 @@ def _build_lineage_country(arg0_iso, arg1_yr, arg2_src):
     "LSO": (1966, "Basutoland"),
     "SWZ": (1968, "Swaziland Protectorate"),
   }
+  if iso == "ZMB" and 1924 <= yr <= 1949:
+    zmb_col = {
+      "Barotseland (N. Rhodesia)": ["Western"],
+      "Central (N. Rhodesia)": ["Central", "Lusaka"],
+      "Eastern (N. Rhodesia)": ["Eastern"],
+      "Northern (N. Rhodesia)": ["Northern", "Luapula", "Muchinga"],
+      "Southern (N. Rhodesia)": ["Southern"],
+      "Western (Copperbelt, N. Rhodesia)": ["Copperbelt", "North-Western"],
+    }
+    out_zmb = []
+    for i_z, (nm_z, mems_z) in enumerate(sorted(zmb_col.items())):
+      gu_z = u_union(*[gb[m] for m in mems_z if m in gb])
+      if gu_z is None:
+        continue
+      pop_z, psrc_z, psy_z = census.sum_unit_pop("ZMB", mems_z, yr)
+      out_zmb.append({
+        "code": f"ZMB_{yr}_{i_z:02d}", "name": nm_z, "country": "ZMB",
+        "geometry": gu_z, "source": psrc_z or f"Northern_Rhodesia_{yr}", "source_year": psy_z or yr,
+        "border_source": "primary_hgis", "population": pop_z, "z_index": 3, "is_island": False,
+      })
+    return out_zmb
+
   if iso in col_single and yr < col_single[iso][0]:
     gu = u_union(*gb.values())
     if gu is not None:
@@ -1818,11 +1967,16 @@ def build_colonial_units(arg0_yr, arg1_src):
   if yr <= 1909:
     # 1890 & 1900 use Colonial Africa 1895 (merges Damara+Great Namaqua -> German South-West Africa)
     g_dmn = []
-    # In 1890 suppress COL_1895 units completely covered by enumerated z=3 overlays (avoid null slivers)
-    sup90 = {"cape colony", "orange free state", "south african republic", "basutoland", "sierra leone coast", "kumassi"}
+    # In 1890 suppress bloated/mislabelled COL_1895 polygons & units covered by z=3..5 overlays
+    sup90 = {
+      "cape colony", "orange free state", "south african republic", "basutoland", "sierra leone coast",
+      "kumassi", "french somaliland", "abyssinia", "unoccupied territories", "uganda-kenya",
+      "french congo", "senegambia",
+    }
     for i, (pr, g) in enumerate(src["col_1895"]):
       raw_nm = sanitize_ascii_name(pr.get("Country1895") or f"Col_{i}")
-      if _is_external_polity(raw_nm):
+      nm = _clean_colonial_name(raw_nm, yr)
+      if _is_external_polity(raw_nm) or _is_external_polity(nm):
         continue
       rl = raw_nm.lower()
       if rl in ("damara land", "great namaqua land"):
@@ -1830,24 +1984,23 @@ def build_colonial_units(arg0_yr, arg1_src):
         continue
       if yr == 1890 and rl in sup90:
         continue
-      nm = _clean_colonial_name(raw_nm, yr)
       units.append({
         "code": f"COL95_{yr}_{i:02d}", "name": nm, "country": "COL_1895",
         "geometry": g, "source": "colonial_africa_1895", "source_year": 1895,
-        "border_source": "primary_hgis", "population": None, "z_index": 2, "is_island": False,
+        "border_source": "primary_hgis", "population": None, "z_index": 3 if yr == 1890 else 2, "is_island": False,
       })
     if g_dmn:
       units.append({
         "code": f"COL95_{yr}_GSWA", "name": "German South-West Africa", "country": "COL_1895",
         "geometry": u_union(*g_dmn), "source": "colonial_africa_1895", "source_year": 1895,
-        "border_source": "primary_hgis", "population": None, "z_index": 2, "is_island": False,
+        "border_source": "primary_hgis", "population": None, "z_index": 3 if yr == 1890 else 2, "is_island": False,
       })
   elif yr <= 1918:
     for i, (pr, g) in enumerate(src["col_1915"]):
       raw_nm = sanitize_ascii_name(pr.get("NAME") or f"Col15_{i}")
-      if _is_external_polity(raw_nm):
-        continue
       nm = _clean_colonial_name(raw_nm, yr)
+      if _is_external_polity(raw_nm) or _is_external_polity(nm):
+        continue
       units.append({
         "code": f"COL15_{i:02d}", "name": nm, "country": "COL_1915",
         "geometry": g, "source": "colonial_africa_1915", "source_year": 1915,
@@ -1856,9 +2009,9 @@ def build_colonial_units(arg0_yr, arg1_src):
   elif yr <= 1935:
     for i, (pr, g) in enumerate(src["col_1920"]):
       raw_nm = sanitize_ascii_name(pr.get("NAME") or f"Col20_{i}")
-      if _is_external_polity(raw_nm):
-        continue
       nm = _clean_colonial_name(raw_nm, yr)
+      if _is_external_polity(raw_nm) or _is_external_polity(nm):
+        continue
       units.append({
         "code": f"COL20_{i:02d}", "name": nm, "country": "COL_1920",
         "geometry": g, "source": "lon_mandates_1920", "source_year": 1920,
@@ -1867,25 +2020,185 @@ def build_colonial_units(arg0_yr, arg1_src):
   else:
     for i, (pr, g) in enumerate(src["col_1941"]):
       raw_nm = sanitize_ascii_name(pr.get("NAME") or f"Col41_{i}")
-      if _is_external_polity(raw_nm):
-        continue
       nm = _clean_colonial_name(raw_nm, yr)
+      if _is_external_polity(raw_nm) or _is_external_polity(nm):
+        continue
       units.append({
         "code": f"COL41_{i:02d}", "name": nm, "country": "COL_1941",
         "geometry": g, "source": "colonial_africa_1941", "source_year": 1941,
         "border_source": "primary_hgis", "population": None, "z_index": 2, "is_island": False,
       })
 
-  # 2. z=3 contemporaneous colonial provinces + census enumerations
+  # 2. z=3..4 contemporaneous colonial provinces, traced 1885/1890 plates & census enumerations
   if yr == 1890:
-    for iso in ("ZAF", "GHA", "MUS", "REU", "CPV", "SLE", "GMB", "LSO", "SWZ", "SHN", "SYC", "COM", "MYT", "STP"):
-      units.extend(_build_lineage_country(iso, yr, src))
-    return units
+    traced_plates = src.get("traced_plates", {})
+    # Suppress coarse COL_1895 polygons superseded by traced 1885-1895 plates
+    sa_sup_names = {
+      "german south-west africa", "british bechuanaland and protectorate",
+      "african interior frontiers (1890)", "swaziland", "madagascar",
+    }
+    units = [u for u in units if u["name"].lower() not in sa_sup_names]
+
+    # Retain 1890 interior African states & protectorates (West/Central/East Africa + SSD) at z=1..2
+    df90_skip_hints = (
+      "cape", "natal", "orange free state", "transvaal", "south african republic", "basutoland",
+      "swaziland", "bechuanaland", "german south", "british south africa", "matabele", "gaza",
+      "little free state", "zululand", "amapondo", "amagaza", "madagascar", "imerina", "merina",
+      "menabe", "antankarana", "mahafaly", "bemazava", "gold coast", "ashanti", "sierra leone",
+      "gambia", "cape verde", "mauritius", "seychelles", "reunion", "sao tome", "mayotte",
+      "saint helena", "tristan da cunha", "eritrea", "ethiopian empire", "somaliland",
+      "african lakes", "mozambique", "angola", "congo free state", "german east africa",
+      "liberia", "german togoland", "german cameroon", "zanzibar", "angoche", "dahomey",
+      "portuguese guinea", "reho", "gami", "khauan", "ovambo", "uukw", "ondonga", "ongandjera",
+    )
+    for i_d, (pr_d, g_d) in enumerate(load_geojson(os.path.join(DEFACTO_DIR, "defacto_1890.geojson"), arg1_clip=src["ni_union"], arg2_min_area=0.05)):
+      nm_d = sanitize_ascii_name(pr_d.get("name") or f"DF90_{i_d}")
+      if _is_external_polity(nm_d):
+        continue
+      nl_d = nm_d.lower()
+      if any(h in nl_d for h in df90_skip_hints):
+        continue
+      units.append({
+        "code": f"DF90_{i_d:03d}", "name": nm_d, "country": "DEFACTO_1890",
+        "geometry": g_d, "source": "atlas_defacto_1890_z1", "source_year": 1890,
+        "border_source": "primary_hgis", "population": None, "z_index": 1, "is_island": _is_precolonial_island(nm_d),
+      })
+
+    wa84_skip = {
+      "asante", "brong chiefdoms", "gonja", "dagomba", "mamprusi", "british gold coast colony",
+      "colony of sierra leone", "british gambia", "portuguese guinea", "liberia", "dahomey", "ewe coast",
+    }
+    wa84_p = traced_plates.get("west_africa_1884")
+    if wa84_p:
+      for i_w, (pr_w, g_w) in enumerate(wa84_p["features"]):
+        nm_w = sanitize_ascii_name(pr_w.get("name") or f"WA84_{i_w}")
+        if nm_w.lower() in wa84_skip:
+          continue
+        units.append({
+          "code": f"PT_wa84_{i_w:03d}", "name": nm_w, "country": "PT_WEST_AFRICA_1884",
+          "geometry": g_w, "source": "plate_traced:west_africa_1884", "source_year": 1884,
+          "border_source": "plate_traced", "population": None, "z_index": 2, "is_island": False,
+        })
+
+    ea85_keep = {"bunyoro", "buganda", "nkore", "nandi", "maasai"}
+    ea85_p = traced_plates.get("east_africa_1885")
+    if ea85_p:
+      for i_e, (pr_e, g_e) in enumerate(ea85_p["features"]):
+        nm_e = sanitize_ascii_name(pr_e.get("name") or f"EA85_{i_e}")
+        if nm_e.lower() not in ea85_keep:
+          continue
+        units.append({
+          "code": f"PT_ea85_{i_e:03d}", "name": nm_e, "country": "PT_EAST_AFRICA_1885",
+          "geometry": g_e, "source": "plate_traced:east_africa_1885", "source_year": 1885,
+          "border_source": "plate_traced", "population": None, "z_index": 2, "is_island": False,
+        })
+
+    # Harvest 1890 ZAF/LSO/SWZ census enumerations to map onto traced south_africa_1890 polities
+    sa_pop_lookup = {}
+    for iso_c in ("ZAF", "LSO", "SWZ"):
+      for cu in _build_lineage_country(iso_c, yr, src):
+        sa_pop_lookup[cu["name"].lower()] = (cu.get("population"), cu.get("source"), cu.get("source_year"))
+
+    sa_name_to_census_key = {
+      "cape colony": "cape colony",
+      "natal": "colony of natal",
+      "orange free state": "orange free state",
+      "south african republic (transvaal)": "south african republic (zar)",
+      "basutoland": "basutoland",
+      "swaziland": "swaziland protectorate",
+    }
+    for pid_90 in ("south_africa_1890", "madagascar_merina_1885"):
+      pdata = traced_plates.get(pid_90)
+      if not pdata:
+        continue
+      for i, (pr, g) in enumerate(pdata["features"]):
+        nm = sanitize_ascii_name(pr.get("name") or f"{pid_90}_{i}")
+        nl = nm.lower()
+        pop, psrc, psy = None, None, None
+        ck_sa = sa_name_to_census_key.get(nl)
+        if ck_sa and ck_sa in sa_pop_lookup:
+          pop, psrc, psy = sa_pop_lookup[ck_sa]
+        elif pid_90 == "madagascar_merina_1885":
+          pop, psrc, psy = _lookup_precolonial_enum(nm, yr, src["census"].raw)
+        units.append({
+          "code": f"PT_{pid_90}_{i:03d}", "name": nm, "country": f"PT_{pid_90.upper()}",
+          "geometry": g, "source": psrc or f"plate_traced:{pid_90}",
+          "source_year": psy or yr, "border_source": "plate_traced",
+          "population": pop, "z_index": 5, "is_island": _is_precolonial_island(nm),
+        })
+
+    # Deduplicate z=1..2 precolonial/defacto layers by canonical polity name (higher z_index wins)
+    units_hi = [u for u in units if int(u.get("z_index", 0)) >= 3]
+    units_lo = [u for u in units if int(u.get("z_index", 0)) < 3]
+    best_lo = {}
+    for u_l in units_lo:
+      ck_l = _canon_precolonial_key(u_l["name"])
+      sc_l = (int(u_l.get("z_index", 0)), float(u_l["geometry"].area))
+      if ck_l not in best_lo or sc_l > best_lo[ck_l][0]:
+        best_lo[ck_l] = (sc_l, u_l)
+    units = [v[1] for v in best_lo.values()] + units_hi
+
+    for iso in ("ERI", "SOM", "DJI", "GHA", "MUS", "REU", "CPV", "SLE", "GMB", "SHN", "SYC", "COM", "MYT", "STP"):
+      for cu_i in _build_lineage_country(iso, yr, src):
+        cu_i["z_index"] = 4
+        units.append(cu_i)
+    _flag_surveyed_colonial_units(units, yr)
+    return _dedup_and_disambiguate_units(units, src.get("iso_names", {}))
 
   all_isos = sorted(set(src["gb_adm1"].keys()) | {"ETH", "ERI", "MYT", "REU", "SHN", "IOT", "ATF"})
   for iso in all_isos:
     units.extend(_build_lineage_country(iso, yr, src))
-  return units
+  _flag_surveyed_colonial_units(units, yr)
+  return _dedup_and_disambiguate_units(units, src.get("iso_names", {}))
+
+
+def _dedup_and_disambiguate_units(arg0_units, arg1_iso_names):
+  """Drops superseded z=2 colonial duplicates and disambiguates shared cross-country unit names."""
+  by_norm = defaultdict(list)
+  for u in arg0_units:
+    nk = re.sub(r"^the\s+", "", norm_str(u.get("name") or "").lower()).strip()
+    nk = re.sub(r"\s+", " ", nk)
+    by_norm[nk].append(u)
+  out = []
+  for nk, grp in by_norm.items():
+    if len(grp) > 1 and any(not str(u.get("country") or "").startswith("COL_") and int(u.get("z_index", 0)) >= 3 for u in grp):
+      grp = [u for u in grp if not str(u.get("country") or "").startswith("COL_")]
+    if len(grp) > 1:
+      for u in grp:
+        cty = str(u.get("country") or "")
+        lbl = arg1_iso_names.get(cty, cty)
+        if lbl and f"({lbl.lower()})" not in (u.get("name") or "").lower():
+          u["name"] = f"{u['name']} ({lbl})"
+    out.extend(grp)
+  return out
+
+
+def _flag_surveyed_colonial_units(arg0_units, arg1_yr):
+  """Marks post-1884 treaty-surveyed and legislative geodetic parallel/meridian border units."""
+  if int(arg1_yr) < 1885:
+    return
+  survey_isos = {"AGO", "BWA", "NAM", "SWA", "ZMB", "KEN", "SOM", "IT_SOM", "TCD", "NER", "MLI", "COD", "SSD"}
+  survey_kws = (
+    "german kamerun", "french congo", "french equatorial", "imperial british east africa",
+    "french somaliland", "italian somaliland", "congo free state", "belgian congo",
+    "portuguese west africa", "angola", "south-west africa", "bechuanaland",
+    "batawana", "ghanzi", "northern territories (gold coast)", "french sudan",
+    "upper senegal and niger", "upper volta", "niger (aof)", "niger (incl.",
+    "ivory coast (incl.", "chad (aef)", "northern rhodesia", "east africa protectorate",
+    "northern frontier district", "kivu", "maniema", "katanga", "upper nile", "equatoria",
+    "moxico", "huila", "bie province", "tombouctou", "taoudenit", "kidal", "gao", "menaka",
+    "agadez", "diffa", "zinder", "tibesti", "borkou", "ennedi", "karas",
+    "north-west district", "kgalagadi", "kweneng", "north eastern", "lower juba",
+    "cape colony", "cape of good hope", "northern cape",
+  )
+  yr_i = int(arg1_yr)
+  for u in arg0_units:
+    nm_l = (u.get("name") or "").lower()
+    cty = (u.get("country") or "").upper()
+    if cty == "ZAF" and yr_i < 1900:
+      continue
+    if cty in survey_isos or any(k in nm_l for k in survey_kws):
+      u["historically_invariant_border"] = True
 
 
 def build_post1950_units(arg0_yr, arg1_src):
@@ -1895,10 +2208,11 @@ def build_post1950_units(arg0_yr, arg1_src):
   all_isos = sorted(set(src["gb_adm1"].keys()) | {"ETH", "ERI", "MYT", "REU", "SHN", "IOT", "ATF"})
   for iso in all_isos:
     units.extend(_build_lineage_country(iso, yr, src))
-  return units
+  _flag_surveyed_colonial_units(units, yr)
+  return _dedup_and_disambiguate_units(units, src.get("iso_names", {}))
 
 
-def rasterise_z_stack_clean(arg0_units, arg1_domain_mask):
+def rasterise_z_stack_clean(arg0_units, arg1_domain_mask, arg2_fill_modern_rim=False):
   """Rasterises z-sorted units strictly inside `arg1_domain_mask` with hole healing and sliver absorption."""
   for u in arg0_units:
     if int(u.get("z_index", 0)) >= 4 and sanitize_ascii_name(u.get("name") or "").lower() in CITY_STATE_NAMES:
@@ -1979,6 +2293,114 @@ def rasterise_z_stack_clean(arg0_units, arg1_domain_mask):
       best_nbr = max(nbr_counts, key=nbr_counts.get)
       id_grid[id_grid == uid] = best_nbr
 
+  # Snap 1-4px uncovered domain-border rim (after excluding SDN/MRT) for 1900+ full-domain coverage
+  if arg2_fill_modern_rim and np.any(id_grid > 0):
+    for _pass in range(4):
+      uncov = arg1_domain_mask & (id_grid == 0)
+      if not np.any(uncov):
+        break
+      snap_src = np.zeros_like(id_grid)
+      for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        shifted = np.roll(id_grid, shift=(dy, dx), axis=(0, 1))
+        if dy == 1:
+          shifted[0, :] = 0
+        elif dy == -1:
+          shifted[-1, :] = 0
+        pick = uncov & (snap_src == 0) & (shifted > 0)
+        if np.any(pick):
+          snap_src[pick] = shifted[pick]
+      fill_m = uncov & (snap_src > 0)
+      if not np.any(fill_m):
+        break
+      id_grid[fill_m] = snap_src[fill_m]
+
+  # Seal single-pixel 4-enclosed micro-cracks before exclave & sliver absorption (lakes/estuaries >= 2px stay uid=0)
+  pin_m = (id_grid[1:-1, 1:-1] == 0) & (id_grid[:-2, 1:-1] > 0) & (id_grid[2:, 1:-1] > 0) & (id_grid[1:-1, :-2] > 0) & (id_grid[1:-1, 2:] > 0)
+  if np.any(pin_m):
+    pys, pxs = np.where(pin_m)
+    for py, px in zip(pys, pxs):
+      id_grid[py + 1, px + 1] = id_grid[py, px + 1]
+
+  # Absorb detached inland exclaves (<= 35 px, >= 85% mainland neighbours) AFTER rim-snapping & pinhole sealing
+  from scipy import ndimage
+  struct4 = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=np.int32)
+  for _ex_pass in range(2):
+    changed_ex = False
+    unique_ids, counts = np.unique(id_grid, return_counts=True)
+    for uid, cnt in zip(unique_ids, counts):
+      if uid <= 0 or cnt <= 1:
+        continue
+      u = uid_to_unit.get(int(uid), {})
+      if u.get("is_island") or u.get("is_city_state"):
+        continue
+      mask_u = (id_grid == uid)
+      ys_u, xs_u = np.where(mask_u)
+      r0u, r1u = max(0, int(ys_u.min()) - 1), min(GRID_H, int(ys_u.max()) + 2)
+      c0u, c1u = max(0, int(xs_u.min()) - 1), min(GRID_W, int(xs_u.max()) + 2)
+      sub_mask = mask_u[r0u:r1u, c0u:c1u]
+      lbl, n_comp = ndimage.label(sub_mask, structure=struct4)
+      if n_comp <= 1:
+        continue
+      comp_sizes = np.bincount(lbl.ravel())
+      max_cid = int(np.argmax(comp_sizes[1:])) + 1
+      sub_ids = id_grid[r0u:r1u, c0u:c1u]
+      sh, sw = sub_ids.shape
+      for cid in range(1, n_comp + 1):
+        if cid == max_cid:
+          continue
+        csz = int(comp_sizes[cid])
+        if csz > 35:
+          continue
+        cpts = np.argwhere(lbl == cid)
+        nbr_other = 0
+        nbr_zero = 0
+        nbr_counts = {}
+        for py, px in cpts:
+          for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = py + dy, px + dx
+            if 0 <= ny < sh and 0 <= nx < sw:
+              nid = int(sub_ids[ny, nx])
+              if nid == int(uid):
+                continue
+              if nid == 0:
+                nbr_zero += 1
+              else:
+                nbr_other += 1
+                nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+        tb = nbr_other + nbr_zero
+        is_inland_sliver = (nbr_zero == 0 and nbr_other >= 3) if csz == 1 else (tb > 0 and (nbr_other / float(tb)) >= 0.85)
+        if is_inland_sliver and nbr_counts:
+          best_nbr = max(nbr_counts, key=nbr_counts.get)
+          sub_ids[lbl == cid] = best_nbr
+          changed_ex = True
+    if not changed_ex:
+      break
+
+  # Final pass: remove any remaining non-island/non-city-state < 4 px units (absorb or clear if isolated)
+  unique_ids, counts = np.unique(id_grid, return_counts=True)
+  for uid, cnt in zip(unique_ids, counts):
+    if uid <= 0 or cnt >= 4:
+      continue
+    u = uid_to_unit.get(int(uid), {})
+    if u.get("is_island") or u.get("is_city_state"):
+      continue
+    pts = np.argwhere(id_grid == uid)
+    nbr_counts = {}
+    for py, px in pts:
+      for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+        ny, nx = py + dy, (px + dx) % GRID_W
+        if 0 <= ny < GRID_H:
+          nid = int(id_grid[ny, nx])
+          if nid > 0 and nid != uid:
+            nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+    if nbr_counts:
+      id_grid[id_grid == uid] = max(nbr_counts, key=nbr_counts.get)
+    else:
+      id_grid[id_grid == uid] = 0
+
+  # Keep only units with >= 1 rasterised pixel
+  present_uids = set(int(k) for k in np.unique(id_grid) if k > 0)
+  ordered = [u for u in ordered if int(u.get("id", 0)) in present_uids]
   return id_grid, ordered
 
 
@@ -2249,22 +2671,30 @@ def render_nicethi_qa_visual(arg0_yr, arg1_png_path, arg2_meta_path, arg3_out_pn
 
 
 def main():
+  import argparse
+  ap = argparse.ArgumentParser(description="Build NICETHI sub-administrative rasters.")
+  ap.add_argument("--min-year", type=int, default=None, help="Only rebuild active years >= min-year without purging earlier files.")
+  ap.add_argument("--years", type=str, default=None, help="Comma-separated active years to rebuild in-place.")
+  cli_args = ap.parse_args()
+  only_years = set(int(x.strip()) for x in cli_args.years.split(",") if x.strip()) if cli_args.years else None
+
   os.makedirs(RASTER_DIR, exist_ok=True)
   os.makedirs(QA_DIR, exist_ok=True)
 
-  # Clean old rasters & QA visuals
-  for fn in os.listdir(RASTER_DIR):
-    if fn.startswith(("subadmin_id_", "subadmin_meta_")):
-      os.remove(os.path.join(RASTER_DIR, fn))
-  for fn in os.listdir(QA_DIR):
-    if fn.endswith(".png"):
-      os.remove(os.path.join(QA_DIR, fn))
+  # Clean old rasters & QA visuals only on full build
+  if cli_args.min_year is None and only_years is None:
+    for fn in os.listdir(RASTER_DIR):
+      if fn.startswith(("subadmin_id_", "subadmin_meta_")):
+        os.remove(os.path.join(RASTER_DIR, fn))
+    for fn in os.listdir(QA_DIR):
+      if fn.endswith(".png") and "contact" not in fn.lower():
+        os.remove(os.path.join(QA_DIR, fn))
 
   src = load_all_sources()
   dom_mask = src["domain_mask"]
   all_hyde_years = vsu.get_canonical_hyde_years()
 
-  # 1. Write subadmin_skipped_years.json for pre-state millennia (-10000..-1100)
+  # 1. Write subadmin_skipped_years.json for pre-state & pre-subadministrative antiquity (-10000..0)
   skipped_rows = []
   active_years = []
   for yr in all_hyde_years:
@@ -2272,12 +2702,19 @@ def main():
       skipped_rows.append({
         "year": yr,
         "reason": "Pre-state Palaeolithic, Mesolithic, Neolithic, and Early Metal Age societies in Sub-Saharan Africa lacked attested territorial state polities or sub-administrative divisions; Stage A HYDE/KK10 kriged substrata are preserved unscaled.",
-        "attested_earliest_year": -1000,
+        "attested_earliest_year": 100,
+      })
+    elif yr <= 0:
+      skipped_rows.append({
+        "year": yr,
+        "reason": "Pre-subadministrative antiquity in NICETHI: only isolated unpartitioned regional entities (D'mt/early Aksum) without attested internal sub-divisions fell inside NICETHI (Kush lies in SDN under HANDBOOK); Stage A HYDE/KK10 kriged substrata are preserved unscaled.",
+        "attested_earliest_year": 100,
       })
     else:
-      active_years.append(yr)
+      if (cli_args.min_year is None or yr >= cli_args.min_year) and (only_years is None or yr in only_years):
+        active_years.append(yr)
   vsu.write_skipped_years_json(HGIS_ROOT, "NICETHI", skipped_rows)
-  print(f"[2] Wrote subadmin_skipped_years.json ({len(skipped_rows)} pre-state years skipped; {len(active_years)} active years).", flush=True)
+  print(f"[2] Wrote subadmin_skipped_years.json ({len(skipped_rows)} pre-state/pre-subadmin years skipped; {len(active_years)} active years).", flush=True)
 
   # 2. Group active years by geometry regime
   regime_years = defaultdict(list)
@@ -2297,7 +2734,7 @@ def main():
     else:
       raw_units = build_post1950_units(rep_yr, src)
 
-    id_grid, ordered = rasterise_z_stack_clean(raw_units, dom_mask)
+    id_grid, ordered = rasterise_z_stack_clean(raw_units, dom_mask, arg2_fill_modern_rim=(rep_yr >= 1900))
     fg_px = int(np.sum(id_grid > 0))
     assert fg_px > 0, f"Empty grid for regime {rk} ({rep_yr})"
 
@@ -2342,9 +2779,23 @@ def main():
                 u["population"] = None
 
       srcs_list = sorted({str(u.get("source") or "attested_hgis") for u in yr_units})[:12]
+      has_unadmin = bool(
+        yr <= 1880 or any(
+          p["y0"] <= yr <= p["y1"] and p.get("has_unadministered_interior")
+          for p in src.get("traced_plates", {}).values()
+        )
+      )
+      extra_meta = {
+        "geometry_regime": rk,
+        "covered_pixels": fg_px,
+        "has_unadministered_interior": has_unadmin,
+      }
+      if has_unadmin:
+        extra_meta["unadministered_interior_note"] = (
+          "Unshaded interior Saharan, Sahelian, and equatorial forest borderlands remain uid=0 per regional source plates."
+        )
       meta = vsu.write_subadmin_raster_and_meta(
-        id_grid, yr_units, png_path, meta_path, "NICETHI", yr, srcs_list,
-        {"geometry_regime": rk, "covered_pixels": fg_px},
+        id_grid, yr_units, png_path, meta_path, "NICETHI", yr, srcs_list, extra_meta,
       )
 
       if yr in qa_set:
@@ -2360,6 +2811,23 @@ def main():
           f"  {yr:5d} ({rk:18s}): units={meta['unit_count']:3d} enum={enum_cnt:3d} pop={tot_pop:13,.0f} px={fg_px:6d}",
           flush=True,
         )
+
+  if cli_args.min_year is not None or only_years is not None:
+    lit_csv_rows = []
+    full_regimes = defaultdict(list)
+    for yr in all_hyde_years:
+      if yr > 0:
+        rk, _ = geometry_regime_for_year(yr)
+        full_regimes[rk].append(yr)
+    for rk, yrs in sorted(full_regimes.items(), key=lambda kv: min(kv[1])):
+      for yr in yrs:
+        if yr == min(yrs) or yr in (1960, 1994, 2011, 2026):
+          mpath = os.path.join(RASTER_DIR, f"subadmin_meta_{yr}.json")
+          if os.path.isfile(mpath):
+            with open(mpath, "r", encoding="utf-8") as mfh:
+              meta = json.load(mfh)
+            for u in meta.get("units", []):
+              lit_csv_rows.append([rk, yr, u.get("code"), u.get("name"), u.get("population"), u.get("pixel_count"), u.get("source")])
 
   with open(os.path.join(HGIS_ROOT, "subadmin_enumerations_for_literature_reviews.csv"), "w", newline="", encoding="utf-8") as fh:
     w = csv.writer(fh)

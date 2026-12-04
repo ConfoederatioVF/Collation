@@ -1,0 +1,362 @@
+{
+  // Operation Viscount — PRETA Macro-Region Subadministrative Metadata & Toponymy
+  "region": "PRETA",
+  "macro_scope": "Brazil, Guyana, Suriname, French Guiana, Paraguay, Lowland Bolivia (Beni, Pando, Santa Cruz), Amazonian Peru (Amazonas, Loreto, San Martín, Ucayali, Madre de Dios), Pre-1942 Ecuador Oriente, and Pre-Columbian/Colonial Amazonian Borderlands",
+
+  "sources": {
+    "inca_ohm": "OpenHistoricalMap (Inca Tawantinsuyu Collasuyu and Antisuyu 1438–1533)",
+    "capitanias_1534": "Luís Teixeira (1574) and Jorge Pimentel Cintra (2013), Capitanias Hereditárias (1534–1621)",
+    "brasil_1750": "Colonial Brazil 1750 Captaincies Plate; Alden (1963)",
+    "hgis_indias": "Werner Stangl, HGIS de las Indias (1701–1808)",
+    "ibge_geobr": "IBGE Evolução da Divisão Territorial do Brasil; IPEA geobr",
+    "gb_bra": "geoBoundaries BRA; IBGE Brasil",
+    "gb_pry": "geoBoundaries PRY; INE Paraguay",
+    "ohm_pry": "OpenHistoricalMap (Paraguay Historical Departments); DGEEC Paraguay",
+    "bol_2024": "INE Bolivia (Censo de Población y Vivienda 2024)",
+    "ohm_bol": "OpenHistoricalMap (Bolivia Historical Departments); INE Bolivia",
+    "gb_guy": "geoBoundaries GUY; Bureau of Statistics Guyana",
+    "ohm_guy": "OpenHistoricalMap (British Guiana Counties); Bureau of Statistics Guyana",
+    "gb_sur": "geoBoundaries SUR; Algemeen Bureau voor de Statistiek Suriname",
+    "insee_guf": "INSEE France (Communes et Arrondissements de la Guyane)",
+    "gb_per": "geoBoundaries PER; INEI Peru",
+    "ohm_ecu": "OpenHistoricalMap (Ecuador Oriente 1861–1942); INEC Ecuador"
+  },
+
+  // Transient military occupations, insurrections, and ephemeral breakaway states to suppress/bridge
+  "excluded_state_ids": [
+    4532, 4575, 4608, 4688, 4694, 4696, 4697, 4718, 4793,
+    4912, 4919, 4940, 6224, 6240, 6266, 6746, 6811, 6867, 6897, 6903
+  ],
+
+  // 1. Pre-Columbian Inca Tawantinsuyu Huamanis inside PRETA (1439–1533)
+  "inca_huamanis": {
+    "Antisuyo": { "name": "Antisuyu", "endonym": "Antisuyu", "crk": "VISCOUNT_SPLIT:inca_antisuyo" },
+    "Chachapoya": { "name": "Chachapoya", "endonym": "Chachapuya", "crk": "VISCOUNT_SPLIT:inca_chachapoya" },
+    "Cochabamba": { "name": "Cochabamba", "endonym": "Quchapampa", "crk": null },
+    "Collahuaya": { "name": "Callawaya", "endonym": "Qullawaya", "crk": null },
+    "Huacrachuco": { "name": "Huacrachuco", "endonym": "Wakrachuku", "crk": "VISCOUNT_SPLIT:inca_huacrachuco" },
+    "Huamachuco": { "name": "Huamachuco", "endonym": "Wamachuku", "crk": "VISCOUNT_SPLIT:inca_huamachuco" },
+    "Huancabamba": { "name": "Huancabamba", "endonym": "Wankapampa", "crk": "VISCOUNT_SPLIT:inca_huancabamba" },
+    "Kiri-kiri": { "name": "Kiri-Kiri", "endonym": "Kirikiri", "crk": null },
+    "Moyobamba": { "name": "Moyobamba", "endonym": "Muyupampa", "crk": null },
+    "Palta": { "name": "Palta", "endonym": "Pallta", "crk": "VISCOUNT_SPLIT:inca_palta" },
+    "Paucartambo": { "name": "Paucartambo", "endonym": "Pawqartampu", "crk": "VISCOUNT_SPLIT:inca_paucartambo" },
+    "Shibipo": { "name": "Shipibo", "endonym": "Shipipu", "crk": "VISCOUNT_SPLIT:inca_shibipo" }
+  },
+
+  // 2. Capitanias Hereditárias (1534–1621)
+  "capitanias_1534": {
+    "cbr1600_maranhao_1": { "name": "Captaincy of Maranhão (First Section)", "endonym": "Capitania do Maranhão (1.ª Secção)", "north": true },
+    "cbr1600_maranhao_2": { "name": "Captaincy of Maranhão (Second Section)", "endonym": "Capitania do Maranhão (2.ª Secção)", "north": true },
+    "cbr1600_piaui": { "name": "Captaincy of Piauí", "endonym": "Capitania do Piauí", "north": true },
+    "cbr1600_ceara": { "name": "Captaincy of Ceará", "endonym": "Capitania do Ceará", "north": true },
+    "cbr1600_rio_grande_1": { "name": "Captaincy of Rio Grande (First Section)", "endonym": "Capitania do Rio Grande (1.ª Secção)", "north": false },
+    "cbr1600_rio_grande_2": { "name": "Captaincy of Rio Grande (Second Section)", "endonym": "Capitania do Rio Grande (2.ª Secção)", "north": false },
+    "cbr1600_itamaraca": { "name": "Captaincy of Itamaracá", "endonym": "Capitania de Itamaracá", "north": false },
+    "cbr1600_pernambuco": { "name": "Captaincy of Pernambuco", "endonym": "Capitania de Pernambuco", "north": false },
+    "cbr1600_bahia": { "name": "Captaincy of Bahia de Todos os Santos", "endonym": "Capitania da Bahia de Todos os Santos", "north": false },
+    "cbr1600_ilheus": { "name": "Captaincy of Ilhéus", "endonym": "Capitania dos Ilhéus", "north": false },
+    "cbr1600_porto_seguro": { "name": "Captaincy of Porto Seguro", "endonym": "Capitania de Porto Seguro", "north": false },
+    "cbr1600_espirito_santo": { "name": "Captaincy of Espírito Santo", "endonym": "Capitania do Espírito Santo", "north": false },
+    "cbr1600_sao_tome": { "name": "Captaincy of São Tomé", "endonym": "Capitania de São Tomé", "north": false },
+    "cbr1600_sao_vicente_1": { "name": "Captaincy of São Vicente (First Section)", "endonym": "Capitania de São Vicente (1.ª Secção)", "north": false },
+    "cbr1600_santo_amaro": { "name": "Captaincy of Santo Amaro", "endonym": "Capitania de Santo Amaro", "north": false },
+    "cbr1600_sao_vicente_2": { "name": "Captaincy of São Vicente (Second Section)", "endonym": "Capitania de São Vicente (2.ª Secção)", "north": false },
+    "cbr1600_santana": { "name": "Captaincy of Santana", "endonym": "Capitania de Santana", "north": false }
+  },
+
+  // 3. Colonial Brazilian Captaincies (1621–1822)
+  "colonial_bra_names": {
+    "Capitania do Grao-Para": { "name": "Captaincy of Grão-Pará", "endonym": "Capitania do Grão-Pará" },
+    "Capitania de Sao Jose do Rio Negro": { "name": "Captaincy of São José do Rio Negro", "endonym": "Capitania de São José do Rio Negro" },
+    "Capitania do Maranhao": { "name": "Captaincy of Maranhão", "endonym": "Capitania do Maranhão" },
+    "Capitania do Piaui": { "name": "Captaincy of Piauí", "endonym": "Capitania do Piauí" },
+    "Capitania do Ceara": { "name": "Captaincy of Ceará", "endonym": "Capitania do Ceará" },
+    "Capitania do Rio Grande": { "name": "Captaincy of Rio Grande", "endonym": "Capitania do Rio Grande" },
+    "Capitania do Rio Grande do Norte": { "name": "Captaincy of Rio Grande do Norte", "endonym": "Capitania do Rio Grande do Norte" },
+    "Capitania da Paraiba": { "name": "Captaincy of Paraíba", "endonym": "Capitania da Paraíba" },
+    "Capitania de Pernambuco": { "name": "Captaincy of Pernambuco", "endonym": "Capitania de Pernambuco" },
+    "Capitania das Alagoas": { "name": "Captaincy of Alagoas", "endonym": "Capitania das Alagoas" },
+    "Capitania de Sergipe": { "name": "Captaincy of Sergipe d'El-Rei", "endonym": "Capitania de Sergipe d'El-Rei" },
+    "Capitania da Bahia": { "name": "Captaincy of Bahia", "endonym": "Capitania da Bahia de Todos os Santos" },
+    "Capitania do Espirito Santo": { "name": "Captaincy of Espírito Santo", "endonym": "Capitania do Espírito Santo" },
+    "Capitania do Rio de Janeiro": { "name": "Captaincy of Rio de Janeiro", "endonym": "Capitania do Rio de Janeiro" },
+    "Capitania de Minas Gerais": { "name": "Captaincy of Minas Gerais", "endonym": "Capitania de Minas Gerais" },
+    "Capitania de Goias": { "name": "Captaincy of Goiás", "endonym": "Capitania de Goiás" },
+    "Capitania de Mato Grosso": { "name": "Captaincy of Mato Grosso", "endonym": "Capitania de Mato Grosso" },
+    "Capitania de Sao Paulo": { "name": "Captaincy of São Paulo", "endonym": "Capitania de São Paulo" },
+    "Capitania de Sao Paulo e Minas de Ouro": { "name": "Captaincy of São Paulo and Gold Mines", "endonym": "Capitania de São Paulo e Minas de Ouro" },
+    "Capitania de Santa Catarina": { "name": "Captaincy of Santa Catarina", "endonym": "Capitania de Santa Catarina" },
+    "Comandancia do Rio Grande de Sao Pedro": { "name": "Commandancy of Rio Grande de São Pedro", "endonym": "Comandância Militar do Rio Grande de São Pedro" },
+    "Capitania de Sao Pedro do Rio Grande do Sul": { "name": "Captaincy of São Pedro do Rio Grande do Sul", "endonym": "Capitania de São Pedro do Rio Grande do Sul" }
+  },
+
+  // 4. Brazilian Post-1822 Provinces, Federal Territories & States (canonical lookup by normalised ASCII key)
+  "bra_states": {
+    "acre": { "name": "Acre", "imp": "Território do Acre", "rep": "Estado do Acre", "terr": "Território Federal do Acre" },
+    "territorio do acre": { "name": "Territory of Acre", "imp": "Território do Acre", "rep": "Território Federal do Acre", "terr": "Território Federal do Acre" },
+    "alagoas": { "name": "Alagoas", "imp": "Província das Alagoas", "rep": "Estado de Alagoas" },
+    "amapa": { "name": "Amapá", "imp": "Amapá", "rep": "Estado do Amapá", "terr": "Território Federal do Amapá" },
+    "territorio do amapa": { "name": "Territory of Amapá", "imp": "Território do Amapá", "rep": "Território Federal do Amapá", "terr": "Território Federal do Amapá" },
+    "amazonas": { "name": "Amazonas", "imp": "Província do Amazonas", "rep": "Estado do Amazonas" },
+    "bahia": { "name": "Bahia", "imp": "Província da Bahia", "rep": "Estado da Bahia" },
+    "brasilia": { "name": "Federal District (Brasília)", "imp": "Distrito Federal", "rep": "Distrito Federal" },
+    "distrito federal": { "name": "Federal District (Rio de Janeiro)", "imp": "Município Neutro", "rep": "Distrito Federal (Rio de Janeiro)" },
+    "districto federal": { "name": "Federal District (Rio de Janeiro)", "imp": "Município Neutro", "rep": "Distrito Federal (Rio de Janeiro)" },
+    "municipio neutro": { "name": "Neutral Municipality (Rio de Janeiro)", "imp": "Município Neutro", "rep": "Distrito Federal (Rio de Janeiro)" },
+    "guanabara": { "name": "Guanabara", "imp": "Guanabara", "rep": "Estado da Guanabara" },
+    "ceara": { "name": "Ceará", "imp": "Província do Ceará", "rep": "Estado do Ceará" },
+    "espirito santo": { "name": "Espírito Santo", "imp": "Província do Espírito Santo", "rep": "Estado do Espírito Santo" },
+    "goias": { "name": "Goiás", "imp": "Província de Goiás", "rep": "Estado de Goiás" },
+    "goyaz": { "name": "Goiás", "imp": "Província de Goyaz", "rep": "Estado de Goiás" },
+    "grao para": { "name": "Grão-Pará", "imp": "Província do Grão-Pará", "rep": "Estado do Pará" },
+    "maranhao": { "name": "Maranhão", "imp": "Província do Maranhão", "rep": "Estado do Maranhão" },
+    "mato grosso": { "name": "Mato Grosso", "imp": "Província de Mato Grosso", "rep": "Estado de Mato Grosso" },
+    "matto grosso": { "name": "Mato Grosso", "imp": "Província de Matto Grosso", "rep": "Estado de Mato Grosso" },
+    "mato grosso do sul": { "name": "Mato Grosso do Sul", "imp": "Mato Grosso do Sul", "rep": "Estado de Mato Grosso do Sul" },
+    "minas gerais": { "name": "Minas Gerais", "imp": "Província de Minas Gerais", "rep": "Estado de Minas Gerais" },
+    "minas geraes": { "name": "Minas Gerais", "imp": "Província de Minas Geraes", "rep": "Estado de Minas Gerais" },
+    "para": { "name": "Pará", "imp": "Província do Pará", "rep": "Estado do Pará" },
+    "paraiba": { "name": "Paraíba", "imp": "Província da Paraíba", "rep": "Estado da Paraíba" },
+    "parahyba": { "name": "Paraíba", "imp": "Província da Parahyba", "rep": "Estado da Paraíba" },
+    "parahyba do norte": { "name": "Paraíba", "imp": "Província da Parahyba do Norte", "rep": "Estado da Paraíba" },
+    "parana": { "name": "Paraná", "imp": "Província do Paraná", "rep": "Estado do Paraná" },
+    "pernambuco": { "name": "Pernambuco", "imp": "Província de Pernambuco", "rep": "Estado de Pernambuco" },
+    "piaui": { "name": "Piauí", "imp": "Província do Piauí", "rep": "Estado do Piauí" },
+    "piauhy": { "name": "Piauí", "imp": "Província do Piauhy", "rep": "Estado do Piauí" },
+    "rio de janeiro": { "name": "Rio de Janeiro", "imp": "Província do Rio de Janeiro", "rep": "Estado do Rio de Janeiro" },
+    "rio de jeneiro": { "name": "Rio de Janeiro", "imp": "Província do Rio de Janeiro", "rep": "Estado do Rio de Janeiro" },
+    "rio grande do norte": { "name": "Rio Grande do Norte", "imp": "Província do Rio Grande do Norte", "rep": "Estado do Rio Grande do Norte" },
+    "rio granda do norte": { "name": "Rio Grande do Norte", "imp": "Província do Rio Grande do Norte", "rep": "Estado do Rio Grande do Norte" },
+    "rio grande do sul": { "name": "Rio Grande do Sul", "imp": "Província de São Pedro do Rio Grande do Sul", "rep": "Estado do Rio Grande do Sul" },
+    "rondonia": { "name": "Rondônia", "imp": "Rondônia", "rep": "Estado de Rondônia", "terr": "Território Federal de Rondônia" },
+    "territorio de rondonia": { "name": "Territory of Rondônia", "imp": "Território de Rondônia", "rep": "Território Federal de Rondônia", "terr": "Território Federal de Rondônia" },
+    "territorio do guapore": { "name": "Territory of Guaporé", "imp": "Território do Guaporé", "rep": "Território Federal do Guaporé", "terr": "Território Federal do Guaporé" },
+    "roraima": { "name": "Roraima", "imp": "Roraima", "rep": "Estado de Roraima", "terr": "Território Federal de Roraima" },
+    "territorio de roraima": { "name": "Territory of Roraima", "imp": "Território de Roraima", "rep": "Território Federal de Roraima", "terr": "Território Federal de Roraima" },
+    "territorio do rio branco": { "name": "Territory of Rio Branco", "imp": "Território do Rio Branco", "rep": "Território Federal do Rio Branco", "terr": "Território Federal do Rio Branco" },
+    "santa catarina": { "name": "Santa Catarina", "imp": "Província de Santa Catarina", "rep": "Estado de Santa Catarina" },
+    "santa catharina": { "name": "Santa Catarina", "imp": "Província de Santa Catharina", "rep": "Estado de Santa Catarina" },
+    "sao paulo": { "name": "São Paulo", "imp": "Província de São Paulo", "rep": "Estado de São Paulo" },
+    "sergipe": { "name": "Sergipe", "imp": "Província de Sergipe", "rep": "Estado de Sergipe" },
+    "tocantins": { "name": "Tocantins", "imp": "Tocantins", "rep": "Estado do Tocantins" },
+    "territorio de fernando de noronha": { "name": "Territory of Fernando de Noronha", "imp": "Fernando de Noronha", "rep": "Território Federal de Fernando de Noronha", "terr": "Território Federal de Fernando de Noronha" },
+    "distrito estadual de fernando de noronha pe": { "name": "State District of Fernando de Noronha", "imp": "Fernando de Noronha", "rep": "Distrito Estadual de Fernando de Noronha" },
+    "litigio mg es": { "name": "Serra dos Aimorés Disputed Zone", "imp": "Zona Litigiosa da Serra dos Aimorés", "rep": "Zona Litigiosa da Serra dos Aimorés (Minas Gerais e Espírito Santo)" },
+    "litigio pi ce": { "name": "Piauí–Ceará Disputed Zone", "imp": "Zona Litigiosa Piauí–Ceará", "rep": "Zona de Litígio Piauí–Ceará" }
+  },
+
+  "bra_adm2_fixes": {
+    "Gracho Cardoso": "Graccho Cardoso",
+    "Arês": "Arez",
+    "São Luiz": "São Luiz do Anauá",
+    "Pingo d'Água": "Pingo-d'Água",
+    "Atílio Vivacqua": "Atílio Vivácqua",
+    "Grão Pará": "Grão-Pará",
+    "Açu": "Assú",
+    "Barão de Monte Alto": "Barão do Monte Alto",
+    "Santo Antônio do Leverger": "Santo Antônio de Leverger"
+  },
+
+  // 5. HGIS de las Indias Provinces & Subprovinces inside PRETA
+  "hgis_early_audiencias": {
+    "charcas": { "name": "Royal Audiencia of Charcas (Altiplano)", "endonym": "Real Audiencia de Charcas", "crk": "VISCOUNT_SPLIT:esp1600_charcas_altiplano" },
+    "santa_cruz": { "name": "Governorate of Santa Cruz, Moxos and Chiquitos", "endonym": "Gobernación de Santa Cruz, Moxos y Chiquitos", "crk": "VISCOUNT_SPLIT:esp1600_santa_cruz_moxos_chiquitos" },
+    "paraguay_rpl": { "name": "Governorate of Paraguay and Río de la Plata", "endonym": "Gobernación del Paraguay y Río de la Plata", "crk": "VISCOUNT_SPLIT:esp1600_paraguay_rio_de_la_plata" },
+    "quito_maynas": { "name": "Royal Audiencia of Quito (Quijos and Maynas)", "endonym": "Real Audiencia de Quito (Quijos y Maynas)", "crk": "VISCOUNT_SPLIT:esp1600_quito_quijos_maynas" },
+    "lima": { "name": "Royal Audiencia of Lima (Sierra)", "endonym": "Real Audiencia de Lima", "crk": "VISCOUNT_SPLIT:esp1600_lima_sierra" }
+  },
+
+  "hgis_18c_provinces": {
+    "CHA|Moxos": { "name": "Governorate of Moxos", "endonym": "Gobernación de Moxos", "crk": "VISCOUNT_SPLIT:hgis_cha_moxos" },
+    "CHA|Chiquitos": { "name": "Governorate of Chiquitos", "endonym": "Gobernación de Chiquitos", "crk": null },
+    "CHA|La Paz": { "name": "Intendancy of La Paz", "endonym": "Intendencia de La Paz", "crk": "VISCOUNT_SPLIT:hgis_cha_la_paz" },
+    "CHA|Cochabamba": { "name": "Intendancy of Cochabamba (Santa Cruz)", "endonym": "Intendencia de Cochabamba y Santa Cruz", "crk": "VISCOUNT_SPLIT:hgis_cha_cochabamba" },
+    "CHA|Charcas": { "name": "Intendancy of Charcas (Chuquisaca)", "endonym": "Intendencia de Charcas", "crk": "VISCOUNT_SPLIT:hgis_cha_charcas" },
+    "RPL|Paraguay": { "name": "Province and Intendancy of Paraguay", "endonym": "Provincia e Intendencia del Paraguay", "crk": null },
+    "RPL|Misiones": { "name": "Guaraní Missions Governorate", "endonym": "Gobernación de las Misiones Guaraníes", "crk": "VISCOUNT_SPLIT:hgis_rpl_misiones" },
+    "QUI|Maynas": { "name": "General Commandancy of Maynas", "endonym": "Comandancia General de Maynas", "crk": "VISCOUNT_SPLIT:hgis_qui_maynas" },
+    "QUI|Quijos": { "name": "Governorate of Quijos", "endonym": "Gobernación de Quijos", "crk": "VISCOUNT_SPLIT:hgis_qui_quijos" },
+    "QUI|Jaen": { "name": "Governorate of Jaén de Bracamoros", "endonym": "Gobernación de Jaén de Bracamoros", "crk": "VISCOUNT_SPLIT:hgis_qui_jaen" },
+    "PER|Paititi": { "name": "Paititi and Eastern Peruvian Missions", "endonym": "Misiones Orientales del Paititi", "crk": "VISCOUNT_SPLIT:hgis_per_paititi" },
+    "PER|Trujillo": { "name": "Intendancy of Trujillo (Eastern Frontier)", "endonym": "Intendencia de Trujillo", "crk": "VISCOUNT_SPLIT:hgis_per_trujillo" }
+  },
+
+  "hgis_subprovinces": {
+    "Chachapoyas": { "name": "Corregimiento of Chachapoyas", "endonym": "Corregimiento de Chachapoyas" },
+    "Luya y Chillaos": { "name": "Corregimiento of Luya and Chillaos", "endonym": "Corregimiento de Luya y Chillaos" },
+    "Moyobamba": { "name": "Partido of Moyobamba", "endonym": "Partido de Moyobamba" }
+  },
+
+  // 6. Lowland Bolivia (1826–2026)
+  "bol_departments": {
+    "Beni": { "name": "Beni", "endonym": "Departamento del Beni", "crk": null },
+    "Pando": { "name": "Pando", "endonym": "Departamento de Pando", "crk": null },
+    "Santa Cruz": { "name": "Santa Cruz", "endonym": "Departamento de Santa Cruz", "crk": null },
+    "National Territory of the Colonies": { "name": "National Territory of the Colonies", "endonym": "Territorio Nacional de Colonias", "crk": null }
+  },
+
+  // 7. Paraguay (1811–2026)
+  "pry_adm1": {
+    "ASUNCION": { "name": "Asunción (Capital District)", "endonym": "Distrito Capital (Asunción)" },
+    "CONCEPCION": { "name": "Concepción", "endonym": "Departamento de Concepción" },
+    "SAN PEDRO": { "name": "San Pedro", "endonym": "Departamento de San Pedro" },
+    "CORDILLERA": { "name": "Cordillera", "endonym": "Departamento de la Cordillera" },
+    "GUAIRA": { "name": "Guairá", "endonym": "Departamento de Guairá" },
+    "CAAGUAZU": { "name": "Caaguazú", "endonym": "Departamento de Caaguazú" },
+    "CAAZAPA": { "name": "Caazapá", "endonym": "Departamento de Caazapá" },
+    "ITAPUA": { "name": "Itapúa", "endonym": "Departamento de Itapúa" },
+    "MISIONES": { "name": "Misiones", "endonym": "Departamento de Misiones" },
+    "PARAGUARI": { "name": "Paraguarí", "endonym": "Departamento de Paraguarí" },
+    "ALTO PARANA": { "name": "Alto Paraná", "endonym": "Departamento de Alto Paraná" },
+    "CENTRAL": { "name": "Central", "endonym": "Departamento Central" },
+    "ÑEEMBUCU": { "name": "Ñeembucú", "endonym": "Departamento de Ñeembucú" },
+    "AMAMBAY": { "name": "Amambay", "endonym": "Departamento de Amambay" },
+    "CANINDEYU": { "name": "Canindeyú", "endonym": "Departamento de Canindeyú" },
+    "PRESIDENTE HAYES": { "name": "Presidente Hayes", "endonym": "Departamento de Presidente Hayes" },
+    "BOQUERON": { "name": "Boquerón", "endonym": "Departamento de Boquerón" },
+    "ALTO PARAGUAY": { "name": "Alto Paraguay", "endonym": "Departamento de Alto Paraguay" }
+  },
+
+  "pry_historical": {
+    "Asunción y Central": { "name": "Asunción and Central Comarca", "endonym": "Comarca de Asunción y Central" },
+    "Cordillera y Paraguarí": { "name": "Cordillera and Paraguarí", "endonym": "Partidos de la Cordillera y Paraguarí" },
+    "Guairá, Caaguazú y Caazapá": { "name": "Guairá, Caaguazú and Caazapá", "endonym": "Partidos de Villarrica, Caaguazú y Caazapá" },
+    "Concepción y San Pedro": { "name": "Concepción and San Pedro", "endonym": "Partidos de Concepción y San Pedro" },
+    "Misiones, Itapúa y Pilar": { "name": "Misiones, Itapúa and Pilar", "endonym": "Partidos de Misiones, Itapúa y Pilar" },
+    "Gran Chaco Boreal": { "name": "Gran Chaco Boreal", "endonym": "Gran Chaco Boreal", "crk": "VISCOUNT_SPLIT:pry_gran_chaco_boreal" },
+    "Región Occidental (Chaco Boreal)": { "name": "Western Region (Chaco Boreal)", "endonym": "Región Occidental (Chaco Boreal)", "crk": "VISCOUNT_SPLIT:pry_region_occidental_chaco_boreal" },
+    "Caraguatay": { "name": "Caraguatay", "endonym": "Departamento de Caraguatay" },
+    "Encarnación": { "name": "Encarnación", "endonym": "Departamento de Encarnación" },
+    "Pilar": { "name": "Pilar", "endonym": "Departamento de Pilar" },
+    "San Ignacio": { "name": "San Ignacio", "endonym": "Departamento de San Ignacio" },
+    "Yhú": { "name": "Yhú", "endonym": "Departamento de Yhú" },
+    "Olimpo": { "name": "Olimpo", "endonym": "Departamento de Olimpo" },
+    "Chaco": { "name": "Chaco", "endonym": "Departamento del Chaco" },
+    "Nueva Asunción": { "name": "Nueva Asunción", "endonym": "Departamento de Nueva Asunción" }
+  },
+
+  "pry_adm2_fixes": {
+    "Bahia Negra": "Bahía Negra",
+    "Benjamin Aceval": "Benjamín Aceval",
+    "Cecilio Baez": "Cecilio Báez",
+    "Dr. Bottrell": "Doctor Bottrell",
+    "Dr. Juan Manuel Frutos": "Doctor Juan Manuel Frutos",
+    "Dr. Raul Peña": "Doctor Raúl Peña",
+    "Dr. Juan Leon Mallorquin": "Doctor Juan León Mallorquín",
+    "Francisco Caballero Alvarez": "Francisco Caballero Álvarez",
+    "Fulgencio Yegros": "Fulgencio Yegros",
+    "General Bernardino Caballero": "General Bernardino Caballero",
+    "General Diaz": "General Díaz",
+    "General Higinio Morinigo": "General Higinio Morínigo",
+    "General Jose Maria Bruguez": "General José María Bruguez",
+    "General Resquin": "General Resquín",
+    "Guajayvi": "Guayaibí",
+    "J Eulogio Estigarribia": "Doctor Juan Eulogio Estigarribia",
+    "Katuete": "Katueté",
+    "Los Laureles": "Laureles",
+    "Mariscal Estigarribia": "Mariscal Estigarribia",
+    "Mauricio Jose Troche": "Mauricio José Troche",
+    "Mayor Martinez": "Mayor Martínez",
+    "Mcal. Francisco Solano López": "Mariscal Francisco Solano López",
+    "Moises Bertoni": "Moisés Bertoni",
+    "Paso Yobai": "Paso Yobái",
+    "Saltos Del Guaira": "Saltos del Guairá",
+    "San Carlos": "San Carlos del Apa",
+    "San Juan De Parana": "San Juan del Paraná",
+    "San Juan Del Parana": "San Juan del Paraná",
+    "San Juan Delparana": "San Juan del Paraná",
+    "San Pedro Del Ykuamandiyu": "San Pedro de Ycuamandiyú",
+    "San Roque Gonzalez": "San Roque González de Santa Cruz",
+    "Santa Fé del Paraná": "Santa Fe del Paraná",
+    "Santa Rosa Del Mbutuy": "Santa Rosa del Mbutuy",
+    "Sapucai": "Sapucái",
+    "Sgto. Jose Felix Lopez": "Sargento José Félix López",
+    "Simón Bolivar": "Simón Bolívar",
+    "Tebicuary-Mi": "Tebicuarymí",
+    "Tte. Esteban Martínez": "Teniente Esteban Martínez",
+    "Tte 1Ro Manuel Irala Fernandez": "Teniente Primero Manuel Irala Fernández",
+    "Villa Ygatimi": "Villa Ygatimí",
+    "Yasy Kañy": "Yasy Cañy",
+    "Ype Jhu": "Ypejhú",
+    "Yryvu Cua": "Yryvucuá",
+    "Yvy Ya´U": "Yby Yaú",
+    "Yvycui": "Ybycuí",
+    "Yvytimi": "Ybytymí"
+  },
+
+  // 8. Guyana (1700–2026)
+  "guy_adm1_fixes": {
+    "Barina-Waini": "Barima-Waini"
+  },
+
+  "guy_adm2_names": {
+    "I-1 Barima": "Barima",
+    "I-2 Waini": "Waini",
+    "II-1 Moruka/Pomeroon": "Moruka and Pomeroon",
+    "II-2 Somerset And Berks": "Somerset and Berks",
+    "III-1 Essequibo Islands": "Essequibo Islands",
+    "III-2 Bonasika/Boerasirie": "Bonasika and Boerasirie",
+    "III-3 Lower West Demerara": "Lower West Demerara",
+    "IV-1 Moblissa/La Reconnai": "Moblissa and La Reconnaissance",
+    "IV-2 Buxton/Mahaica": "Buxton and Mahaica",
+    "V-1 Mahaica/Mahaicony": "Mahaica and Mahaicony",
+    "V-2 Mahaicony/Berbice": "Mahaicony and Berbice",
+    "VI-1 East Berbice/W.Canje": "East Berbice and West Canje",
+    "VI-2 East Canje/E.C.Berb": "East Canje and East Coast Berbice",
+    "VI-3 Black Bush Polder": "Black Bush Polder",
+    "VI-4 Lower Corentyne Rive": "Lower Corentyne River",
+    "VI-5 Left Bank Upper Canj": "Left Bank Upper Canje",
+    "VI-6 Upper Canje/Corentyn": "Upper Canje and Corentyne",
+    "VI-7 Upper Corentyne": "Upper Corentyne",
+    "VII-1 Cuyuni": "Cuyuni",
+    "VII-2 Mazaruni/L.B.E.Rive": "Mazaruni and Left Bank Essequibo River",
+    "VIII-1 Ireng/Upper Potaro": "Ireng and Upper Potaro",
+    "VIII-2 Lower Potaro/Ladsm": "Lower Potaro and Ladysmith",
+    "IX-1 Rupununi West": "Rupununi West",
+    "IX-2 Rewa(Illiwa)/U.E": "Rewa (Illiwa) and Upper Essequibo",
+    "X-1 Right Bank Essequibo": "Right Bank Essequibo",
+    "X-2 Torani/Bulletwood": "Torani and Bulletwood",
+    "Essequibo I./L.B.E.River": "Essequibo Islands and Left Bank Essequibo River"
+  },
+
+  // 9. Suriname (1830–2026)
+  "sur_adm1_names": {
+    "Brokopondo": { "name": "Brokopondo District", "endonym": "District Brokopondo" },
+    "Commewijne": { "name": "Commewijne District", "endonym": "District Commewijne" },
+    "Coronie": { "name": "Coronie District", "endonym": "District Coronie" },
+    "Marowijne": { "name": "Marowijne District", "endonym": "District Marowijne" },
+    "Nickerie": { "name": "Nickerie District", "endonym": "District Nickerie" },
+    "Para": { "name": "Para District", "endonym": "District Para" },
+    "Paramaribo": { "name": "Paramaribo District", "endonym": "District Paramaribo" },
+    "Saramacca": { "name": "Saramacca District", "endonym": "District Saramacca" },
+    "Sipaliwini": { "name": "Sipaliwini District", "endonym": "District Sipaliwini" },
+    "Wanica": { "name": "Wanica District", "endonym": "District Wanica" },
+    "Suriname District": { "name": "Suriname District", "endonym": "District Suriname" }
+  },
+
+  "sur_adm2_fixes": {
+    "Almaar": "Alkmaar",
+    "BrownSweg": "Brownsweg",
+    "Koewarasan": "Koewarasan",
+    "Livornio": "Livorno",
+    "Moengotapoe": "Moengotapoe",
+    "Pontibuiten": "Pontbuiten",
+    "Sarakreet": "Sarakreek",
+    "Wayamboweg": "Wayamboweg",
+    "Weg Naar See": "Weg naar See"
+  },
+
+  // 10. Amazonian Peru & Pre-1942 Ecuador Oriente (split across PRETA & QUIPU)
+  "peru_ecuador_splits": {
+    "per_amazonas": { "name": "Amazonas (Peru)", "endonym": "Departamento de Amazonas", "crk": "VISCOUNT_SPLIT:per_amazonas" },
+    "per_loreto": { "name": "Loreto", "endonym": "Departamento de Loreto", "crk": "VISCOUNT_SPLIT:per_loreto" },
+    "per_san_martin": { "name": "San Martín", "endonym": "Departamento de San Martín", "crk": "VISCOUNT_SPLIT:per_san_martin" },
+    "per_madre_de_dios": { "name": "Madre de Dios", "endonym": "Departamento de Madre de Dios", "crk": "VISCOUNT_SPLIT:per_madre_de_dios" },
+    "per_ucayali": { "name": "Ucayali", "endonym": "Departamento de Ucayali", "crk": "VISCOUNT_SPLIT:per_ucayali" },
+    "per_cusco": { "name": "Cusco", "endonym": "Departamento del Cusco", "crk": "VISCOUNT_SPLIT:per_cusco" },
+    "ecu_oriente": { "name": "Oriente", "endonym": "Provincia de Oriente", "crk": "VISCOUNT_SPLIT:ecu_oriente" },
+    "ecu_napo_pastaza": { "name": "Napo-Pastaza", "endonym": "Provincia de Napo-Pastaza", "crk": "VISCOUNT_SPLIT:ecu_napo_pastaza" },
+    "ecu_santiago_zamora": { "name": "Santiago-Zamora", "endonym": "Provincia de Santiago-Zamora", "crk": "VISCOUNT_SPLIT:ecu_santiago_zamora" }
+  }
+}

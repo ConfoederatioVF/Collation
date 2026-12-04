@@ -2598,13 +2598,25 @@ def attach_preta_viscount_splits(arg0_units, arg1_year, arg2_splits_ref):
   yr_map = arg2_splits_ref.get(str(arg1_year), {})
   if not yr_map:
     return arg0_units
+  by_exact = {str(k).strip().lower(): v for k, v in yr_map.items()}
   by_nk = {norm_key(k): v for k, v in yr_map.items()}
+  mismatch_countries = ("venezuela", "chile", "argentina", "rio de la plata", "colombia")
+  target_tags = ("_per_", "_ecu_", "_bol_", "_pry_")
   out = []
   for u in arg0_units:
     uc = dict(u)
-    nk = norm_key(uc.get("name", ""))
-    if nk in by_nk:
-      ref = by_nk[nk]
+    raw_name = str(uc.get("name", "")).strip()
+    ref = by_exact.get(raw_name.lower())
+    if ref is None:
+      nk = norm_key(raw_name)
+      cand = by_nk.get(nk)
+      if cand is not None:
+        lid_low = str(cand.get("linked_entity_id") or "").lower()
+        nl = raw_name.lower()
+        has_mismatch = any(f"({mc})" in nl for mc in mismatch_countries) and any(tt in lid_low for tt in target_tags)
+        if not has_mismatch:
+          ref = cand
+    if ref is not None:
       uc["linked_entity_id"] = ref["linked_entity_id"]
       uc["split_across_regions"] = ref.get("split_across_regions", ["PRETA", "QUIPU"])
       uc["split_share"] = ref.get("split_share")

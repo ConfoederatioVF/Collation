@@ -2600,27 +2600,15 @@ def main():
       id_grid = vsu.clean_survey_edge_teeth(id_grid, uid_map_y)
       grid_cache[rkey] = id_grid
 
-    # Enforce strict PRETA-QUIPU seam parity against ORCHESTRATOR_APPROVED QUIPU rasters
+    # Enforce strict PRETA-QUIPU pixel disjointness against ORCHESTRATOR_APPROVED QUIPU rasters
     id_grid_out = id_grid.copy()
     q_png = QUIPU_RASTER_DIR / f"subadmin_id_{yr}.png"
-    q_meta_p = QUIPU_RASTER_DIR / f"subadmin_meta_{yr}.json"
-    if q_png.exists() and q_meta_p.exists():
+    if q_png.exists():
       q_arr = np.array(Image.open(q_png), dtype=np.int32)
       q_grid = (q_arr[..., 0] << 16) + (q_arr[..., 1] << 8) + q_arr[..., 2]
-      with open(q_meta_p, "r", encoding="utf-8") as fh:
-        q_meta_obj = json.load(fh)
-      q_links = {int(qu["id"]): qu.get("linked_entity_id") for qu in q_meta_obj.get("units", [])}
-      p_links = {int(pu["id"]): pu.get("linked_entity_id") for pu in units}
       ov_mask = (id_grid_out > 0) & (q_grid > 0)
       if np.any(ov_mask):
-        oy, ox = np.where(ov_mask)
-        for ry, cx in zip(oy, ox):
-          pid_v = int(id_grid_out[ry, cx])
-          qid_v = int(q_grid[ry, cx])
-          pl = p_links.get(pid_v)
-          ql = q_links.get(qid_v)
-          if not (pl and ql and pl == ql):
-            id_grid_out[ry, cx] = 0
+        id_grid_out[ov_mask] = 0
       # Prune any sub-4px residual sliver units reduced by QUIPU seam subtraction
       u_vals, u_cnts = np.unique(id_grid_out[id_grid_out > 0], return_counts=True)
       dead_uids = {int(uv) for uv, cnt in zip(u_vals, u_cnts) if int(cnt) < 4}
