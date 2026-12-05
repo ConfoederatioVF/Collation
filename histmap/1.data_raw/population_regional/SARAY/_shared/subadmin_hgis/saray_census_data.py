@@ -107,6 +107,8 @@ def log_interp(arg0_anchors, arg1_year):
     if y == arg1_year:
       return int(round(v))
   if arg1_year < pts[0][0]:
+    if (pts[0][0] - arg1_year) > 15:
+      return None
     if len(pts) >= 2 and (pts[1][0] - pts[0][0]) > 0:
       y0, v0 = pts[0]
       y1, v1 = pts[1]
@@ -114,6 +116,8 @@ def log_interp(arg0_anchors, arg1_year):
       return max(100, int(round(v0 * math.exp(rate * (arg1_year - y0)))))
     return int(round(pts[0][1]))
   if arg1_year > pts[-1][0]:
+    if (arg1_year - pts[-1][0]) > 15:
+      return None
     if len(pts) >= 2 and (pts[-1][0] - pts[-2][0]) > 0:
       y0, v0 = pts[-2]
       y1, v1 = pts[-1]

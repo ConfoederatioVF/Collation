@@ -16,6 +16,7 @@ import json
 import math
 import os
 import re
+import sys
 import zipfile
 from collections import Counter, defaultdict
 
@@ -30,6 +31,10 @@ from shapely.prepared import prep
 
 SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 INDUS_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "INDUS")
+SHARED_REGIONAL_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
+if SHARED_REGIONAL_DIR not in sys.path:
+  sys.path.insert(0, SHARED_REGIONAL_DIR)
+import viscount_catchment_utils as vcu
 DOMAIN_DIR = os.path.join(INDUS_DIR, "_shared", "sites_indus_south_asia")
 RAW_DIR = os.path.join(DOMAIN_DIR, "0.raw_data")
 CFG_DIR = os.path.join(DOMAIN_DIR, "config")
@@ -337,7 +342,9 @@ def build_catchments(domain_mask, land_area):
   in_frontier_band = (~domain_mask) & (dist_px <= 44.0) & (land_area > 0)
 
   hyb_zip = os.path.join(JADE_GIS_DIR, "hybas_as_lev06_v1c.zip")
-  catchments = []
+  catchments, _ = vcu.build_dual_tier_catchments_from_mask(
+    domain_mask, land_area, SVEA_ROOT, "ind", {"min_cluster_km2": 75.0}
+  )
   with zipfile.ZipFile(hyb_zip) as zf:
     sn = [n for n in zf.namelist() if n.endswith(".shp")][0]
     sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")))
@@ -347,7 +354,6 @@ def build_catchments(domain_mask, land_area):
 
     for sr in sf.iterShapeRecords():
       bb = sr.shape.bbox
-      # South Asia + 300 km belt bbox (lat -1.5..41, lon 57..102)
       if bb[2] < 57.0 or bb[0] > 102.0 or bb[3] < -1.5 or bb[1] > 41.0:
         continue
       geom = shape(sr.shape.__geo_interface__)
@@ -357,33 +363,16 @@ def build_catchments(domain_mask, land_area):
       lon, lat = float(rep.x), float(rep.y)
       area_km2 = max(150.0, float(sr.record[idx_area] or 1000.0))
       r_c, c_c = latlon_to_rc(lat, lon)
-
-      is_dom = bool(domain_mask[r_c, c_c])
+      if domain_mask[r_c, c_c]:
+        continue
       is_fr = bool(in_frontier_band[r_c, c_c])
-      if not is_dom and not is_fr:
-        p_geom = prep(geom)
+      if not is_fr:
         r0, c0 = latlon_to_rc(bb[3], bb[0])
         r1, c1 = latlon_to_rc(bb[1], bb[2])
-        sub_dom = domain_mask[r0:r1 + 1, c0:c1 + 1]
-        if sub_dom.any():
-          drs, dcs = np.where(sub_dom)
-          step = max(1, len(drs) // 25)
-          for k in range(0, len(drs), step):
-            plat = 90.0 - (r0 + drs[k] + 0.5) * 180.0 / GRID_H
-            plon = -180.0 + (c0 + dcs[k] + 0.5) * 360.0 / GRID_W
-            if p_geom.contains(Point(plon, plat)):
-              is_dom = True
-              lat, lon = plat, plon
-              break
-        if not is_dom:
-          sub_fr = in_frontier_band[r0:r1 + 1, c0:c1 + 1]
-          if sub_fr.any():
-            is_fr = True
-
-      if not is_dom and not is_fr:
+        if not domain_mask[r0:r1 + 1, c0:c1 + 1].any() and in_frontier_band[r0:r1 + 1, c0:c1 + 1].any():
+          is_fr = True
+      if not is_fr:
         continue
-
-      # Split mega-basins (> 25,000 km2) into sub-catchments (~1.35 deg)
       if area_km2 > 25000.0:
         p_geom = prep(geom)
         lat_steps = np.arange(math.floor(bb[1]) + 0.65, bb[3], 1.35)
@@ -393,29 +382,28 @@ def build_catchments(domain_mask, land_area):
           for lo_s in lon_steps:
             if p_geom.contains(Point(lo_s, la_s)):
               rr, cc = latlon_to_rc(la_s, lo_s)
-              if domain_mask[rr, cc] or in_frontier_band[rr, cc]:
-                sub_pts.append((la_s, lo_s, bool(domain_mask[rr, cc])))
-        if len(sub_pts) >= 2:
+              if in_frontier_band[rr, cc] and not domain_mask[rr, cc]:
+                sub_pts.append((float(la_s), float(lo_s)))
+        if sub_pts:
           sub_area = area_km2 / len(sub_pts)
-          for j, (la_s, lo_s, sub_dom_flag) in enumerate(sub_pts):
+          for j, (la_s, lo_s) in enumerate(sub_pts):
             catchments.append({
-              "region_id": f"hyb_{sr.record[idx_id]}_s{j}",
+              "region_id": f"hyb_fr_{sr.record[idx_id]}_s{j}",
               "lat": la_s, "lon": lo_s,
               "area_km2": round(sub_area, 1),
-              "is_frontier_buffer": not sub_dom_flag,
+              "is_frontier_buffer": True,
               "xyz": latlon_to_xyz(la_s, lo_s),
             })
           continue
-
       catchments.append({
-        "region_id": f"hyb_{sr.record[idx_id]}",
+        "region_id": f"hyb_fr_{sr.record[idx_id]}",
         "lat": lat, "lon": lon,
         "area_km2": round(area_km2, 1),
-        "is_frontier_buffer": not is_dom,
+        "is_frontier_buffer": True,
         "xyz": latlon_to_xyz(lat, lon),
       })
 
-  # Dedicated island & archipelago catchments (Maldives, Lakshadweep, Andaman, Nicobar, Sri Lanka Jaffna/Ruhuna)
+  existing_tree = cKDTree(np.array([c["xyz"] for c in catchments if not c["is_frontier_buffer"]])) if any(not c["is_frontier_buffer"] for c in catchments) else None
   island_anchors = [
     ("indus_maldives_north", 6.15, 73.28, 120.0),
     ("indus_maldives_central_male", 4.175, 73.509, 100.0),
@@ -426,6 +414,10 @@ def build_catchments(domain_mask, land_area):
     ("indus_nicobar", 7.80, 93.50, 1800.0),
   ]
   for rid, la_i, lo_i, ar_i in island_anchors:
+    if existing_tree is not None:
+      d, _ = existing_tree.query(latlon_to_xyz(la_i, lo_i))
+      if d * EARTH_R_KM <= 25.0:
+        continue
     catchments.append({
       "region_id": rid, "lat": la_i, "lon": lo_i,
       "area_km2": ar_i, "is_frontier_buffer": False,
@@ -1187,7 +1179,7 @@ def aggregate_and_export(domain_mask, land_area, catchments, records, source_sta
     1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790,
     1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890,
     1900, 1910, 1920, 1930, 1940, 1950
-  ] + list(range(1951, 2026))
+  ] + list(range(1951, 2027))
 
   cfg_obj = {
     "geojson_metadata_filename": "config/sites_indus_south_asia_geojson_metadata.json",

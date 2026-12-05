@@ -1,4 +1,4 @@
-//Verifies `saves/atlas_subadmin.naissance` using SVEA's native NDJSON + History parsers and Dataview's keyframe resolver contract.
+//Verifies `saves/atlas_subadmin<adm_level>.naissance` using SVEA's native NDJSON + History parsers and Dataview's keyframe resolver contract.
 
 if (
   typeof window === "undefined" &&
@@ -133,13 +133,33 @@ if (
         active_counts_by_probe_ts: active_by_probe
       }, null, 2));
 
-      if (!has_map_settings || feature_layers === 0 || geometries === 0) return 1;
+      if (!has_map_settings || feature_layers === 0 || geometries === 0 || redundant_deltas > 0) return 1;
       return 0;
     }
 
-    verifyNaissance(process.argv[2]).then((arg0_code) => {
-      process.exit(arg0_code);
-    }).catch((arg0_err) => {
+    let targets = process.argv.slice(2).filter((arg0_v) => Boolean(arg0_v && String(arg0_v).trim()));
+    if (targets.length === 0) {
+      let saves_dir = path.join(svea_root, "saves");
+      targets = fs.readdirSync(saves_dir)
+        .filter((arg0_fn) => /^atlas_subadmin\d+\.naissance$/i.test(arg0_fn))
+        .sort((arg0_a, arg1_b) => {
+          let na = parseInt(arg0_a.replace(/\D+/g, ""), 10) || 0;
+          let nb = parseInt(arg1_b.replace(/\D+/g, ""), 10) || 0;
+          return na - nb;
+        })
+        .map((arg0_fn) => path.join(saves_dir, arg0_fn));
+      if (targets.length === 0) {
+        targets = [path.join(saves_dir, "atlas_subadmin.naissance")];
+      }
+    }
+
+    (async function () {
+      for (let i = 0; i < targets.length; i++) {
+        let code = await verifyNaissance(targets[i]);
+        if (code !== 0) process.exit(code);
+      }
+      process.exit(0);
+    })().catch((arg0_err) => {
       console.error("[F_verify_naissance_node] Error:", arg0_err);
       process.exit(1);
     });

@@ -18,7 +18,14 @@
     "chgis_tokugawa_dmyo": "Harvard CHGIS Japan Tokugawa Daimyo Domains 1664 (doi:10.7910/DVN/2CVTR0)",
     "ne_10m_admin1": "Natural Earth 10m Admin-1 Boundaries",
     "ohm_jp_meiji": "OpenHistoricalMap (Meiji Prefectural Boundaries)",
-    "meiji_pref_history": "Meiji Cabinet Bureau of Statistics Prefectural Reorganisations (1871-1888)"
+    "meiji_pref_history": "Meiji Cabinet Bureau of Statistics Prefectural Reorganisations (1871-1888)",
+    "harbinger_kr_ancient": "Historical Atlas of Korea: Samhan, Three Kingdoms and Han Commanderies Plates",
+    "svg_kr_three_kingdoms": "Historical Atlas of Ancient Korea: Three Kingdoms and Gaya Confederacy (375-576 CE)",
+    "svg_jp_yamato": "Historical Atlas of Kofun-Asuka Japan: Yamato Kingship",
+    "geoboundaries_jp_adm2": "geoBoundaries Japan ADM2 Municipal Boundaries; Local Government Codebook of Japan",
+    "geoboundaries_kr_adm2": "geoBoundaries South Korea ADM2 Sigungu Boundaries; Statistics Korea Administrative Gazetteer",
+    "geoboundaries_kp_adm2": "geoBoundaries North Korea ADM2 County Boundaries; GeoNames Gazetteer of Korea",
+    "ryukyu_history": "Administrative Records of the Sanzan Principalities and Ryukyu Kingdom (Chuzan Seikan)"
   },
 
   // Han Commanderies in Korea (107 BC - 314 AD)
@@ -114,6 +121,131 @@
     "N_PYONGAN": { "name": "North Pyongan Province", "endonym": "平安北道" },
     "S_HAMGYONG": { "name": "South Hamgyong Province", "endonym": "咸鏡南道" },
     "N_HAMGYONG": { "name": "North Hamgyong Province", "endonym": "咸鏡北道" }
+  },
+
+  // Authentic chronological provincial regimes for Goryeo (995 - 1392)
+  "goryeo_era_names": {
+    "GYEONGGI": [
+      { "start": [995, 1, 1], "end": [1018, 1, 1], "name": "Gannae Circuit", "endonym": "關內道" },
+      { "start": [1018, 1, 1], "end": [1392, 7, 12], "name": "Gyeonggi", "endonym": "京畿" }
+    ],
+    "YANGGWANG": [
+      { "start": [995, 1, 1], "end": [1018, 1, 1], "name": "Jungwon Circuit", "endonym": "中原道" },
+      { "start": [1018, 1, 1], "end": [1106, 1, 1], "name": "Chungcheongju Province", "endonym": "忠淸州道" },
+      { "start": [1106, 1, 1], "end": [1314, 1, 1], "name": "Yanggwang-Chungcheongju Province", "endonym": "楊廣忠淸州道" },
+      { "start": [1314, 1, 1], "end": [1392, 7, 12], "name": "Yanggwang Province", "endonym": "楊廣道" }
+    ],
+    "JEOLLA": [
+      { "start": [995, 1, 1], "end": [1018, 1, 1], "name": "Haeyang Circuit", "endonym": "海陽道" },
+      { "start": [1018, 1, 1], "end": [1392, 7, 12], "name": "Jeolla Province", "endonym": "全羅道" }
+    ],
+    "GYEONGSANG": [
+      { "start": [995, 1, 1], "end": [1018, 1, 1], "name": "Yeongnam Circuit", "endonym": "嶺南道" },
+      { "start": [1018, 1, 1], "end": [1171, 1, 1], "name": "Gyeongsangjin Province", "endonym": "慶尙晉道" },
+      { "start": [1171, 1, 1], "end": [1392, 7, 12], "name": "Gyeongsang Province", "endonym": "慶尙道" }
+    ],
+    "GYOJU": [
+      { "start": [995, 1, 1], "end": [1178, 1, 1], "name": "Sakbang Circuit", "endonym": "朔方道" },
+      { "start": [1178, 1, 1], "end": [1263, 1, 1], "name": "Chunju Province", "endonym": "春州道" },
+      { "start": [1263, 1, 1], "end": [1388, 1, 1], "name": "Gyoju Province", "endonym": "交州道" },
+      { "start": [1388, 1, 1], "end": [1392, 7, 12], "name": "Gyoju-Gangneung Province", "endonym": "交州江陵道" }
+    ],
+    "SEOHAE": [
+      { "start": [995, 1, 1], "end": [1029, 1, 1], "name": "Paeseo Circuit", "endonym": "浿西道" },
+      { "start": [1029, 1, 1], "end": [1392, 7, 12], "name": "Seohae Province", "endonym": "西海道" }
+    ],
+    "BUKGYE": [
+      { "start": [995, 1, 1], "end": [1036, 1, 1], "name": "Paeseo Frontier", "endonym": "浿西北界" },
+      { "start": [1036, 1, 1], "end": [1356, 1, 1], "name": "Bukgye Border Region", "endonym": "北界" },
+      { "start": [1356, 1, 1], "end": [1392, 7, 12], "name": "Seobuk-myeon", "endonym": "西北面" }
+    ],
+    "DONGGYE": [
+      { "start": [995, 1, 1], "end": [1036, 1, 1], "name": "Sakbang Frontier", "endonym": "朔方東界" },
+      { "start": [1036, 1, 1], "end": [1356, 1, 1], "name": "Donggye Border Region", "endonym": "東界" },
+      { "start": [1356, 1, 1], "end": [1392, 7, 12], "name": "Dongbuk-myeon", "endonym": "東北面" }
+    ]
+  },
+
+  // Joseon NE Korea chronological names (fixing 1400 AD Hamgyong anachronism)
+  "joseon_hamgyong_eras": [
+    { "start": [1392, 7, 12], "end": [1413, 10, 15], "name": "Dongbuk-myeon", "endonym": "東北面" },
+    { "start": [1413, 10, 15], "end": [1416, 9, 1], "name": "Yeonggil Province", "endonym": "永吉道" },
+    { "start": [1416, 9, 1], "end": [1470, 1, 1], "name": "Hamgil Province", "endonym": "咸吉道" },
+    { "start": [1470, 1, 1], "end": [1509, 1, 1], "name": "Yeongan Province", "endonym": "永安道" },
+    { "start": [1509, 1, 1], "end": [1895, 6, 23], "name": "Hamgyong Province", "endonym": "咸鏡道" }
+  ],
+
+  // Ryukyu Sanzan & Kingdom Administrative Districts (1315 - 1879)
+  "ryukyu_divisions": [
+    {
+      "key": "KUNIGAMI",
+      "bbox": [126.5, 26.43, 128.6, 27.1],
+      "eras": [
+        { "start": [1321, 1, 1], "end": [1430, 1, 1], "name": "Hokuzan Principality", "endonym": "北山王国" },
+        { "start": [1430, 1, 1], "end": [1872, 10, 16], "name": "Kunigami District", "endonym": "國頭方" },
+        { "start": [1872, 10, 16], "end": [1879, 4, 4], "name": "Kunigami District (Ryukyu Domain)", "endonym": "國頭方" }
+      ]
+    },
+    {
+      "key": "NAKAGAMI",
+      "bbox": [126.5, 26.20, 128.5, 26.43],
+      "eras": [
+        { "start": [1315, 1, 1], "end": [1430, 1, 1], "name": "Chuzan Principality", "endonym": "中山王国" },
+        { "start": [1430, 1, 1], "end": [1872, 10, 16], "name": "Nakagami District", "endonym": "中頭方" },
+        { "start": [1872, 10, 16], "end": [1879, 4, 4], "name": "Nakagami District (Ryukyu Domain)", "endonym": "中頭方" }
+      ]
+    },
+    {
+      "key": "SHIMAJIRI",
+      "bbox": [126.5, 25.6, 128.5, 26.20],
+      "eras": [
+        { "start": [1315, 1, 1], "end": [1430, 1, 1], "name": "Nanzan Principality", "endonym": "南山王国" },
+        { "start": [1430, 1, 1], "end": [1872, 10, 16], "name": "Shimajiri District", "endonym": "島尻方" },
+        { "start": [1872, 10, 16], "end": [1879, 4, 4], "name": "Shimajiri District (Ryukyu Domain)", "endonym": "島尻方" }
+      ]
+    },
+    {
+      "key": "MIYAKO",
+      "bbox": [124.5, 24.4, 126.0, 25.4],
+      "eras": [
+        { "start": [1601, 1, 1], "end": [1872, 10, 16], "name": "Miyako District", "endonym": "宮古島" },
+        { "start": [1872, 10, 16], "end": [1879, 4, 4], "name": "Miyako District (Ryukyu Domain)", "endonym": "宮古島" }
+      ]
+    },
+    {
+      "key": "YAEYAMA",
+      "bbox": [122.5, 23.8, 124.5, 25.0],
+      "eras": [
+        { "start": [1601, 1, 1], "end": [1872, 10, 16], "name": "Yaeyama District", "endonym": "八重山島" },
+        { "start": [1872, 10, 16], "end": [1879, 4, 4], "name": "Yaeyama District (Ryukyu Domain)", "endonym": "八重山島" }
+      ]
+    }
+  ],
+
+  // Historical ancient Korea & Japan traced plates curated endonyms
+  "traced_ancient_names": {
+    "Xuantu Commandery": { "name": "Xuantu Commandery", "endonym": "玄菟郡" },
+    "Lelang Commandery": { "name": "Lelang Commandery", "endonym": "樂浪郡" },
+    "Zhenfan Commandery": { "name": "Zhenfan Commandery", "endonym": "眞番郡" },
+    "Lintun Commandery": { "name": "Lintun Commandery", "endonym": "臨屯郡" },
+    "Daifang Commandery": { "name": "Daifang Commandery", "endonym": "帶方郡" },
+    "Bukokjeo": { "name": "Northern Okjeo", "endonym": "北沃沮" },
+    "Dongokjeo": { "name": "Eastern Okjeo", "endonym": "東沃沮" },
+    "Gaema": { "name": "Gaema State", "endonym": "蓋馬國" },
+    "Guda": { "name": "Guda State", "endonym": "句荼國" },
+    "Dongye": { "name": "Dongye", "endonym": "東濊" },
+    "Ye": { "name": "Ye Territory", "endonym": "濊" },
+    "Dongbuyeo": { "name": "Eastern Buyeo Territory", "endonym": "東夫餘" },
+    "Buyeo": { "name": "Buyeo Borderland", "endonym": "夫餘" },
+    "Silla (Saro)": { "name": "Saro State (Jinhan)", "endonym": "斯盧國" },
+    "Silla": { "name": "Saro-Silla State", "endonym": "斯盧國" },
+    "Tamna": { "name": "Tamna State", "endonym": "耽羅國" },
+    "Usan": { "name": "Usan State", "endonym": "于山國" },
+    "Byeonhan": { "name": "Byeonhan Confederacy", "endonym": "弁韓" },
+    "Byeonhan (Gaya)": { "name": "Gaya Confederacy", "endonym": "伽倻" },
+    "Gaya": { "name": "Gaya Confederacy", "endonym": "伽倻" },
+    "Jinhan": { "name": "Jinhan Principalities", "endonym": "辰韓" },
+    "Yamato Kingship": { "name": "Yamato Kinai Core", "endonym": "大和王権畿内" }
   },
 
   // Japanese Ritsuryo & Tokugawa 68 Provinces (701 - 1871)
@@ -262,5 +394,229 @@
     "Miyazaki": "宮崎県",
     "Kagoshima": "鹿児島県",
     "Okinawa": "沖縄県"
+  },
+
+  // Japan ADM2 geoBoundaries missing/garbled shapeName fixes keyed by localgovjp CID
+  "jp_adm2_by_cid": {
+    "3302": "Kuzumaki",
+    "3485": "Fudai",
+    "3506": "Kunohe",
+    "3524": "Ichinohe",
+    "11301": "Ina",
+    "11326": "Moroyama",
+    "11327": "Ogose",
+    "11341": "Namegawa",
+    "11342": "Ranzan",
+    "11343": "Ogawa",
+    "11346": "Kawajima",
+    "11348": "Hatoyama",
+    "11349": "Tokigawa",
+    "11361": "Yokoze",
+    "11362": "Minano",
+    "11363": "Nagatoro",
+    "11365": "Ogano",
+    "11369": "Higashichichibu",
+    "11381": "Misato",
+    "11408": "Yorii",
+    "11442": "Miyashiro",
+    "11464": "Sugito",
+    "11465": "Matsubushi",
+    "19202": "Fujiyoshida"
+  },
+
+  // Japan ADM2 island/coastal point-in-polygon misses keyed by shapeName
+  "jp_adm2_manual": {
+    "Awaji": { "name": "Awaji City", "endonym": "淡路市", "pref": "Hyogo" },
+    "Mishima": { "name": "Mishima Village", "endonym": "三島村", "pref": "Kagoshima" },
+    "Toshima": { "name": "Toshima Village", "endonym": "十島村", "pref": "Kagoshima" },
+    "Taketomi": { "name": "Taketomi Town", "endonym": "竹富町", "pref": "Okinawa" }
+  },
+
+  // South Korea ADM2 geoBoundaries overrides (removing bracket glitches and disambiguating homonyms)
+  "kr_adm2_overrides": {
+    "Yeoju": { "name": "Yeoju City", "ko": "여주시", "cn": "驪州市" },
+    "Dangjin-si": { "name": "Dangjin City", "ko": "당진시", "cn": "唐津市" },
+    "Michuhol-gu [Nam-gu]": { "name": "Michuhol District (Incheon)", "ko": "미추홀구", "cn": "彌鄒忽區" },
+    "Goseong-gun|Gangwon": { "name": "Goseong County (Gangwon)", "ko": "고성군", "cn": "高城郡" },
+    "Goseong-gun|South Gyeongsang": { "name": "Goseong County (South Gyeongsang)", "ko": "고성군", "cn": "固城郡" },
+    "Jung-gu [Central District]|Seoul": { "name": "Jung District (Seoul)", "ko": "중구", "cn": "中區" },
+    "Jung-gu [Central District]|Busan": { "name": "Jung District (Busan)", "ko": "중구", "cn": "中區" },
+    "Jung-gu [Central District]|Daegu": { "name": "Jung District (Daegu)", "ko": "중구", "cn": "中區" },
+    "Jung-gu [Central District]|Incheon": { "name": "Jung District (Incheon)", "ko": "중구", "cn": "中區" },
+    "Jung-gu [Central District]|Daejeon": { "name": "Jung District (Daejeon)", "ko": "중구", "cn": "中區" },
+    "Jung-gu [Central District]|Ulsan": { "name": "Jung District (Ulsan)", "ko": "중구", "cn": "中區" },
+    "Dong-gu [East District]|Busan": { "name": "Dong District (Busan)", "ko": "동구", "cn": "東區" },
+    "Dong-gu [East District]|Daegu": { "name": "Dong District (Daegu)", "ko": "동구", "cn": "東區" },
+    "Dong-gu [East District]|Incheon": { "name": "Dong District (Incheon)", "ko": "동구", "cn": "東區" },
+    "Dong-gu [East District]|Gwangju": { "name": "Dong District (Gwangju)", "ko": "동구", "cn": "東區" },
+    "Dong-gu [East District]|Daejeon": { "name": "Dong District (Daejeon)", "ko": "동구", "cn": "東區" },
+    "Dong-gu [East District]|Ulsan": { "name": "Dong District (Ulsan)", "ko": "동구", "cn": "東區" },
+    "Seo-gu [West District]|Busan": { "name": "Seo District (Busan)", "ko": "서구", "cn": "西區" },
+    "Seo-gu [West District]|Daegu": { "name": "Seo District (Daegu)", "ko": "서구", "cn": "西區" },
+    "Seo-gu [West District]|Incheon": { "name": "Seo District (Incheon)", "ko": "서구", "cn": "西區" },
+    "Seo-gu [West District]|Gyeonggi": { "name": "Seo District (Incheon)", "ko": "서구", "cn": "西區" },
+    "Seo-gu [West District]|Gwangju": { "name": "Seo District (Gwangju)", "ko": "서구", "cn": "西區" },
+    "Seo-gu [West District]|Daejeon": { "name": "Seo District (Daejeon)", "ko": "서구", "cn": "西區" },
+    "Nam-gu [South District]|Busan": { "name": "Nam District (Busan)", "ko": "남구", "cn": "南區" },
+    "Nam-gu [South District]|Daegu": { "name": "Nam District (Daegu)", "ko": "남구", "cn": "南區" },
+    "Nam-gu [South District]|Gwangju": { "name": "Nam District (Gwangju)", "ko": "남구", "cn": "南區" },
+    "Nam-gu [South District]|Ulsan": { "name": "Nam District (Ulsan)", "ko": "남구", "cn": "南區" },
+    "Nam-gu [South District]|North Gyeongsang": { "name": "Nam District (Pohang)", "ko": "남구", "cn": "南區" },
+    "Buk-gu|Busan": { "name": "Buk District (Busan)", "ko": "북구", "cn": "北區" },
+    "Buk-gu|Daegu": { "name": "Buk District (Daegu)", "ko": "북구", "cn": "北區" },
+    "Buk-gu|Gwangju": { "name": "Buk District (Gwangju)", "ko": "북구", "cn": "北區" },
+    "Buk-gu|Ulsan": { "name": "Buk District (Ulsan)", "ko": "북구", "cn": "北區" },
+    "Buk-gu|North Gyeongsang": { "name": "Buk District (Pohang)", "ko": "북구", "cn": "北區" },
+    "Gangseo-gu|Seoul": { "name": "Gangseo District (Seoul)", "ko": "강서구", "cn": "江西區" },
+    "Gangseo-gu|Busan": { "name": "Gangseo District (Busan)", "ko": "강서구", "cn": "江西區" },
+    "Buk-gu [North Distrikt]|Busan": { "name": "Buk District (Busan)", "ko": "북구", "cn": "北區" },
+    "Buk-gu [North Distrikt]|Daegu": { "name": "Buk District (Daegu)", "ko": "북구", "cn": "北區" },
+    "Buk-gu [North Distrikt]|Gwangju": { "name": "Buk District (Gwangju)", "ko": "북구", "cn": "北區" },
+    "Buk-gu [North Distrikt]|Ulsan": { "name": "Buk District (Ulsan)", "ko": "북구", "cn": "北區" },
+    "Buk-gu [North Distrikt]|North Gyeongsang": { "name": "Buk District (Pohang)", "ko": "북구", "cn": "北區" }
+  },
+
+  // North Korea ADM2 curated Hangul/Hanja/historical gazetteer (covering all GeoNames gaps and homonyms)
+  "kp_adm2_counties": {
+    "Anak": { "name": "Anak County", "ko": "안악군", "cn": "安岳郡" },
+    "Anbyon": { "name": "Anbyon County", "ko": "안변군", "cn": "安邊郡" },
+    "Anju City": { "name": "Anju City", "ko": "안주시", "cn": "安州市" },
+    "Changdo": { "name": "Changdo County", "ko": "창도군", "cn": "昌道郡" },
+    "Chollima": { "name": "Chollima District", "ko": "천리마구역", "cn": "千里馬區域" },
+    "Cholsan": { "name": "Cholsan County", "ko": "철산군", "cn": "鐵山郡" },
+    "Chongdan": { "name": "Chongdan County", "ko": "청단군", "cn": "靑丹郡" },
+    "Chongnam": { "name": "Chongnam District", "ko": "청남구", "cn": "淸南區" },
+    "Chonnae": { "name": "Chonnae County", "ko": "천내군", "cn": "川內郡" },
+    "Chosan": { "name": "Chosan County", "ko": "초산군", "cn": "楚山郡" },
+    "Hamju": { "name": "Hamju County", "ko": "함주군", "cn": "咸州郡" },
+    "Hochon": { "name": "Hochon County", "ko": "허천군", "cn": "虛川郡" },
+    "Hoechang": { "name": "Hoechang County", "ko": "회창군", "cn": "檜倉郡" },
+    "Hoeryong City": { "name": "Hoeryong City", "ko": "회령시", "cn": "會寧市" },
+    "Hongwon": { "name": "Hongwon County", "ko": "홍원군", "cn": "洪原郡" },
+    "Huichon City": { "name": "Huichon City", "ko": "희천시", "cn": "熙川市" },
+    "Hwadae": { "name": "Hwadae County", "ko": "화대군", "cn": "花臺郡" },
+    "Hwaphyong": { "name": "Hwaphyong County", "ko": "화평군", "cn": "和坪郡" },
+    "Hyangsan": { "name": "Hyangsan County", "ko": "향산군", "cn": "香山郡" },
+    "Hyesan City": { "name": "Hyesan City", "ko": "혜산시", "cn": "惠山市" },
+    "Jaerong": { "name": "Jaeryong County", "ko": "재령군", "cn": "載寧郡" },
+    "Janggang": { "name": "Janggang County", "ko": "장강군", "cn": "長江郡" },
+    "Jangjin": { "name": "Jangjin County", "ko": "장진군", "cn": "長津郡" },
+    "Jangphung": { "name": "Jangphung County", "ko": "장풍군", "cn": "長豐郡" },
+    "Jangyon": { "name": "Jangyon County", "ko": "장연군", "cn": "長淵郡" },
+    "Jonchon": { "name": "Jonchon County", "ko": "전천군", "cn": "前川郡" },
+    "Jongphyong": { "name": "Jongphyong County", "ko": "정평군", "cn": "定平郡" },
+    "Junghwa": { "name": "Junghwa County", "ko": "중화군", "cn": "中和郡" },
+    "Jungsan": { "name": "Jungsan County", "ko": "증산군", "cn": "甑山郡" },
+    "Kabsan": { "name": "Kapsan County", "ko": "갑산군", "cn": "甲山郡" },
+    "Kaechon City": { "name": "Kaechon City", "ko": "개천시", "cn": "价川市" },
+    "Kaesong City": { "name": "Kaesong City", "ko": "개성시", "cn": "開城市", "hist_name": "Kaesong-bu", "hist_cn": "開城府", "hist_end": [1945, 9, 8] },
+    "Kangdong": { "name": "Kangdong County", "ko": "강동군", "cn": "江東郡" },
+    "Kanggye City": { "name": "Kanggye City", "ko": "강계시", "cn": "江界市" },
+    "Kangnam": { "name": "Kangnam County", "ko": "강남군", "cn": "江南郡" },
+    "Kangryong": { "name": "Kangryong County", "ko": "강령군", "cn": "康翎郡" },
+    "Kangso": { "name": "Kangso District", "ko": "강서구역", "cn": "江西區域" },
+    "Kilju": { "name": "Kilju County", "ko": "길주군", "cn": "吉州郡" },
+    "Kim Chaek City": { "name": "Kim Chaek City", "ko": "김책시", "cn": "金策市", "hist_name": "Songjin-bu", "hist_cn": "城津府", "hist_end": [1951, 1, 1] },
+    "Kim Hyong Gwon": { "name": "Kim Hyong Gwon County", "ko": "김형권군", "cn": "金亨權郡", "hist_name": "Pungsan County", "hist_ko": "풍산군", "hist_cn": "豐山郡", "hist_end": [1990, 8, 1] },
+    "Kim Hyong Jik": { "name": "Kim Hyong Jik County", "ko": "김형직군", "cn": "金亨稷郡", "hist_name": "Huchang County", "hist_ko": "후창군", "hist_cn": "厚昌郡", "hist_end": [1988, 8, 1] },
+    "Koksan": { "name": "Koksan County", "ko": "곡산군", "cn": "谷山郡" },
+    "Kophung": { "name": "Kophung County", "ko": "고풍군", "cn": "古豐郡" },
+    "Kowon": { "name": "Kowon County", "ko": "고원군", "cn": "高原郡" },
+    "Kujang": { "name": "Kujang County", "ko": "구장군", "cn": "球場郡" },
+    "Kumho": { "name": "Kumho District", "ko": "금호지구", "cn": "琴湖地區" },
+    "Kumya": { "name": "Kumya County", "ko": "금야군", "cn": "金野郡", "hist_name": "Yonghung County", "hist_ko": "영흥군", "hist_cn": "永興郡", "hist_end": [1977, 1, 1] },
+    "Kusong City": { "name": "Kusong City", "ko": "구성시", "cn": "龜城市" },
+    "Kwail": { "name": "Kwail County", "ko": "과일군", "cn": "果實郡", "hist_name": "Jangnyeon County", "hist_ko": "장련군", "hist_cn": "長連郡", "hist_end": [1967, 1, 1] },
+    "Kwaksan": { "name": "Kwaksan County", "ko": "곽산군", "cn": "郭山郡" },
+    "Kyonghung": { "name": "Kyonghung County", "ko": "경흥군", "cn": "慶興郡" },
+    "Kyongsong": { "name": "Kyongsong County", "ko": "경성군", "cn": "鏡城郡" },
+    "Kyongwon": { "name": "Kyongwon County", "ko": "경원군", "cn": "慶源郡" },
+    "Maengsan": { "name": "Maengsan County", "ko": "맹산군", "cn": "孟山郡" },
+    "Manpho City": { "name": "Manpho City", "ko": "만포시", "cn": "滿浦市" },
+    "Munchon City": { "name": "Munchon City", "ko": "문천시", "cn": "文川市" },
+    "Mundok": { "name": "Mundok County", "ko": "문덕군", "cn": "文德郡" },
+    "Musan": { "name": "Musan County", "ko": "무산군", "cn": "茂山郡" },
+    "Myongchon": { "name": "Myongchon County", "ko": "명천군", "cn": "明川郡" },
+    "Myonggan": { "name": "Myonggan County", "ko": "명간군", "cn": "明澗郡" },
+    "Nampo City": { "name": "Nampo City", "ko": "남포시", "cn": "南浦市", "hist_name": "Jinnampo-bu", "hist_cn": "鎭南浦府", "hist_end": [1945, 9, 8] },
+    "Nyongbyon": { "name": "Nyongbyon County", "ko": "영변군", "cn": "寧邊郡" },
+    "Nyongwon": { "name": "Nyongwon County", "ko": "영원군", "cn": "寧遠郡" },
+    "Onchon": { "name": "Onchon County", "ko": "온천군", "cn": "溫泉郡" },
+    "Ongjin": { "name": "Ongjin County", "ko": "옹진군", "cn": "甕津郡" },
+    "Paechon": { "name": "Paechon County", "ko": "배천군", "cn": "白川郡" },
+    "Paekam": { "name": "Paekam County", "ko": "백암군", "cn": "白岩郡" },
+    "Pakchon": { "name": "Pakchon County", "ko": "박천군", "cn": "博川郡" },
+    "Phungso": { "name": "Phungso County", "ko": "풍서군", "cn": "豐西郡" },
+    "Phyonggang": { "name": "Phyonggang County", "ko": "평강군", "cn": "平康郡" },
+    "Phyongsan": { "name": "Phyongsan County", "ko": "평산군", "cn": "平山郡" },
+    "Pochon": { "name": "Pochon County", "ko": "보천군", "cn": "普天郡" },
+    "Pongchon": { "name": "Pongchon County", "ko": "봉천군", "cn": "峰泉郡" },
+    "Pongsan": { "name": "Pongsan County", "ko": "봉산군", "cn": "鳳山郡" },
+    "Pujon": { "name": "Pujon County", "ko": "부전군", "cn": "赴戰郡" },
+    "Pukchang": { "name": "Pukchang County", "ko": "북창군", "cn": "北倉郡" },
+    "Pukchong": { "name": "Pukchong County", "ko": "북청군", "cn": "北靑郡" },
+    "Pyokdong": { "name": "Pyokdong County", "ko": "벽동군", "cn": "碧潼郡" },
+    "Pyoksong": { "name": "Pyoksong County", "ko": "벽성군", "cn": "碧城郡" },
+    "Pyongsong City": { "name": "Pyongsong City", "ko": "평성시", "cn": "平城市" },
+    "Pyongwon": { "name": "Pyongwon County", "ko": "평원군", "cn": "平原郡" },
+    "Pyongyang": { "name": "Pyongyang", "ko": "평양시", "cn": "平壤市", "hist_name": "Pyongyang-bu", "hist_cn": "平壤府", "hist_end": [1945, 9, 8] },
+    "Rakwon": { "name": "Rakwon County", "ko": "락원군", "cn": "樂園郡" },
+    "Rangrim": { "name": "Rangrim County", "ko": "랑림군", "cn": "狼林郡" },
+    "Rason City": { "name": "Rason City", "ko": "라선시", "cn": "羅先市", "hist_name": "Rajin-bu", "hist_ko": "라진부", "hist_cn": "羅津府", "hist_end": [1945, 9, 8] },
+    "Rinsan": { "name": "Rinsan County", "ko": "린산군", "cn": "麟山郡" },
+    "Riwon": { "name": "Riwon County", "ko": "리원군", "cn": "利原郡" },
+    "Ryongchon": { "name": "Ryongchon County", "ko": "룡천군", "cn": "龍川郡" },
+    "Ryonggang": { "name": "Ryonggang County", "ko": "룡강군", "cn": "龍岡郡" },
+    "Ryongrim": { "name": "Ryongrim County", "ko": "룡림군", "cn": "龍林郡" },
+    "Ryongyon": { "name": "Ryongyon County", "ko": "룡연군", "cn": "龍淵郡" },
+    "Sakju": { "name": "Sakju County", "ko": "삭주군", "cn": "朔州郡" },
+    "Samchon": { "name": "Samchon County", "ko": "삼천군", "cn": "三泉郡" },
+    "Samjiyon": { "name": "Samjiyon City", "ko": "삼지연시", "cn": "三池淵市" },
+    "Samsu": { "name": "Samsu County", "ko": "삼수군", "cn": "三水郡" },
+    "Sangwon": { "name": "Sangwon County", "ko": "상원군", "cn": "祥原郡" },
+    "Sariwon City": { "name": "Sariwon City", "ko": "사리원시", "cn": "沙里院市" },
+    "Sepho": { "name": "Sepho County", "ko": "세포군", "cn": "洗浦郡" },
+    "Sinchon": { "name": "Sinchon County", "ko": "신천군", "cn": "信川郡" },
+    "Sindo": { "name": "Sindo County", "ko": "신도군", "cn": "薪島郡" },
+    "Sinhung": { "name": "Sinhung County", "ko": "신흥군", "cn": "新興郡" },
+    "Sinpho City": { "name": "Sinpho City", "ko": "신포시", "cn": "新浦市" },
+    "Sinuiju City": { "name": "Sinuiju City", "ko": "신의주시", "cn": "新義州市" },
+    "Sinwon": { "name": "Sinwon County", "ko": "신원군", "cn": "新院郡" },
+    "Sinyang": { "name": "Sinyang County", "ko": "신양군", "cn": "新陽郡" },
+    "Sonchon": { "name": "Sonchon County", "ko": "선천군", "cn": "宣川郡" },
+    "Songchon": { "name": "Songchon County", "ko": "성천군", "cn": "成川郡" },
+    "Songgan": { "name": "Songgan County", "ko": "성간군", "cn": "城干郡" },
+    "Songhwa": { "name": "Songhwa County", "ko": "송화군", "cn": "松禾郡" },
+    "Songrim City": { "name": "Songrim City", "ko": "송림시", "cn": "松林市", "hist_name": "Kyomipo Town", "hist_ko": "겸이포읍", "hist_cn": "兼二浦邑", "hist_end": [1947, 1, 1] },
+    "Suan": { "name": "Suan County", "ko": "수안군", "cn": "遂安郡" },
+    "Sudong": { "name": "Sudong District", "ko": "수동구", "cn": "水洞區" },
+    "Sukchon": { "name": "Sukchon County", "ko": "숙천군", "cn": "肅川郡" },
+    "Sunchon City": { "name": "Sunchon City", "ko": "순천시", "cn": "順川市" },
+    "Taean": { "name": "Taean District", "ko": "대안구역", "cn": "大安區域" },
+    "Taedong": { "name": "Taedong County", "ko": "대동군", "cn": "大同郡" },
+    "Taegwan": { "name": "Taegwan County", "ko": "대관군", "cn": "大館郡" },
+    "Taehung": { "name": "Taehung County", "ko": "대흥군", "cn": "大興郡" },
+    "Tanchon City": { "name": "Tanchon City", "ko": "단천시", "cn": "端川市" },
+    "Thaechon": { "name": "Thaechon County", "ko": "태천군", "cn": "泰川郡" },
+    "Thaethan": { "name": "Thaethan County", "ko": "태탄군", "cn": "苔灘郡" },
+    "Tokchon City": { "name": "Tokchon City", "ko": "덕천시", "cn": "德川市" },
+    "Toksong": { "name": "Toksong County", "ko": "덕성군", "cn": "德城郡" },
+    "Tongchang": { "name": "Tongchang County", "ko": "동창군", "cn": "東倉郡" },
+    "Tongrim": { "name": "Tongrim County", "ko": "동림군", "cn": "東林郡" },
+    "Tukjang": { "name": "Tukjang District", "ko": "득장지구", "cn": "得將地區" },
+    "Uiju": { "name": "Uiju County", "ko": "의주군", "cn": "義州郡" },
+    "Unchon": { "name": "Unchon County", "ko": "은천군", "cn": "銀泉郡" },
+    "Unjon": { "name": "Unjon County", "ko": "운전군", "cn": "雲田郡" },
+    "Unjong Dist.": { "name": "Unjong District", "ko": "은정구역", "cn": "恩情區域" },
+    "Unpha": { "name": "Unpha County", "ko": "은파군", "cn": "銀波郡" },
+    "Unryul": { "name": "Unryul County", "ko": "은률군", "cn": "殷栗郡" },
+    "Unsan|N": { "name": "Unsan County (North Pyongan)", "ko": "운산군", "cn": "雲山郡" },
+    "Unsan|S": { "name": "Unsan County (South Pyongan)", "ko": "은산군", "cn": "殷山郡" },
+    "Wonsan City": { "name": "Wonsan City", "ko": "원산시", "cn": "元山市" },
+    "Yangdok": { "name": "Yangdok County", "ko": "양덕군", "cn": "陽德郡" },
+    "Yodok": { "name": "Yodok County", "ko": "요덕군", "cn": "耀德郡" },
+    "Yonan": { "name": "Yonan County", "ko": "연안군", "cn": "延安郡" },
+    "Yonggwang": { "name": "Yonggwang County", "ko": "영광군", "cn": "榮光郡", "hist_name": "Oro County", "hist_ko": "오로군", "hist_cn": "五老郡", "hist_end": [1977, 1, 1] },
+    "Yonsa": { "name": "Yonsa County", "ko": "연사군", "cn": "延社郡" }
   }
 }

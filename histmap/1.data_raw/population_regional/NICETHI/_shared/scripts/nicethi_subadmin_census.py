@@ -945,11 +945,8 @@ class NicethiCensusReconciler:
         anchor_srcs[yr] = src
         continue
 
-      # Case B: total-only aggregate (colonial national total) -> distribute by fine_shares
+      # Case B: total-only aggregate (colonial national total) -> omit rather than distributing by fine_shares
       if "_total_" in tbl and len(tbl) == 1:
-        tot = tbl["_total_"]
-        anchors[yr] = {k: tot * fine_shares[k] for k in atomic_keys}
-        anchor_srcs[yr] = src
         continue
 
       # Case C: macro-region / historical-province map -> distribute each historical unit across its constituent atomic_keys
@@ -1158,21 +1155,9 @@ class NicethiCensusReconciler:
           out[m] += float(tbl[gk]) * (shares.get(m, 1.0) / max(1e-12, tot_s))
           assigned.add(m)
 
-    # If at least 50% of atomic units are covered, scale remaining missing units by shares from total
-    if len(assigned) >= max(1, len(atomic) // 2):
-      if len(assigned) < len(atomic):
-        # Use total of table to extrapolate remaining missing units proportionally
-        known_share = sum(shares.get(k, 1.0) for k in assigned)
-        known_pop = sum(out.values())
-        for k in atomic:
-          if k not in assigned:
-            out[k] = known_pop * (shares.get(k, 1.0) / max(1e-12, known_share))
+    # Return matched atomic units only without proportional synthesis of missing units
+    if assigned:
       return dict(out)
-
-    # Fallback: sum table total (if reasonable multi-unit national table) and split by shares
-    tot_tbl = sum(v for k, v in tbl.items() if k not in ("eritrea", "aseb"))
-    if tot_tbl > 0 and len(tbl) >= 3:
-      return {k: tot_tbl * shares[k] for k in atomic}
     return None
 
   def get_atomic_pop_at_year(self, arg0_iso, arg1_key, arg2_year):
@@ -1206,8 +1191,8 @@ class NicethiCensusReconciler:
           r = 0.012
       else:
         r = 0.012
-      dt = max(-45, arg2_year - y0)  # cap backward projection at 45y from first census
-      if arg2_year < y0 - 45:
+      dt = arg2_year - y0  # cap backward projection strictly at 15y from first census
+      if dt < -15:
         return None, None, None
       return max(0.0, p0 * math.exp(r * dt)), self.anchor_sources[iso].get(y0, "Colonial Census"), y0
 
@@ -1224,7 +1209,9 @@ class NicethiCensusReconciler:
           r = 0.022
       else:
         r = 0.022
-      dt = min(30, arg2_year - y1)
+      dt = arg2_year - y1
+      if dt > 15:
+        return None, None, None
       return max(0.0, p1 * math.exp(r * dt)), self.anchor_sources[iso].get(y1, "National Census"), y1
 
     # Bracket interpolation

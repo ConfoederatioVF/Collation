@@ -22,13 +22,25 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       /\bpaints a vivid picture\b/i,
       /\bsheds light on\b/i,
       /\brichest tapestry\b/i,
-      /\bnot only\b.{1,80}\bbut also\b/i
+      /\bnot only\b.{1,80}\bbut also\b/i,
+      /\bgroundbreaking\b/i,
+      /\bcutting-edge\b/i,
+      /\bstate-of-the-art\b/i,
+      /\bgame-?changing\b/i,
+      /\bunprecedented\b/i,
+      /\brobust(?:ness|ly)?\b/i,
+      /\bholistic\b/i,
+      /\bpivotal\b/i,
+      /\bleverage(?:s|d|ing)?\b/i,
+      /\bsynerg(?:y|ies|istic)\b/i
     ],
     BLOATED_TITLE_PAT: /^Demographic\s+Trajectory\s+of\b|^Studies\s+on\s+Population\s+across\b|Holocene\s+Archaeological\s+Substrata,\s*Non-Stationary\s+Mat[eé]rn\s+Kriging/i,
     DECORATOR_COLOUR_PAT: /\b(?:warm gold|emerald teal|muted slate|crisp azure|vibrant coral)\b/i,
+    EM_DASH_PAT: /\u2014|(?<!-)---(?!-)/,
     EUPHEMISM_PAT: /\b(?:Contemporary Warfare|Regional Unrest|Growth Hub|Demographic Powerhouse)\b/i,
     EXPLICIT_MONO_PAT: /\\texttt\s*\{|\\verb(?![A-Za-z])|<code>/gi,
     INLINE_BACKTICK_PAT: /`([^`\n]+)`/g,
+    INLINE_BOLD_PAT: /\*\*[^*\n]+\*\*|__[^_\n]+__|\\textbf\s*\{/g,
     INTERNAL_CIRC_PAT: /\b(?:histmap\/|population_Substrata|population_Velkscala)\b/,
     KNITR_INLINE_R_PAT: /`r\s+[^`\n]+`/g,
     MANUAL_PAGEBREAK_PAT: /\\(?:newpage|clearpage|pagebreak)\b/,
@@ -37,6 +49,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
     SCHEMA_LEAK_PAT: /\b(?:other_names|positive integer population series|JSON archive|Stadest[eé]r format)\b/,
     SNAKE_LEAK_PAT: /\b(?:sites_[A-Za-z0-9_]+|\d+\.[a-z]+_[a-z_]+)\b/,
     THE_PROJ_PAT: /\b[Tt]he\s+[A-Z]{4,12}\s+(?:synthesis|framework|model|paradigm|architecture)\b/,
+    UNNECESSARY_LATEX_PAT: /\\(?:textbf|texttt|textrm|textsf|underline)\s*\{|(?<!\$)\$\s*\d[\d.,]*\s*(?:%|km\^?2)?\s*\$(?!\$)/,
     UNPROMOTED_K_PAT: /(?<![A-Za-z0-9.,])\d+\.\d{3}\s*k\b/,
     US_ENGLISH_PATTERNS: [
       /\banalyz(?:e|ed|es|ing)\b/i,
@@ -44,9 +57,32 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       /\bstandardiz(?:e|ed|es|ing)\b/i,
       /\bnormaliz(?:e|ed|es|ing)\b/i,
       /\bsynchroniz(?:e|ed|es|ing)\b/i,
+      /\bcharacteriz(?:e|ed|es|ing)\b/i,
+      /\bcategoriz(?:e|ed|es|ing)\b/i,
+      /\bprioritiz(?:e|ed|es|ing)\b/i,
+      /\butiliz(?:e|ed|es|ing)\b/i,
+      /\bharmoniz(?:e|ed|es|ing)\b/i,
+      /\burbaniz(?:e|ed|es|ing|ation)\b/i,
+      /\bmoderniz(?:e|ed|es|ing|ation)\b/i,
+      /\brecogniz(?:e|ed|es|ing)\b/i,
+      /\borganiz(?:e|ed|es|ing|ation)\b/i,
+      /\bregionaliz(?:e|ed|es|ing)\b/i,
+      /\bcoloniz(?:e|ed|es|ing|ation)\b/i,
+      /\bindustrializ(?:e|ed|es|ing|ation)\b/i,
+      /\bmechaniz(?:e|ed|es|ing|ation)\b/i,
       /\bneighbor(?:s|ing|hood)?\b/i,
       /\bbehavior(?:s|al)?\b/i,
-      /\bfavor(?:s|ed|able)?\b/i
+      /\bfavor(?:s|ed|able)?\b/i,
+      /\bcolor(?:s|ed|ing)?\b/i,
+      /\blabor(?:s|ed|ing)?\b/i,
+      /\bcenter(?:s|ed)?\b/i,
+      /\bkilo?meter(?:s)?\b/i,
+      /\bdefense\b/i,
+      /\bhonor(?:s|ed)?\b/i,
+      /\bvigor(?:ous)?\b/i,
+      /\bmodel(?:ed|ing)\b/i,
+      /\blabel(?:ed|ing)\b/i,
+      /\blevel(?:ed|ing)\b/i
     ],
     VUE_ANGLE_PAT: /<[A-Za-z][^>\n]*>/g,
     WARN_PHRASES: [
@@ -200,6 +236,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 
       let in_code = false;
       let in_display_math = false;
+      let bullet_run = 0;
       let current_h1 = null;
       let body_start = yaml_end_idx + (yaml_end_idx > 0 ? 1 : 0);
 
@@ -210,7 +247,19 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 
         if (stripped.startsWith("```")) {
           in_code = !in_code;
+          bullet_run = 0;
           continue;
+        }
+
+        if (!in_code && !in_display_math) {
+          let is_bullet = /^\s*(?:[-*+]|\d+\.)\s+/.test(raw_line);
+          if (is_bullet && current_h1 !== "sources" && current_h1 !== "footnotes") {
+            bullet_run++;
+            if (bullet_run === 6)
+              errors.push(`Line ${line_no}: Excessive consecutive bullet list (>= 6 items); recast enumerations into flowing academic prose.`);
+          } else if (stripped) {
+            bullet_run = 0;
+          }
         }
 
         if (in_code) {
@@ -278,6 +327,15 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           warnings.push(`Line ${line_no}: Manual LaTeX page break (\`\\newpage\`/\`\\clearpage\`) in prose risks excessive PDF page deadspace.`);
 
         this.checkNoMonospace(line_no, raw_line, errors, warnings, legacy_baseline);
+        let raw_no_html_url = raw_line.replace(/<!--.*?-->|https?:\/\/\S+|<https?:\/\/[^>]+>/g, " ");
+        if (!/^---+$/.test(stripped) && !stripped.startsWith("|")) {
+          if (this.EM_DASH_PAT.test(raw_no_html_url))
+            errors.push(`Line ${line_no}: Forbidden em dash (\`—\` / \`---\`) in prose; use comma, colon, semicolon or parentheses.`);
+          if (this.INLINE_BOLD_PAT.test(raw_no_html_url))
+            errors.push(`Line ${line_no}: Forbidden inline bold formatting outside headings/tables.`);
+        }
+        if (this.UNNECESSARY_LATEX_PAT.test(raw_no_html_url))
+          errors.push(`Line ${line_no}: Unnecessary inline LaTeX text/number formatting in prose; write plain prose text/Unicode.`);
         let raw_no_code = raw_line.replace(/`[^`]+`|<!--.*?-->|<https?:\/\/[^>]+>/g, " ").replace(this.SAFE_HTML_TAG_PAT, " ");
         let vm = null;
         this.VUE_ANGLE_PAT.lastIndex = 0;

@@ -424,7 +424,7 @@ def generate_chapter_figures(mod, ctx_vecs, krig_diag):
     fig.legend(handles=leg_h, loc="lower center", ncol=ncol, fontsize=7.0, frameon=True, bbox_to_anchor=(0.5, 0.01))
     fig.subplots_adjust(bottom=0.17 if len(leg_h) > 4 else 0.12, top=0.92, left=0.03, right=0.97)
   else:
-    fig.tight_layout()
+    fig.tight_layout(rect=[0, 0, 1, 0.94])
   vpu.save_viscount_figure(fig, fig_dir / f"fig1_{stem}_spatial.png", dpi=300, arg3_options={"verify_layout": True, "strict_layout": False})
 
   # --- FIG 2: Population Trajectory & Sub-Regional Composition ---

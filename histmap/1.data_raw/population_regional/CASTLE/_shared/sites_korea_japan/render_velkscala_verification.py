@@ -4,6 +4,8 @@ total and rural population rasters across four canonical epochs (2000 BCE - 2025
 
 import json
 import os
+import pathlib
+import sys
 import numpy as np
 from PIL import Image
 import matplotlib
@@ -12,6 +14,11 @@ import matplotlib.pyplot as plt
 import matplotlib.colors as mcolors
 import matplotlib.ticker as mticker
 from matplotlib.collections import LineCollection
+
+_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[2] / "_shared")
+if _SHARED_DIR not in sys.path:
+  sys.path.insert(0, _SHARED_DIR)
+import viscount_plot_utils as vpu
 
 
 SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
@@ -170,7 +177,7 @@ def main():
   )
   fig.subplots_adjust(left=0.055, right=0.955, top=0.935, bottom=0.055, wspace=0.22, hspace=0.22)
   os.makedirs(os.path.dirname(OUT_PNG), exist_ok=True)
-  fig.savefig(OUT_PNG, dpi=300)
+  vpu.save_viscount_figure(fig, OUT_PNG, dpi=300, strict_layout=True)
   plt.close(fig)
   print(f"Saved {OUT_PNG} ({os.path.getsize(OUT_PNG)} bytes)")
 

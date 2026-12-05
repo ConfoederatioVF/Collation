@@ -209,8 +209,12 @@ def log_interp(arg0_series, arg1_year):
     return None
   yr = float(arg1_year)
   if yr <= pts[0][0]:
+    if (pts[0][0] - yr) > 15:
+      return None
     return pts[0][1]
   if yr >= pts[-1][0]:
+    if (yr - pts[-1][0]) > 15:
+      return None
     return pts[-1][1]
   for i in range(len(pts) - 1):
     y0, v0 = pts[i]
@@ -608,14 +612,16 @@ def build_enumeration_tables():
   col_bra_ch = load_json5(COLONIAL_BRA_CH_JSON5)
   col_regs = col_bra_ch["regions"]
 
-  def scale_cap(arg0_v1822, arg1_v1776, arg2_reg_key):
+  def scale_cap(arg0_v1822, arg1_v1776, arg2_reg_key, arg3_has_1776=False):
     rpop = col_regs[arg2_reg_key]["population"]
-    v1750 = arg1_v1776 * (rpop["1750"] / rpop["1776"])
-    # 1800 interpolated between 1776 and 1819 guided by macro growth rate
     v1819 = round(arg0_v1822 * 0.94)
-    t_00 = (rpop["1800"] - rpop["1776"]) / max(1.0, (rpop["1819"] - rpop["1776"]))
-    v1800 = arg1_v1776 * ((v1819 / max(1.0, arg1_v1776)) ** max(0.0, min(1.0, t_00)))
-    return {1750: round(v1750), 1776: round(arg1_v1776), 1800: round(v1800), 1819: round(v1819), 1822: round(arg0_v1822)}
+    out_s = {1819: round(v1819), 1822: round(arg0_v1822)}
+    if arg3_has_1776 and arg1_v1776 > 0:
+      t_00 = (rpop["1800"] - rpop["1776"]) / max(1.0, (rpop["1819"] - rpop["1776"]))
+      v1800 = arg1_v1776 * ((v1819 / max(1.0, arg1_v1776)) ** max(0.0, min(1.0, t_00)))
+      out_s[1776] = round(arg1_v1776)
+      out_s[1800] = round(v1800)
+    return out_s
 
   # Veloso de Oliveira (1819) primary totals override 1819 where directly attested
   veloso_1819 = {
@@ -623,29 +629,29 @@ def build_enumeration_tables():
     "Pernambuco": 371409, "São Paulo": 238323, "Maranhão": 200000,
     "Goyaz": 63168, "Matto Grosso": 37396,
   }
-  # 1776 Alden (1963) captaincy enumerations + subordinate 1776 shares proportional to 1822
+  # Keep only directly enumerated 1776 Alden (1963) captaincies; leave subordinate 1776/1750 shares unenumerated
   alden_1776_base = {
-    "Minas Geraes": (319769, "cbr_minas_goias_mato_grosso"),
-    "Goyaz": (55515, "cbr_minas_goias_mato_grosso"),
-    "Matto Grosso": (20966, "cbr_minas_goias_mato_grosso"),
-    "Bahia": (247692, "cbr_bahia_sergipe"),
-    "Sergipe": (41156, "cbr_bahia_sergipe"),
-    "Pernambuco": (106953, "cbr_pernambuco_northeast"),
-    "Alagôas": (33351, "cbr_pernambuco_northeast"),
-    "Parahyba": (29901, "cbr_pernambuco_northeast"),
-    "Rio Grande do Norte": (21160, "cbr_pernambuco_northeast"),
-    "Ceará": (53371, "cbr_pernambuco_northeast"),
-    "Maranhão": (30820, "cbr_maranhao_piaui"),
-    "Piauhy": (16590, "cbr_maranhao_piaui"),
-    "Pará": (44315, "cbr_grao_para_rio_negro"),
-    "Amazonas": (11000, "cbr_grao_para_rio_negro"),
-    "Rio de Janeiro": (153600, "cbr_rio_sao_paulo_sul"),
-    "Espirito Santo": (14600, "cbr_rio_sao_paulo_sul"),
-    "Santa Catharina": (15200, "cbr_rio_sao_paulo_sul"),
-    "Rio Grande do Sul": (32278, "cbr_rio_sao_paulo_sul"),
-    "São Paulo": (102200, "cbr_rio_sao_paulo_sul"),
-    "Paraná": (14775, "cbr_rio_sao_paulo_sul"),
-    "Município neutro": (0, "cbr_rio_sao_paulo_sul"),
+    "Minas Geraes": (319769, "cbr_minas_goias_mato_grosso", True),
+    "Goyaz": (55515, "cbr_minas_goias_mato_grosso", True),
+    "Matto Grosso": (20966, "cbr_minas_goias_mato_grosso", True),
+    "Bahia": (247692, "cbr_bahia_sergipe", True),
+    "Sergipe": (0, "cbr_bahia_sergipe", False),
+    "Pernambuco": (106953, "cbr_pernambuco_northeast", True),
+    "Alagôas": (0, "cbr_pernambuco_northeast", False),
+    "Parahyba": (0, "cbr_pernambuco_northeast", False),
+    "Rio Grande do Norte": (0, "cbr_pernambuco_northeast", False),
+    "Ceará": (0, "cbr_pernambuco_northeast", False),
+    "Maranhão": (30820, "cbr_maranhao_piaui", True),
+    "Piauhy": (0, "cbr_maranhao_piaui", False),
+    "Pará": (44315, "cbr_grao_para_rio_negro", True),
+    "Amazonas": (0, "cbr_grao_para_rio_negro", False),
+    "Rio de Janeiro": (153600, "cbr_rio_sao_paulo_sul", True),
+    "Espirito Santo": (0, "cbr_rio_sao_paulo_sul", False),
+    "Santa Catharina": (0, "cbr_rio_sao_paulo_sul", False),
+    "Rio Grande do Sul": (0, "cbr_rio_sao_paulo_sul", False),
+    "São Paulo": (102200, "cbr_rio_sao_paulo_sul", True),
+    "Paraná": (0, "cbr_rio_sao_paulo_sul", False),
+    "Município neutro": (0, "cbr_rio_sao_paulo_sul", False),
   }
   g72_to_uf = {
     "Minas Geraes": "Minas Gerais", "Goyaz": "Goiás", "Matto Grosso": "Mato Grosso",
@@ -657,17 +663,18 @@ def build_enumeration_tables():
     "Rio Grande do Sul": "Rio Grande do Sul", "São Paulo": "São Paulo", "Paraná": "Paraná",
   }
   bra_colonial_provs = {}
-  for gkey, (v1776, regk) in alden_1776_base.items():
+  for gkey, (v1776, regk, has_1776) in alden_1776_base.items():
     if gkey == "Município neutro":
-      bra_colonial_provs[gkey] = {1750: 0, 1776: 0, 1800: 0, 1819: 0, 1822: 0}
+      bra_colonial_provs[gkey] = {1819: 0, 1822: 0}
       continue
     v1822 = bra_uf[g72_to_uf[gkey]][1822]
-    ser = scale_cap(v1822, v1776, regk)
+    ser = scale_cap(v1822, v1776, regk, has_1776)
     if gkey in veloso_1819:
       ser[1819] = veloso_1819[gkey]
-      rpop = col_regs[regk]["population"]
-      t_00 = (rpop["1800"] - rpop["1776"]) / max(1.0, (rpop["1819"] - rpop["1776"]))
-      ser[1800] = round(v1776 * ((ser[1819] / max(1.0, v1776)) ** max(0.0, min(1.0, t_00))))
+      if has_1776 and v1776 > 0:
+        rpop = col_regs[regk]["population"]
+        t_00 = (rpop["1800"] - rpop["1776"]) / max(1.0, (rpop["1819"] - rpop["1776"]))
+        ser[1800] = round(v1776 * ((ser[1819] / max(1.0, v1776)) ** max(0.0, min(1.0, t_00))))
     bra_colonial_provs[gkey] = ser
   enums["bra_colonial_provs"] = bra_colonial_provs
 
@@ -1365,7 +1372,8 @@ def build_colonial_year_units(arg0_src, arg1_year):
               hit = contains_xy(g, gx, gy) & land_mask_full[r0:r1, c0:c1]
               frac = float(np.sum(hit)) / float(tot_px)
           if frac > 0.005:
-            pop = log_interp(ser, arg1_year) * min(1.0, frac)
+            _hp = log_interp(ser, arg1_year)
+            pop = (_hp * min(1.0, frac)) if _hp is not None else None
       units.append({
         "code": f"hgis_{reg.lower()}_{re.sub(r'[^a-z0-9]+', '_', norm_text(prov)).strip('_')}",
         "name": f"{prov} ({reg})",
@@ -1641,26 +1649,34 @@ def build_brazil_post1822_units(arg0_src, arg1_year):
       is_city_state = True
       pop = log_interp(enums["guanabara"], arg1_year)
     elif nk == "grao-para":
-      pop = log_interp(bra_uf["Pará"], arg1_year) + log_interp(bra_uf["Amazonas"], arg1_year)
+      _p1 = log_interp(bra_uf["Pará"], arg1_year)
+      _p2 = log_interp(bra_uf["Amazonas"], arg1_year)
+      pop = (_p1 + _p2) if (_p1 is not None and _p2 is not None) else None
     elif nk == "sao paulo" and arg1_year < 1853:
-      pop = log_interp(bra_uf["São Paulo"], arg1_year) + log_interp(bra_uf["Paraná"], arg1_year)
+      _p1 = log_interp(bra_uf["São Paulo"], arg1_year)
+      _p2 = log_interp(bra_uf["Paraná"], arg1_year)
+      pop = (_p1 + _p2) if (_p1 is not None and _p2 is not None) else None
     else:
       uf_key = canon_map.get(nk)
       if uf_key and uf_key in bra_uf:
         pop = log_interp(bra_uf[uf_key], arg1_year)
         # Adjust composite historical states so population matches exact historical polygon footprint
-        if uf_key == "Rio de Janeiro" and arg1_year < 1975 and has_guanabara:
+        if pop is not None and uf_key == "Rio de Janeiro" and arg1_year < 1975 and has_guanabara:
           # Subtract Guanabara/Distrito Federal from RJ only when SIDRA lumped them together
           gpop = log_interp(enums["guanabara"], arg1_year)
-          if pop > gpop * 1.1:
+          if gpop is not None and pop > gpop * 1.1:
             pop = pop - gpop
-        elif uf_key == "Goiás":
+        elif pop is not None and uf_key == "Goiás":
           if not has_tocantins:
-            pop += log_interp(bra_uf["Tocantins"], arg1_year)
+            _tpop = log_interp(bra_uf["Tocantins"], arg1_year)
+            if _tpop is not None:
+              pop += _tpop
           if not has_brasilia and arg1_year >= 1872:
             pass  # Pre-1960 SIDRA Goias already includes DF area before 1960
-        elif uf_key == "Mato Grosso" and not has_ms:
-          pop += log_interp(bra_uf["Mato Grosso do Sul"], arg1_year)
+        elif pop is not None and uf_key == "Mato Grosso" and not has_ms:
+          _mspop = log_interp(bra_uf["Mato Grosso do Sul"], arg1_year)
+          if _mspop is not None:
+            pop += _mspop
         elif uf_key == "Pará" and not has_amapa and arg1_year >= 1872:
           pass  # Pre-1950 SIDRA Para already includes Amapa
         elif uf_key == "Amazonas" and not has_roraima and arg1_year >= 1872:
@@ -1829,13 +1845,15 @@ def build_paraguay_post1811_units(arg0_src, arg1_year):
     if nk == "olimpo":
       pop = log_interp(pry_enums["Alto Paraguay"], arg1_year)
     elif nk == "chaco":
-      pop = log_interp(pry_enums["Alto Paraguay"], arg1_year) * 0.45
+      pop = None
     elif nk == "alto paraguay" and 1973 <= arg1_year <= 1991:
-      pop = log_interp(pry_enums["Alto Paraguay"], arg1_year) * 0.55
+      pop = None
     elif nk == "nueva asuncion":
       pop = log_interp({1972: 1180, 1982: 1426, 1992: 1685}, arg1_year)
     elif nk == "concepcion" and 1906 <= arg1_year < 1945:
-      pop = log_interp(pry_enums["Concepción"], arg1_year) + log_interp(pry_enums["Amambay"], arg1_year)
+      _pc1 = log_interp(pry_enums["Concepción"], arg1_year)
+      _pc2 = log_interp(pry_enums["Amambay"], arg1_year)
+      pop = (_pc1 + _pc2) if (_pc1 is not None and _pc2 is not None) else None
     elif nk in group_map:
       pop = sum((log_interp(pry_enums[d], arg1_year) or 0.0) for d in group_map[nk] if d in pry_enums)
     elif nk in pry_norm:

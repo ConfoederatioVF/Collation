@@ -49,6 +49,7 @@ sys.path.insert(0, SHARED_UTILS_DIR)
 sys.path.insert(0, SCRIPT_DIR)
 
 import viscount_subadmin_utils as vsu
+import viscount_plot_utils as vpu
 from nicethi_subadmin_census import NicethiCensusReconciler, _alias_key, norm_key, norm_str
 
 NI_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/NICETHI")
@@ -1033,7 +1034,7 @@ def _build_eth_eri_units(arg0_yr, arg1_src):
           frac_kept = max(0.05, float(g_diff.area) / max(1e-9, float(g.area)))
           sh = sh * frac_kept
           g_use = g_diff
-      pop_u = round(tot_eth * sh, 2) if tot_eth is not None else None
+      pop_u = round(tot_eth * sh, 2) if (tot_eth is not None and yr >= 1978 and not (is_aoi and nm in ("Hararghe Province", "Bale Province"))) else None
       out.append({
         "code": f"ETH_{yr}_{i:02d}", "name": nm, "country": "ETH",
         "geometry": g_use, "source": psrc or f"Imperial_Derg_Ethiopia_{yr}", "source_year": psy or yr,
@@ -2495,6 +2496,7 @@ def render_nicethi_qa_visual(arg0_yr, arg1_png_path, arg2_meta_path, arg3_out_pn
   import matplotlib
   matplotlib.use("Agg")
   import matplotlib.pyplot as plt
+  plt.rcdefaults()
   from mpl_toolkits.axes_grid1.inset_locator import inset_axes
   from scipy import ndimage
 
@@ -2663,8 +2665,9 @@ def render_nicethi_qa_visual(arg0_yr, arg1_png_path, arg2_meta_path, arg3_out_pn
 
   src_lbl = ", ".join(meta.get("sources", []))[:95]
   fig.suptitle(f"NICETHI | {arg0_yr} | Sources: {src_lbl}", fontsize=9.5)
-  plt.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
+  plt.tight_layout(rect=[0.0, 0.0, 1.0, 0.94])
   os.makedirs(os.path.dirname(arg3_out_png), exist_ok=True)
+  vpu.verify_panel_bounds_and_overlaps(fig, os.path.basename(arg3_out_png), {"strict": False})
   fig.savefig(arg3_out_png, bbox_inches="tight", pad_inches=0.12)
   plt.close(fig)
   return arg3_out_png

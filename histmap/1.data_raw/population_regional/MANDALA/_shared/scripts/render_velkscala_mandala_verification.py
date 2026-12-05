@@ -3,7 +3,13 @@ rasters across MANDALA: -2000BC, 1000AD, 1600AD, 1950AD) for Gatekeeper E2 visua
 
 import json
 import os
+import pathlib
 import sys
+
+_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[2] / "_shared")
+if _SHARED_DIR not in sys.path:
+  sys.path.insert(0, _SHARED_DIR)
+import viscount_plot_utils as vpu
 
 import matplotlib
 matplotlib.use("Agg")
@@ -113,9 +119,9 @@ def main():
     ax.set_title(f"{title} | Sum={fmt_pop(tot)}")
 
   fig.suptitle("MANDALA (South-East Asia Excl. West New Guinea): Velkscala End-to-End Reconciliation Verification", fontsize=12, fontweight="bold")
-  fig.tight_layout(rect=[0, 0, 1, 0.96])
+  fig.tight_layout(rect=[0, 0, 1, 0.94])
   os.makedirs(os.path.dirname(OUT_PNG), exist_ok=True)
-  fig.savefig(OUT_PNG, dpi=300)
+  vpu.save_viscount_figure(fig, OUT_PNG, dpi=300, strict_layout=True)
   plt.close(fig)
   print("Saved:", OUT_PNG)
 

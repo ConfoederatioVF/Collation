@@ -873,6 +873,16 @@
     static async processRasters (arg0_options) {
       //Convert from parameters
       let options = (arg0_options) ? arg0_options : {};
+
+      //Clear cached Viscount/Stadestér spatial masks so rebuilt subadmin/areal masks take effect immediately
+      global._cached_stadester_viscount_masks = null;
+      global._cached_stadester_viscount_owner_z_grid = null;
+      global._cached_stadester_areal_mask_map = null;
+      global._cached_stadester_areal_mask_year = null;
+      global._cached_stadester_compact_mask = null;
+      global._cached_stadester_compact_by_sig = null;
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+        global.ViscountSubadminScaler.clearCaches();
       
       //Initialise options
       if (!options.exclude) {

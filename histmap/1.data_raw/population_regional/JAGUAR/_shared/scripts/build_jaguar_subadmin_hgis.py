@@ -201,9 +201,13 @@ def log_interp(arg0_series, arg1_year):
   if not pts:
     return None
   yr = float(arg1_year)
-  if yr <= pts[0][0]:
+  if yr < pts[0][0]:
+    if (pts[0][0] - yr) > 15:
+      return None
     return float(pts[0][1])
-  if yr >= pts[-1][0]:
+  if yr > pts[-1][0]:
+    if (yr - pts[-1][0]) > 15:
+      return None
     return float(pts[-1][1])
   for i in range(len(pts) - 1):
     y0, v0 = pts[i]

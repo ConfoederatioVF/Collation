@@ -2,6 +2,11 @@
 let fs = global.fs || require("fs");
 let path = global.path || require("path");
 let { PNG } = global.pngjs || require("pngjs");
+if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
+  try {
+    require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js"));
+  } catch (e) {}
+}
 
 //Initialise functions
 {
@@ -84,6 +89,7 @@ let { PNG } = global.pngjs || require("pngjs");
         if (!fs.existsSync(png_p) || !fs.existsSync(meta_p)) return null;
         let meta = JSON.parse(fs.readFileSync(meta_p, "utf8"));
         let png = PNG.sync.read(fs.readFileSync(png_p));
+        let is_rgb24 = (meta.encoding === "rgb24_big_endian" || meta.id_encoding === "rgb24_big_endian" || meta.schema_version === "3.0_attested_subadmin");
         let u_list = Array.isArray(meta.units) ? meta.units : [];
         let unit_id = new Int32Array(n_valid);
         let unit_pixels = new Map();
@@ -96,7 +102,9 @@ let { PNG } = global.pngjs || require("pngjs");
           let p4 = valid_indices[v]*4;
 
           if (png.data[p4 + 3] === 0) continue;
-          let uid = (png.data[p4] << 8) | png.data[p4 + 1];
+          let uid = is_rgb24 ?
+            ((png.data[p4] << 16) | (png.data[p4 + 1] << 8) | png.data[p4 + 2]) :
+            ((png.data[p4] << 8) | png.data[p4 + 1]);
 
           if (uid > 0 && units_by_id.has(uid)) {
             unit_id[v] = uid;
@@ -202,17 +210,12 @@ let { PNG } = global.pngjs || require("pngjs");
           unit_base_sum.set(arg1_uid, b_sum);
           unit_active.push(arg1_uid);
 
-          let pts = Array.isArray(u_meta.series) ? u_meta.series : [];
-          let is_dc = Boolean(u_meta.is_direct_census);
+          if (snap_yr !== yr) return;
+          if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
+          if (u_meta.population === null || u_meta.population === undefined) return;
+          let t_val = Number(u_meta.population);
 
-          if (!is_dc || pts.length === 0) return;
-          let y_min = Number(pts[0][0]);
-          let y_max = Number(pts[pts.length - 1][0]);
-
-          if (yr < y_min - 15 || yr > y_max + 15) return;
-          let t_val = global.JaguarSubadminDasymetric.interpolateSubadminSeries(pts, yr);
-
-          if (!(t_val > 0)) return;
+          if (!Number.isFinite(t_val) || t_val <= 0) return;
           unit_interp_val.set(arg1_uid, t_val);
 
           let sig = `${u_meta.country || "X"}|${Math.round(t_val)}`;

@@ -2,8 +2,12 @@
   // Curated historical metadata, scholarly citations, sovereignty rules, and authentic period endonyms for QUIPU
   sources: {
     ohm_inca: "OpenHistoricalMap Contributors (Inca Empire Tawantinsuyu vector tessellation); Rowe 1946; Julien 2000; D'Altroy 2015",
+    ohm_preinca: "OpenHistoricalMap Contributors (Pre-Inca Andean Polities vector tessellation); Kolata 1993; Schreiber 1992; Moseley 1990",
+    ohm_colonial: "OpenHistoricalMap Contributors (Spanish Colonial South America Subnational Boundaries 1525–1701); Haring 1947",
     plate_1600: "Spanish Colonial Audiencias y Gobernaciones de Sudamérica (c. 1600) vectorised historical plate; Haring 1947",
     hgis_indias: "Stangl, Werner (2020), HGIS de las Indias: Historical GIS of the Spanish Americas (1701–1808), Harvard Dataverse doi:10.7910/DVN/29XTPY",
+    hgis_demografia: "Stangl, Werner (2020), HGIS de las Indias: Demografía Territorios (1701–1808), Harvard Dataverse doi:10.7910/DVN/29XTPY",
+    muisca_hgis: "Langebaek, Carl Henrik (1987), Mercados, poblamiento e integración étnica entre los muiscas; Stangl, Werner (2020), HGIS de las Indias",
     plate_1821_arg: "United Provinces of the Río de la Plata Provincial Boundaries (c. 1821) vectorised historical plate; Segreti 1991",
     plate_1824_gc: "Republic of Colombia (Gran Colombia) Departmental Law of 25 June 1824 vectorised historical plate; Bushnell 1970",
     ohm_post: "OpenHistoricalMap Contributors (Post-Independence South American Subnational Boundaries)",
@@ -235,7 +239,7 @@
     }
   },
 
-  // HGIS de las Indias entities excluded (JAGUAR Panama/Trinidad & pure PRETA Paraguay/Brazil/Moxos/Chiquitos/Santa Cruz/Lamas)
+  // HGIS de las Indias entities excluded (JAGUAR Panama/Trinidad & pure PRETA Paraguay/Brazil/Moxos/Chiquitos/Santa Cruz/Paititi/Maynas/Chaco Boreal/Jaén/Quijos)
   hgis_excluded_entities: [
     "PRNGPA00", "PRNGDA00", "PRNGVE00", "JUNGPANA", "JUNGPAPA", "JUNGPAPB",
     "PTNGPACH", "PTNGPANA", "PTNGPASA",
@@ -246,6 +250,9 @@
     "PTRPPACO", "PTRPPACU", "PTRPPAFR", "PTRPPAPI", "PTRPPARG", "PMRPBACP",
     "JUCCCBCH", "JUCCCBMO", "MICCCBMO", "MICCCBBA", "JUCCCBSC", "PRCCCBSC",
     "MICCCBCG", "MICCCBPA", "MICCCBYU",
+    "FRCCCHGU", "FRCCLPBO", "FRPAXXXX", "FRPAPJXX", "FRPAPSXX", "FRRPCHBO",
+    "PRQUMA00", "CGQUMA00", "MIQUMABO", "MIQUMANA", "MIQUMAOM",
+    "PRQUJA00", "PTQUJAJA", "PRQUQJ00", "PTQUQJQJ", "JUQUMCMC", "FRQUMCHU", "FRQUJIXX",
     "PTPETRLA", "PTPETRMO", "MIPETRHY", "PTQUJASA"
   ],
 
@@ -1094,5 +1101,72 @@
     "juan fernandez",
     "islas malvinas",
     "malvinas"
-  ]
+  ],
+
+  // Pre-Inca polities (1000–1538 AD) anchored to active atlas_defacto states
+  pre_inca_polities: {
+    "Tiahuanaco": {
+      name: "Tiwanaku Heartland",
+      endonym: "Tiwanaku",
+      t_start: [400, 1, 1],
+      t_end: [1001, 1, 1],
+      state_id: 1585
+    },
+    "Wari": {
+      name: "Wari Heartland",
+      endonym: "Wari",
+      t_start: [500, 1, 1],
+      t_end: [1101, 1, 1],
+      state_id: 1910
+    },
+    "Chimor": {
+      name: "Chimú Kingdom",
+      endonym: "Chimor",
+      t_start: [1000, 1, 1],
+      t_end: [1439, 1, 1],
+      state_id: 2117
+    }
+  },
+
+  // Colonial L2 divisions (1542–1701) attested in OHM regional datasets
+  ohm_colonial_l2: {
+    "Caracas": { name: "Province of Caracas", endonym: "Provincia de Caracas", start: [1542, 11, 20], end: [1701, 1, 1], island: false },
+    "Cumana": { name: "Province of Cumaná", endonym: "Provincia de Cumaná", start: [1542, 11, 20], end: [1701, 1, 1], island: false },
+    "Margarita": { name: "Province of Margarita", endonym: "Gobernación de Margarita", start: [1542, 11, 20], end: [1701, 1, 1], island: true },
+    "La Grita": { name: "Governorate of La Grita", endonym: "Gobernación de La Grita", start: [1576, 1, 1], end: [1607, 1, 1], island: false },
+    "Mérida": { name: "Corregimiento of Mérida", endonym: "Corregimiento de Mérida", start: [1607, 1, 1], end: [1676, 1, 1], island: false },
+    "Maracaibo": { name: "Governorate of Maracaibo", endonym: "Gobernación de Maracaibo", start: [1676, 1, 1], end: [1701, 1, 1], island: false },
+    "Guayana": { name: "Governorate of Guayana", endonym: "Gobernación de Guayana", start: [1585, 1, 1], end: [1596, 1, 1], island: false },
+    "Arequipa": { name: "Corregimiento of Arequipa", endonym: "Corregimiento de Arequipa", start: [1548, 1, 1], end: [1701, 1, 1], island: false },
+    "La Paz": { name: "Corregimiento of La Paz", endonym: "Corregimiento de La Paz", start: [1548, 1, 1], end: [1701, 1, 1], island: false },
+    "Santiago": { name: "Corregimiento of Santiago", endonym: "Corregimiento de Santiago", start: [1542, 11, 20], end: [1701, 1, 1], island: false },
+    "La Serena": { name: "Corregimiento of La Serena", endonym: "Corregimiento de La Serena", start: [1544, 1, 1], end: [1700, 1, 1], island: false },
+    "Coquimbo": { name: "Corregimiento of Coquimbo", endonym: "Corregimiento de Coquimbo", start: [1700, 1, 1], end: [1701, 1, 1], island: false },
+    "Gobernación de Chiloé": { name: "Governorate of Chiloé", endonym: "Gobernación de Chiloé", start: [1567, 1, 1], end: [1701, 1, 1], island: true }
+  },
+
+  // South American HGIS de las Indias frontier territories restored for 1701–1825 coverage (pure PRETA Paititi/Chaco Boreal/Quijos excluded)
+  hgis_frontier_entities: {
+    "FRCHBMBM": ["Araucanía Frontier", "Frontera de Arauco"],
+    "FRCEXXXX": ["Southern Pampas and Patagonia Frontier", "Frontera del Sur (Pampas y Patagonia)"],
+    "FRCEPAXX": ["Southern Pampas and Patagonia Frontier", "Frontera del Sur (Pampas y Patagonia)"],
+    "FRRPCHGU": ["Gran Chaco Frontier (Southern)", "Frontera del Gran Chaco (Sur)"],
+    "FRRPCHLL": ["Gran Chaco Frontier (Western)", "Frontera del Gran Chaco (Llanos)"],
+    "FREDCAXX": ["País de la Canela (Napo–Caquetá)", "País de la Canela (Napo y Caquetá)"],
+    "FREDBPXX": ["País de la Canela (Lower Putumayo)", "País de la Canela (Bajo Putumayo)"],
+    "FRNGEDLL": ["Eastern Llanos (El Dorado Frontier)", "Frontera de los Llanos Orientales"],
+    "FRVEGUCA": ["Caroní–Guayana Frontier", "Frontera de Guayana (Caroní)"],
+    "FRVEGULP": ["Upper Orinoco–Guayana Frontier", "Frontera del Alto Orinoco y Guayana"],
+    "FRVEGUPA": ["Paria Frontier", "Frontera de Paria"],
+    "FRNGMOXX": ["Motilones Frontier", "Frontera de los Motilones"],
+    "FRNGSMAR": ["Sierra Nevada–Arhuaco Frontier", "Frontera de la Sierra Nevada"],
+    "FRNGSMCH": ["Chimila Frontier (Santa Marta)", "Frontera Chimila (Santa Marta)"],
+    "FRNGSMGU": ["Guajira Frontier", "Frontera de La Guajira"]
+  },
+
+  // Falkland Islands ADM1 split across Falkland Sound (1800–2026)
+  falkland_divisions: {
+    "east_falkland": { name: "East Falkland", endonym: "Isla Soledad", lon_min: -59.22, lon_max: -57.0 },
+    "west_falkland": { name: "West Falkland", endonym: "Gran Malvina", lon_min: -62.0, lon_max: -59.22 }
+  }
 }

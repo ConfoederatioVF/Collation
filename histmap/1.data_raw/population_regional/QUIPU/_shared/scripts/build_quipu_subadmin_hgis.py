@@ -363,13 +363,13 @@ def interpolate_series(arg0_series, arg1_year, arg2_allow_extrap=True):
     return clean[arg1_year], arg1_year
   ys = sorted(clean.keys())
   if arg1_year < ys[0]:
-    if not arg2_allow_extrap:
+    if not arg2_allow_extrap or (ys[0] - arg1_year) > 15:
       return None, None
     return clean[ys[0]], ys[0]
   if arg1_year > ys[-1]:
-    if not arg2_allow_extrap:
+    if not arg2_allow_extrap or (arg1_year - ys[-1]) > 15:
       return None, None
-    if len(ys) >= 2 and clean[ys[-2]] > 0 and clean[ys[-1]] > 0 and (arg1_year - ys[-1]) <= 20:
+    if len(ys) >= 2 and clean[ys[-2]] > 0 and clean[ys[-1]] > 0 and (arg1_year - ys[-1]) <= 15:
       r = math.log(clean[ys[-1]] / clean[ys[-2]]) / max(1, ys[-1] - ys[-2])
       r = max(-0.03, min(0.04, r))
       return clean[ys[-1]] * math.exp(r * (arg1_year - ys[-1])), ys[-1]
@@ -921,12 +921,8 @@ def build_colonial_1600_units(arg0_store):
   )
   # Attach contemporaneous late-16th/early-17th-century colonial estimates (Cook 1981 / Toledo Visita / Rosenblat)
   pop_1600 = {
-    "gobernacion de venezuela y nueva andalucia": (118500, "colonial_caracas_venezuela_1600_est", 1600),
-    "real audiencia de santa fe de bogota": (645200, "new_granada_colmenares_1600_est", 1600),
-    "real audiencia de quito": (418600, "audiencia_quito_phelan_1600_est", 1600),
     "real audiencia de lima": (782400, "toledo_visita_cook_1570_1600", 1575),
     "real audiencia de charcas": (542800, "toledo_visita_charcas_1570_1600", 1575),
-    "reino de chile": (184300, "chile_carmagnani_1600_est", 1600),
   }
   for u in units:
     nk = norm_key(u.get("name", ""))
@@ -959,8 +955,6 @@ def lookup_hgis_colonial_pop(arg0_store, arg1_year, arg2_reg, arg3_level_name, a
   if arg1_year >= 1785 and arg2_reg == "CHA":
     if nk == "puno":
       return 156000, "charcas_puno_1796", 1796
-    if nk == "la paz":
-      return 225000, "charcas_viedma_est", 1796
     if nk == "cochabamba":
       return 190000, "viedma_1793", 1793
     if nk == "potosi":
@@ -975,13 +969,9 @@ def lookup_hgis_colonial_pop(arg0_store, arg1_year, arg2_reg, arg3_level_name, a
           return cinfo["total"], "censo_jauregui_1778", 1778
     else:
       oh = col["chile_1777_1778_and_1813"]["matriculas_1791_1793_ohiggins"]
-      if arg1_year >= 1808 and "santiago" in nk:
-        return 520000, "censo_egana_1813_est", 1813
-      if arg1_year >= 1808 and "concepcion" in nk:
-        return 260000, "censo_egana_1813_est", 1813
-      if "santiago" in nk:
+      if "santiago" in nk and arg1_year < 1808:
         return oh["Obispado_de_Santiago"], "matriculas_ohiggins_1792", 1792
-      if "concepcion" in nk:
+      if "concepcion" in nk and arg1_year < 1808:
         return oh["Obispado_de_Concepcion"], "matriculas_ohiggins_1792", 1792
   if arg1_year >= 1775 and arg2_reg == "NGR":
     tov = col["new_granada_carlos_iii_1778"]["provinces_igac_tovar_1778"]
@@ -1001,8 +991,6 @@ def lookup_hgis_colonial_pop(arg0_store, arg1_year, arg2_reg, arg3_level_name, a
         return 11565, "vertiz_1778_partido", 1778
       if nk == "cordoba":
         return 40203, "hgis_vertiz_1778_partido", 1778
-    if "buenos aires" in nk:
-      return 72000, "vertiz_1778_viceroyalty_est", 1778
   if arg1_year >= 1780 and arg2_reg == "QUI" and nk == "maynas":
     maynas_val, maynas_sy = interpolate_series({1780: 9770, 1782: 9270, 1789: 12000, 1814: 25641}, arg1_year)
     return maynas_val, "padron_sanchez_rangel_hgis", min(arg1_year, 1814) if arg1_year >= 1795 else (maynas_sy or 1789)
@@ -1204,24 +1192,13 @@ def lookup_1820_pop(arg0_store, arg1_name):
   hm = col["venezuela_marti_humboldt_1771_1800"]["humboldt_1800_and_brito_figueroa_provinces"]
   if nk == "zulia":
     p00 = 0.5 * sum(hm["Maracaibo"]["with_merida_trujillo_range"]) + 32000
-    p35 = v_st["Maracaibo"] + v_st["Coro"] + v_st["Mérida"] + v_st["Trujillo"]
-    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
-    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+    return round(p00, 2), "humboldt_1800", 1800
   if nk == "apure":
-    p00 = 0.5 * sum(hm["Barinas"]["scholarly_range"])
-    p35 = v_st["Barínas"] + v_st["Apure"]
-    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
-    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+    return None, "hgis_plate_traced_1820", 1820
   if nk == "venezuela":
-    p00 = 389000
-    p35 = v_st["Carácas"] + v_st["Carabobo"]
-    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
-    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+    return 389000, "humboldt_1800", 1800
   if nk == "orinoco":
-    p00 = hm["Cumana_Nueva_Andalucia"]["humboldt_approx"] + hm["Barcelona"]["humboldt_approx"] + hm["Margarita"]["humboldt_approx"] + hm["Guayana"]["humboldt_approx"]
-    p35 = v_st["Cumaná"] + v_st["Barcelona"] + v_st["Margarita"] + v_st["Guayana"]
-    pv, _ = interpolate_series({1800: p00, 1835: p35}, 1820)
-    return round(pv, 2), "humboldt_1800_ven_1830s_interp", 1820
+    return None, "hgis_plate_traced_1820", 1820
   if nk == "ecuador":
     return round(col["audiencia_quito_1779_1781"]["audiencia_total_c1780"] * 0.655), "audiencia_quito_1780", 1780
   if nk == "azuay":
@@ -1261,7 +1238,6 @@ def lookup_1820_pop(arg0_store, arg1_name):
     "santiago": (520000, "censo_egana_1813", 1813),
     "concepcion": (260000, "censo_egana_1813", 1813),
     "chiloe": (26703, "padron_hurtado_1784", 1784),
-    "valdivia": (8809, "chile_valdivia_1813_est", 1813),
   }
   if nk in chl_1820:
     return chl_1820[nk]
@@ -1284,21 +1260,9 @@ def lookup_1820_pop(arg0_store, arg1_name):
     "entre rios": 8450,
   }
   if nk in rpl_78:
-    v78 = rpl_78[nk]
-    if nk == "buenos aires":
-      v69 = arg0_store.arg_series.get("buenos aires", {}).get(1869, 307761) + arg0_store.arg_series.get("ciudad autonoma de buenos aires", {}).get(1869, 187346)
-    elif nk == "salta":
-      v69 = arg0_store.arg_series.get("salta", {}).get(1869, 88933) + arg0_store.arg_series.get("jujuy", {}).get(1869, 49379)
-    else:
-      v69 = arg0_store.arg_series.get(nk, {}).get(1869)
-    if v69:
-      p20, _ = interpolate_series({1778: v78, 1869: v69}, 1820)
-      return round(p20, 2), "vertiz_1778_indec_1869_interp", 1820
-    return v78, "vertiz_1778", 1778
+    return rpl_78[nk], "vertiz_1778", 1778
   if nk == "banda oriental":
-    nat52 = sum(v.get(1852, 0) for v in arg0_store.ury_series.values()) or 131969
-    p20, _ = interpolate_series({1778: 8200, 1852: nat52}, 1820)
-    return round(p20, 2), "montevideo_1778_ury_1852_interp", 1820
+    return None, "hgis_plate_traced_1820", 1820
   return None, "hgis_plate_traced_1820", 1820
 
 

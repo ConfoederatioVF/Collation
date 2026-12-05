@@ -60,6 +60,7 @@ LAND_AREA_PNG = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "metadata_HYDE"
 if SHARED_ROOT not in sys.path:
   sys.path.insert(0, SHARED_ROOT)
 import viscount_subadmin_utils as vsu
+import viscount_plot_utils as vpu
 
 GRID_W = vsu.GRID_W
 GRID_H = vsu.GRID_H
@@ -900,11 +901,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
     })
 
   def scale_ser(base_ser, factor, extra=None):
-    out = {int(yk): round(float(yv) * float(factor)) for yk, yv in (base_ser or {}).items()}
-    if extra:
-      for ek, ev in extra.items():
-        out.setdefault(int(ek), round(float(ev)))
-    return out
+    return {}
 
   # =========================================================================
   # PRE-1788 EPOCH (1000..1780): Attested Polynesian/Micronesian/Fijian/Maori/Tidore Polities
@@ -1017,14 +1014,13 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       add_unit("PLW_CHIE", "Palauan Chiefdoms (Ibedul & Reklai)", "PW", S["plw_full"], scale_ser(w_mic_s, 0.64), "parmentier_palau", reg_yr, is_island=True, historically_invariant_border=True)
       mar_g = u_geoms([S["gum_full"], S["mnp_full"]])
       if reg_yr < 1700:
-        add_unit("MAR_CHAM", "Chamorro Chiefdoms (Mariana Islands)", "GU_MP", mar_g, mar_s, "precolonial_melanesia_micro", reg_yr, is_island=True, historically_invariant_border=True)
+        add_unit("MAR_CHAM", "Chamorro Chiefdoms (Mariana Islands)", "GU_MP", mar_g, {}, "precolonial_melanesia_micro", reg_yr, is_island=True, historically_invariant_border=True)
       else:
         guam_spanish_census = {1700: 4800, 1710: 3614, 1727: 2732, 1758: 2711, 1783: 3231}
         add_unit("MAR_ESP", "Spanish Mariana Islands", "GU_MP", mar_g, guam_spanish_census, "spanish_mariana_padrones_1710_1783", reg_yr, is_island=True, historically_invariant_border=True)
 
     # 7. Sultanate of Tidore Papua Sphere (Raja Ampat & Onin, 1500..1780)
     if reg_yr >= 1500:
-      tid_ser = {1500: 18000, 1600: 21000, 1700: 24000, 1780: 26000}
       g_tid = None
       for rec in S["ohm"]:
         if rec["y0"] <= max(reg_yr, 1700) <= rec["y1"] and "tidore" in rec["name"].lower():
@@ -1033,13 +1029,13 @@ def build_regime_units(arg0_reg_yr, arg1_S):
             break
       if g_tid is None:
         g_tid = clip_geom(S["idn_papua_full"], box(129.5, -3.5, 132.5, 0.8))
-      add_unit("IDN_TIDORE", "Sultanate of Tidore (Raja Ampat Tributaries)", "ID_NG", g_tid, tid_ser, "ohm_tidore_raja_ampat", reg_yr, is_island=True, historically_invariant_border=False)
+      add_unit("IDN_TIDORE", "Sultanate of Tidore (Raja Ampat Tributaries)", "ID_NG", g_tid, {}, "ohm_tidore_raja_ampat", reg_yr, is_island=True, historically_invariant_border=False)
 
-    # 8. Aotearoa / New Zealand Maori Rohe (1400..1780, plate-guided from nz_maori_tribes_1800 + TPK + Pool 1991)
+    # 8. Aotearoa / New Zealand Maori Rohe (1400..1780, plate-guided, unenumerated)
     if reg_yr >= 1400:
       for r in S["maori_rohe_1800"]:
         add_unit(
-          r["code"], r["name"], "NZ", r["geom"], r["population"],
+          r["code"], r["name"], "NZ", r["geom"], {},
           "nz_maori_tribes_1800_plate_tpk_pool1991", 1800,
           border_source="warped_plate_trace", priority=5.0,
           is_island=True, historically_invariant_border=True,
@@ -1139,11 +1135,11 @@ def build_regime_units(arg0_reg_yr, arg1_S):
   if reg_yr < 1840:
     for r in S["maori_rohe_1800"]:
       add_unit(
-        r["code"], r["name"], "NZ", r["geom"], r["population"],
+        r["code"], r["name"], "NZ", r["geom"], {},
         "nz_maori_tribes_1800_plate_tpk_pool1991", 1800,
         border_source="warped_plate_trace", priority=5.0,
         is_island=True, historically_invariant_border=True,
-        is_recognised_tribal_polity=True, allow_extrap=True,
+        is_recognised_tribal_polity=True, allow_extrap=False,
       )
   elif reg_yr == 1840:
     nz_tot40 = {1840: 82050}  # Pool (1991) 80,000 Maori + ~2,050 Europeans
@@ -1424,14 +1420,7 @@ def build_regime_units(arg0_reg_yr, arg1_S):
       if dnm == "Rotuma":
         ser = hist_ser(pac_mel["fiji"]["rotuma_historical_series"])
       else:
-        raw_s = hist_ser(fji_divs.get(dnm))
-        # Back-anchor 1960..1985 proportionally to 1986 division shares and official national totals
-        tot86 = sum(hist_ser(fji_divs[dk]).get(1986, 0) for dk in fji_divs)
-        share = raw_s.get(1986, 0) / max(1.0, tot86)
-        ser = dict(raw_s)
-        for yk in (1956, 1966, 1976):
-          if yk in fji_ht:
-            ser[yk] = round(fji_ht[yk] * share)
+        ser = hist_ser(fji_divs.get(dnm)) or {}
       add_unit(f"FJI_{dnm[:5].upper()}", f"Fiji: {dnm}", "FJ", g, ser, "fbos_fiji_divisions", reg_yr, is_island=True)
   elif reg_yr >= 1996:
     fji_a2 = pac_mel["fiji"]["adm2_provinces_and_rotuma"]
@@ -1837,6 +1826,7 @@ def _unwrap_pacific_grid(arg0_id_grid):
 
 def render_austral_qa_visual(arg0_year, arg1_png_path, arg2_meta_path, arg3_out_png):
   """Renders an unwrapped, latitude-aspect-corrected QA PNG using viscount_subadmin_utils styling."""
+  plt.rcdefaults()
   rgba = np.array(Image.open(arg1_png_path).convert("RGBA"))
   fg = rgba[:, :, 3] > 0
   id_grid = (rgba[:, :, 0].astype(np.int32) << 16) | (rgba[:, :, 1].astype(np.int32) << 8) | rgba[:, :, 2].astype(np.int32)
@@ -1983,8 +1973,9 @@ def render_austral_qa_visual(arg0_year, arg1_png_path, arg2_meta_path, arg3_out_
 
   src_lbl = ", ".join(meta.get("sources", []))[:95]
   fig.suptitle(f"AUSTRAL | {arg0_year} | Sources: {src_lbl}", fontsize=9.5)
-  plt.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
+  plt.tight_layout(rect=[0.0, 0.0, 1.0, 0.94])
   os.makedirs(os.path.dirname(arg3_out_png), exist_ok=True)
+  vpu.verify_panel_bounds_and_overlaps(fig, os.path.basename(arg3_out_png), {"strict": False})
   fig.savefig(arg3_out_png, bbox_inches="tight", pad_inches=0.12)
   plt.close(fig)
   return arg3_out_png

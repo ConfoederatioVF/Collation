@@ -1122,8 +1122,18 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 
       //Function body
       try {
+        let python_cmd = "python";
+        let runtime_cfg_path = path.resolve(__dirname, "../config/georef_runtime.json5");
+        if (fs.existsSync(runtime_cfg_path)) {
+          try {
+            let rt_cfg = viscount_audit_utils.loadJsonOrJson5(runtime_cfg_path);
+            if (rt_cfg && rt_cfg.python_exe && fs.existsSync(rt_cfg.python_exe))
+              python_cmd = rt_cfg.python_exe;
+          } catch (e) {}
+        }
+
         fs.writeFileSync(tmp_manifest, JSON.stringify(pdf_paths.map(function (arg0_p) { return path.resolve(arg0_p); })), "utf8");
-        let res = child_process.spawnSync("python", [probe_script, "--manifest", tmp_manifest], {
+        let res = child_process.spawnSync(python_cmd, [probe_script, "--manifest", tmp_manifest], {
           encoding: "utf8",
           maxBuffer: 32*1024*1024
         });

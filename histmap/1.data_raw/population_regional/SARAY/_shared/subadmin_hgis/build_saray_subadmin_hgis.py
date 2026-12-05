@@ -602,46 +602,37 @@ class SarayGeoPool:
       return out
 
     if 1950 <= yr <= 1963:
-      # 12 provinces: Ghazni and Parwan (Parwan+Kapisa+Panjshir) split from Kabul
+      # 12 provinces: Ghazni and Parwan split from Kabul -> keep unsplit provinces in Statoids 1946+15y and null synthetic Kabul splits
       for k46, (disp_nm, provs) in AFG_1946_GROUPS.items():
-        p_tot = C.log_interp(self.afg_1946_1979_totals[k46], yr)
+        p_tot = C.log_interp(self.afg_1946_1979_totals[k46], yr) if yr <= 1961 else None
         if k46 == "afg_1946_kabul":
-          s_gha = self.afg_1979_shares_in_1946["afg_1979_ghazni"][1]
-          s_par = (
-            self.afg_1979_shares_in_1946["afg_1979_parwan"][1]
-            + self.afg_1979_shares_in_1946["afg_1979_kapisa"][1]
-          )
-          s_kab = max(0.05, 1.0 - s_gha - s_par)
-          out.append(("afg50_kabul", "Kabul Province", self._u([self.afg1[p] for p in ("Kabul", "Logar", "Wardak", "Bamyan")]), p_tot * s_kab, "Statoids_1946_and_1979_Afghanistan_Census", 1946))
-          out.append(("afg50_ghazni", "Ghazni Province", self.afg1["Ghazni"], p_tot * s_gha, "Statoids_1946_and_1979_Afghanistan_Census", 1946))
-          out.append(("afg50_parwan", "Parwan Province", self._u([self.afg1[p] for p in ("Parwan", "Kapisa", "Panjshir")]), p_tot * s_par, "Statoids_1946_and_1979_Afghanistan_Census", 1946))
+          out.append(("afg50_kabul", "Kabul Province", self._u([self.afg1[p] for p in ("Kabul", "Logar", "Wardak", "Bamyan")]), None, "Statoids_1946_Afghanistan_Provinces", 1946))
+          out.append(("afg50_ghazni", "Ghazni Province", self.afg1["Ghazni"], None, "Statoids_1946_Afghanistan_Provinces", 1946))
+          out.append(("afg50_parwan", "Parwan Province", self._u([self.afg1[p] for p in ("Parwan", "Kapisa", "Panjshir")]), None, "Statoids_1946_Afghanistan_Provinces", 1946))
         else:
           g = self._u([self.afg1[p] for p in provs if p in self.afg1])
-          out.append((k46, disp_nm, g, p_tot, "Statoids_1946_and_1979_Afghanistan_Census", 1946))
+          out.append((k46, disp_nm, g, p_tot, "Statoids_1946_Afghanistan_Provinces", 1946))
       return out
 
     if 1964 <= yr <= 2003:
       # 1964-1987 (29), 1988-1994 (30: +Sar-e Pol), 1995-2000 (31: +Khost), 2001-2003 (32: +Nuristan)
+      # Pre-1979 units and pre-2004 CSO split children stay population=None
       for k79, (disp_nm, provs79) in AFG_1979_GROUPS.items():
-        if yr <= 1979:
-          k46, sh79 = self.afg_1979_shares_in_1946[k79]
-          p_pool = C.log_interp(self.afg_1946_1979_totals[k46], yr) * sh79
+        if yr < 1979:
+          p_pool = None
         else:
           p_pool = C.log_interp(self.afg_1979_2005_totals[k79], yr)
 
         src_yr = 1979 if yr <= 1991 else 2005
         if k79 == "afg_1979_jowzjan" and yr >= 1988:
-          s_sp = self.afg_2005_shares_in_1979["Sar-e Pol"][1]
-          out.append(("afg_jowzjan", "Jowzjan", self.afg1["Jowzjan"], p_pool * (1.0 - s_sp), "Afghanistan_1979_Census_and_CSO_2005", src_yr))
-          out.append(("afg_sar_e_pol", "Sar-e Pol", self.afg1["Sar-e Pol"], p_pool * s_sp, "Afghanistan_1979_Census_and_CSO_2005", src_yr))
+          out.append(("afg_jowzjan", "Jowzjan", self.afg1["Jowzjan"], None, "Afghanistan_1979_Census", src_yr))
+          out.append(("afg_sar_e_pol", "Sar-e Pol", self.afg1["Sar-e Pol"], None, "Afghanistan_1979_Census", src_yr))
         elif k79 == "afg_1979_paktia" and yr >= 1995:
-          s_kh = self.afg_2005_shares_in_1979["Khost"][1]
-          out.append(("afg_paktia", "Paktia", self.afg1["Paktia"], p_pool * (1.0 - s_kh), "Afghanistan_1979_Census_and_CSO_2005", src_yr))
-          out.append(("afg_khost", "Khost", self.afg1["Khost"], p_pool * s_kh, "Afghanistan_1979_Census_and_CSO_2005", src_yr))
+          out.append(("afg_paktia", "Paktia", self.afg1["Paktia"], None, "Afghanistan_1979_Census", src_yr))
+          out.append(("afg_khost", "Khost", self.afg1["Khost"], None, "Afghanistan_1979_Census", src_yr))
         elif k79 == "afg_1979_kunar" and yr >= 2001:
-          s_nu = self.afg_2005_shares_in_1979["Nuristan"][1]
-          out.append(("afg_kunar", "Kunar", self.afg1["Kunar"], p_pool * (1.0 - s_nu), "Afghanistan_1979_Census_and_CSO_2005", src_yr))
-          out.append(("afg_nuristan", "Nuristan", self.afg1["Nuristan"], p_pool * s_nu, "Afghanistan_1979_Census_and_CSO_2005", src_yr))
+          out.append(("afg_kunar", "Kunar", self.afg1["Kunar"], None, "Afghanistan_1979_Census", src_yr))
+          out.append(("afg_nuristan", "Nuristan", self.afg1["Nuristan"], None, "Afghanistan_1979_Census", src_yr))
         else:
           g = self._u([self.afg1[p] for p in provs79 if p in self.afg1])
           out.append((k79, disp_nm, g, p_pool, "Afghanistan_1979_Census_and_CSO_2005", src_yr))

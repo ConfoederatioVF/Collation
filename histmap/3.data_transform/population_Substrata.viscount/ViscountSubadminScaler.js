@@ -196,10 +196,9 @@
       snap.unit_pixels.forEach(function (arg0_pixels, arg1_uid) {
         let u = snap.unit_by_id.get(arg1_uid);
         if (!u || arg0_pixels.length === 0) return;
+        if (!ViscountSubadminScaler.isUnitPopulationScalable(u)) return;
         let pop_raw = (u.population !== undefined) ? u.population : u.pop;
-        if (pop_raw === null || pop_raw === undefined) return;
         let raw_target = Number(pop_raw);
-        if (!Number.isFinite(raw_target) || raw_target < 0) return;
 
         let dom_v = [];
         for (let i = 0; i < arg0_pixels.length; i++) {
@@ -338,9 +337,7 @@
         let u = snap.unit_by_id.get(uid);
         let raw_px = snap.unit_pixels.get(uid) || [];
         if (!u || raw_px.length === 0) continue;
-        let pop_raw = (u.population !== undefined) ? u.population : u.pop;
-        if (pop_raw === null || pop_raw === undefined || !Number.isFinite(Number(pop_raw)) || Number(pop_raw) < 0)
-          continue;
+        if (!this.isUnitPopulationScalable(u)) continue;
 
         let px_arr = raw_px;
         if (owner_z_grid && proj_z > 0) {
@@ -363,6 +360,47 @@
 
       //Return statement
       return { sig_tag: sig_tag, stamps: stamps };
+    }
+
+    /**
+     * Clears in-memory discovery and snapshot LRU caches so rebuilt subadmin rasters are reloaded.
+     * @alias ViscountSubadminScaler.clearCaches
+     */
+    static clearCaches () {
+      //Function body
+      global._viscount_subadmin_discovery_cache = new Map();
+      global._viscount_subadmin_snapshot_lru = new Map();
+    }
+
+    /**
+     * Checks whether a sub-administrative unit carries a reliable, non-synthetic population target.
+     * @alias ViscountSubadminScaler.isUnitPopulationScalable
+     *
+     * @param {Object} arg0_unit
+     *
+     * @returns {boolean}
+     */
+    static isUnitPopulationScalable (arg0_unit) {
+      //Convert from parameters
+      let unit = arg0_unit;
+
+      //Guard clauses
+      if (!unit || typeof unit !== "object") return false;
+      if (unit.do_not_scale === true || unit.is_synthetic_population === true) return false;
+      let reliability = String(unit.population_reliability || "").trim().toLowerCase();
+      if (reliability === "unenumerated" || reliability === "unreliable" || reliability === "synthetic")
+        return false;
+
+      //Declare local instance variables
+      let pop_raw = (unit.population !== undefined) ? unit.population : unit.pop;
+
+      //Guard clauses
+      if (pop_raw === null || pop_raw === undefined) return false;
+      let pop_val = Number(pop_raw);
+      if (!Number.isFinite(pop_val) || pop_val < 0) return false;
+
+      //Return statement
+      return true;
     }
 
     /**

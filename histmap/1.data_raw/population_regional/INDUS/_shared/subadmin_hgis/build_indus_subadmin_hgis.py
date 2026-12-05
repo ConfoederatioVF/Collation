@@ -72,6 +72,8 @@ def interp_series(arg0_series_dict, arg1_year, arg2_max_cagr=0.025):
     if ky == y:
       return kv
   if y < pts[0][0]:
+    if (pts[0][0] - y) > 15:
+      return None
     if len(pts) == 1:
       return pts[0][1]
     y0, p0 = pts[0]
@@ -79,6 +81,8 @@ def interp_series(arg0_series_dict, arg1_year, arg2_max_cagr=0.025):
     rate = max(-0.015, min(arg2_max_cagr, math.log(p1 / p0) / max(1, y1 - y0)))
     return p0 * math.exp(rate * (y - y0))
   if y > pts[-1][0]:
+    if (y - pts[-1][0]) > 15:
+      return None
     if len(pts) == 1:
       return pts[-1][1]
     y0, p0 = pts[-2]
@@ -780,10 +784,11 @@ def build_post1947_year(arg0_yr, arg1_geoms, arg2_enums):
         "geometry": g,
         "cache_key": f"pakou_{norm_key(div_nm)}",
       })
+    _ajk_p = interp_series(pak_ts["Azad Kashmir"], arg0_yr)
     units.append({
       "code": "pakou_ajk",
       "name": "Azad Kashmir",
-      "population": round(interp_series(pak_ts["Azad Kashmir"], arg0_yr)),
+      "population": round(_ajk_p) if _ajk_p is not None else None,
       "source": "pakistan_census_1961",
       "source_year": arg0_yr,
       "border_source": "primary_hgis",
@@ -793,10 +798,11 @@ def build_post1947_year(arg0_yr, arg1_geoms, arg2_enums):
       "geometry": pak1["Azad Kashmir"],
       "cache_key": "pak51_ajk",
     })
+    _gb_p = interp_series(pak_ts["Gilgit-Baltistan"], arg0_yr)
     units.append({
       "code": "pakou_gb",
       "name": "Northern Areas (Gilgit-Baltistan)",
-      "population": round(interp_series(pak_ts["Gilgit-Baltistan"], arg0_yr)),
+      "population": round(_gb_p) if _gb_p is not None else None,
       "source": "pakistan_census_1961",
       "source_year": arg0_yr,
       "border_source": "primary_hgis",
@@ -884,10 +890,11 @@ def build_post1947_year(arg0_yr, arg1_geoms, arg2_enums):
         "cache_key": ck,
       })
     if arg0_yr >= 1972:
+      _ict_p = interp_series(pak_ts["Islamabad Capital Territory"], arg0_yr)
       units.append({
         "code": "pak_ict",
         "name": "Islamabad Capital Territory",
-        "population": round(interp_series(pak_ts["Islamabad Capital Territory"], arg0_yr)),
+        "population": round(_ict_p) if _ict_p is not None else None,
         "source": "pakistan_census_1972_1998",
         "source_year": arg0_yr,
         "border_source": "primary_hgis",
@@ -1084,12 +1091,12 @@ def build_post1947_year(arg0_yr, arg1_geoms, arg2_enums):
       })
 
   # --- 5. NEPAL ---
-  if arg0_yr < 1971:
+  if arg0_yr < 1981:
     pop = interp_series(arg2_enums["npl_national"], arg0_yr)
     units.append({
       "code": "npl_whole",
       "name": "Kingdom of Nepal",
-      "population": round(pop),
+      "population": round(pop) if pop is not None else None,
       "source": "cbs_nepal_census_1952_1971",
       "source_year": arg0_yr,
       "border_source": "primary_hgis",
@@ -1100,10 +1107,10 @@ def build_post1947_year(arg0_yr, arg1_geoms, arg2_enums):
       "cache_key": "npl_whole",
     })
   else:
-    # 75 Districts of Nepal (1971-2026)
+    # 75 Districts of Nepal (1981-2026)
     ndts = arg2_enums["npl_dist_ts"]
     npl_aliases = {"tanahun": "tanahu", "tehrathum": "terhathum"}
-    n_src = "cbs_nepal_census_1971_2011" if arg0_yr < 2015 else "nso_nepal_census_2011_2021"
+    n_src = "cbs_nepal_census_1981_2011" if arg0_yr < 2015 else "nso_nepal_census_2011_2021"
     for u in arg1_geoms["npl_adm2"]:
       dk = norm_key(u["name"])
       ser = ndts.get(npl_aliases.get(dk, dk), {})
@@ -1211,8 +1218,9 @@ def render_contact_sheet(arg0_years, arg1_out_png, arg2_title):
   for j in range(len(arg0_years), len(axes_flat)):
     axes_flat[j].axis("off")
 
+  plt.rcdefaults()
   fig.suptitle(arg2_title, fontsize=11, fontweight="bold")
-  plt.tight_layout()
+  plt.tight_layout(rect=[0, 0, 1, 0.94])
   fig.savefig(arg1_out_png, bbox_inches="tight")
   plt.close(fig)
 

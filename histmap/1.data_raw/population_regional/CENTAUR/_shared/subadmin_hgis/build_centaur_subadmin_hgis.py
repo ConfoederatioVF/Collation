@@ -1820,10 +1820,9 @@ def build_all():
       src_nl = "newfoundland_colonial_shore_districts" if arg0_yr <= 1763 else "newfoundland_colonial_electoral_districts"
       for code, nm, _, _ in NL_18_DEFS:
         rr, cc = nl18_px[code]
-        val = None if raw_w[code] is None else raw_w[code] * sc
         out.append({
           "code": code, "name": f"{nm} (Colony of NL)",
-          "population": val, "source": src_nl, "source_year": arg0_yr,
+          "population": None, "source": src_nl, "source_year": arg0_yr,
           "border_source": "border_pool_reconstructed", "is_island": True, "is_city_state": False,
           "historically_invariant_border": False, "area_km2": max(150.0, len(rr) * 55.0), "rr": rr, "cc": cc,
         })
@@ -1831,7 +1830,7 @@ def build_all():
         rl, cl = nl_lab_px[lab_rid]
         out.append({
           "code": "NL_LAB", "name": "Coast of Labrador (Colony of NL)",
-          "population": w_lab * sc, "source": src_nl, "source_year": arg0_yr,
+          "population": None, "source": src_nl, "source_year": arg0_yr,
           "border_source": "primary_hgis", "is_island": False, "is_city_state": False,
           "historically_invariant_border": False, "area_km2": max(1000.0, len(rl) * 45.0), "rr": rl, "cc": cl,
         })
@@ -1915,12 +1914,7 @@ def build_all():
           return
         sc = tgt / ws
         for p, w in zip(plist, weights):
-          if w is None or w <= 0:
-            if not include_unenum:
-              continue
-            pop_val = None
-          else:
-            pop_val = w * sc
+          pop_val = None
           rr, cc = get_px((tag, p["geosid"]))
           nm_l = p["geoname"].lower()
           disp_nm = f"{p['geoname']} ({pr_code})"
@@ -2461,7 +2455,7 @@ def build_all():
         for idx_s, k in enumerate(k_list):
           it = items[k]
           units.append({
-            "code": it["code"], "name": it["name"], "population": tgt * rw[idx_s] / wtot,
+            "code": it["code"], "name": it["name"], "population": None,
             "source": "ahcb_colonial_counties", "source_year": arg0_yr, "border_source": "primary_hgis",
             "is_island": it["is_island"], "is_city_state": False, "is_survey_border": True,
             "historically_invariant_border": False, "area_km2": it["area_km2"], "rr": it["rr"], "cc": it["cc"],
@@ -2522,7 +2516,7 @@ def build_all():
           "historically_invariant_border": False, "area_km2": it["area_km2"], "rr": rr, "cc": cc,
         })
 
-    # Pre-1905 Hawaiian mokupuni & moku (1600..1900)
+    # Pre-1905 Hawaiian mokupuni & moku (1600..1900; unenumerated pre-1850)
     if arg0_yr <= 1900:
       hi_by_parent = {}
       for ucode, uinfo in hi_moku_geoms.items():
@@ -2533,16 +2527,16 @@ def build_all():
         for uinfo in ulist:
           uc = uinfo["code"]
           s_sum = sum(interp_series(sd, arg0_yr) for sd in hi_sett_by_unit.get(uc, []))
-          rr_u, _ = hi_moku_px.get(uc, (np.empty(0), np.empty(0)))
-          raw_w.append(max(s_sum, float(len(rr_u)) * 120.0, 100.0))
-        w_sum = max(1e-6, sum(raw_w))
+          raw_w.append(s_sum if (arg0_yr >= 1850 and s_sum > 0) else 0.0)
+        w_sum = sum(raw_w)
         for uinfo, w_u in zip(ulist, raw_w):
           uc = uinfo["code"]
           rr_u, cc_u = hi_moku_px.get(uc, (np.empty(0, dtype=np.int16), np.empty(0, dtype=np.int16)))
           if len(rr_u) == 0:
             continue
+          hi_pop = (tot_p * (w_u / w_sum)) if (arg0_yr >= 1850 and w_sum > 0 and w_u > 0) else None
           units.append({
-            "code": uc, "name": uinfo["name"], "population": tot_p * (w_u / w_sum),
+            "code": uc, "name": uinfo["name"], "population": hi_pop,
             "source": "hawaii_moku_mokupuni_surveys" if arg0_yr < 1850 else "hawaii_kingdom_censuses",
             "source_year": arg0_yr, "border_source": "primary_hgis",
             "is_island": True, "is_city_state": False,

@@ -274,7 +274,7 @@ def build_british_raj_year(arg0_yr, arg1_plates, arg2_ohm, arg3_geoms, arg4_enum
 
   def scale_1931_state(arg0_state_key, arg1_agency_key):
     val31 = pr1931.get(arg0_state_key)
-    if not val31:
+    if not val31 or abs(int(cy) - 1931) > 10:
       return None
     if cy == 1931:
       return float(val31)

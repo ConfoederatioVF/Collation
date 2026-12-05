@@ -112,8 +112,8 @@ def render_01_corpus():
     ax.set_ylabel("Latitude (°)")
     ax.legend(loc="lower left", framealpha=0.88, fontsize=9)
     ax.grid(True, linestyle="--", linewidth=0.35, alpha=0.35, color="#cccccc")
-    plt.tight_layout()
-    fig.savefig(IMG_DIR / "01_archaeological_corpus_composite.png", dpi=220)
+    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    vpu.save_viscount_figure(fig, IMG_DIR / "01_archaeological_corpus_composite.png", dpi=220, strict_layout=True)
     plt.close(fig)
 
 
@@ -168,8 +168,8 @@ def render_02_horizons(na_mask, land_area):
         vpu.apply_human_colorbar_ticks(cbar, False)
         cbar.set_label("Relative Density (sites/km², log)", fontsize=8)
     fig.suptitle("CENTAUR-II 5-Arcminute Biophysical Matérn Kriged Surfaces (1.kriged_rasters/)", fontsize=13, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-    fig.savefig(IMG_DIR / "02_kriged_horizons_panel.png", dpi=220)
+    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    vpu.save_viscount_figure(fig, IMG_DIR / "02_kriged_horizons_panel.png", dpi=220, strict_layout=True)
     plt.close(fig)
 
 
@@ -194,8 +194,8 @@ def render_03_zooms(na_mask, hi_mask, land_area):
         cbar = fig.colorbar(im, ax=ax, fraction=0.035, pad=0.02, format=vpu.euro_log_formatter(False))
         vpu.apply_human_colorbar_ticks(cbar, False)
     fig.suptitle("CENTAUR-II High-Resolution 5-Arcminute Regional Zooms — Fluvial/Coastal Sharpness Audit", fontsize=13, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-    fig.savefig(IMG_DIR / "03_regional_zooms_1200ad.png", dpi=220)
+    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    vpu.save_viscount_figure(fig, IMG_DIR / "03_regional_zooms_1200ad.png", dpi=220, strict_layout=True)
     plt.close(fig)
 
 
@@ -220,8 +220,8 @@ def render_04_population(na_mask, land_area):
         vpu.apply_human_colorbar_ticks(cbar, False)
         cbar.set_label("Density (persons/km²)", fontsize=7.5)
     fig.suptitle("CENTAUR-II 2.population_rasters/ Holocene-to-1800AD Substrata Verification", fontsize=13, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.95], w_pad=1.0, h_pad=1.2)
-    fig.savefig(IMG_DIR / "04_population_rasters_preview.png", dpi=220)
+    plt.tight_layout(rect=[0, 0, 1, 0.94], w_pad=1.0, h_pad=1.2)
+    vpu.save_viscount_figure(fig, IMG_DIR / "04_population_rasters_preview.png", dpi=220, strict_layout=True)
     plt.close(fig)
 
 
@@ -250,8 +250,8 @@ def render_05_hawaii_polynesia(hi_mask, land_area):
         vpu.apply_human_colorbar_ticks(cb_as, False)
 
     fig.suptitle("CENTAUR-II Hawai'i & American Samoa 5-Arcminute Kriged & Substrata Verification", fontsize=13, fontweight="bold")
-    plt.tight_layout(rect=[0, 0, 1, 0.96])
-    fig.savefig(IMG_DIR / "05_hawaii_polynesia_kriging.png", dpi=220)
+    plt.tight_layout(rect=[0, 0, 1, 0.94])
+    vpu.save_viscount_figure(fig, IMG_DIR / "05_hawaii_polynesia_kriging.png", dpi=220, strict_layout=True)
     plt.close(fig)
 
 

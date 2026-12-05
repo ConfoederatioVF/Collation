@@ -34,7 +34,21 @@
     "singstat_sgp": "Singapore Department of Statistics (SingStat); Urban Redevelopment Authority Planning Regions",
     "deps_brn": "Department of Economic Planning and Statistics (DEPS) Brunei Darussalam; geoBoundaries BRN ADM1",
     "inetl_tls": "Instituto Nacional de Estatistica de Timor-Leste (INETL) Censuses; geoBoundaries TLS ADM1",
-    "psa_phl": "Philippine Statistics Authority (PSA) & US Insular Censuses (1903-2024); geoBoundaries PHL ADM1/ADM2"
+    "psa_phl": "Philippine Statistics Authority (PSA) & US Insular Censuses (1903-2024); geoBoundaries PHL ADM1/ADM2",
+    "pyu_thaton": "Luce, G. H., Phases of Pre-Pagan Burma; Stargardt, J., The Ancient Pyu of Burma",
+    "ava_1450": "Harvey, G. E., History of Burma; Post-Bagan Principalities of Ava, Hanthawaddy, and Mrauk-U (1287-1555)",
+    "ming_tusi_burma": "Ming Shilu Yunnan-Burma Pacification Commissions (Luchuan, Mengyang, and Mubang Tusi, 1382-1604)",
+    "sea_1540": "Lieberman, V., Strange Parallels; Mainland Southeast Asia Historical Divisions (c. 1540 CE)",
+    "sea_1750": "Wyatt, D. K., Thailand: A Short History; Stuart-Fox, M., A History of Laos (c. 1750 CE Divisions)",
+    "srivijaya_sumatra": "Coedes, G. & Hall, K. R., Early Maritime Southeast Asia (Srivijaya, Melayu, Jambi, Aceh, Palembang)",
+    "nusantara_precolonial": "Reid, A., Southeast Asia in the Age of Commerce (Brunei, Banjar, Kutai, Ternate, Tidore, Gowa, Bali)",
+    "malaya_1922": "British Malaya Political and Administrative Divisions (c. 1922); Straits Settlements, FMS and UMS",
+    "phl_precolonial": "Scott, W. H., Barangay: Sixteenth-Century Philippine Culture and Society; Majul, C. A., Muslims in the Philippines",
+    "le_trinh_nguyen": "Dai Viet Su Ky Toan Thu; Le-Trinh Thua Tuyen and Nguyen Dinh Divisions (1428-1831)",
+    "champa_regions": "Maspero, G., Le Royaume de Champa (Indrapura, Vijaya, Kauthara, and Panduranga)",
+    "angkor_viceroyalties": "Coedes, G. & Jacques, C., Angkor: Cities and Temples; Khmer Empire Regional Circuits (900-1431)",
+    "post_angkor_khm": "Chandler, D., A History of Cambodia; Longvek and Oudong Era Khett Divisions (1432-1863)",
+    "rattanakosin_1800": "Wyatt, D. K., Thailand: A Short History; Early Rattanakosin Huamueang Divisions (1767-1893)"
   },
 
   // Non-MANDALA neighbours, transient occupations, wartime puppets, and insurgent groups suppressed during Defacto join
@@ -283,7 +297,11 @@
     "Mueang Chumphon and Chaiya": "เมืองชุมพร–ไชยา",
     "Mueang Nakhon Si Thammarat (Ligor)": "เมืองนครศรีธรรมราช",
     "Mueang Phatthalung": "เมืองพัทลุง",
-    "Mueang Songkhla": "เมืองสงขลา"
+    "Mueang Songkhla": "เมืองสงขลา",
+    "Kedah (Ayutthaya Vassal)": "เมืองไทรบุรี (เกอดะฮ์)",
+    "Pattani (Ayutthaya Vassal)": "เมืองปัตตานี",
+    "Kelantan and Terengganu (Ayutthaya Vassal)": "เมืองกลันตันและตรังกานู",
+    "Perak (Ayutthaya Southern Vassal)": "เมืองเประ (ปะหัง–เประ)"
   },
 
   // --- THAILAND: OHM Lan Na & Isan Mueang ---
@@ -411,11 +429,11 @@
     "Ha Bac (Bac Giang)": { "name": "Bac Giang Prefecture", "endonym": "北江府 (Phủ Bắc Giang)" },
     "Tam Giang (Phong Chau)": { "name": "Tam Giang Circuit", "endonym": "三江路 (Lộ Tam Giang)" },
     "Quoc Oai (Son Tay)": { "name": "Quoc Oai Circuit", "endonym": "國威路 (Lộ Quốc Oai)" },
-    "Thang Long, Thien Duc, Ung Thien and Khoai": { "name": "Thang Long Capital and Ung Thien", "endonym": "昇龍京・應天府 (Kinh đô Thăng Long)" },
+    "Thang Long, Thien Duc, Ung Thien and Khoai": { "name": "Thang Long Capital and Ung Thien", "endonym": "昇龍京應天府 (Kinh đô Thăng Long)" },
     "Tan Hung (Luy Lau, Chu Dau and Hai Mon)": { "name": "Tan Hung Prefecture", "endonym": "新興府 (Phủ Tân Hưng)" },
     "Hoang Giang (Li Nhan)": { "name": "Hoang Giang Circuit", "endonym": "黃江路 (Lộ Hoàng Giang)" },
-    "Long Hung and Kien Xuong (Thai Binh)": { "name": "Long Hung and Kien Xuong", "endonym": "龍興府・建昌府 (Phủ Long Hưng)" },
-    "Truong Yen and Nam Dinh (Thien Truong)": { "name": "Truong Yen and Thien Truong", "endonym": "長安府・天長府 (Phủ Trường Yên)" },
+    "Long Hung and Kien Xuong (Thai Binh)": { "name": "Long Hung and Kien Xuong", "endonym": "龍興府建昌府 (Phủ Long Hưng - Kiến Xương)" },
+    "Truong Yen and Nam Dinh (Thien Truong)": { "name": "Truong Yen and Thien Truong", "endonym": "長安府天長府 (Phủ Trường Yên - Thiên Trường)" },
     "Muong Autonomous Region": { "name": "Muong Autonomous Marches", "endonym": "芒族土司 (Đất Mường)" },
     "Thanh Hoa": { "name": "Thanh Hoa Prefecture", "endonym": "清化府 (Phủ Thanh Hóa)" },
     "Dien Chau": { "name": "Dien Chau", "endonym": "演州 (Châu Diễn)" },
@@ -529,7 +547,11 @@
     "Negara Agung (Joint Surakarta-Yogyakarta Core)": { "name": "Negara Agung (Kejawen Core)", "endonym": "Negara Agung (Vorstenlanden)" },
     "Sunanate of Surakarta": { "name": "Surakarta Mancanegara (Sunanate)", "endonym": "Kasunanan Surakarta Hadiningrat" },
     "Principality of Mangkunegaran": { "name": "Mangkunegaran Principality", "endonym": "Kadipaten Praja Mangkunegaran" },
-    "Sultanate of Yogyakarta": { "name": "Yogyakarta Mancanegara (Sultanate)", "endonym": "Kasultanan Ngayogyakarta Hadiningrat" }
+    "Sultanate of Yogyakarta": { "name": "Yogyakarta Mancanegara (Sultanate)", "endonym": "Kasultanan Ngayogyakarta Hadiningrat" },
+    "Sultanate of Banten": { "name": "Sultanate of Banten", "endonym": "Kesultanan Banten" },
+    "Batavia (VOC)": { "name": "Batavia Governorate (VOC)", "endonym": "Stad en Ommelanden van Batavia" },
+    "Blambangan": { "name": "Blambangan Principality", "endonym": "Kadipaten Blambangan" },
+    "Bali": { "name": "Bali (Gelgel and Klungkung)", "endonym": "Kerajaan Gelgel–Klungkung (Bali)" }
   },
 
   // --- INDONESIA: Dutch East Indies Volkstelling 1930 Gewesten (ADM1) ---

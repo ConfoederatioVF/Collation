@@ -16,30 +16,38 @@
   // Authoritative scholarly source citations (no banned patterns or internal filenames)
   "sources": {
     "aus_colonial_early": "Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001); New South Wales Government Gazette & Letters Patent",
+    "aus_colonial_districts": "Australian Bureau of Statistics (ABS), ASGS 2021 Statistical Area Level 4 (SA4); State Records NSW & Colonial Blue Books",
+    "aus_1836_1859_plates": "Georeferenced Historical Australian Colonial Plates (1836, 1859); Australian Bureau of Statistics (ABS)",
     "aus_colonial_1836": "South Australia Act 1834 & Letters Patent (19 Feb 1836); Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001)",
     "aus_colonial_1859": "Queensland Letters Patent (6 Jun 1859); Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001)",
     "aus_sa_nt_1863": "Letters Patent Annexing the Northern Territory to South Australia (6 Jul 1863); Australian Bureau of Statistics (ABS)",
     "aus_fed_adm1": "Commonwealth of Australia Constitution Act 1900; Australian Bureau of Statistics (ABS), ASGS States and Territories (geoBoundaries AUS ADM1)",
+    "aus_norfolk_continuous": "New South Wales Government Gazette; Norfolk Island Act 1913 (Cth); Australian Bureau of Statistics (ABS)",
     "aus_nt_split_1927": "Northern Australia Act 1926 (Cth); OpenHistoricalMap (OHM) Australian Territorial Boundaries",
     "aus_lga_adm2": "Australian Bureau of Statistics (ABS), ASGS Local Government Areas (geoBoundaries AUS ADM2)",
 
+    "nzl_maori_rohe_1800": "Te Puni Kokiri (TPK) Te Kahui Mangai Iwi Rohe Boundaries; Pool, Ian (1991), Te Iwi Maori",
     "nzl_ulster_munster": "New Zealand Constitution Act 1846 & Letters Patent 1848; Pool, Ian (1991), Te Iwi Maori; Statistics New Zealand",
     "nzl_prov_1852": "New Zealand Constitution Act 1852; Archives New Zealand Historical Provincial Boundaries; Statistics New Zealand Censuses",
     "nzl_prov_1861": "New Provinces Act 1858; Archives New Zealand Historical Provincial Boundaries; Statistics New Zealand Censuses",
-    "nzl_prov_1873": "Abolition of Provinces Act 1875; New Zealand Official Year-Book; Archives New Zealand Historical Provincial Boundaries",
+    "nzl_land_districts_1876": "Land Act 1877 & Abolition of Provinces Act 1875; Archives New Zealand Historical Boundaries; Statistics New Zealand Censuses",
+    "nzl_outer_islands": "Te Puni Kokiri (TPK) Te Kahui Mangai Boundaries; Statistics New Zealand (Stats NZ) Area Outside Territorial Authority",
     "nzl_adm1_modern": "Local Government Amendment Act 1989; Statistics New Zealand (Stats NZ) Regional Councils (geoBoundaries NZL ADM1)",
     "nzl_adm2_modern": "Local Government Amendment Act 1989; Local Government (Auckland Council) Act 2009; Statistics New Zealand (geoBoundaries NZL ADM2)",
 
+    "png_colonial_papua": "British New Guinea Government Gazette (1888-1906); Papua Act 1905 (Cth); Australian National Archives",
+    "png_colonial_ng": "Reichskolonialamt, Amtsblatt fur das Schutzgebiet Deutsch-Neuguinea; Territory of New Guinea Annual Reports (1921-1940)",
     "png_tpng": "Papua and New Guinea Act 1949 (Cth); Territory of Papua and New Guinea Bureau of Statistics, Population Census 1966 & 1971",
     "png_adm1": "National Statistical Office of Papua New Guinea (NSO), National Censuses (1980-2024); UN OCHA HDX COD-AB Papua New Guinea",
     "png_adm2": "National Statistical Office of Papua New Guinea (NSO), District Censuses (2000-2024); UN OCHA HDX COD-AB Papua New Guinea",
 
-    "idn_tidore_papua": "OpenHistoricalMap (OHM) Sultanate of Tidore; Andaya, Leonard Y. (1993), The World of Maluku",
+    "idn_tidore_papua": "OpenHistoricalMap (OHM) Sultanate of Tidore; Andaya, Leonard Y. (1993), The World of Maluku; Kantoor voor Bevolkingszaken Hollandia",
     "idn_dutch_ng": "Nederlandsch-Indie Volkstelling 1930; OpenHistoricalMap (OHM) Dutch East Indies",
     "idn_nng_afd": "Kantoor voor Bevolkingszaken Hollandia (1955); Badan Pusat Statistik (BPS) Indonesia Regency Boundaries",
     "idn_papua_adm1": "Badan Pusat Statistik (BPS) Indonesia, Sensus Penduduk (1971-2020) & Provinsi Papua (2022); geoBoundaries IDN",
     "idn_papua_adm2": "Badan Pusat Statistik (BPS) Indonesia, Kabupaten/Kota Papua 6 Provinsi (2022)",
 
+    "fji_precolonial": "Derrick, R. A. (1946), A History of Fiji; Kirch, Patrick V. (2017), On the Road of the Winds; Fiji Bureau of Statistics (FBoS)",
     "fji_colonial": "Derrick, R. A. (1946), A History of Fiji; Fiji Bureau of Statistics (FBoS), Colonial Censuses",
     "fji_adm1": "Fiji Bureau of Statistics (FBoS), Population and Housing Censuses (1966-2017); geoBoundaries FJI",
     "fji_adm2": "Fiji Bureau of Statistics (FBoS), Provincial Census Series (1996-2017); geoBoundaries FJI ADM2",
@@ -48,9 +56,11 @@
     "slb_adm1": "Solomon Islands National Statistics Office (SINSO), National Censuses (1976-2019); geoBoundaries SLB ADM1",
     "slb_adm2": "Solomon Islands National Statistics Office (SINSO), Constituency Censuses; geoBoundaries SLB ADM2",
 
+    "vut_premodern": "Bonnemaison, Joel (1994), The Tree and the Canoe; New Hebrides Condominium Censuses; UN OCHA HDX COD-AB Vanuatu",
     "vut_adm1": "Vanuatu National Statistics Office (VNSO), National Censuses; UN OCHA HDX COD-AB Vanuatu ADM1",
     "vut_adm2": "Vanuatu National Statistics Office (VNSO), Area Council Censuses; UN OCHA HDX COD-AB Vanuatu ADM2",
 
+    "ncl_colonial": "Journal Officiel de la Nouvelle-Caledonie (1853-1988); ISEE Nouvelle-Caledonie; GADM 4.1 NCL",
     "ncl_adm1": "Institut de la statistique et des etudes economiques (ISEE), Nouvelle-Caledonie; Accords de Matignon (1988); GADM 4.1 NCL",
     "ncl_adm2": "Loi no 69-5 du 3 janvier 1969; ISEE Nouvelle-Caledonie; GADM 4.1 NCL ADM2",
 
@@ -65,13 +75,15 @@
     "wsm_adm1": "Samoa Bureau of Statistics (SBS), Population and Housing Censuses; geoBoundaries WSM ADM1",
     "wsm_adm2": "Samoa Bureau of Statistics (SBS), Faipule District Censuses; geoBoundaries WSM ADM2",
 
+    "fsm_precolonial": "Hanlon, David (1988), Upon a Stone Altar: A History of the Island of Pohnpei; FSM Division of Statistics (SBOC)",
     "fsm_adm1": "Federated States of Micronesia Division of Statistics (SBOC), Censuses; Trust Territory of the Pacific Islands Reports; geoBoundaries FSM",
     "fsm_adm2": "FSM Division of Statistics (SBOC), Municipal Censuses; geoBoundaries FSM ADM2",
+    "plw_colonial": "Nero, Karen L. (1987), A Cherchar a Lrak: Palauan Political History; Trust Territory of the Pacific Islands Reports; geoBoundaries PLW",
     "plw_adm1": "Republic of Palau Office of Planning and Statistics, Censuses; Constitution of Palau (1981); geoBoundaries PLW",
     "mhl_adm1": "Republic of the Marshall Islands EPPSO, Censuses; Kramer, Augustin (1906), Hawaii, Ostmikronesien und Samoa; geoBoundaries MHL",
     "mhl_adm2": "Republic of the Marshall Islands EPPSO, Atoll Municipal Censuses; geoBoundaries MHL",
-    "mnp_adm1": "U.S. Census Bureau, Commonwealth of the Northern Mariana Islands Decennial Censuses; TIGER/Line Municipalities",
-    "gum_adm1": "U.S. Census Bureau, Guam Decennial Censuses; GADM 4.1 GUM",
+    "mnp_adm1": "U.S. Census Bureau, Commonwealth of the Northern Mariana Islands Decennial Censuses; Spanish East Indies & TTPI Marianas District; GADM 4.1 MNP",
+    "gum_adm1": "U.S. Census Bureau, Guam Decennial Censuses; Spanish East Indies Marianas Parish Records; GADM 4.1 GUM",
     "kir_adm1": "Kiribati National Statistics Office (KNSO), Population Censuses; geoBoundaries KIR",
     "nru_adm1": "Nauru Bureau of Statistics (NBS), Population Censuses; geoBoundaries NRU",
     "tuv_adm1": "Tuvalu Central Statistics Division (CSD), Population Censuses; geoBoundaries TUV",
@@ -348,5 +360,106 @@
   "mhl_ratak_atolls": [
     "Majuro", "Arno", "Mili", "Maloelap", "Aur", "Wotje", "Erikub", "Likiep",
     "Jemo", "Mejit", "Ailuk", "Utrik", "Taka", "Bikar", "Bokak"
+  ],
+
+  // GADM MNP municipality name normalisation
+  "mnp_gadm_fixes": {
+    "NorthernIslands": "Northern Islands"
+  },
+
+  // Historical Australian Colonial Districts dissolved from ABS ASGS 2021 SA4 (1788-1901)
+  "aus_sa4_colonial_districts": {
+    "nsw": [
+      { "uid": "AUS_COL_NSW_CUMBERLAND", "name": "Cumberland (Sydney) District", "sa4": ["102", "115", "116", "117", "118", "119", "120", "121", "122", "123", "124", "125", "126", "127", "128"] },
+      { "uid": "AUS_COL_NSW_HUNTER", "name": "Hunter and Mid North Coast District", "sa4": ["104", "106", "108", "111"] },
+      { "uid": "AUS_COL_NSW_NEW_ENGLAND", "name": "New England and Northern Rivers District", "sa4": ["110", "112"] },
+      { "uid": "AUS_COL_NSW_CENTRAL_WEST", "name": "Central West (Bathurst) District", "sa4": ["103"] },
+      { "uid": "AUS_COL_NSW_FAR_WEST", "name": "Western Division (Orana and Far West)", "sa4": ["105"] },
+      { "uid": "AUS_COL_NSW_SOUTHERN", "name": "Illawarra and Southern Tablelands District", "sa4": ["101", "107", "114", "801"] },
+      { "uid": "AUS_COL_NSW_RIVERINA", "name": "Riverina and Murray District", "sa4": ["109", "113"] }
+    ],
+    "vic": [
+      { "uid": "AUS_COL_VIC_MELBOURNE", "name": "Melbourne and Bourke District", "sa4": ["206", "207", "208", "209", "210", "211", "212", "213", "214"] },
+      { "uid": "AUS_COL_VIC_GEELONG", "name": "Geelong and Western District", "sa4": ["203", "217"] },
+      { "uid": "AUS_COL_VIC_GOLDFIELDS", "name": "Central Goldfields (Ballarat-Bendigo) District", "sa4": ["201", "202"] },
+      { "uid": "AUS_COL_VIC_WIMMERA", "name": "Wimmera and Mallee District", "sa4": ["215"] },
+      { "uid": "AUS_COL_VIC_GIPPSLAND", "name": "Gippsland and North Eastern District", "sa4": ["204", "205", "216"] }
+    ],
+    "qld": [
+      { "uid": "AUS_COL_QLD_MORETON", "name": "Moreton Bay (Brisbane) District", "sa4": ["301", "302", "303", "304", "305", "309", "310", "311", "313", "314"] },
+      { "uid": "AUS_COL_QLD_DOWNS", "name": "Darling Downs District", "sa4": ["307", "317"] },
+      { "uid": "AUS_COL_QLD_WIDE_BAY", "name": "Wide Bay and Burnett District", "sa4": ["316", "319"] },
+      { "uid": "AUS_COL_QLD_CENTRAL", "name": "Central Queensland (Port Curtis) District", "sa4": ["308"] },
+      { "uid": "AUS_COL_QLD_NORTH", "name": "North Queensland (Kennedy-Cook) District", "sa4": ["306", "312", "318"] },
+      { "uid": "AUS_COL_QLD_OUTBACK", "name": "Western Queensland Pastoral Districts", "sa4": ["315"] }
+    ],
+    "wa": [
+      { "uid": "AUS_COL_WA_SWAN", "name": "Swan River (Perth) District", "sa4": ["502", "503", "504", "505", "506", "507"] },
+      { "uid": "AUS_COL_WA_SOUTH_WEST", "name": "Wellington and Sussex (South West) District", "sa4": ["501"] },
+      { "uid": "AUS_COL_WA_WHEATBELT", "name": "Avon and Victoria District", "sa4": ["509"] },
+      { "uid": "AUS_COL_WA_GOLDFIELDS", "name": "Eastern Goldfields and Eucla District", "sa4": ["511"] },
+      { "uid": "AUS_COL_WA_NORTH", "name": "North West and Kimberley District", "sa4": ["510"] }
+    ],
+    "tas": [
+      { "uid": "AUS_COL_TAS_HOBART", "name": "Hobart and Buckingham District", "sa4": ["601"] },
+      { "uid": "AUS_COL_TAS_LAUNCESTON", "name": "Launceston and Cornwall District", "sa4": ["602"] },
+      { "uid": "AUS_COL_TAS_SOUTH_EAST", "name": "Midlands and South East District", "sa4": ["603"] },
+      { "uid": "AUS_COL_TAS_WEST_NW", "name": "West and North West Tasmania District", "sa4": ["604"] }
+    ],
+    "sa": [
+      { "uid": "AUS_COL_SA_ADELAIDE", "name": "Adelaide Plains and Hills District", "sa4": ["401", "402", "403", "404"] },
+      { "uid": "AUS_COL_SA_MID_NORTH", "name": "Barossa, Yorke and Mid North District", "sa4": ["405"] },
+      { "uid": "AUS_COL_SA_SOUTH_EAST", "name": "South East South Australia District", "sa4": ["407"] },
+      { "uid": "AUS_COL_SA_OUTBACK", "name": "Northern and Western South Australia District", "sa4": ["406"] }
+    ]
+  },
+
+  // Pre-colonial NZ Maori Rohe (1788-1848) clean English & authentic Maori endonyms
+  "nzl_rohe_map": {
+    "NZ_ROHE_NGAPUHI": { "name": "Ngapuhi and Muriwhenua Rohe", "endonym": "Ngāpuhi me Te Muriwhenua" },
+    "NZ_ROHE_WHATUA": { "name": "Ngati Whatua and Tamaki Rohe", "endonym": "Ngāti Whātua me Tāmaki" },
+    "NZ_ROHE_HAURAKI": { "name": "Hauraki (Marutuahu) Rohe", "endonym": "Hauraki (Marutūāhu)" },
+    "NZ_ROHE_TARANAKI": { "name": "Taranaki (Te Ati Awa-Ngati Ruanui) Rohe", "endonym": "Taranaki (Te Āti Awa me Ngāti Ruanui)" },
+    "NZ_ROHE_POROU": { "name": "Ngati Porou and Tairawhiti Rohe", "endonym": "Ngāti Porou me Te Tairāwhiti" },
+    "NZ_ROHE_MATAATUA": { "name": "Mataatua (Ngati Awa, Tuhoe and Whakatohea) Rohe", "endonym": "Mātaatua (Ngāti Awa, Tūhoe me Whakatōhea)" },
+    "NZ_ROHE_ARAWATU": { "name": "Te Arawa, Tauranga Moana and Tuwharetoa Rohe", "endonym": "Te Arawa, Tauranga Moana me Tūwharetoa" },
+    "NZ_ROHE_WAIKATO": { "name": "Waikato-Tainui and Maniapoto Rohe", "endonym": "Waikato-Tainui me Ngāti Maniapoto" },
+    "NZ_ROHE_WHANGANUI": { "name": "Whanganui, Rangitikei and Te Upoko o te Ika Rohe", "endonym": "Whanganui, Rangitīkei me Te Upoko o te Ika" },
+    "NZ_ROHE_KAHUNGUNU": { "name": "Ngati Kahungunu (Heretaunga-Wairarapa) Rohe", "endonym": "Ngāti Kahungunu (Heretaunga me Wairarapa)" },
+    "NZ_ROHE_TETAU": { "name": "Te Tauihu (Rangitane, Ngati Kuia and Ngati Apa) Rohe", "endonym": "Te Tauihu o te Waka (Rangitāne, Ngāti Kuia me Ngāti Apa)" },
+    "NZ_ROHE_NGAITAHU": { "name": "Ngai Tahu (Te Waipounamu and Rakiura) Rohe", "endonym": "Ngāi Tahu (Te Waipounamu me Rakiura)" },
+    "NZ_ROHE_MORIORI": { "name": "Moriori (Rekohu)", "endonym": "Moriori (Rēkohu)" }
+  },
+
+  // Pre-1945 British Papua & German New Guinea historical divisions
+  "png_colonial_papua": [
+    { "uid": "PNG_BNG_WESTERN", "name": "Western Division (Papua)", "provs": ["Western Province"] },
+    { "uid": "PNG_BNG_GULF", "name": "Gulf and Delta Division", "provs": ["Gulf Province", "Southern Highlands Province", "Hela Province"] },
+    { "uid": "PNG_BNG_CENTRAL", "name": "Central Division (Port Moresby)", "provs": ["Central Province", "National Capital District"] },
+    { "uid": "PNG_BNG_EASTERN", "name": "Eastern (Milne Bay) Division", "provs": ["Milne Bay Province"] },
+    { "uid": "PNG_BNG_NORTHERN", "name": "Northern (Mambare-Kumusi) Division", "provs": ["Northern (Oro) Province"] }
+  ],
+  "png_colonial_ng": [
+    { "uid": "PNG_GNG_SEPIK", "name": "Aitape and Sepik District", "endo_pre": "Bezirksamt Eitape (Kaiser-Wilhelmsland)", "provs": ["West Sepik (Sandaun) Province", "East Sepik Province"] },
+    { "uid": "PNG_GNG_MADANG", "name": "Madang and Highlands District", "endo_pre": "Bezirksamt Friedrich-Wilhelmshafen", "provs": ["Madang Province", "Eastern Highlands Province", "Chimbu (Simbu) Province", "Western Highlands Province", "Jiwaka Province", "Enga Province"] },
+    { "uid": "PNG_GNG_MOROBE", "name": "Morobe District", "endo_pre": "Bezirksamt Morobe (Finschhafen)", "provs": ["Morobe Province"] },
+    { "uid": "PNG_GNG_NEW_BRITAIN", "name": "New Britain District", "endo_pre": "Bezirksamt Rabaul (Neupommern)", "provs": ["East New Britain Province", "West New Britain Province"] },
+    { "uid": "PNG_GNG_NEW_IRELAND", "name": "New Ireland District", "endo_pre": "Bezirksamt Kaewieng (Neumecklenburg)", "provs": ["New Ireland Province"] },
+    { "uid": "PNG_GNG_MANUS", "name": "Admiralty Islands (Manus) District", "endo_pre": "Admiralitatsinseln (Manus)", "provs": ["Manus Province"] },
+    { "uid": "PNG_GNG_BOUGAINVILLE", "name": "Kieta (Bougainville) District", "endo_pre": "Bezirksamt Kieta (Deutsche Salomonen)", "provs": ["Autonomous Region of Bougainville"] }
+  ],
+
+  // Tidore Papua Bird's Head & Onin districts (1501-1880)
+  "idn_tidore_districts": [
+    { "uid": "IDN_TIDORE_DOBERAI", "name": "Bird's Head (Doberai)", "endonym": "Doberai (Tidore Vassal Sphere)", "kabs": ["Sorong", "Kota Sorong", "Sorong Selatan", "Maybrat", "Tambrauw", "Manokwari", "Manokwari Selatan", "Pegunungan Arfak", "Teluk Bintuni", "Teluk Wondama"] },
+    { "uid": "IDN_TIDORE_ONIN", "name": "Onin and Kowiai (Fakfak-Kaimana)", "endonym": "Negeri Onin (Tidore Vassal Sphere)", "kabs": ["Fak Fak", "Kaimana"] }
+  ],
+
+  // Pre-1994 Vanuatu Condominium / Geographic Districts
+  "vut_premodern_districts": [
+    { "uid": "VUT_PRE_NORTH", "name": "Northern District (Espiritu Santo and Banks)", "provs": ["Sanma", "Torba"] },
+    { "uid": "VUT_PRE_CENTRAL2", "name": "Central No. 2 District (Malakula-Ambae-Pentecost)", "provs": ["Malampa", "Penama"] },
+    { "uid": "VUT_PRE_CENTRAL1", "name": "Central No. 1 District (Efate and Shepherds)", "provs": ["Shefa"] },
+    { "uid": "VUT_PRE_SOUTH", "name": "Southern District (Tafea)", "provs": ["Tafea"] }
   ]
 }

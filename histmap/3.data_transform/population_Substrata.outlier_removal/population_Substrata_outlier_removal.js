@@ -97,8 +97,20 @@ global.population_Substrata_outlier_removal = class {
     //Declare local instance variables
     let all_hyde_outlier_rasters = [];
     let cleaned_data = null;
-    let fallback_file_path = `${population_KK10LUH2.output_kk10_luh2_global_rasters}popc_${year}.png`;
-    let hyde_input_file_path = `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${year}.png`;
+    let fallback_resolved = (typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
+      landuse_HYDE.resolveFallbackRasterPath(year, (yr) => `${population_KK10LUH2.output_kk10_luh2_global_rasters}popc_${yr}.png`, {
+        fallback_year: 2025,
+        max_empirical_year: 2025
+      }) :
+      null;
+    let fallback_file_path = fallback_resolved ? fallback_resolved.path : `${population_KK10LUH2.output_kk10_luh2_global_rasters}popc_${year}.png`;
+    let hyde_resolved = (typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
+      landuse_HYDE.resolveFallbackRasterPath(year, (yr) => `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${yr}.png`, {
+        fallback_year: 2025,
+        max_empirical_year: 2025
+      }) :
+      null;
+    let hyde_input_file_path = hyde_resolved ? hyde_resolved.path : `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${year}.png`;
     if (!fs.existsSync(hyde_input_file_path) || !fs.existsSync(fallback_file_path)) {
       console.warn(`[population_Substrata_outlier_removal] Skipping ${year}: missing HYDE (${fs.existsSync(hyde_input_file_path)}) or KK10LUH2 (${fs.existsSync(fallback_file_path)}) source raster.`);
       return;

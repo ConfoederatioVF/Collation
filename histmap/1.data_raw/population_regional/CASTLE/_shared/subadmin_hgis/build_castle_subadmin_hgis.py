@@ -924,25 +924,9 @@ class CastleDataPool:
         hkey = nm.replace("-do", "")
         pop, sy = None, y
         src_tag = "ohm_joseon_paldo"
-        if 1450 <= y <= 1668:
-          s_series = {"1454": sejong_1454[hkey], "1669": p1669[hkey]}
-          for ny_s, ntot in nat_1519_1657.items():
-            h_est = ntot * hanseong_share_1669
-            if hkey == "Hanseong-bu":
-              s_series[ny_s] = int(round(h_est))
-            else:
-              w = (int(ny_s) - 1454) / float(1669 - 1454)
-              sh_1454 = sejong_1454[hkey] / sum_8_1454
-              sh_1669 = p1669[hkey] / sum_8_1669
-              sh = sh_1454 * (1.0 - w) + sh_1669 * w
-              s_series[ny_s] = int(round((ntot - h_est) * sh))
-          if y < 1454:
-            pop, sy = sejong_1454[hkey], 1454
-            src_tag = "sejong_sillok_jiriji_1454"
-          else:
-            pop, sy = self._interp_series(s_series, y)
-            src_tag = f"joseon_sillok_hojeok_bridge_{sy}"
-          used_srcs.add(src_tag)
+        if y < 1669:
+          pop, sy = None, y
+          src_tag = "ohm_joseon_paldo"
         elif y >= 1669:
           unit_series = {yr_s: tbl[hkey] for yr_s, tbl in paldo_tbl.items() if hkey in tbl}
           pop, sy = self._interp_series(unit_series, y)

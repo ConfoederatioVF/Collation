@@ -1547,13 +1547,6 @@ def build_enumerations():
       npl_dist_ts[al] = dict(npl_dist_ts[tg])
     if tg in npl_2021_raw and al in npl_dist_ts:
       npl_dist_ts[al][2021] = npl_2021_raw[tg]
-  # Proportional 1971 CBS Nepal anchor (11,555,983 / sum_1981)
-  sum_npl_81 = sum(v[1981] for k, v in npl_dist_ts.items() if 1981 in v and k not in npl_aliases)
-  if sum_npl_81 > 0:
-    ratio71 = 11555983.0 / sum_npl_81
-    for dk, ser in npl_dist_ts.items():
-      if 1981 in ser and 1971 not in ser:
-        ser[1971] = round(ser[1981] * ratio71)
   npl_dev_ts = {
     "Eastern": {1981: 3708923, 1991: 4446749, 2001: 5344476, 2011: 5811555},
     "Central": {1981: 4909357, 1991: 6183955, 2001: 8031629, 2011: 9656985},

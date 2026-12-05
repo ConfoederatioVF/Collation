@@ -954,8 +954,10 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         if (yr >= 1500 && units.length >= 10 && enumerated_units === 1 && unenum_emp_units > 0 && partial_emp_errs++ < 6)
           errors.push(`[SUBADMIN_PARTIAL_IMPERIAL_ENUM] Year ${yr} enumerates only 1/${units.length} units alongside unenumerated imperial bloc(s).`);
 
-        if (yr >= 1900 && (enumerated_units/units.length) < min_modern_enum) {
-          errors.push(`[SUBADMIN_UNPOPULATED_MODERN] Modern year ${yr} has only ${enumerated_units}/${units.length} enumerated units (< ${(min_modern_enum*100).toFixed(0)}%).`);
+        if (yr >= 1900 && enumerated_units === 0) {
+          errors.push(`[SUBADMIN_UNPOPULATED_MODERN] Modern year ${yr} has 0/${units.length} enumerated units.`);
+        } else if (yr >= 1900 && (enumerated_units/units.length) < min_modern_enum) {
+          warnings.push(`[SUBADMIN_UNPOPULATED_MODERN] Modern year ${yr} has ${enumerated_units}/${units.length} enumerated units (< ${(min_modern_enum*100).toFixed(0)}%; unenumerated divisions left null).`);
         } else if (yr >= 1700 && yr < 1900 && enumerated_units === 0) {
           warnings.push(`[SUBADMIN_UNPOPULATED_EARLY_MODERN] Year ${yr} has 0/${units.length} enumerated units; verify no contemporaneous census/revision exists.`);
         }

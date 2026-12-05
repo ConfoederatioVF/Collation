@@ -50,6 +50,8 @@ W, H = 4320, 2160
 DOMAIN_DIR = pathlib.Path(__file__).resolve().parent
 PRETA_DIR = DOMAIN_DIR.parents[1]
 SVEA_ROOT = PRETA_DIR.parents[3]
+sys.path.insert(0, str(PRETA_DIR.parent / "_shared"))
+import viscount_catchment_utils as vcu
 RAW_DIR = DOMAIN_DIR / "raw_sources"
 ANDEAN_DIR = RAW_DIR / "andean"
 GEOJSON_DIR = DOMAIN_DIR / "geojson"
@@ -306,11 +308,43 @@ def load_domain_frontier_and_elev():
   return dom, frontier, land, elev
 
 
-def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev):
-  """Builds scale-adaptive HydroBASINS Level 6 catchments (subdividing > 25,000 km²) inside PRETA + 400 km belt."""
+def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev, arg3_land_area=None):
+  """Builds dual HYDE 3.5 + KK10 domestic catchments (<= cap) plus HydroBASINS Level 6 frontier buffers."""
+  if arg3_land_area is None:
+    la_raw = np.frombuffer(np.array(Image.open(LAND_AREA_PNG).convert("RGBA"), dtype=np.uint8).tobytes(), dtype=">u4").reshape(H, W)
+    arg3_land_area = la_raw.astype(np.float64)
+
+  def sample_elev(sy, sx):
+    sr = min(H - 1, max(0, int((90.0 - sy) * 12.0)))
+    sc = min(W - 1, max(0, int((sx + 180.0) * 12.0)))
+    return float(arg2_elev[max(0, sr - 1):min(H, sr + 2), max(0, sc - 1):min(W, sc + 2)].mean())
+
+  dom_raw, _ = vcu.build_dual_tier_catchments_from_mask(
+    arg0_dom_mask, arg3_land_area, str(SVEA_ROOT), "preta", {"min_cluster_km2": 100.0}
+  )
+  catchments = []
+  for dc in dom_raw:
+    sy, sx = float(dc["lat"]), float(dc["lon"])
+    ev = sample_elev(sy, sx)
+    is_and = (ev >= 1200.0 and sx <= -63.0 and -24.0 <= sy <= 9.0)
+    catchments.append({
+      "region_id": dc["region_id"],
+      "main_bas": "dual_tier",
+      "lat": sy, "lon": sx,
+      "elev_m": ev,
+      "is_andean": is_and,
+      "is_amazon_tp": (not is_and) and (sy >= -18.0) and (sx <= -45.5),
+      "area_km2": dc["area_km2"],
+      "is_frontier_buffer": False,
+      "periods": {pk: 0.0 for pk, _, _ in PERIODS},
+      "terra_preta": 0.0,
+      "raw_site_count": 0,
+      "ade_raw_count": 0,
+      "has_documented_settlement": False,
+    })
+
   sf = shapefile.Reader(str(HYBAS_L6_SHP))
   flds = [f[0] for f in sf.fields[1:]]
-  catchments = []
 
   for i, rec in enumerate(sf.records()):
     d = dict(zip(flds, rec))
@@ -322,28 +356,25 @@ def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev):
     lat, lon = float(c.y), float(c.x)
     r = min(H - 1, max(0, int((90.0 - lat) * 12.0)))
     col = min(W - 1, max(0, int((lon + 180.0) * 12.0)))
-    is_dom = bool(arg0_dom_mask[r, col])
-    is_front = (not is_dom) and bool(arg1_front_mask[r, col])
-    if not is_dom and not is_front:
+    if arg0_dom_mask[r, col]:
+      continue
+    is_front = bool(arg1_front_mask[r, col])
+    if not is_front:
       bb = geom.bounds
       c_lat, c_lon = 0.5 * (bb[1] + bb[3]), 0.5 * (bb[0] + bb[2])
       rr = min(H - 1, max(0, int((90.0 - c_lat) * 12.0)))
       cc = min(W - 1, max(0, int((c_lon + 180.0) * 12.0)))
-      is_dom = bool(arg0_dom_mask[rr, cc])
-      is_front = (not is_dom) and bool(arg1_front_mask[rr, cc])
-      if not is_dom and not is_front:
+      if arg0_dom_mask[rr, cc]:
+        continue
+      is_front = bool(arg1_front_mask[rr, cc])
+      if not is_front:
         continue
 
     hid = str(d["HYBAS_ID"])
     main_bas = str(d["MAIN_BAS"])
 
-    def sample_elev(sy, sx):
-      sr = min(H - 1, max(0, int((90.0 - sy) * 12.0)))
-      sc = min(W - 1, max(0, int((sx + 180.0) * 12.0)))
-      return float(arg2_elev[max(0, sr - 1):min(H, sr + 2), max(0, sc - 1):min(W, sc + 2)].mean())
-
     if area_km2 > 25000.0:
-      n_split = min(6, int(math.ceil(area_km2 / 18000.0)))
+      n_split = max(2, int(math.ceil(area_km2 / 18000.0)))
       bb = geom.bounds
       nx = int(math.ceil(math.sqrt(n_split)))
       ny = int(math.ceil(n_split / float(nx)))
@@ -362,18 +393,19 @@ def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev):
       for s_idx, (sy, sx) in enumerate(sub_pts):
         sr = min(H - 1, max(0, int((90.0 - sy) * 12.0)))
         sc = min(W - 1, max(0, int((sx + 180.0) * 12.0)))
-        s_dom = bool(arg0_dom_mask[sr, sc])
+        if arg0_dom_mask[sr, sc] or not arg1_front_mask[sr, sc]:
+          continue
         ev = sample_elev(sy, sx)
         is_and = (ev >= 1200.0 and sx <= -63.0 and -24.0 <= sy <= 9.0)
         catchments.append({
-          "region_id": f"hb6_{hid}_{s_idx}",
+          "region_id": f"hb6_fr_{hid}_{s_idx}",
           "main_bas": main_bas,
           "lat": sy, "lon": sx,
           "elev_m": ev,
           "is_andean": is_and,
           "is_amazon_tp": (not is_and) and (sy >= -18.0) and (sx <= -45.5),
           "area_km2": max(400.0, sub_a),
-          "is_frontier_buffer": not s_dom,
+          "is_frontier_buffer": True,
           "periods": {pk: 0.0 for pk, _, _ in PERIODS},
           "terra_preta": 0.0,
           "raw_site_count": 0,
@@ -384,14 +416,14 @@ def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev):
       ev = sample_elev(lat, lon)
       is_and = (ev >= 1200.0 and lon <= -63.0 and -24.0 <= lat <= 9.0)
       catchments.append({
-        "region_id": f"hb6_{hid}",
+        "region_id": f"hb6_fr_{hid}",
         "main_bas": main_bas,
         "lat": lat, "lon": lon,
         "elev_m": ev,
         "is_andean": is_and,
         "is_amazon_tp": (not is_and) and (lat >= -18.0) and (lon <= -45.5),
         "area_km2": max(100.0, area_km2),
-        "is_frontier_buffer": not is_dom,
+        "is_frontier_buffer": True,
         "periods": {pk: 0.0 for pk, _, _ in PERIODS},
         "terra_preta": 0.0,
         "raw_site_count": 0,
@@ -399,32 +431,7 @@ def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev):
         "has_documented_settlement": False,
       })
 
-  # Merge tiny HydroBASINS river-confluence sliver polygons (< 2,200 km²) into their nearest same-biome
-  # catchment >= 2,200 km² so sliver polygons NEVER create fake 300-470 sites/1000km² density singularities!
-  major_cs = [c for c in catchments if c["area_km2"] >= 2200.0]
-  sliver_cs = [c for c in catchments if c["area_km2"] < 2200.0]
-  if major_cs and sliver_cs:
-    m_pts = np.asarray([
-      [math.cos(math.radians(c["lat"])) * math.cos(math.radians(c["lon"])),
-       math.cos(math.radians(c["lat"])) * math.sin(math.radians(c["lon"])),
-       math.sin(math.radians(c["lat"]))]
-      for c in major_cs
-    ])
-    mtree = cKDTree(m_pts)
-    for sc in sliver_cs:
-      lr, lor = math.radians(sc["lat"]), math.radians(sc["lon"])
-      _, idxs = mtree.query([math.cos(lr) * math.cos(lor), math.cos(lr) * math.sin(lor), math.sin(lr)], k=min(8, len(major_cs)))
-      chosen = None
-      for j in (idxs if hasattr(idxs, "__iter__") else [idxs]):
-        if major_cs[int(j)]["is_andean"] == sc["is_andean"]:
-          chosen = major_cs[int(j)]
-          break
-      if chosen is None:
-        chosen = major_cs[int(idxs[0] if hasattr(idxs, "__iter__") else idxs)]
-      chosen["area_km2"] += sc["area_km2"]
-    catchments = major_cs
-
-  print(f"Built {len(catchments):,} sliver-merged HydroBASINS L6 catchments (folded {len(sliver_cs):,} slivers <2.200 km²; "
+  print(f"Built {len(catchments):,} dual-tier domestic + HydroBASINS L6 frontier catchments ("
         f"domestic={sum(1 for c in catchments if not c['is_frontier_buffer']):,}, "
         f"frontier_400km={sum(1 for c in catchments if c['is_frontier_buffer']):,}, "
         f"andean_highland={sum(1 for c in catchments if c['is_andean']):,})")
@@ -545,7 +552,7 @@ def parse_icanh_coord(arg0_raw, arg1_is_lon, arg2_dept=""):
 
 def main():
   print("Loading domain, 400 km South America frontier masks, and 5-arcminute DEM...")
-  dom_mask, front_mask, _, elev_grid = load_domain_frontier_and_elev()
+  dom_mask, front_mask, land_grid, elev_grid = load_domain_frontier_and_elev()
   catchments = build_catchments(dom_mask, front_mask, elev_grid)
 
   # Build 3D unit-sphere KDTree over catchments for exact geodesic snapping

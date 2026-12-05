@@ -2,6 +2,11 @@
 let fs = global.fs || require("fs");
 let path = global.path || require("path");
 let { PNG } = global.pngjs || require("pngjs");
+if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
+  try {
+    require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js"));
+  } catch (e) {}
+}
 
 //Initialise functions
 {
@@ -84,6 +89,7 @@ let { PNG } = global.pngjs || require("pngjs");
         if (!fs.existsSync(png_p) || !fs.existsSync(meta_p)) return null;
         let meta = JSON.parse(fs.readFileSync(meta_p, "utf8"));
         let png = PNG.sync.read(fs.readFileSync(png_p));
+        let is_rgb24 = (meta.encoding === "rgb24_big_endian" || meta.id_encoding === "rgb24_big_endian" || meta.schema_version === "3.0_attested_subadmin");
         let u_list = Array.isArray(meta.units) ? meta.units : [];
         let unit_id = new Int32Array(n_valid);
         let unit_pixels = new Map();
@@ -96,7 +102,9 @@ let { PNG } = global.pngjs || require("pngjs");
           let p4 = valid_indices[v]*4;
 
           if (png.data[p4 + 3] === 0) continue;
-          let uid = (png.data[p4] << 8) | png.data[p4 + 1];
+          let uid = is_rgb24 ?
+            ((png.data[p4] << 16) | (png.data[p4 + 1] << 8) | png.data[p4 + 2]) :
+            ((png.data[p4] << 8) | png.data[p4 + 1]);
 
           if (uid > 0 && units_by_id.has(uid)) {
             unit_id[v] = uid;
@@ -197,14 +205,12 @@ let { PNG } = global.pngjs || require("pngjs");
           let u_meta = snap.units_by_id.get(arg1_uid);
 
           if (!u_meta || !arg0_pxs || arg0_pxs.length === 0) return;
-          let cc = String(u_meta.country || "");
+          if (snap_yr !== yr) return;
+          if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
+          if (u_meta.population === null || u_meta.population === undefined) return;
+          let target_raw = Number(u_meta.population);
 
-          if (cc.startsWith("Z")) return;
-          let target_raw = (snap_yr === yr && Number.isFinite(Number(u_meta.population_at_year)) && Number(u_meta.population_at_year) > 0) ?
-            Number(u_meta.population_at_year) :
-            global.AustralSubadminDasymetric.interpolateSubadminSeries(u_meta.series, yr);
-
-          if (!(target_raw > 0)) return;
+          if (!Number.isFinite(target_raw) || target_raw <= 0) return;
           let b_sum = 0;
 
           for (let k = 0; k < arg0_pxs.length; k++)

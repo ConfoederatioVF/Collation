@@ -127,6 +127,8 @@ def interp_series(arg0_series, arg1_yr, arg2_min_rate=-0.015, arg3_max_rate=0.03
     if ky == y:
       return kv
   if y < pts[0][0]:
+    if (pts[0][0] - y) > 15:
+      return None
     if len(pts) == 1:
       return pts[0][1]
     y0, p0 = pts[0]
@@ -134,6 +136,8 @@ def interp_series(arg0_series, arg1_yr, arg2_min_rate=-0.015, arg3_max_rate=0.03
     rate = max(arg2_min_rate, min(arg3_max_rate, math.log(p1 / p0) / max(1, y1 - y0)))
     return p0 * math.exp(rate * (y - y0))
   if y > pts[-1][0]:
+    if (y - pts[-1][0]) > 15:
+      return None
     if len(pts) == 1:
       return pts[-1][1]
     y0, p0 = pts[-2]
@@ -587,7 +591,7 @@ def build_premodern_year(arg0_yr, arg1_atlas, arg2_ohm, arg3_macro, arg4_vt=None
         seen_names[rnm] = {
           "code": norm_key(rnm)[:24],
           "name": rnm,
-          "population": round(p1815 * scale, 2),
+          "population": round(p1815 * scale, 2) if yr <= 1830 else None,
           "source": "raffles_history_of_java_1815",
           "source_year": 1815 if yr <= 1825 else yr,
           "border_source": "primary_hgis",
@@ -1107,7 +1111,7 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
     if ug is None:
       continue
     sc = dei_java_scale if info["is_java"] else dei_outer_scale
-    pop = round(info["pop1930"] * sc, 2)
+    pop = round(info["pop1930"] * sc, 2) if yr >= 1920 else None
     units.append({
       "name": f"{gk} (DEI)",
       "code": f"dei_{norm_key(gk)}",
@@ -1166,7 +1170,8 @@ def build_colonial_era_year(arg0_yr, arg1_geoms, arg2_macro, arg3_vt, arg4_enums
   khm_ser = {int(y): v["Cambodia"] for y, v in fic_tbl.items()}
   lao_ser = {int(y): v["Laos"] for y, v in fic_tbl.items()}
   if yr <= 1900:
-    units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": interp_series(khm_ser, yr) * 0.85 if yr >= 1890 else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": khm_rest, "is_island": False, "is_city_state": False})
+    _khm_p = interp_series(khm_ser, yr) if yr >= 1890 else None
+    units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": _khm_p * 0.85 if _khm_p is not None else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": khm_rest, "is_island": False, "is_city_state": False})
     units.append({"name": "Laos Principalities" if yr < 1893 else "French Laos", "code": "fic_lao", "population": interp_series(lao_ser, yr) if yr >= 1900 else None, "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": lao_g, "is_island": False, "is_city_state": False})
   else:
     units.append({"name": "Cambodia Protectorate", "code": "fic_khm", "population": interp_series(khm_ser, yr), "source": "annuaire_statistique_indochine", "source_year": yr, "border_source": "primary_hgis", "geometry": union_geoms([khm_rest, khm_nw]), "is_island": False, "is_city_state": False})
@@ -1898,13 +1903,7 @@ def build_modern_era_year(arg0_yr, arg1_macro, arg2_enums):
         for t, w in weights.items():
           base_vn[t][cy_hist] = base_vn[t].get(cy_hist, 0) + round(h_val * (w / w_sum))
 
-    # Anchor 1979 (52.74M) and 1976 (49.16M) proportionally from 1989 (64.385M) GSO census
-    tot89 = sum(base_vn[p].get(1989, 0) for p in base_keys) or 64385000
-    for anchor_yr in (1976, 1979):
-      sc = nat_vnm[str(anchor_yr)] / tot89
-      for p in base_keys:
-        if 1989 in base_vn[p]:
-          base_vn[p][anchor_yr] = round(base_vn[p][1989] * sc)
+    # Unified Vietnam 1989..2026 (leave 1976-1988 unenumerated rather than proportional to 1989 GSO census)
 
     # Roll up 64 base units onto active provinces at `yr` (note: post-2008 Hanoi merges Ha Tay!)
     vn_ser = {p: {} for p in vprovs}

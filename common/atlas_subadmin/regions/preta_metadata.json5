@@ -79,15 +79,19 @@
     "Capitania das Alagoas": { "name": "Captaincy of Alagoas", "endonym": "Capitania das Alagoas" },
     "Capitania de Sergipe": { "name": "Captaincy of Sergipe d'El-Rei", "endonym": "Capitania de Sergipe d'El-Rei" },
     "Capitania da Bahia": { "name": "Captaincy of Bahia", "endonym": "Capitania da Bahia de Todos os Santos" },
+    "Capitania de Ilheus": { "name": "Captaincy of Ilhéus", "endonym": "Capitania dos Ilhéus" },
+    "Capitania de Porto Seguro": { "name": "Captaincy of Porto Seguro", "endonym": "Capitania de Porto Seguro" },
     "Capitania do Espirito Santo": { "name": "Captaincy of Espírito Santo", "endonym": "Capitania do Espírito Santo" },
     "Capitania do Rio de Janeiro": { "name": "Captaincy of Rio de Janeiro", "endonym": "Capitania do Rio de Janeiro" },
     "Capitania de Minas Gerais": { "name": "Captaincy of Minas Gerais", "endonym": "Capitania de Minas Gerais" },
     "Capitania de Goias": { "name": "Captaincy of Goiás", "endonym": "Capitania de Goiás" },
     "Capitania de Mato Grosso": { "name": "Captaincy of Mato Grosso", "endonym": "Capitania de Mato Grosso" },
+    "Capitania de Sao Vicente": { "name": "Captaincy of São Vicente", "endonym": "Capitania de São Vicente" },
     "Capitania de Sao Paulo": { "name": "Captaincy of São Paulo", "endonym": "Capitania de São Paulo" },
     "Capitania de Sao Paulo e Minas de Ouro": { "name": "Captaincy of São Paulo and Gold Mines", "endonym": "Capitania de São Paulo e Minas de Ouro" },
     "Capitania de Santa Catarina": { "name": "Captaincy of Santa Catarina", "endonym": "Capitania de Santa Catarina" },
     "Comandancia do Rio Grande de Sao Pedro": { "name": "Commandancy of Rio Grande de São Pedro", "endonym": "Comandância Militar do Rio Grande de São Pedro" },
+    "Capitania do Rio Grande de Sao Pedro": { "name": "Captaincy of Rio Grande de São Pedro", "endonym": "Capitania do Rio Grande de São Pedro" },
     "Capitania de Sao Pedro do Rio Grande do Sul": { "name": "Captaincy of São Pedro do Rio Grande do Sul", "endonym": "Capitania de São Pedro do Rio Grande do Sul" }
   },
 
@@ -174,6 +178,7 @@
     "CHA|Cochabamba": { "name": "Intendancy of Cochabamba (Santa Cruz)", "endonym": "Intendencia de Cochabamba y Santa Cruz", "crk": "VISCOUNT_SPLIT:hgis_cha_cochabamba" },
     "CHA|Charcas": { "name": "Intendancy of Charcas (Chuquisaca)", "endonym": "Intendencia de Charcas", "crk": "VISCOUNT_SPLIT:hgis_cha_charcas" },
     "RPL|Paraguay": { "name": "Province and Intendancy of Paraguay", "endonym": "Provincia e Intendencia del Paraguay", "crk": null },
+    "RPL|Chaco": { "name": "Gran Chaco Boreal Frontier", "endonym": "Frontera del Chaco Boreal", "crk": "VISCOUNT_SPLIT:hgis_rpl_chaco" },
     "RPL|Misiones": { "name": "Guaraní Missions Governorate", "endonym": "Gobernación de las Misiones Guaraníes", "crk": "VISCOUNT_SPLIT:hgis_rpl_misiones" },
     "QUI|Maynas": { "name": "General Commandancy of Maynas", "endonym": "Comandancia General de Maynas", "crk": "VISCOUNT_SPLIT:hgis_qui_maynas" },
     "QUI|Quijos": { "name": "Governorate of Quijos", "endonym": "Gobernación de Quijos", "crk": "VISCOUNT_SPLIT:hgis_qui_quijos" },
@@ -186,6 +191,26 @@
     "Chachapoyas": { "name": "Corregimiento of Chachapoyas", "endonym": "Corregimiento de Chachapoyas" },
     "Luya y Chillaos": { "name": "Corregimiento of Luya and Chillaos", "endonym": "Corregimiento de Luya y Chillaos" },
     "Moyobamba": { "name": "Partido of Moyobamba", "endonym": "Partido de Moyobamba" }
+  },
+
+  "hgis_16c_corregimientos": {
+    "QUI|Quijos": { "name": "Governorate of Quijos", "endonym": "Gobernación de Quijos" },
+    "QUI|Jaen": { "name": "Governorate of Jaén de Bracamoros", "endonym": "Gobernación de Jaén de Bracamoros" },
+    "QUI|Maynas": { "name": "Governorate of Maynas and Yaguarsongo", "endonym": "Gobernación de Maynas y Yaguarsongo" },
+    "SUB|Chachapoyas": { "name": "Corregimiento of Chachapoyas", "endonym": "Corregimiento de Chachapoyas" },
+    "SUB|Luya y Chillaos": { "name": "Corregimiento of Luya and Chillaos", "endonym": "Corregimiento de Luya y Chillaos" },
+    "PER|Tarma": { "name": "Corregimiento of Tarma and Huánuco", "endonym": "Corregimiento de Tarma y Huánuco" },
+    "PER|Cuzco": { "name": "Corregimiento of Paucartambo and Vilcabamba", "endonym": "Corregimiento de Paucartambo y Vilcabamba" },
+    "PER|Puno": { "name": "Corregimiento of Carabaya", "endonym": "Corregimiento de Carabaya" },
+    "PER|Paititi": { "name": "Eastern Peruvian Missions (Paititi)", "endonym": "Misiones Orientales del Paititi" },
+    "CHA|La Paz": { "name": "Corregimiento of Larecaja and Yungas", "endonym": "Corregimiento de Larecaja y Yungas" },
+    "CHA|Cochabamba": { "name": "Corregimiento of Mizque and Santa Cruz Frontier", "endonym": "Corregimiento de Mizque" },
+    "CHA|Charcas": { "name": "Corregimiento of Tomina and Yamparáez", "endonym": "Corregimiento de Tomina y Yamparáez" },
+    "CHA|Moxos": { "name": "Governorate of Moxos and Santa Cruz", "endonym": "Gobernación de Moxos y Santa Cruz de la Sierra" },
+    "CHA|Chiquitos": { "name": "Governorate of Chiquitos", "endonym": "Gobernación de Chiquitos" },
+    "RPL|Paraguay": { "name": "Governorate of Guairá and Asunción", "endonym": "Gobernación del Paraguay y Guairá" },
+    "RPL|Chaco": { "name": "Gran Chaco Boreal Frontier", "endonym": "Frontera del Chaco Boreal" },
+    "RPL|Misiones": { "name": "Paraná and Guaraní Missions", "endonym": "Misiones del Paraná y Guairá" }
   },
 
   // 6. Lowland Bolivia (1826–2026)

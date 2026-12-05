@@ -14,6 +14,7 @@ import json
 import math
 import os
 import re
+import sys
 import zipfile
 from collections import Counter, defaultdict
 
@@ -28,6 +29,10 @@ from shapely.prepared import prep
 
 SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 JADE_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "JADE")
+SHARED_REGIONAL_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
+if SHARED_REGIONAL_DIR not in sys.path:
+  sys.path.insert(0, SHARED_REGIONAL_DIR)
+import viscount_catchment_utils as vcu
 DOMAIN_DIR = os.path.join(JADE_DIR, "_shared", "sites_east_asia")
 RAW_DIR = os.path.join(DOMAIN_DIR, "0.raw_data")
 GIS_DIR = os.path.join(JADE_DIR, "_shared", "_gis_cache")
@@ -233,7 +238,9 @@ def build_catchments(domain_mask, land_area):
 
   # Load HydroBASINS Asia Level 6
   hyb_zip = os.path.join(GIS_DIR, "hybas_as_lev06_v1c.zip")
-  catchments = []
+  catchments, _ = vcu.build_dual_tier_catchments_from_mask(
+    domain_mask, land_area, SVEA_ROOT, "jade", {"min_cluster_km2": 80.0}
+  )
   with zipfile.ZipFile(hyb_zip) as zf:
     sn = [n for n in zf.namelist() if n.endswith(".shp")][0]
     sf = shapefile.Reader(shp=io.BytesIO(zf.read(sn)), dbf=io.BytesIO(zf.read(sn[:-4] + ".dbf")))
@@ -253,66 +260,43 @@ def build_catchments(domain_mask, land_area):
       lon, lat = float(rep.x), float(rep.y)
       area_km2 = max(150.0, float(sr.record[idx_area] or 1000.0))
       r_c, c_c = latlon_to_rc(lat, lon)
-
-      # Sample polygon vertices + centroid to test domestic vs frontier
-      is_dom = bool(domain_mask[r_c, c_c])
+      if domain_mask[r_c, c_c]:
+        continue
       is_fr = bool(in_frontier_band[r_c, c_c])
-      if not is_dom and not is_fr:
-        # Check bbox corners / sample points inside polygon
-        p_geom = prep(geom)
+      if not is_fr:
         r0, c0 = latlon_to_rc(bb[3], bb[0])
         r1, c1 = latlon_to_rc(bb[1], bb[2])
-        sub_dom = domain_mask[r0:r1 + 1, c0:c1 + 1]
-        if sub_dom.any():
-          # Verify at least one domestic pixel actually falls inside geom
-          drs, dcs = np.where(sub_dom)
-          step = max(1, len(drs) // 25)
-          for k in range(0, len(drs), step):
-            plat = 90.0 - (r0 + drs[k] + 0.5) * 180.0 / GRID_H
-            plon = -180.0 + (c0 + dcs[k] + 0.5) * 360.0 / GRID_W
-            if p_geom.contains(Point(plon, plat)):
-              is_dom = True
-              lat, lon = plat, plon
-              break
-        if not is_dom:
-          sub_fr = in_frontier_band[r0:r1 + 1, c0:c1 + 1]
-          if sub_fr.any():
-            is_fr = True
-
-      if not is_dom and not is_fr:
+        if not domain_mask[r0:r1 + 1, c0:c1 + 1].any() and in_frontier_band[r0:r1 + 1, c0:c1 + 1].any():
+          is_fr = True
+      if not is_fr:
         continue
-
-      # Split mega-basins (> 25,000 km2) into sub-catchment grid cells (~1.5 deg) so vast arid/plateau basins stay scale-adaptive
       if area_km2 > 25000.0:
         p_geom = prep(geom)
-        lat_steps = np.arange(math.floor(bb[1]) + 0.75, bb[3], 1.5)
-        lon_steps = np.arange(math.floor(bb[0]) + 0.75, bb[2], 1.5)
+        lat_steps = np.arange(math.floor(bb[1]) + 0.75, bb[3], 1.35)
+        lon_steps = np.arange(math.floor(bb[0]) + 0.75, bb[2], 1.35)
         sub_pts = []
         for la_s in lat_steps:
           for lo_s in lon_steps:
             if p_geom.contains(Point(lo_s, la_s)):
               rr, cc = latlon_to_rc(la_s, lo_s)
-              if domain_mask[rr, cc] or in_frontier_band[rr, cc]:
-                sub_pts.append((la_s, lo_s, bool(domain_mask[rr, cc])))
-        if len(sub_pts) >= 2:
+              if in_frontier_band[rr, cc] and not domain_mask[rr, cc]:
+                sub_pts.append((float(la_s), float(lo_s)))
+        if sub_pts:
           sub_area = area_km2 / len(sub_pts)
-          for j, (la_s, lo_s, sub_dom_flag) in enumerate(sub_pts):
+          for j, (la_s, lo_s) in enumerate(sub_pts):
             catchments.append({
-              "region_id": f"hyb_{sr.record[idx_id]}_s{j}",
-              "lat": la_s,
-              "lon": lo_s,
+              "region_id": f"hyb_fr_{sr.record[idx_id]}_s{j}",
+              "lat": la_s, "lon": lo_s,
               "area_km2": round(sub_area, 1),
-              "is_frontier_buffer": not sub_dom_flag,
+              "is_frontier_buffer": True,
               "xyz": latlon_to_xyz(la_s, lo_s),
             })
           continue
-
       catchments.append({
-        "region_id": f"hyb_{sr.record[idx_id]}",
-        "lat": lat,
-        "lon": lon,
+        "region_id": f"hyb_fr_{sr.record[idx_id]}",
+        "lat": lat, "lon": lon,
         "area_km2": round(area_km2, 1),
-        "is_frontier_buffer": not is_dom,
+        "is_frontier_buffer": True,
         "xyz": latlon_to_xyz(lat, lon),
       })
 
@@ -1037,7 +1021,7 @@ def aggregate_and_export(domain_mask, land_area, catchments, records, source_sta
     1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790,
     1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890,
     1900, 1910, 1920, 1930, 1940, 1950
-  ] + list(range(1951, 2026))
+  ] + list(range(1951, 2027))
 
   cfg_obj = {
     "geojson_metadata_filename": "config/sites_east_asia_geojson_metadata.json",
@@ -1048,6 +1032,18 @@ def aggregate_and_export(domain_mask, land_area, catchments, records, source_sta
     "output_population_rasters_subfolder": "2.population_rasters",
     "png_compression_level": 6,
     "kriging_config": {
+      "preserve_period_dynamics": True,
+      "residual_kriging_mode": "hu_hyde_residual",
+      "hu_admixture_config": "histmap/3.data_transform/population_Substrata.viscount/config/jade_dasymetric_admixture.json5",
+      "habitability_filter": {
+        "arctic_lat_cut": 58.0,
+        "extreme_elev_cut_m": 4800.0,
+        "hyde_core_min_dens": 0.002,
+        "hyde_marginal_min_dens": 0.14,
+        "site_radius_px": 2.0,
+        "stadester_max_first_year": 1900,
+        "stadester_radius_px": 2.0
+      },
       "all_hyde_years": all_hyde_years,
       "apply_arid_taphonomic_correction": True,
       "apply_urban_salvage_debias": True,

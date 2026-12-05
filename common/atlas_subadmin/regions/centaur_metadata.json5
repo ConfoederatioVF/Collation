@@ -15,7 +15,24 @@
     "gb_gl": "geoBoundaries Greenland ADM1 (2018-2026); Statbank Greenland",
     "ne10m_pm": "Natural Earth 10m Cultural Vectors (Saint-Pierre-et-Miquelon Communes); INSEE",
     "ne10m_bm": "Natural Earth 10m Cultural Vectors (Bermuda Parishes & Municipalities)",
-    "us_census_as": "U.S. Census Bureau Cartographic Boundary Files (American Samoa Districts, 2024)"
+    "us_census_as": "U.S. Census Bureau Cartographic Boundary Files (American Samoa Districts, 2024)",
+    "norse_gl": "Íslendingabók; Landnámabók; Arneborg, J. (2006), Saga Trails: Brattahlid, Garðar, Hvalsey and Herjolfsnes",
+    "cahokia_hgis": "Fowler, M. L. (1997), The Cahokia Atlas: A Historical Atlas of Cahokia Archaeology",
+    "iroquois_hgis": "Tanner, H. H. (1987), Atlas of Great Lakes Indian History; Richter, D. K. (1992), Ordeal of the Longhouse",
+    "powhatan_hgis": "Rountree, H. C. (1989), The Powhatan Indians of Virginia; John Smith Map of Virginia (1612)",
+    "new_france_hgis": "Trudel, M. (1963), Histoire de la Nouvelle-France; Historical Atlas of Canada, Vol. 1 (1987)",
+    "russian_america": "Tikhmenev, P. A. (1861), Istoricheskoe obozrenie obrazovaniia Rossiisko-Amerikanskoi Kompanii; Gibson, J. R. (1976), Imperial Russia in Frontier America",
+    "new_spain_hgis": "Gerhard, P. (1982), The North Frontier of New Spain; OpenHistoricalMap Colonial Jurisdictions",
+    "us_frontier_hgis": "Newberry Library Atlas of Historical County Boundaries; Cappon, L. J. (1976), Atlas of Early American History",
+    "missouri_terr_hgis": "Newberry Library Atlas of Historical County Boundaries; OpenHistoricalMap (OHM) North America Administrative Boundaries"
+  },
+  "nwt_region_names": {
+    "6101": { "name": "Inuvik Region", "endonym": "Inuvik Region" },
+    "6102": { "name": "Sahtu Region", "endonym": "Sahtu Region" },
+    "6103": { "name": "Tlicho Region", "endonym": "Tłı̨chǫ Region" },
+    "6104": { "name": "Dehcho Region", "endonym": "Dehcho Region" },
+    "6105": { "name": "South Slave Region", "endonym": "South Slave Region" },
+    "6106": { "name": "North Slave Region", "endonym": "North Slave Region" }
   },
 
   // Non-CENTAUR Mexican states & overlapping boundary-dispute overlays in ohm_centaur_*.json

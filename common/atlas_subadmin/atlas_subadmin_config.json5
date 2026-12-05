@@ -2,7 +2,7 @@
   // Operation Viscount — Global Harmonised Subadministrative .naissance Configuration
   version: "1.0",
   input_defacto_naissance: "saves/atlas_defacto.naissance",
-  output_subadmin_naissance: "saves/atlas_subadmin.naissance",
+  output_subadmin_naissance_pattern: "saves/atlas_subadmin{adm_level}.naissance",
   regional_root: "histmap/1.data_raw/population_regional",
   viscount_precedence_path: "histmap/2.data_cleaning/population_Stadester/config/viscount_precedence.json5",
   pipeline_root: "histmap/2.data_cleaning/atlas_subadmin",

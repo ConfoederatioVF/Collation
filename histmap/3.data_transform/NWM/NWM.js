@@ -288,6 +288,14 @@
       let substrata_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.substrata || {}) };
       
       //Function body
+      global._cached_stadester_viscount_masks = null;
+      global._cached_stadester_viscount_owner_z_grid = null;
+      global._cached_stadester_areal_mask_map = null;
+      global._cached_stadester_areal_mask_year = null;
+      global._cached_stadester_compact_mask = null;
+      global._cached_stadester_compact_by_sig = null;
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+        global.ViscountSubadminScaler.clearCaches();
       console.log(`[NWM] === Step A: Processing Substrata & HYDE Land Use ===`);
       if (skip_primary) {
         console.log(`[NWM] Step A: Skipping primary land use database (landuse_HYDE).`);
@@ -346,6 +354,14 @@
       let velkscala_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.velkscala || {}) };
       
       //Function body
+      global._cached_stadester_viscount_masks = null;
+      global._cached_stadester_viscount_owner_z_grid = null;
+      global._cached_stadester_areal_mask_map = null;
+      global._cached_stadester_areal_mask_year = null;
+      global._cached_stadester_compact_mask = null;
+      global._cached_stadester_compact_by_sig = null;
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+        global.ViscountSubadminScaler.clearCaches();
       console.log(`[NWM] === Step B: Processing Demographics (Stadestér -> c14bazAAR -> Velkscala) ===`);
       
       //1. Stadestér Prior

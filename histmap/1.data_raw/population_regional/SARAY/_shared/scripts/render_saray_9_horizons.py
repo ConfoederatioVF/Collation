@@ -1,11 +1,18 @@
 """Renders all 9 SARAY kriged archaeological horizons (01..09) into a 3x3 300 DPI optical QA sheet."""
 import os
+import pathlib
+import sys
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.colors as mcolors
 import matplotlib.pyplot as plt
 import numpy as np
 from PIL import Image
+
+_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[2] / "_shared")
+if _SHARED_DIR not in sys.path:
+  sys.path.insert(0, _SHARED_DIR)
+import viscount_plot_utils as vpu
 
 DOMAIN_DIR = r"f:\Active Projects\Project 1509 - SVEA\histmap\1.data_raw\population_regional\SARAY\_shared\sites_saray_central_asia"
 KDIR = os.path.join(DOMAIN_DIR, "1.kriged_rasters")
@@ -44,7 +51,7 @@ for ax, (fn, title) in zip(axes.flat, FILES):
   ax.tick_params(labelsize=7)
 
 fig.suptitle("SARAY Central Asia: All 9 Non-Stationary Matérn Kriged Archaeological Horizons", fontsize=12, fontweight="bold")
-fig.tight_layout()
-fig.savefig(OUT_PNG, dpi=220)
+fig.tight_layout(rect=[0, 0, 1, 0.94])
+vpu.save_viscount_figure(fig, OUT_PNG, dpi=220, strict_layout=True)
 plt.close(fig)
 print("Saved", OUT_PNG)

@@ -584,12 +584,14 @@
    * @alias population_Stadester_density.calculateCitiesCentreDensities
    * 
    * @param {Object} arg0_stadester_obj
+   * @param {Object} [arg1_options]
    * 
    * @returns {Object}
    */
-  population_Stadester_density.calculateCitiesCentreDensities = function (arg0_stadester_obj) {
+  population_Stadester_density.calculateCitiesCentreDensities = function (arg0_stadester_obj, arg1_options) {
     //Convert from parameters
     let stadester_obj = arg0_stadester_obj;
+    let options = (arg1_options) ? arg1_options : {};
     
     //Declare local instance variables
     let all_cities = Object.keys(stadester_obj);
@@ -812,17 +814,26 @@
    * @alias population_Stadester_density.cacheRadialBuffers
    * 
    * @param {Object} arg0_stadester_obj
+   * @param {Object} [arg1_options]
    * 
    * @returns {Object}
    */
-  population_Stadester_density.cacheRadialBuffers = function (arg0_stadester_obj) {
+  population_Stadester_density.cacheRadialBuffers = function (arg0_stadester_obj, arg1_options) {
     //Convert from parameters
     let stadester_obj = arg0_stadester_obj;
+    let options = (arg1_options) ? arg1_options : {};
     
     //Declare local instance variables
     let all_cities = Object.keys(stadester_obj);
+    let buf_years;
     let cfg = global.population_Stadester_config;
     let walkability_ratio_obj = population_Stadester_density.getWalkabilityRatioObject();
+    
+    buf_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+      landuse_HYDE.getOverlappingYears({ min: cfg.baseline_year, max: cfg.end_year }, options) : [];
+    if (buf_years.length === 0 && cfg.end_year >= cfg.baseline_year) {
+      for (let y = cfg.baseline_year; y <= cfg.end_year; y++) buf_years.push(y);
+    }
     
     console.log(`- Caching radial buffers for ${all_cities.length} cities...`);
     for (let i = 0; i < all_cities.length; i++) {
@@ -833,11 +844,6 @@
       if (area_years.length === 0) continue;
       
       let px_area = population_Stadester_density.getPixelAreaAtLatitude(city.coords[0]);
-      let buf_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-        landuse_HYDE.getOverlappingYears({ min: cfg.baseline_year, max: cfg.end_year }, options) : [];
-      if (buf_years.length === 0 && cfg.end_year >= cfg.baseline_year) {
-        for (let y = cfg.baseline_year; y <= cfg.end_year; y++) buf_years.push(y);
-      }
       
       for (let b_i = 0; b_i < buf_years.length; b_i++) {
         let yr = buf_years[b_i];
@@ -894,7 +900,7 @@
     stadester_obj = population_Stadester_density.assignRegionsToCities(stadester_obj, options);
     
     console.log(`- Calculating city centre densities...`);
-    stadester_obj = population_Stadester_density.calculateCitiesCentreDensities(stadester_obj);
+    stadester_obj = population_Stadester_density.calculateCitiesCentreDensities(stadester_obj, options);
     
     //Return statement
     return stadester_obj;

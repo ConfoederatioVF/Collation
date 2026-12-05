@@ -18,6 +18,7 @@ import json
 import math
 import os
 import re
+import sys
 import zipfile
 from collections import Counter
 
@@ -32,6 +33,10 @@ from shapely.prepared import prep
 
 SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 SARAY_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "SARAY")
+SHARED_REGIONAL_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
+if SHARED_REGIONAL_DIR not in sys.path:
+  sys.path.insert(0, SHARED_REGIONAL_DIR)
+import viscount_catchment_utils as vcu
 DOMAIN_DIR = os.path.join(SARAY_DIR, "_shared", "sites_saray_central_asia")
 RAW_DIR = os.path.join(DOMAIN_DIR, "0.raw_data")
 CFG_DIR = os.path.join(DOMAIN_DIR, "config")
@@ -289,7 +294,10 @@ def build_catchments(domain_mask, land_area):
         if not g.is_empty:
           raw_basins.append((f"{hyb_fn[:8]}_{idx}", g))
 
-  catchments = []
+  dom_raw, _ = vcu.build_dual_tier_catchments_from_mask(
+    domain_mask, land_area, SVEA_ROOT, "sar", {"min_cluster_km2": 100.0}
+  )
+  catchments = list(dom_raw)
   cid_counter = 0
 
   def add_polygon_catchment(poly, base_id, is_dom):
@@ -344,36 +352,7 @@ def build_catchments(domain_mask, land_area):
     })
 
   for bid, g in raw_basins:
-    add_polygon_catchment(g, bid, True)
     add_polygon_catchment(g, bid, False)
-
-  # Ensure westernmost Ural/Volga-Caspian strip (covered by hybas_eu if missing from hybas_as) is also tiled cleanly
-  dom_c = [c for c in catchments if not c["is_frontier_buffer"]]
-  fr_c = [c for c in catchments if c["is_frontier_buffer"]]
-  if dom_c:
-    dom_tree = cKDTree(np.array([c["xyz"] for c in dom_c]))
-    # Check for any uncovered domain_mask patches > 130 km from nearest catchment (e.g. West Kazakhstan/Ural west of 52E)
-    rs, cs = np.where(domain_mask)
-    step = 8
-    uncov_bins = {}
-    for rr, cc in zip(rs[::step], cs[::step]):
-      plat = 90.0 - (rr + 0.5) * 180.0 / GRID_H
-      plon = -180.0 + (cc + 0.5) * 360.0 / GRID_W
-      d, _ = dom_tree.query(latlon_to_xyz(plat, plon))
-      if d * EARTH_R_KM > 120.0:
-        bk = (int(math.floor(plat / 1.25)), int(math.floor(plon / 1.5)))
-        uncov_bins.setdefault(bk, []).append((plat, plon, float(land_area[rr, cc]) * step))
-    for bk, pts in uncov_bins.items():
-      cid_counter += 1
-      clat = sum(x[0] for x in pts) / len(pts)
-      clon = sum(x[1] for x in pts) / len(pts)
-      catchments.append({
-        "region_id": f"dom_{cid_counter:04d}_ural_caspian_{bk[0]}_{bk[1]}",
-        "lat": clat, "lon": clon, "xyz": latlon_to_xyz(clat, clon),
-        "area_km2": round(min(22000.0, max(2500.0, sum(x[2] for x in pts))), 1),
-        "pixel_count": len(pts) * step,
-        "is_frontier_buffer": False,
-      })
 
   dom_n = sum(1 for c in catchments if not c["is_frontier_buffer"])
   fr_n = sum(1 for c in catchments if c["is_frontier_buffer"])
@@ -1038,7 +1017,7 @@ def aggregate_and_export(domain_mask, land_area, catchments, records, source_sta
     1710, 1720, 1730, 1740, 1750, 1760, 1770, 1780, 1790,
     1800, 1810, 1820, 1830, 1840, 1850, 1860, 1870, 1880, 1890,
     1900, 1910, 1920, 1930, 1940, 1950
-  ] + list(range(1951, 2026))
+  ] + list(range(1951, 2027))
 
   cfg_obj = {
     "geojson_metadata_filename": "config/sites_saray_central_asia_geojson_metadata.json",

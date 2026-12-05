@@ -25,6 +25,7 @@ import json
 import math
 import os
 import re
+import sys
 import zipfile
 from collections import Counter, defaultdict
 
@@ -38,6 +39,10 @@ from shapely.prepared import prep
 
 SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 CASTLE_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "CASTLE")
+SHARED_REGIONAL_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
+if SHARED_REGIONAL_DIR not in sys.path:
+  sys.path.insert(0, SHARED_REGIONAL_DIR)
+import viscount_catchment_utils as vcu
 JADE_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "JADE")
 POLARIS_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS")
 DOMAIN_DIR = os.path.join(CASTLE_DIR, "_shared", "sites_korea_japan")
@@ -240,46 +245,28 @@ def build_catchments(dom_m, jpn_m, kor_m, prk_m, la):
   # Use a crisp ~0.45 deg domestic catchment tessellation aligned to HydroBASINS + land area conservation
   # so Japan (~260 catchments), South Korea (~75), and North Korea (~90) achieve high spatial resolution (no blurry blobs!)
   # Plus HydroBASINS Level 6 frontier catchments in Liaoning/Jilin/Shandong/Primorye/Sakhalin
+  # Dual HYDE 3.5 + KK10 believed-density catchment tessellation (<= 1,600 km2 in dense Japan/Korea cores!)
+  dom_raw, _ = vcu.build_dual_tier_catchments_from_mask(
+    dom_m, la, SVEA_ROOT, "castle", {"min_cluster_km2": 60.0}
+  )
   catchments = []
-  step_lat = 0.45
-  step_lon = 0.55
-
-  # Generate domestic land-cell-anchored catchments from dom_m
-  lat_bins = np.arange(24.0, 46.2, step_lat)
-  lon_bins = np.arange(123.5, 146.5, step_lon)
-  cid = 0
-  for la0 in lat_bins:
-    r0 = min(GRID_H - 1, max(0, int((90.0 - (la0 + step_lat)) * GRID_H / 180.0)))
-    r1 = min(GRID_H, max(r0 + 1, int((90.0 - la0) * GRID_H / 180.0)))
-    for lo0 in lon_bins:
-      c0 = min(GRID_W - 1, max(0, int((lo0 + 180.0) * GRID_W / 360.0)))
-      c1 = min(GRID_W, max(c0 + 1, int((lo0 + step_lon + 180.0) * GRID_W / 360.0)))
-      sub = dom_m[r0:r1, c0:c1]
-      if int(sub.sum()) < 2:
-        continue
-      rs, cs = np.where(sub)
-      abs_r = r0 + rs
-      abs_c = c0 + cs
-      area_km2 = float(la[abs_r, abs_c].sum())
-      if area_km2 < 80.0:
-        continue
-      mean_lat = 90.0 - float(abs_r.mean() + 0.5) * 180.0 / GRID_H
-      mean_lon = -180.0 + float(abs_c.mean() + 0.5) * 360.0 / GRID_W
-      # Assign country tag by majority pixel
-      n_jp = int(jpn_m[abs_r, abs_c].sum())
-      n_kr = int(kor_m[abs_r, abs_c].sum())
-      n_kp = int(prk_m[abs_r, abs_c].sum())
-      ctry = "JPN" if n_jp >= max(n_kr, n_kp) else ("KOR" if n_kr >= n_kp else "PRK")
-      cid += 1
-      catchments.append({
-        "region_id": f"castle_{ctry.lower()}_{cid:04d}",
-        "country": ctry,
-        "lat": round(mean_lat, 5),
-        "lon": round(mean_lon, 5),
-        "area_km2": round(area_km2, 1),
-        "is_frontier_buffer": False,
-        "xyz": latlon_to_xyz(mean_lat, mean_lon),
-      })
+  for dc in dom_raw:
+    cr, cc = vcu.latlon_to_rc(dc["lat"], dc["lon"])
+    r0, r1 = max(0, cr - 1), min(GRID_H, cr + 2)
+    c0, c1 = max(0, cc - 1), min(GRID_W, cc + 2)
+    n_jp = int(jpn_m[r0:r1, c0:c1].sum())
+    n_kr = int(kor_m[r0:r1, c0:c1].sum())
+    n_kp = int(prk_m[r0:r1, c0:c1].sum())
+    ctry = "JPN" if n_jp >= max(n_kr, n_kp) else ("KOR" if n_kr >= n_kp else "PRK")
+    catchments.append({
+      "region_id": dc["region_id"],
+      "country": ctry,
+      "lat": dc["lat"],
+      "lon": dc["lon"],
+      "area_km2": dc["area_km2"],
+      "is_frontier_buffer": False,
+      "xyz": dc["xyz"],
+    })
 
   # Add explicit micro-island catchments (Okinawa, Amami, Ishigaki/Miyako, Tsushima, Jeju, Ulleung, Sado, Oki, Goto, Izu)
   micro_anchors = [
@@ -1175,7 +1162,7 @@ def aggregate_and_export(dom_m, jpn_m, kor_m, prk_m, la, catchments, records, so
     list(range(-10000, 0, 1000))
     + list(range(0, 1700, 100))
     + list(range(1700, 1950, 10))
-    + list(range(1950, 2026, 1))
+    + list(range(1950, 2027, 1))
   )
   cfg_obj = {
     "geojson_metadata_filename": "config/sites_korea_japan_geojson_metadata.json",

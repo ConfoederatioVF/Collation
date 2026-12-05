@@ -486,7 +486,7 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
       for (let r = 0; r < h; r++) {
         let lat = 90 - (r + 0.5)*180/h;
 
-        if (lat < 23 || lat > 74) continue;
+        if (lat < 23 || lat > 83) continue;
         for (let c = 0; c < w; c++) {
           let idx = r*w + c;
 
@@ -494,10 +494,26 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
           let lon = -180 + (c + 0.5)*360/w;
           let min_sep = (lon < -100) ? 46 : 52;
 
-          if (lat >= 50 && lat < 60) min_sep = 68;
-          if (lat >= 60) min_sep = 110;
+          if (lat >= 50 && lat < 60) min_sep = 55;
+          if (lat >= 60) min_sep = 62;
 
           if (insertSeed(domestic, next_dom_id, lon, lat, false, `NA_${next_dom_id}`, min_sep))
+            next_dom_id++;
+        }
+      }
+
+      //4b. Subdivide remaining high-latitude/ice-free domestic land pixels so zero catchment exceeds 25,000 km2
+      for (let r = 0; r < h; r++) {
+        let lat = 90 - (r + 0.5)*180/h;
+
+        if (lat < 45 || lat > 84) continue;
+        for (let c = 0; c < w; c++) {
+          let idx = r*w + c;
+
+          if (dom_mask[idx] !== 1 || land_area[idx] <= 0 || gl_ice[idx] === 1) continue;
+          let lon = -180 + (c + 0.5)*360/w;
+
+          if (insertSeed(domestic, next_dom_id, lon, lat, false, `NA_ARC_${next_dom_id}`, 62))
             next_dom_id++;
         }
       }

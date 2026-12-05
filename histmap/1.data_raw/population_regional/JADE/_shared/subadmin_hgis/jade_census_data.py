@@ -389,9 +389,13 @@ def interp_series(arg0_series_dict, arg1_yr):
   if not pts:
     return None
   yr = int(arg1_yr)
-  if yr <= pts[0][0]:
+  if yr < pts[0][0]:
+    if (pts[0][0] - yr) > 15:
+      return None
     return pts[0][1]
-  if yr >= pts[-1][0]:
+  if yr > pts[-1][0]:
+    if (yr - pts[-1][0]) > 15:
+      return None
     return pts[-1][1]
   for i in range(len(pts) - 1):
     y0, v0 = pts[i]
@@ -829,6 +833,12 @@ MACAO_SERIES = {
 }
 
 
+def round_interp(arg0_dict, arg1_yr):
+  """Interpolates `arg0_dict` at `arg1_yr` and rounds when present, returning None otherwise."""
+  val = interp_series(arg0_dict, arg1_yr)
+  return round(val, 0) if val is not None else None
+
+
 def get_taiwan_colonial_pop(arg0_name, arg1_year):
   """Returns Taiwan Governor-General census population for 1900-1945 colonial shu/cho."""
   yr = int(arg1_year)
@@ -836,9 +846,11 @@ def get_taiwan_colonial_pop(arg0_name, arg1_year):
   if not d:
     return None
   if yr >= 1920 and yr in d or (yr >= 1920 and min(d.keys()) <= yr):
-    return round(interp_series(d, yr), 0)
+    return round_interp(d, yr)
   tot_1920 = sum(v.get(1920, 0) for v in TAIWAN_COLONIAL_1900_1945.values())
   nat_yr = interp_series(TAIWAN_TOTAL_SERIES, yr)
+  if nat_yr is None or tot_1920 <= 0:
+    return None
   base = d.get(1920) or (d[1930] * (TAIWAN_TOTAL_SERIES[1920] / TAIWAN_TOTAL_SERIES[1930]))
   return round(base * (nat_yr / tot_1920), 0)
 

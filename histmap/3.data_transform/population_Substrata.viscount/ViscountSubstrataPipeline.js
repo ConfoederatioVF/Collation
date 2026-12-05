@@ -79,6 +79,8 @@
       }
 
       //Function body
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+        global.ViscountSubadminScaler.clearCaches();
       let cfg_files = fs.readdirSync(config_dir).filter(function (arg0_f) {
         return (arg0_f.endsWith(".json5") || arg0_f.endsWith(".json")) && !arg0_f.endsWith("_dasymetric_admixture.json5");
       });

@@ -1404,19 +1404,19 @@ def build_republican_provinces(arg0_pool, arg1_yr):
   elif arg0_pool._taiwan_geom is not None:
     units.append(_make_unit(
       "tw_formosa", "Taiwan", arg0_pool._taiwan_geom, "Taiwan Censuses", yr,
-      arg5_pop=round(C.interp_series(C.TAIWAN_TOTAL_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.TAIWAN_TOTAL_SERIES, yr),
       arg6_bsrc="primary_hgis", arg7_island=True, arg9_inv=True,
     ))
   if arg0_pool._hk_geom is not None:
     units.append(_make_unit(
       "hk_col", "British Hong Kong", arg0_pool._hk_geom, "Hong Kong C&SD Historical Censuses", yr,
-      arg5_pop=round(C.interp_series(C.HK_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.HK_SERIES, yr),
       arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
     ))
   if arg0_pool._mo_geom is not None:
     units.append(_make_unit(
       "mo_col", "Portuguese Macao", arg0_pool._mo_geom, "Macao DSEC Historical Censuses", yr,
-      arg5_pop=round(C.interp_series(C.MACAO_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.MACAO_SERIES, yr),
       arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
     ))
 
@@ -1435,7 +1435,7 @@ def build_republican_provinces(arg0_pool, arg1_yr):
         units.append(_make_unit(
           f"mn20_{mk.lower()}", anm, V.repair_polygon_geometry(unary_union(gs)),
           "Qing Mongolia 1911 Vector Map & Maiskii (1918) Mongolia Census", 1920,
-          arg5_pop=round(C.interp_series(C.MONGOLIA_QING_AIMAGS[mk], 1920), 0),
+          arg5_pop=C.round_interp(C.MONGOLIA_QING_AIMAGS[mk], 1920),
           arg6_bsrc="plate_traced",
         ))
   elif yr == 1930:
@@ -1631,14 +1631,14 @@ def build_prc_1950_2009_units(arg0_pool, arg1_yr):
     units.append(_make_unit(
       "hk_sar", "Hong Kong" if yr >= 1997 else "British Hong Kong", arg0_pool._hk_geom,
       "Hong Kong C&SD Censuses", yr,
-      arg5_pop=round(C.interp_series(C.HK_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.HK_SERIES, yr),
       arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
     ))
   if arg0_pool._mo_geom is not None:
     units.append(_make_unit(
       "mo_sar", "Macao" if yr >= 1999 else "Portuguese Macao", arg0_pool._mo_geom,
       "Macao DSEC Censuses", yr,
-      arg5_pop=round(C.interp_series(C.MACAO_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.MACAO_SERIES, yr),
       arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
     ))
 
@@ -1668,19 +1668,19 @@ def build_modern_2010_2026_units(arg0_pool, arg1_yr):
     p10 = u["pop_2010"]
     p20 = u["pop_2020"]
     if u["name"] == "Hong Kong SAR":
-      pop_v = round(C.interp_series(C.HK_SERIES, yr), 0)
+      pop_v = C.round_interp(C.HK_SERIES, yr)
     elif u["name"] == "Macao SAR":
-      pop_v = round(C.interp_series(C.MACAO_SERIES, yr), 0)
+      pop_v = C.round_interp(C.MACAO_SERIES, yr)
     elif u.get("xpcc_series"):
       xs = u["xpcc_series"]
       if yr <= max(xs.keys()):
-        pop_v = round(C.interp_series(xs, yr), 0)
+        pop_v = C.round_interp(xs, yr)
       else:
         r25 = C.PRC_PROV_POP["Xinjiang"][2025] / C.PRC_PROV_POP["Xinjiang"][2020]
         pop_v = round(xs[max(xs.keys())] * (r25 * 0.9976 if yr >= 2026 else 1.0), 0)
     elif p10 and p20:
       if yr <= 2020:
-        pop_v = round(C.interp_series({2010: p10, 2020: p20}, yr), 0)
+        pop_v = C.round_interp({2010: p10, 2020: p20}, yr)
       else:
         prov_k = u["prov_en"].replace(" Province", "").replace(" Municipality", "").strip()
         pr_d = C.PRC_PROV_POP.get(prov_k)
@@ -2236,7 +2236,7 @@ def _build_middle_imperial_year(arg0_pool, arg1_yr):
       if any(k in nm.lower() for k in hw1391_skip) or nm.lower() in ch_active_names:
         continue
       d_cao = lookup_zgrks_pop(hw["raw_py"], hw["ch"], None, [arg0_pool.cao_fu])
-      pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      pv = C.round_interp(d_cao, yr) if d_cao else None
       units.append(_make_unit(
         f"hw1391_{idx:03d}", nm, hw["geometry"],
         "Harvard Hartwell 1391 Ming Frontier & Cao Shuji", yr,
@@ -2249,7 +2249,7 @@ def _build_middle_imperial_year(arg0_pool, arg1_yr):
     for idx, r in enumerate(ch_active, start=1):
       nm = r["name"]
       d_cao = lookup_zgrks_pop(nm, r["ch"], None, [arg0_pool.cao_fu])
-      pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      pv = C.round_interp(d_cao, yr) if d_cao else None
       units.append(_make_unit(
         f"ch_ming_{yr}_{idx:03d}", nm, r["geometry"],
         f"CHGIS v6 Time-Series Prefectures ({yr} CE) & Cao Shuji (2024)", yr,
@@ -2377,7 +2377,7 @@ def _build_qing_year(arg0_pool, arg1_yr):
           continue
       pv = None
       if yr >= 1780 and nm in m1911_pop_keys:
-        pv = round(C.interp_series(C.MONGOLIA_QING_AIMAGS[m1911_pop_keys[nm]], yr), 0)
+        pv = C.round_interp(C.MONGOLIA_QING_AIMAGS[m1911_pop_keys[nm]], yr)
       units.append(_make_unit(
         f"qmng_{idx:02d}", nm, g,
         "Qing Mongolia 1911 Vector Map (SVG Traced) & Qing Lifanyuan Records", yr,
@@ -2402,7 +2402,7 @@ def _build_qing_year(arg0_pool, arg1_yr):
       pv = None
       if yr >= 1750 and cd == "tb_utsang":
         d_cao = arg0_pool.cao_fu.get("tibet|xizang") or arg0_pool.cao_fu.get("xizang")
-        pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+        pv = C.round_interp(d_cao, yr) if d_cao else None
       units.append(_make_unit(
         f"{cd}_{yr}", nm, g,
         "Harvard Hartwell & CHGIS Tibet Triad (U-Tsang / Kham / Amdo)", yr,
@@ -2445,7 +2445,7 @@ def _build_qing_year(arg0_pool, arg1_yr):
       or arg0_pool.cao_fu.get(f"{k1}zhou")
       or arg0_pool.cao_fu.get(k2)
     )
-    pop_v = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+    pop_v = C.round_interp(d_cao, yr) if d_cao else None
     # Official Harvard CHGIS 1911 surveyed Taklamakan / Gurbantunggut / Qilian desert parallels
     is_chgis_desert_survey = (yr >= 1890) and nm in ("A'ertai Diqu", "Dihua Fu", "Yanqi Fu", "Hetian Zhou", "Wensu Fu", "Anxi Zhou", "Heshuote Bu")
     units.append(_make_unit(
@@ -2462,7 +2462,7 @@ def _build_qing_year(arg0_pool, arg1_yr):
     for idx, r in enumerate([x for x in arg0_pool.chgis_pref_pgn if x["beg"] <= yr <= x["end"]], start=1):
       nm = r["name"]
       d_cao = lookup_zgrks_pop(nm, r["ch"], None, [arg0_pool.cao_fu])
-      pv = round(C.interp_series(d_cao, yr), 0) if d_cao else None
+      pv = C.round_interp(d_cao, yr) if d_cao else None
       units.append(_make_unit(
         f"ch_kangxi_{idx:03d}", nm, r["geometry"],
         f"CHGIS v6 Time-Series Prefectures ({yr} CE Kangxi) & Cao Shuji (2024)", yr,
@@ -2483,13 +2483,13 @@ def _build_qing_year(arg0_pool, arg1_yr):
   if yr >= 1850 and arg0_pool._hk_geom is not None:
     units.append(_make_unit(
       "hk_col", "British Hong Kong", arg0_pool._hk_geom, "Hong Kong Colonial Census", yr,
-      arg5_pop=round(C.interp_series(C.HK_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.HK_SERIES, yr),
       arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
     ))
   if yr >= 1890 and arg0_pool._mo_geom is not None:
     units.append(_make_unit(
       "mo_col", "Portuguese Macao", arg0_pool._mo_geom, "Macao Colonial Census", yr,
-      arg5_pop=round(C.interp_series(C.MACAO_SERIES, yr), 0),
+      arg5_pop=C.round_interp(C.MACAO_SERIES, yr),
       arg6_bsrc="primary_hgis", arg8_city=True, arg9_inv=True,
     ))
 
@@ -2570,6 +2570,7 @@ def build_year(arg0_pool, arg1_yr):
 
 def render_contact_sheet(arg0_years, arg1_title, arg2_out_png):
   """Renders a 2x3 contact sheet from existing rasters."""
+  plt.rcdefaults()
   n = len(arg0_years)
   cols = 3
   rows = math.ceil(n / cols)
@@ -2601,7 +2602,7 @@ def render_contact_sheet(arg0_years, arg1_title, arg2_out_png):
     r, c = divmod(idx, cols)
     axes[r, c].axis("off")
   fig.suptitle(arg1_title, fontsize=12)
-  plt.tight_layout()
+  plt.tight_layout(rect=[0, 0, 1, 0.94])
   os.makedirs(os.path.dirname(arg2_out_png), exist_ok=True)
   fig.savefig(arg2_out_png, bbox_inches="tight")
   plt.close(fig)
