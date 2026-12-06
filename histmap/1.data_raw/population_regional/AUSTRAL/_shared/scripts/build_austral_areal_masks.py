@@ -1141,23 +1141,23 @@ def main():
     {"id": "main_solomons", "name": "Main Solomon Islands (incl. Bougainville)", "geom": slb_no_temotu,
      "population": {"-10000": 8000, "-1500": 42000, "0": 78000, "1850": 135000}},
     {"id": "temotu_santa_cruz", "name": "Temotu / Santa Cruz Islands", "geom": D["slb_adm1"].get("Temotu"),
-     "population": {"-10000": 0, "-1000": 4500, "0": 7500, "1850": 11000}},
+     "population": {"-10000": 0, "-1200": 0, "-1100": 0, "-1000": 2000, "-500": 5000, "0": 7500, "1850": 11000}},
     {"id": "vanuatu", "name": "Vanuatu Archipelago", "geom": D["vut_full"],
-     "population": {"-10000": 0, "-1000": 18000, "0": 58000, "1850": 115000}},
+     "population": {"-10000": 0, "-1200": 0, "-1100": 0, "-1000": 4500, "-500": 24000, "0": 58000, "1850": 115000}},
     {"id": "new_caledonia_loyalty", "name": "New Caledonia & Loyalty Islands", "geom": D["ncl_full"],
-     "population": {"-10000": 0, "-1000": 14000, "0": 42000, "1850": 65000}},
+     "population": {"-10000": 0, "-1200": 0, "-1100": 0, "-1000": 3500, "-500": 18000, "0": 42000, "1850": 65000}},
     {"id": "fiji_rotuma", "name": "Fiji & Rotuma", "geom": D["fji_full"],
-     "population": {"-10000": 0, "-1000": 16000, "0": 68000, "1850": 145000}},
+     "population": {"-10000": 0, "-1100": 0, "-1000": 2500, "-500": 22000, "0": 68000, "1850": 145000}},
     {"id": "mariana_islands", "name": "Mariana Islands (Guam & CNMI)", "geom": u_geoms([D["gum_full"], D["mnp_full"]]),
-     "population": {"-10000": 0, "-1500": 6000, "0": 24000, "1650": 42000, "1850": 9500}},
+     "population": {"-10000": 0, "-1600": 0, "-1500": 500, "-1000": 6000, "0": 24000, "1650": 42000, "1850": 9500}},
     {"id": "western_carolines_palau_yap", "name": "Western Carolines (Palau & Yap)", "geom": u_geoms([D["plw_full"], D["fsm_adm1"].get("Yap")]),
-     "population": {"-10000": 0, "-1000": 8000, "0": 26000, "1850": 38000}},
+     "population": {"-10000": 0, "-1200": 0, "-1100": 0, "-1000": 2500, "0": 26000, "1850": 38000}},
     {"id": "central_eastern_carolines", "name": "Central-Eastern Carolines (Chuuk-Pohnpei-Kosrae)", "geom": u_geoms([D["fsm_adm1"].get(k) for k in ("Chuuk", "Pohnpei", "Kosrae")]),
-     "population": {"-10000": 0, "0": 16000, "1000": 32000, "1850": 42000}},
+     "population": {"-10000": 0, "-1000": 0, "-200": 0, "-100": 0, "0": 3500, "500": 18000, "1000": 32000, "1850": 42000}},
     {"id": "marshall_islands", "name": "Marshall Islands", "geom": D["mhl_full"],
-     "population": {"-10000": 0, "0": 6500, "1000": 12000, "1850": 15000}},
+     "population": {"-10000": 0, "-1000": 0, "-200": 0, "-100": 0, "0": 1500, "500": 7500, "1000": 12000, "1850": 15000}},
     {"id": "gilbert_islands_nauru", "name": "Gilbert Islands & Nauru", "geom": u_geoms([D["kir_full"], D["nru_full"]]),
-     "population": {"-10000": 0, "0": 12000, "1000": 24000, "1850": 31000}},
+     "population": {"-10000": 0, "-1000": 0, "-200": 0, "-100": 0, "0": 2500, "500": 13500, "1000": 24000, "1850": 31000}},
   ]
   ch3_clip = u_geoms([z["geom"] for z in ch3_zones])
   write_chapter_assets(ch_by_idx[3], ch3_zones, D, chapter_clip_geom=ch3_clip, wrap_pacific=True, bbox_override=(129, 210, -25, 22))
@@ -1168,29 +1168,29 @@ def main():
   pyf = D["pyf_adm1"]
   ch4_zones = [
     {"id": "tonga", "name": "Tonga Archipelago", "geom": D["ton_full"],
-     "population": {"-1000": 2500, "0": 16000, "1000": 28000, "1800": 36000}},
+     "population": {"-1000": 0, "-900": 0, "-850": 500, "-500": 4500, "0": 16000, "1000": 28000, "1800": 36000}},
     {"id": "samoa_wallis_futuna", "name": "Independent Samoa & Wallis-Futuna", "geom": u_geoms([D["wsm_full"], D["wlf_full"]]),
-     "population": {"-1000": 2000, "0": 18000, "1000": 34000, "1800": 46000}},
+     "population": {"-1000": 0, "-900": 0, "-850": 0, "-800": 500, "-500": 5000, "0": 18000, "1000": 34000, "1800": 46000}},
     {"id": "society_islands", "name": "Society Islands (Windward & Leeward)", "geom": u_geoms([pyf.get("ÎlesduVent"), pyf.get("ÎlesSous-le-Vent")]),
-     "population": {"-1000": 0, "500": 8000, "1200": 38000, "1770": 68000, "1800": 42000}},
+     "population": {"-1000": 0, "1000": 0, "1025": 0, "1100": 3500, "1200": 14000, "1500": 45000, "1770": 68000, "1800": 42000}},
     {"id": "marquesas_islands", "name": "Marquesas Islands", "geom": pyf.get("ÎlesMarquises"),
-     "population": {"-1000": 0, "500": 6000, "1200": 28000, "1790": 45000, "1800": 38000}},
+     "population": {"-1000": 0, "1000": 0, "1050": 0, "1100": 1800, "1200": 10000, "1500": 32000, "1790": 45000, "1800": 38000}},
     {"id": "tuamotu_gambier", "name": "Tuamotu & Gambier Islands", "geom": pyf.get("ÎlesTuamotu-Gambier"),
-     "population": {"-1000": 0, "800": 3500, "1400": 8500, "1800": 11000}},
+     "population": {"-1000": 0, "1000": 0, "1050": 0, "1100": 800, "1200": 3200, "1400": 7500, "1800": 11000}},
     {"id": "austral_islands", "name": "Austral Islands", "geom": pyf.get("ÎlesAustrales"),
-     "population": {"-1000": 0, "1000": 4000, "1500": 9500, "1800": 11000}},
+     "population": {"-1000": 0, "1000": 0, "1100": 0, "1200": 2200, "1500": 8500, "1800": 11000}},
     {"id": "cook_islands_niue", "name": "Cook Islands & Niue", "geom": u_geoms([D["cok_full"], D["niu_full"]]),
-     "population": {"-1000": 0, "800": 6500, "1400": 16000, "1800": 21000}},
+     "population": {"-1000": 0, "1000": 0, "1050": 0, "1100": 1200, "1200": 5500, "1400": 14000, "1800": 21000}},
     {"id": "tuvalu_tokelau", "name": "Tuvalu & Tokelau", "geom": u_geoms([D["tuv_full"], D["tkl_full"]]),
-     "population": {"-1000": 0, "500": 2000, "1200": 4200, "1800": 5200}},
+     "population": {"-1000": 0, "750": 0, "800": 300, "1000": 1500, "1200": 3200, "1800": 5200}},
     {"id": "rapa_nui_pitcairn", "name": "Rapa Nui & Pitcairn", "geom": u_geoms([D["rapanui_full"], D["pcn_full"]]),
-     "population": {"-1000": 0, "1000": 1200, "1550": 9500, "1800": 3200}},
+     "population": {"-1000": 0, "1100": 0, "1200": 250, "1300": 1800, "1550": 9500, "1800": 3200}},
   ]
   ch4_clip = u_geoms([z["geom"] for z in ch4_zones])
   write_chapter_assets(ch_by_idx[4], ch4_zones, D, chapter_clip_geom=ch4_clip, wrap_pacific=True, bbox_override=(172, 255, -30, -3))
 
   # =========================================================================
-  # CH 05: Pre-European New Zealand (700..1840) — Pure HydroBASINS AU L6!
+  # CH 05: Pre-European New Zealand (1250..1840) — Pure HydroBASINS AU L6!
   # =========================================================================
   def clf_nz_precol(lat, lon, pfaf, p3):
     if p3 == "573":
@@ -1215,19 +1215,19 @@ def main():
   b_nz["murihiku_southland_chathams"] = u_geoms([b_nz.get("murihiku_southland_chathams"), D["nzl_adm1"].get("Chatham Islands Territory")])
   ch5_zones = [
     {"id": "te_tai_tokerau_auckland", "name": "Te Tai Tokerau (Northland & Tāmaki)", "geom": b_nz["te_tai_tokerau_auckland"],
-     "population": {"700": 0, "1300": 1800, "1500": 12000, "1769": 28000, "1840": 22500}},
+     "population": {"1200": 0, "1250": 0, "1300": 1800, "1500": 12000, "1769": 28000, "1840": 22500}},
     {"id": "waikato_bay_of_plenty", "name": "Waikato, Hauraki & Bay of Plenty", "geom": b_nz["waikato_bay_of_plenty"],
-     "population": {"700": 0, "1300": 1500, "1500": 11000, "1769": 26000, "1840": 21000}},
+     "population": {"1200": 0, "1250": 0, "1300": 1500, "1500": 11000, "1769": 26000, "1840": 21000}},
     {"id": "east_coast_hawkes_bay", "name": "Tairāwhiti (East Coast) & Hawke's Bay", "geom": b_nz["east_coast_hawkes_bay"],
-     "population": {"700": 0, "1300": 900, "1500": 6800, "1769": 17500, "1840": 14000}},
+     "population": {"1200": 0, "1250": 0, "1300": 900, "1500": 6800, "1769": 17500, "1840": 14000}},
     {"id": "taranaki_cook_strait", "name": "Taranaki, Whanganui & Cook Strait", "geom": b_nz["taranaki_cook_strait"],
-     "population": {"700": 0, "1300": 1000, "1500": 6500, "1769": 17000, "1840": 13500}},
+     "population": {"1200": 0, "1250": 0, "1300": 1000, "1500": 6500, "1769": 17000, "1840": 13500}},
     {"id": "northern_south_island_west_coast", "name": "Te Tauihu & Te Tai Poutini (West Coast)", "geom": b_nz["northern_south_island_west_coast"],
-     "population": {"700": 0, "1300": 800, "1500": 2200, "1769": 4200, "1840": 3200}},
+     "population": {"1200": 0, "1250": 0, "1300": 800, "1500": 2200, "1769": 4200, "1840": 3200}},
     {"id": "canterbury_otago", "name": "Waitaha (Canterbury) & Ōtākou (Otago)", "geom": b_nz["canterbury_otago"],
-     "population": {"700": 0, "1300": 1200, "1500": 2800, "1769": 4800, "1840": 3800}},
+     "population": {"1200": 0, "1250": 0, "1300": 1200, "1500": 2800, "1769": 4800, "1840": 3800}},
     {"id": "murihiku_southland_chathams", "name": "Murihiku (Southland), Rakiura & Chathams", "geom": b_nz["murihiku_southland_chathams"],
-     "population": {"700": 0, "1300": 700, "1500": 1800, "1769": 2500, "1840": 2000}},
+     "population": {"1200": 0, "1250": 0, "1300": 700, "1500": 1800, "1769": 2500, "1840": 2000}},
   ]
   write_chapter_assets(ch_by_idx[5], ch5_zones, D, chapter_clip_geom=D["nzl_full"], wrap_pacific=True, bbox_override=(165, 185, -48, -33.5), drop_slivers=True, clip_vectors=False)
 

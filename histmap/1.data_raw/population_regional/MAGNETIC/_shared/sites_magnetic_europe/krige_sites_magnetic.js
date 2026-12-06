@@ -4,6 +4,7 @@ let path = require("path");
 let { PNG } = require("pngjs");
 let { MagneticPolarisFrontierHarmoniser } = require(path.join(__dirname, "MagneticPolarisFrontierHarmoniser.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
+let { ViscountIslandChronology } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountIslandChronology.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
 
@@ -127,6 +128,38 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       }
 
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
+      let island_arrival = ViscountIslandChronology.getPixelArrivalYearGrid(mask_data.grid_width, mask_data.grid_height);
+      let pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
+      let gen_yrs = (raster_meta && Array.isArray(raster_meta.generated_years)) ? raster_meta.generated_years : [];
+
+      for (let yi = 0; yi < gen_yrs.length; yi++) {
+        let yr = Number(gen_yrs[yi]);
+
+        if (!Number.isFinite(yr) || yr >= 870) continue;
+        let pop_p = path.join(pop_dir, `popc_${yr}.png`);
+
+        if (!fs.existsSync(pop_p)) continue;
+        let p_png = PNG.sync.read(fs.readFileSync(pop_p));
+        let dirty = false;
+
+        for (let v = 0; v < mask_data.valid_cell_count; v++) {
+          let gidx = mask_data.valid_indices[v];
+          let ay = island_arrival[gidx];
+
+          if (ay > -30000 && yr < ay) {
+            let p4 = gidx*4;
+
+            if ((p_png.data[p4] | p_png.data[p4 + 1] | p_png.data[p4 + 2] | p_png.data[p4 + 3]) !== 0) {
+              p_png.data[p4] = 0;
+              p_png.data[p4 + 1] = 0;
+              p_png.data[p4 + 2] = 0;
+              p_png.data[p4 + 3] = 0;
+              dirty = true;
+            }
+          }
+        }
+        if (dirty) fs.writeFileSync(pop_p, PNG.sync.write(p_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
+      }
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
       let frontier_meta = MagneticPolarisFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
       let subadmin_meta = { deferred_to_stage_a: true, scaling_mode: "discrete_scanline" };

@@ -151,16 +151,26 @@ MODERN_NEW_TOWN_FOUNDATION = {
   ("pestujhely", "Hungary"): 1910, ("novi beograd", "Serbia"): 1948,
   ("south dublin", "Ireland"): 1994,
   ("ujpest", "Hungary"): 1840, ("kispest", "Hungary"): 1871, ("pesterzsebet", "Hungary"): 1870,
+  ("berlin", "Germany"): 1237, ("colln", "Germany"): 1237, ("coelln", "Germany"): 1237,
+}
+
+ISLAND_COUNTRY_FLOOR = {
+  "Iceland": 870,
+  "Faroe Islands": 400,
 }
 
 
 def get_modern_foundation_floor(name, country):
-  """Returns documented foundation year for post-1550 planned/industrial/polder towns, or None."""
+  """Returns documented foundation year for post-1550 planned/industrial/polder towns, mediaeval charters (Berlin 1237), or island settlements."""
+  ctry_clean = str(country or "").strip()
+  if ctry_clean in ISLAND_COUNTRY_FLOOR:
+    return ISLAND_COUNTRY_FLOOR[ctry_clean]
   nm = unicodedata.normalize("NFD", str(name or "").strip().lower())
   nm = "".join(ch for ch in nm if unicodedata.category(ch) != "Mn")
   nm = nm.replace("ß", "ss").replace("ł", "l").replace("ø", "o")
   nm = re.sub(r"\s*\([^)]*\)", "", nm).strip()
-  return MODERN_NEW_TOWN_FOUNDATION.get((nm, str(country or "").strip()))
+  nm = re.sub(r"\s*\(.*$", "", nm).strip()
+  return MODERN_NEW_TOWN_FOUNDATION.get((nm, ctry_clean))
 
 
 def deterministic_parish_origin_year(name, country, lat, lon, p_ref):
@@ -2109,13 +2119,19 @@ def build_chapter_gazetteer(ch, pools, sov_polys):
           if pop:
             wave_records[2].append({**ea, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
     for b in pools["buringh"]:
-      if min(b["pop"].keys()) <= d1 + 200:
+      pos_yrs = [int(y) for y, pv in b["pop"].items() if pv and float(pv) > 0]
+      if not pos_yrs or min(pos_yrs) >= 1000:
+        continue
+      mf_b = get_modern_foundation_floor(b["name"], b["country"])
+      if mf_b is not None and d1 < mf_b:
+        continue
+      if min(pos_yrs) <= d1 + 200:
         rid = sample_region_id(b["lat"], b["lon"], mask_arr, rgb_to_reg, exact_only=is_barb)
         if rid:
           if is_barb and ((b["lat"] < 55.0 and -5.6 <= b["lon"] <= 2.2) or (b["lat"] < 48.2 and b["lon"] < 22.5) or (b["lat"] < 45.2 and b["lon"] >= 22.5)):
             continue
-          p_early = b["pop"][min(b["pop"].keys())]
-          pop = {str(gy): max(350, int(round(p_early * (0.72 + 0.06 * i)))) for i, gy in enumerate(grid_yrs) if gy >= 0}
+          p_early = b["pop"][min(pos_yrs)]
+          pop = {str(gy): max(350, int(round(p_early * (0.72 + 0.06 * i)))) for i, gy in enumerate(grid_yrs) if gy >= max(0, mf_b or 0)}
           if pop:
             wave_records[2].append({**b, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
     for a in pools["ancient"]:
@@ -2235,13 +2251,18 @@ def build_chapter_gazetteer(ch, pools, sov_polys):
           pop = trajectory_from_peak(max(320, int(round(a["base_pop"] * 0.58))), d0, min(d1, a["max_yr"] + 300), grid_yrs, d0 + 150)
           wave_records[2].append({**a, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
 
-    # Wave 3A: Norse/Inuit Greenland + Nordic/Island archaeological seats
+    # Wave 3A: Norse/Inuit Greenland + Nordic/Island archaeological seats (strict Iceland >= 870 AD, Faroes >= 400 AD)
     for s in pools["prehist"]:
+      isl_floor = ISLAND_COUNTRY_FLOOR.get(s["country"])
+      if isl_floor is not None and d1 < isl_floor:
+        continue
       if s["country"] in ("Greenland", "Iceland", "Faroe Islands") or (s["max_yr"] >= d0 - 200 and s["min_yr"] <= d1):
         rid = sample_region_id(s["lat"], s["lon"], mask_arr, rgb_to_reg)
         if rid:
-          pop = {str(gy): max(60, int(round(s["base_pop"] * (0.9 + 0.08 * i)))) for i, gy in enumerate(grid_yrs[:3])}
-          wave_records[3].append({**s, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
+          min_gy = isl_floor if isl_floor is not None else -10000
+          pop = {str(gy): max(60, int(round(s["base_pop"] * (0.9 + 0.08 * i)))) for i, gy in enumerate(grid_yrs) if gy >= min_gy}
+          if pop:
+            wave_records[3].append({**s, "region_id": rid, "pop": pop, "found_yr": min(int(y) for y in pop)})
 
     # Wave 3B: Archival-attested (Wikidata P1249/P571) & historically continuous European communes/parishes (800-1830 AD)
     # Strictly respects each commune's resolved `first_yr` and excludes ALL modern post-1750 planned/industrial/polder towns!

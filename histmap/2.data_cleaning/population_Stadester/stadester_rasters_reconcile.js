@@ -13,6 +13,12 @@
       if (fs.existsSync(vs_p)) require(vs_p);
     } catch (e) {}
   }
+  if (!global.ViscountIslandChronology && typeof require !== "undefined") {
+    try {
+      let vic_p = path.resolve(__dirname, "../../3.data_transform/population_Substrata.viscount/ViscountIslandChronology.js");
+      if (fs.existsSync(vic_p)) require(vic_p);
+    } catch (e) {}
+  }
 
   /**
    * Generates Stadestér Population rasters in parallel using GeoPNG.processTimeseriesParallel.
@@ -1463,6 +1469,20 @@
 
     population_Stadester_rasters.snapCoastalAndStripWaterBleed(sub_f32, u5_f32, subu_f32, params.raw_land_mask || null);
 
+    let chk_yr = Number(params.year);
+    let island_arrival = (Number.isFinite(chk_yr) && chk_yr <= 1500 && global.ViscountIslandChronology) ?
+      global.ViscountIslandChronology.getPixelArrivalYearGrid(4320, 2160) : null;
+    if (island_arrival) {
+      for (let i = 0; i < total_pixels; i++) {
+        let ay = island_arrival[i];
+        if (ay > -30000 && chk_yr < ay) {
+          sub_f32[i] = 0;
+          u5_f32[i] = 0;
+          subu_f32[i] = 0;
+        }
+      }
+    }
+
     let g_bg = 0;
     let g_sub = 0;
     let g_subu = 0;
@@ -1558,6 +1578,16 @@
       population_Stadester_rasters.demoteSubThresholdUrbanComponents(u_f32, r_f32, min_urban_pop);
 
     population_Stadester_rasters.fillRuralPinholes(r_f32, t_f32, params.raw_land_mask || null);
+    if (island_arrival) {
+      for (let i = 0; i < total_pixels; i++) {
+        let ay = island_arrival[i];
+        if (ay > -30000 && chk_yr < ay) {
+          r_f32[i] = 0;
+          t_f32[i] = 0;
+          u_f32[i] = 0;
+        }
+      }
+    }
     for (let i = 0; i < total_pixels; i++) {
       let r_v = r_f32[i];
       let u_v = u_f32[i];
@@ -1783,7 +1813,8 @@
         raw_land_mask: raw_land,
         sub_urban_f32: sub_urban_data,
         substrata_rgba: substrata_rgba,
-        urban_rgba: urban_rgba
+        urban_rgba: urban_rgba,
+        year: year
       });
 
       if (rec_res) {

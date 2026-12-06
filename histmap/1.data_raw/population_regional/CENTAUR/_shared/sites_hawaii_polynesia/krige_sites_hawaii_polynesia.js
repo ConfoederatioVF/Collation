@@ -170,8 +170,8 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
 
         for (let i = 0; i < n_obs; i++) z_year[i] = (1 - alpha)*z_a[i] + alpha*z_b[i];
         for (let i = 0; i < n_valid; i++) {
-          let samoa_scale = (yr < 950) ? ((yr <= -1000) ? 0.08 : (0.15 + 0.85*Math.max(0, (yr + 1000)/1950))) : 1.0;
-          let hi_scale = (yr < 950) ? ((yr < 800) ? 0.001 : (0.05 + 0.95*Math.max(0, (yr - 800)/150))) : 1.0;
+          let samoa_scale = (yr < -850) ? 0.0 : ((yr < 950) ? (0.15 + 0.85*Math.max(0, (yr + 850)/1800)) : 1.0);
+          let hi_scale = (yr < 1150) ? 0.0 : ((yr < 1300) ? (0.15 + 0.85*Math.max(0, (yr - 1150)/150)) : 1.0);
 
           arch_pot[i] = ((1 - alpha)*dist_a[i] + alpha*dist_b[i])*(is_samoa[i] ? samoa_scale : hi_scale);
         }
@@ -207,7 +207,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
         for (let i = 0; i < n_valid; i++) arch_sum += arch_field[i];
 
         let hab_mask = bio_covs.hab_mask;
-        let target_mass = (yr >= 800) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : 1e4;
+        let target_mass = (yr >= 1150) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : ((yr >= -850) ? 3e3 : 0);
         let arch_scale = (arch_sum > 0) ? target_mass/arch_sum : 1.0;
 
         for (let i = 0; i < n_valid; i++) arch_field[i] *= arch_scale;
@@ -271,8 +271,8 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
     }
 
     /**
-     * Step C: Enforces uninhabited pre-colonisation zeros (`< -1000` across both archipelagos,
-     * `< 800` in Hawai'i) and island-conserving isotropic gradient/anisotropy moderation across
+     * Step C: Enforces uninhabited pre-colonisation zeros (`< -850` in American Samoa,
+     * `< 1150` in Hawai'i) under the Late (Short) Polynesian Chronology across
      * `1.kriged_rasters/` and `2.population_rasters/`.
      * @alias HawaiiPolynesiaKrigingRunner.C_postprocessPolynesiaRasters
      *
@@ -319,14 +319,14 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
         let pp = path.join(out_dir, `popc_${yr}.png`);
 
         if (!fs.existsSync(pp)) continue;
-        if (yr < -1000) {
+        if (yr < -850) {
           ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, new Float32Array(n_valid), pp);
           continue;
         }
         let vals = this.readFloatRasterValid(pp, valid_indices);
 
         if (!vals) continue;
-        if (yr < 1000) {
+        if (yr < 1150) {
           let samoa_sum = 0;
 
           for (let x = 0; x < n_valid; x++) {
@@ -335,7 +335,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
             if (lat > 0) vals[x] = 0;
             else samoa_sum += vals[x];
           }
-          let samoa_target = 1000 + 4000*Math.max(0, Math.min(1, (yr + 1000)/2000));
+          let samoa_target = 300 + 3500*Math.max(0, Math.min(1, (yr + 850)/1850));
 
           if (samoa_sum > 0) {
             let sc = samoa_target/samoa_sum;

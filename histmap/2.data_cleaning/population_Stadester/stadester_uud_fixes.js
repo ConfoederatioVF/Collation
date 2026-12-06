@@ -1,6 +1,12 @@
 //Initialise functions
 {
   if (!global.population_Stadester_uud) global.population_Stadester_uud = {};
+  if (!global.ViscountIslandChronology && typeof require !== "undefined") {
+    try {
+      let vic_p = path.resolve(__dirname, "../../3.data_transform/population_Substrata.viscount/ViscountIslandChronology.js");
+      if (fs.existsSync(vic_p)) require(vic_p);
+    } catch (e) {}
+  }
 
   /**
    * Appends unique, non-empty source tags onto `arg0_city.sources`, migrating and removing any legacy `.type` string.
@@ -1559,6 +1565,66 @@
           let fyn = parseInt(fk_yrs[fy], 10);
           if (Number.isFinite(fyn) && fyn < 1850 && Number(c.population[fk_yrs[fy]]) > 15000)
             delete c.population[fk_yrs[fy]];
+        }
+      }
+
+      //Fix anachronistic early Berlin / twin-town Cölln populations (<1237 charter + 1650 post-war trough)
+      let berlin_nm_trim = String(c.name || "").trim();
+      let berlin_ctry_trim = String(c.country || "").trim();
+      if ((/^berlin$/i.test(berlin_nm_trim) && /^germany$/i.test(berlin_ctry_trim)) || k === "Berlin-Germany") {
+        if (c.population && typeof c.population === "object") {
+          let b_yrs = Object.keys(c.population);
+          for (let by = 0; by < b_yrs.length; by++) {
+            let byn = parseInt(b_yrs[by], 10);
+            if (Number.isFinite(byn) && byn < 1237)
+              delete c.population[b_yrs[by]];
+          }
+          c.population["1300"] = 4000;
+          c.population["1347"] = 4442;
+          c.population["1400"] = 6000;
+          c.population["1500"] = 9000;
+          c.population["1600"] = 12000;
+          c.population["1650"] = 6500;
+        }
+        c["found.yr"] = 1237;
+        if (c.foundation_year !== undefined) c.foundation_year = 1237;
+      } else if (
+        /^c[oö]lln(?:\s*\(berlin\)?)?$/i.test(berlin_nm_trim) &&
+        /^germany$/i.test(berlin_ctry_trim) &&
+        Array.isArray(c.coords) &&
+        Number(c.coords[0]) >= 52.45 && Number(c.coords[0]) <= 52.58 &&
+        Number(c.coords[1]) >= 13.30 && Number(c.coords[1]) <= 13.50
+      ) {
+        delete stadester_obj[k];
+        continue;
+      }
+
+      //Enforce empirical island settlement chronology (Iceland >=870, Faroes >=400, Late Polynesia)
+      if (global.ViscountIslandChronology && Array.isArray(c.coords) && c.coords.length >= 2 && c.population && typeof c.population === "object") {
+        let isl_floor = global.ViscountIslandChronology.resolveArrivalYear(Number(c.coords[0]), Number(c.coords[1]), c.country);
+
+        if (isl_floor !== null) {
+          let i_yrs = Object.keys(c.population);
+          let has_post_arrival = false;
+          let min_rem_yr = null;
+
+          for (let iy = 0; iy < i_yrs.length; iy++) {
+            let iyn = parseInt(i_yrs[iy], 10);
+            if (Number.isFinite(iyn) && iyn < isl_floor) {
+              delete c.population[i_yrs[iy]];
+            } else if (Number.isFinite(iyn) && Number(c.population[i_yrs[iy]]) > 0) {
+              has_post_arrival = true;
+              if (min_rem_yr === null || iyn < min_rem_yr) min_rem_yr = iyn;
+            }
+          }
+          if (!has_post_arrival) {
+            delete stadester_obj[k];
+            continue;
+          }
+          if (c["found.yr"] !== undefined && Number(c["found.yr"]) < isl_floor)
+            c["found.yr"] = (min_rem_yr !== null) ? Math.max(isl_floor, min_rem_yr) : isl_floor;
+          if (c.foundation_year !== undefined && Number(c.foundation_year) < isl_floor)
+            c.foundation_year = (min_rem_yr !== null) ? Math.max(isl_floor, min_rem_yr) : isl_floor;
         }
       }
 

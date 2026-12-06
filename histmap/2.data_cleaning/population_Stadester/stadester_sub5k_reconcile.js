@@ -3,6 +3,12 @@
   if (!global.population_Stadester_rasters) global.population_Stadester_rasters = {};
   if (!global.population_Stadester_config && typeof require !== "undefined")
     try { require(path.join(__dirname, "config", "stadester_config.js")); } catch (e) {}
+  if (!global.ViscountIslandChronology && typeof require !== "undefined") {
+    try {
+      let vic_p = path.resolve(__dirname, "../../3.data_transform/population_Substrata.viscount/ViscountIslandChronology.js");
+      if (fs.existsSync(vic_p)) require(vic_p);
+    } catch (e) {}
+  }
 
   /**
    * Demotes any 8-connected urban component whose cumulative mass falls strictly below `min_urban_pop`
@@ -470,6 +476,21 @@
     mask_ids = (compact_mask && compact_mask.id_grid) ? compact_mask.id_grid : null;
     num_masks = (compact_mask && compact_mask.num_masks) ? compact_mask.num_masks : 1;
 
+    let island_arrival = global.ViscountIslandChronology ?
+      global.ViscountIslandChronology.getPixelArrivalYearGrid(width, height) : null;
+    if (island_arrival) {
+      for (let k = 0; k < viscount_pixels.length; k++) {
+        let idx = viscount_pixels[k];
+        let ay = island_arrival[idx];
+
+        if (ay > -30000 && year < ay) {
+          pop_f32[idx] = 0;
+          subu_visc[idx] = 0;
+          u5_visc[idx] = 0;
+        }
+      }
+    }
+
     m_bg = new Float64Array(num_masks);
     m_sub = new Float64Array(num_masks);
     m_subu = new Float64Array(num_masks);
@@ -570,6 +591,19 @@
       let p_val = pinhole_updates[k][1];
       rur_f32[p_idx] = p_val;
       changed_set.add(p_idx);
+    }
+    if (island_arrival) {
+      for (let k = 0; k < viscount_pixels.length; k++) {
+        let idx = viscount_pixels[k];
+        let ay = island_arrival[idx];
+
+        if (ay > -30000 && year < ay) {
+          rur_f32[idx] = 0;
+          urb_f32[idx] = 0;
+          pop_f32[idx] = 0;
+          changed_set.add(idx);
+        }
+      }
     }
 
     for (let k = 0; k < viscount_pixels.length; k++)

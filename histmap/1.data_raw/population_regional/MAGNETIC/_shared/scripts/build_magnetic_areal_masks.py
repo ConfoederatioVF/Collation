@@ -841,7 +841,7 @@ def main():
     {"id": "sweden_med", "name": "Mediaeval Kingdom of Sweden (Svealand-Götaland)", "geom": D["se_core"], "population": {"800": 310000, "1000": 390000, "1200": 520000, "1347": 620000, "1500": 520000}},
     {"id": "norway_med", "name": "Mediaeval Kingdom of Norway (incl. Jämtland)", "geom": u_geoms([C["Norway"], D["se_norw_jamt"]]), "population": {"800": 230000, "1000": 295000, "1200": 410000, "1347": 500000, "1500": 275000}},
     {"id": "finland_med", "name": "Österland (Mediaeval Finland & Åland)", "geom": u_geoms([C["Finland"], C["Aland"]]), "population": {"800": 95000, "1000": 130000, "1200": 185000, "1347": 240000, "1500": 260000}},
-    {"id": "iceland_med", "name": "Iceland", "geom": C["Iceland"], "population": {"800": 0, "1000": 45000, "1200": 65000, "1347": 72000, "1500": 48000}},
+    {"id": "iceland_med", "name": "Iceland", "geom": C["Iceland"], "population": {"800": 0, "870": 0, "900": 15000, "1000": 45000, "1200": 65000, "1347": 72000, "1500": 48000}},
     {"id": "faroes_med", "name": "Faroe Islands", "geom": C["Faroe Islands"], "population": {"800": 800, "1000": 2500, "1200": 3800, "1347": 4200, "1500": 3200}},
     {"id": "greenland_norse_inuit", "name": "Norse & Inuit Greenland", "geom": C["Greenland"], "population": {"800": 4500, "1000": 6500, "1200": 9500, "1347": 8500, "1500": 5500}},
   ]

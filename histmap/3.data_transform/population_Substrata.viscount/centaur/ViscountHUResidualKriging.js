@@ -903,7 +903,7 @@
         if (hyde_rur_raw)
           for (let i = 0; i < n_valid; i++) hyde_sum += hyde_rur_raw[i];
         let target_mass = options.is_polynesia ?
-          ((yr >= 1000) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : 5e3) :
+          ((yr >= 1150) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : ((yr >= -850) ? 3e3 : 0)) :
           ((hyde_sum > 100) ? hyde_sum : Math.max(2e4, Math.round(6e5*Math.exp((yr - 1500)/3200))));
 
         let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(bundle.mask_data, yr, cache) || cell_area;
@@ -980,8 +980,8 @@
           }
 
           if (rk_pop && is_samoa) {
-            let hi_sc = (yr < 1100) ? ((yr < 1000) ? 0.0 : (0.25 + 0.75*Math.max(0, (yr - 1000)/100))) : 1.0;
-            let sam_sc = (yr < 1000) ? ((yr <= -1000) ? 0.08 : (0.15 + 0.85*Math.max(0, (yr + 1000)/2000))) : 1.0;
+            let hi_sc = (yr < 1150) ? 0.0 : ((yr < 1300) ? (0.15 + 0.85*Math.max(0, (yr - 1150)/150)) : 1.0);
+            let sam_sc = (yr < -850) ? 0.0 : ((yr < 1000) ? (0.15 + 0.85*Math.max(0, (yr + 850)/1850)) : 1.0);
 
             for (let i = 0; i < n_valid; i++) rk_pop[i] *= (is_samoa[i] ? sam_sc : hi_sc);
           }

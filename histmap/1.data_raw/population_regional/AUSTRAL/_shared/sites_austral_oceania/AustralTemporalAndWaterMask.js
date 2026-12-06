@@ -16,27 +16,27 @@ let { PNG } = global.pngjs || require("pngjs");
     static HOLLINGER_REL = "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters";
     static PLEISTOCENE_ARRIVAL = -999999;
 
-    //Attested settlement arrival thresholds (years AD, negative = BC) derived from AUSTRAL chapter configs & archaeological horizons
+    //Attested settlement arrival thresholds (years AD, negative = BC) — Late (Short) Polynesian & Remote Oceanian chronology
     static SUBREGION_ARRIVAL_YEARS = {
-      austral_islands: 800,
-      central_eastern_carolines: -500,
-      cook_islands_niue: 600,
-      fiji_rotuma: -1200,
-      gilbert_islands_nauru: -500,
+      austral_islands: 1100,
+      central_eastern_carolines: -100,
+      cook_islands_niue: 1050,
+      fiji_rotuma: -1050,
+      gilbert_islands_nauru: -100,
       main_solomons: -999999,
       mariana_islands: -1500,
-      marquesas_islands: 400,
-      marshall_islands: -500,
-      new_caledonia_loyalty: -1200,
-      rapa_nui_pitcairn: 800,
-      samoa_wallis_futuna: -1000,
-      society_islands: 400,
-      temotu_santa_cruz: -1200,
-      tonga: -1000,
-      tuamotu_gambier: 600,
-      tuvalu_tokelau: 400,
-      vanuatu: -1200,
-      western_carolines_palau_yap: -1200
+      marquesas_islands: 1050,
+      marshall_islands: -100,
+      new_caledonia_loyalty: -1100,
+      rapa_nui_pitcairn: 1200,
+      samoa_wallis_futuna: -850,
+      society_islands: 1025,
+      temotu_santa_cruz: -1100,
+      tonga: -900,
+      tuamotu_gambier: 1050,
+      tuvalu_tokelau: 800,
+      vanuatu: -1100,
+      western_carolines_palau_yap: -1100
     };
 
 
@@ -169,14 +169,14 @@ let { PNG } = global.pngjs || require("pngjs");
       paintRgbSubregionMask(
         "1.precolonial/3.precolonial_melanesia_micro/precolonial_melanesia_micro_areal_mask.png",
         "1.precolonial/3.precolonial_melanesia_micro/precolonial_melanesia_micro.json5",
-        -1200
+        -1100
       );
       paintRgbSubregionMask(
         "1.precolonial/4.precolonial_polynesia/precolonial_polynesia_areal_mask.png",
         "1.precolonial/4.precolonial_polynesia/precolonial_polynesia.json5",
-        -1000
+        -900
       );
-      paintStaticMask("1.precolonial/5.pre_european_new_zealand/pre_european_new_zealand_areal_mask.png", 1200);
+      paintStaticMask("1.precolonial/5.pre_european_new_zealand/pre_european_new_zealand_areal_mask.png", 1250);
 
       //2. Fill any offshore NZ/island slivers using colonial areal masks where precolonial mask left coastal pixels unpainted
       let fillUnassignedFromMask = (arg0_mask_rel, arg1_year) => {
@@ -196,10 +196,10 @@ let { PNG } = global.pngjs || require("pngjs");
         }
       };
 
-      fillUnassignedFromMask("2.colonial/2.colonial_new_zealand/colonial_new_zealand_areal_mask.png", 1200);
-      fillUnassignedFromMask("2.colonial/4.colonial_island_melanesia/colonial_island_melanesia_areal_mask.png", -1200);
+      fillUnassignedFromMask("2.colonial/2.colonial_new_zealand/colonial_new_zealand_areal_mask.png", 1250);
+      fillUnassignedFromMask("2.colonial/4.colonial_island_melanesia/colonial_island_melanesia_areal_mask.png", -1100);
       fillUnassignedFromMask("2.colonial/5.colonial_micronesia/colonial_micronesia_areal_mask.png", -1500);
-      fillUnassignedFromMask("2.colonial/6.colonial_polynesia/colonial_polynesia_areal_mask.png", -1000);
+      fillUnassignedFromMask("2.colonial/6.colonial_polynesia/colonial_polynesia_areal_mask.png", -900);
       fillUnassignedFromMask("2.colonial/1.colonial_australia/colonial_australia_areal_mask.png", this.PLEISTOCENE_ARRIVAL);
       fillUnassignedFromMask("2.colonial/3.colonial_new_guinea/colonial_new_guinea_areal_mask.png", this.PLEISTOCENE_ARRIVAL);
 
@@ -229,6 +229,19 @@ let { PNG } = global.pngjs || require("pngjs");
             queue.push(nv);
           }
         }
+      }
+
+      //4. Enforce c. 1450 AD settlement floor on Chatham Islands (Rēkohu)
+      let dlat = 180.0/h;
+      let dlon = 360.0/w;
+
+      for (let v = 0; v < n_valid; v++) {
+        let gidx = v_idx[v];
+        let lat = 90.0 - (Math.floor(gidx/w) + 0.5)*dlat;
+        let lon = -180.0 + ((gidx % w) + 0.5)*dlon;
+
+        if (lat >= -44.6 && lat <= -43.4 && (lon <= -175.5 || lon >= 179.0))
+          arrival[v] = 1450;
       }
 
       //Return statement

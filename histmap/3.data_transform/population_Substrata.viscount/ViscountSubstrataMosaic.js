@@ -12,6 +12,8 @@
     require(path.join(viscount_dir, "ViscountSubstrataSeamBlend.js"));
   if (!global.ViscountSubadminScaler && typeof require !== "undefined" && fs.existsSync(path.join(viscount_dir, "ViscountSubadminScaler.js")))
     require(path.join(viscount_dir, "ViscountSubadminScaler.js"));
+  if (!global.ViscountIslandChronology && typeof require !== "undefined" && fs.existsSync(path.join(viscount_dir, "ViscountIslandChronology.js")))
+    require(path.join(viscount_dir, "ViscountIslandChronology.js"));
   /**
    * Generalised Operation Viscount regional substrata loader, hierarchical dasymetric calibrator
    * and inverse (`z-index`) borderland mosaic engine (`z_priority = order`: `14` down to `1`).
@@ -73,6 +75,8 @@
         global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : context.hyde_years)).slice().sort((a, b) => a - b));
       if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
+      let island_arrival = (global.ViscountIslandChronology) ?
+        global.ViscountIslandChronology.getPixelArrivalYearGrid(context.width, context.height) : null;
       let n_valid = context.n_valid;
       let out_folder = (options.output_folder) ? options.output_folder :
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
@@ -267,7 +271,22 @@
             }
           }
         }
+        if (!is_ghsl_era && yr <= 1500 && island_arrival) {
+          for (let x = 0; x < n_valid; x++) {
+            let ay = island_arrival[context.valid_indices[x]];
+
+            if (ay > -30000 && yr < ay) {
+              rural_valid[x] = 0;
+              urban_valid[x] = 0;
+            }
+          }
+        }
         let base_rural = Float32Array.from(rural_valid);
+        let active_zone_of_v = new Int32Array(n_valid).fill(-1);
+        let ccf_active = Boolean(ccf_cfg && ccf_cls && yr >= ccf_cfg.start_year && yr <= ccf_cfg.end_year);
+        let county_mask = ccf_active ? ccf_cls.D_loadMosaicCountyMaskForYear(context, yr, ccf_cfg) : null;
+        let touched = new Uint8Array(n_valid);
+        let zone_targets_by_id = [];
         let sub_res = null;
         if (global.ViscountSubadminScaler) {
           sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
@@ -413,12 +432,22 @@
             if (kp.length > 25 && context.fallback_hab_mask) {
               for (let a = 0; a < kp.length; a++) {
                 let px = kp[a];
+                let ay = island_arrival ? island_arrival[px] : -32000;
 
+                if (ay > -30000 && yr < ay) continue;
                 if (context.pixel_to_valid[px] >= 0 && context.fallback_hab_mask[px] === 1)
                   target_px.push(px);
               }
             }
-            if (target_px.length === 0 && kp.length <= 25) target_px = kp;
+            if (target_px.length === 0 && kp.length <= 25) {
+              for (let a = 0; a < kp.length; a++) {
+                let px = kp[a];
+                let ay = island_arrival ? island_arrival[px] : -32000;
+
+                if (ay > -30000 && yr < ay) continue;
+                target_px.push(px);
+              }
+            }
             if (target_px.length > 0) {
               let per_px = rural_target_pop/target_px.length;
 
@@ -537,8 +566,9 @@
         for (let i = 0; i < n_valid; i++) {
           let az = active_zones[i];
           let idx = context.valid_indices[i];
+          let ay = island_arrival ? island_arrival[idx] : -32000;
           let p4 = idx*4;
-          let val = (az >= 0 && z_targets[az].target_pop === 0) ? 0 : smoothed_r[i];
+          let val = ((!is_ghsl_era && ay > -30000 && yr < ay) || (az >= 0 && z_targets[az].target_pop === 0)) ? 0 : smoothed_r[i];
 
           if (val > 0) {
             out_dv.setFloat32(p4, val, false);
