@@ -165,6 +165,8 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
           let out_dir = path.join(mask_data.domain_dir, rk_cfg.output_population_rasters_subfolder || "2.population_rasters");
           let nbrs = PretaKrigingHelpers.buildValidNeighbours(mask_data);
           let la_cache = surface.hab_cache || new Map();
+          let has_k_eff = Boolean(surface.bio_covs && surface.bio_covs.k_eff_base);
+          let island_arr = ViscountHUResidualHelpers.loadIslandArrivalYear(mask_data, la_cache);
           let boosted_cnt = 0;
           let decliffed_cnt = 0;
           let infilled_cnt = 0;
@@ -193,9 +195,11 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
               let b2 = png.data[px + 2];
               let b3 = png.data[px + 3];
               let val = ((b0 | b1 | b2 | b3) !== 0) ? dv.getFloat32(px, false) : 0;
+              let elev_ok = (!elev_v || elev_v[i] < 5000.0);
+              let isl_ok = !(island_arr && island_arr[i] > -90000 && yr < island_arr[i]);
               let on_land = (strict_la[i] > 0) && (!perm_ice || perm_ice[i] > 0.05);
               let shelf_exp = Boolean(is_shelf && is_shelf[i] === 1 && strict_la[i] > 0);
-              let is_hab_yr = on_land && (!elev_v || elev_v[i] < 4650.0 || audit_hab[i] === 1 || shelf_exp);
+              let is_hab_yr = on_land && isl_ok && elev_ok && (!elev_v || elev_v[i] < 4650.0 || audit_hab[i] === 1 || shelf_exp);
 
               if (is_hab_yr) elig_infill[i] = 1;
               if (!Number.isFinite(val) || val <= 0 || !is_hab_yr) {
@@ -221,18 +225,23 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
               boosted_cnt++;
             }
 
-            if (PretaKrigingHelpers.fillExposedPaleoShelfDensity(mask_data, tmp, strict_la, 48))
-              shelf_filled_cnt++;
-            if (PretaKrigingHelpers.infillRuralBaselineAndFloor(mask_data, tmp, strict_la, elig_infill))
-              infilled_cnt++;
-            if (PretaKrigingHelpers.softenExtremeDensityCliffs(tmp, strict_la, nbrs, yr))
-              decliffed_cnt++;
+            if (!has_k_eff) {
+              if (PretaKrigingHelpers.fillExposedPaleoShelfDensity(mask_data, tmp, strict_la, 48))
+                shelf_filled_cnt++;
+              if (PretaKrigingHelpers.infillRuralBaselineAndFloor(mask_data, tmp, strict_la, elig_infill))
+                infilled_cnt++;
+              if (PretaKrigingHelpers.softenExtremeDensityCliffs(tmp, strict_la, nbrs, yr))
+                decliffed_cnt++;
+            }
 
-            //Enforce strict zeroing on submerged Hollinger water cells (land_area <= 0) after ALL post-processing passes
+            //Enforce strict zeroing on submerged Hollinger water, unsettled islands and >=5,000 m alpine cells after ALL post-processing passes
             let land_sum = 0;
 
             for (let i = 0; i < v_idx.length; i++) {
-              if (!(strict_la[i] > 0)) {
+              let elev_ok = (!elev_v || elev_v[i] < 5000.0);
+              let isl_ok = !(island_arr && island_arr[i] > -90000 && yr < island_arr[i]);
+
+              if (!(strict_la[i] > 0) || !isl_ok || !elev_ok) {
                 tmp[i] = 0;
               } else if (tmp[i] > 0) {
                 land_sum += tmp[i];

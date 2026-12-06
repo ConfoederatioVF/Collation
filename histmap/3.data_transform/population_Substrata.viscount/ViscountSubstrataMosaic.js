@@ -454,16 +454,24 @@
               Math.log(Math.max(1e-6, rural_valid[v])/Math.max(1e-6, base_rural[v])) : 0;
           }
 
-          let fill_mask = new Uint8Array(n_valid);
+          let next_log = Float32Array.from(log_mult);
+          let next_touched = Uint8Array.from(touched);
 
           for (let iter = 0; iter < 8; iter++) {
+            let changed = 0;
+
             for (let v = 0; v < n_valid; v++) {
-              if ((touched[v] && !fill_mask[v]) || base_rural[v] <= 0 || active_zone_of_v[v] >= 0) continue;
+              if (touched[v] || base_rural[v] <= 0 || active_zone_of_v[v] >= 0) continue;
               let px = context.valid_indices[v];
               let dom_id = context.pixel_domain[px];
               let r = Math.floor(px/context.width);
               let c = px % context.width;
               let acc = 0;
+              let has_e = false;
+              let has_n = false;
+              let has_s = false;
+              let has_w = false;
+              let n_nb = 0;
               let wt_sum = 0;
 
               for (let dy = -1; dy <= 1; dy++) {
@@ -478,15 +486,30 @@
                     let wt = (dx === 0 || dy === 0) ? 1.0 : 0.707;
 
                     acc += log_mult[nv]*wt;
+                    n_nb++;
                     wt_sum += wt;
+                    if (dy === -1 && dx === 0) has_n = true;
+                    if (dy === 1 && dx === 0) has_s = true;
+                    if (dy === 0 && dx === -1) has_w = true;
+                    if (dy === 0 && dx === 1) has_e = true;
                   }
                 }
               }
-              if (wt_sum > 0) {
-                log_mult[v] = acc/wt_sum;
-                touched[v] = 1;
-                fill_mask[v] = 1;
+              if (wt_sum > 0 && (n_nb >= 4 || (has_n && has_s) || (has_w && has_e))) {
+                next_log[v] = acc/wt_sum;
+                next_touched[v] = 1;
+                changed++;
               }
+            }
+            if (changed === 0) break;
+            log_mult.set(next_log);
+            touched.set(next_touched);
+          }
+
+          for (let v = 0; v < n_valid; v++) {
+            if (!touched[v] && base_rural[v] > 0 && active_zone_of_v[v] < 0) {
+              log_mult[v] = 0;
+              touched[v] = 1;
             }
           }
 

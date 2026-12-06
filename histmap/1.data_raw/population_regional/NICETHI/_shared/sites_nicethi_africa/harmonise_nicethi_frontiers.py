@@ -54,7 +54,7 @@ def decode_id_png(path):
   return np.where(raw[:, :, 3] > 0, (raw[:, :, 0].astype(np.int32) << 8) | raw[:, :, 1].astype(np.int32), 0)
 
 
-def solve_frontier_ribbon(ni_field, hb_field, ni_mask, hb_mask, max_dist_px=18.0, screen_len_px=6.5, iters=120):
+def solve_frontier_ribbon(ni_field, hb_field, ni_mask, hb_mask, max_dist_px=34.0, screen_len_px=16.0, iters=140):
   """Solves screened Laplace `(grad^2 - kappa^2) u = 0` on NICETHI's narrow northern border ribbon."""
   hb_only = hb_mask & (~ni_mask)
   hb_dil = binary_dilation(hb_only, iterations=1)
@@ -77,26 +77,12 @@ def solve_frontier_ribbon(ni_field, hb_field, ni_mask, hb_mask, max_dist_px=18.0
 
   dist_b = distance_transform_edt(~sub_bp)
   sh, sw = sub_nf.shape
-  seeded_nf = sub_nf.copy()
+  ribbon = sub_ni & (dist_b <= max_dist_px) & (sub_nf > 0.0)
 
-  # Seed zero-masked 1-px outer border cells facing an active HANDBOOK cell to prevent artificial border cliffs
-  brs_all, bcs_all = np.where(sub_bp)
-  for rr, cc in zip(brs_all, bcs_all):
-    if seeded_nf[rr, cc] > 0.0:
-      continue
-    nb_vals = []
-    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-      nr, nc = rr + dr, cc + dc
-      if 0 <= nr < sh and 0 <= nc < sw and sub_hb[nr, nc] and sub_hf[nr, nc] > 0.05:
-        nb_vals.append(float(sub_hf[nr, nc]))
-    if nb_vals:
-      seeded_nf[rr, cc] = float(np.median(nb_vals))
-
-  ribbon = sub_ni & (dist_b <= max_dist_px) & (seeded_nf > 0.0)
-
-  u_dir = np.zeros_like(seeded_nf, dtype=np.float64)
-  is_dir = np.zeros(seeded_nf.shape, dtype=bool)
-  brs, bcs = np.where(sub_bp & (seeded_nf > 0.0))
+  u_dir = np.zeros_like(sub_nf, dtype=np.float64)
+  is_dir = np.zeros(sub_nf.shape, dtype=bool)
+  brs, bcs = np.where(sub_bp & (sub_nf > 0.0))
+  border_raw = []
 
   for rr, cc in zip(brs, bcs):
     nb_vals = []
@@ -112,12 +98,17 @@ def solve_frontier_ribbon(ni_field, hb_field, ni_mask, hb_mask, max_dist_px=18.0
             nb_vals.append(float(sub_hf[nr, nc]))
     if nb_vals:
       target = float(np.exp(np.median(np.log(np.maximum(nb_vals, 1e-3)))))
-      raw_u = np.log(max(target, 1e-3) / max(float(seeded_nf[rr, cc]), 1e-3))
-      u_dir[rr, cc] = float(np.clip(raw_u, -5.5, 5.5))
-      is_dir[rr, cc] = True
+      raw_u = np.log(max(target, 1e-3) / max(float(sub_nf[rr, cc]), 1e-3))
+      border_raw.append((rr, cc, float(raw_u)))
 
-  if not is_dir.any():
+  if not border_raw:
     return ni_field, 0
+
+  med_u = float(np.median([item[2] for item in border_raw]))
+  for rr, cc, raw_u in border_raw:
+    local_u = (raw_u - med_u) * 0.75
+    u_dir[rr, cc] = float(np.clip(local_u, -0.65, 0.65))
+    is_dir[rr, cc] = True
 
   kappa2 = 1.0 / (screen_len_px ** 2)
   solve_m = ribbon & (~is_dir)
@@ -134,9 +125,9 @@ def solve_frontier_ribbon(ni_field, hb_field, ni_mask, hb_mask, max_dist_px=18.0
     u = np.where(is_dir, u_dir, np.where(solve_m, u_new, 0.0))
 
   out = ni_field.copy()
-  sub_out = seeded_nf.copy()
+  sub_out = sub_nf.copy()
   active = ribbon & (np.abs(u) > 1e-4)
-  sub_out[active] = seeded_nf[active] * np.exp(u[active])
+  sub_out[active] = sub_nf[active] * np.exp(u[active])
   out[r0:r1, c0:c1] = sub_out
   return out, int(active.sum())
 
@@ -313,7 +304,7 @@ def main():
 
     ni_f, active_px = solve_frontier_ribbon(
       ni_f, hb_f, ni_mask, hb_mask,
-      max_dist_px=18.0, screen_len_px=6.5, iters=120
+      max_dist_px=34.0, screen_len_px=16.0, iters=140
     )
 
     active_uids = set(disagg_by_yr.get(str(yr), []))
@@ -338,8 +329,8 @@ def main():
 
   summary = {
     "frontier": "HANDBOOK <-> NICETHI (Mauritania-Mali-Niger-Chad-Sudan)",
-    "max_ribbon_width_px": 18,
-    "screen_len_px": 6.5,
+    "max_ribbon_width_px": 34,
+    "screen_len_px": 16.0,
     "harmonised_rasters": harmonised,
     "probe_years": probe_stats,
   }

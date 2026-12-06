@@ -1002,7 +1002,7 @@
     let h_la_years = (h_helpers && typeof h_helpers.getHollingerLandAreaYears === "function") ?
       h_helpers.getHollingerLandAreaYears(path.resolve(__dirname, "../../..")) : [];
     let has_hollinger_la = (h_la_years && h_la_years.length > 0);
-    let has_fast_accel = (!has_hollinger_la && options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
+    let has_fast_accel = (!has_hollinger_la && year >= 1975 && options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
     if (has_fast_accel && fs.existsSync(pop_file_path) && fs.existsSync(landarea_file)) {
       if (!global._cached_landarea_raw_rgba || global._cached_landarea_raw_path !== landarea_file) {
         global._cached_landarea_raw_rgba = await GeoPNG.loadRawRGBAAsync(landarea_file);
@@ -1049,10 +1049,20 @@
       pop_raster = await GeoPNG.loadNumberRasterImageAsync(pop_file_path, { format: "float32" });
 
     let dens_data = new Float32Array(4320*2160);
+    let nominal_row_area = null;
+    if (year < 1975) {
+      nominal_row_area = new Float32Array(2160);
+      let dy_km = (Math.PI/180)*(1/12)*6371.0088;
+      for (let r = 0; r < 2160; r++) {
+        let lat_rad = (90 - (r + 0.5)*(180/2160))*(Math.PI/180);
+        nominal_row_area[r] = Math.max(1.0, dy_km*dy_km*Math.cos(lat_rad));
+      }
+    }
     for (let i = 0; i < dens_data.length; i++) {
       let km2 = (h_la_grid && h_la_grid[i] > 0) ? h_la_grid[i] :
         ((landarea_raster && landarea_raster.data[i]) ? landarea_raster.data[i] : 0);
       let p = (pop_raster && pop_raster.data[i]) ? pop_raster.data[i] : 0;
+      if (year < 1975 && km2 <= 0 && p >= 0.01) km2 = nominal_row_area[Math.floor(i/4320)];
       if (km2 <= 0 || p < 0.01) continue;
       let val = p/km2;
       if (isFinite(val)) dens_data[i] = val;
@@ -1236,6 +1246,7 @@
       }
       if (s_v > 0) continue;
       if (su_v > 0 || u_v > 0) {
+        if (raw_land && raw_land[i] !== 0) continue;
         let r = Math.floor(i/width);
         let c = i % width;
         let best_d2 = 99;

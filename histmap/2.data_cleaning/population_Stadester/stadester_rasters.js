@@ -986,6 +986,11 @@
         let local_indices = Object.keys(local_pixels);
         let cur_sum = 0;
         for (let y = 0; y < local_indices.length; y++) cur_sum += local_pixels[local_indices[y]];
+        if (cur_sum <= 0 && city_pop > 0) {
+          local_pixels[center_idx] = city_pop;
+          local_indices = [String(center_idx)];
+          cur_sum = city_pop;
+        }
         let cur_scalar = (cur_sum > 0 && city_pop > 0) ? (city_pop/cur_sum) : 1;
         
         for (let y = 0; y < local_indices.length; y++) {

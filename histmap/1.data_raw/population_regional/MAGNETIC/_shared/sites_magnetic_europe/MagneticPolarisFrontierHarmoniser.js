@@ -17,7 +17,7 @@ let { PNG } = global.pngjs || require("pngjs");
    * @class MagneticPolarisFrontierHarmoniser
    */
   global.MagneticPolarisFrontierHarmoniser = class {
-    static DEFAULT_SCREENING_LENGTH_PX = 12.0;
+    static DEFAULT_SCREENING_LENGTH_PX = 18.0;
     static DEFAULT_WEST_LON_CUT = 18.0;
 
     static readPosF32 (arg0_data, arg1_dv, arg2_p4) {
@@ -170,6 +170,7 @@ let { PNG } = global.pngjs || require("pngjs");
         let taper = (yr <= 1900) ? 1.0 : Math.max(0.0, (1940 - yr)/40.0);
         if (taper <= 0) continue;
 
+        let border_raw = [];
         for (let b = 0; b < border_list.length; b++) {
           let vi = border_list[b];
           let m_val = this.readPosF32(m_png.data, m_dv, valid_indices[vi]*4);
@@ -187,9 +188,16 @@ let { PNG } = global.pngjs || require("pngjs");
           if (wsum > 0) {
             let p_ref = acc/wsum;
             let raw_u = Math.log(Math.max(1e-3, p_ref)/Math.max(1e-3, m_val));
-            let clamp_lim = is_grl_border[vi] ? 4.5 : 2.2;
-            let gain = is_grl_border[vi] ? 0.94 : 0.85;
-            u_field[vi] = Math.max(-clamp_lim, Math.min(clamp_lim, raw_u*gain*taper));
+            border_raw.push({ raw_u: raw_u, vi: vi });
+          }
+        }
+        if (border_raw.length > 0) {
+          let sorted_u = border_raw.map(function (arg0_e) { return arg0_e.raw_u; }).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+          let med_u = sorted_u[Math.floor(0.5*sorted_u.length)];
+          for (let b = 0; b < border_raw.length; b++) {
+            let item = border_raw[b];
+            let local_u = (item.raw_u - med_u)*0.75*taper;
+            u_field[item.vi] = Math.max(-0.65, Math.min(0.65, local_u));
           }
         }
 

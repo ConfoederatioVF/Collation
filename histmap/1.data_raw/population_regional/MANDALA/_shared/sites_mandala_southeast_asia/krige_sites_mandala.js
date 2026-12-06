@@ -515,14 +515,16 @@ let { viscount_audit_utils } = require(path.resolve(__dirname, "../../../../../.
 
         if (ym && arg0_mask_data && arg1_field) {
           let yr = parseInt(ym[1], 10);
-          let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(arg0_mask_data, yr, null) || arg0_mask_data.cell_land_area;
 
-          self.relaxPaleoShelfPopulation(arg0_mask_data, arg1_field, la_yr);
-          self.applyConservativeCliffLimiter(arg0_mask_data, arg1_field, la_yr, {
-            max_sweeps: 40,
-            tau_soft: 1.00,
-            tau_wall: 0.56
-          });
+          if (yr > -1000 && yr < 1975) {
+            let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(arg0_mask_data, yr, null) || arg0_mask_data.cell_land_area;
+
+            self.applyConservativeCliffLimiter(arg0_mask_data, arg1_field, la_yr, {
+              max_sweeps: 8,
+              tau_soft: 1.25,
+              tau_wall: 0.85
+            });
+          }
         }
         orig_write_png(arg0_mask_data, arg1_field, arg2_out_path);
       };

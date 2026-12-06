@@ -245,7 +245,6 @@
           perm_ice[i] = 1.0;
           u_nat[i] = Math.max(u_nat[i], 0.55);
           u_eco[i] = Math.max(u_eco[i], 0.55);
-          u_coastal[i] = Math.max(u_coastal[i], 0.75);
           if (terrain_bands.u_elev) terrain_bands.u_elev[i] = 1.0;
           if (terrain_bands.u_slope) terrain_bands.u_slope[i] = 1.0;
           terrain_bands.u_terrain[i] = 1.0;

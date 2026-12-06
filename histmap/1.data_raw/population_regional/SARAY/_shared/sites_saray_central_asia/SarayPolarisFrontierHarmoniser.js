@@ -488,7 +488,7 @@ let { PNG } = global.pngjs || require("pngjs");
           let err = w_yr*(log_p_target[vi] - Math.log(s_val));
           let cand = u_b[vi] + step_gain*err;
 
-          u_b[vi] = Math.max(-5.5, Math.min(5.5, cand));
+          u_b[vi] = Math.max(-1.25, Math.min(1.25, cand));
         }
 
         //1 gentle 1D border-arc smoothing pass removes 1-px raster staircasing while preserving river corridors

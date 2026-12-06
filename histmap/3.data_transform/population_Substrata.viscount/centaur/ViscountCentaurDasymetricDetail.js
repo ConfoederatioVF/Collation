@@ -80,6 +80,7 @@
       let is_shelf = mask_data.is_paleoshelf || null;
       let lu_raw = new Float32Array(mask_data.valid_cell_count);
       let min_area = 0.75*mask_data.mean_cell_land_area_km2;
+      let mod_la = mask_data.modern_land_area || null;
       let n_valid = mask_data.valid_cell_count;
       let perm_ice = bio_covs.perm_ice;
       let rurc_path = path.join(hyde_raw_dir, `rurc_${hyde_lbl}.png`);
@@ -105,15 +106,16 @@
         if (cell_area[i] <= 0 || perm_ice[i] <= 0.05) continue;
         let gidx = valid_indices[i];
         let local_a = Math.max(min_area, cell_area[i]);
-        let d_mask = hyde_rur_masked ? (hyde_rur_masked[i]/local_a) : 0;
-        let d_raw_rur = (rurc_grid && rurc_grid[gidx] > 0) ? (rurc_grid[gidx]/local_a) : d_mask;
+        let hyde_a = (mod_la && (!is_shelf || is_shelf[i] === 0) && mod_la[i] > 0) ? Math.max(min_area, mod_la[i]) : local_a;
+        let d_mask = hyde_rur_masked ? (hyde_rur_masked[i]/hyde_a) : 0;
+        let d_raw_rur = (rurc_grid && rurc_grid[gidx] > 0) ? (rurc_grid[gidx]/hyde_a) : d_mask;
         let is_urb = Boolean(uopp && uopp[i] > Math.max(12.0, uopp_thr));
         let is_fringe_spike = Boolean(uopp && uopp[i] > 8.0 && d_mask > 0.005 && d_raw_rur > spike_ratio*d_mask);
         let d = (is_urb || is_fringe_spike) ? d_mask : d_raw_rur;
         let rice_v = rice_grid ? rice_grid[gidx] : 0;
 
         d_raw[i] = d;
-        lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/local_a);
+        lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/hyde_a);
       }
 
       let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache);
@@ -181,9 +183,11 @@
       let forest = bio_covs.forest_valid || null;
       let grid_h = mask_data.grid_height;
       let grid_w = mask_data.grid_width;
+      let has_keff = Boolean(bio_covs && bio_covs.k_eff_base);
       let hu_assign = hu_ctx.hu_assign || null;
       let hu_id_list = Array.isArray(hu_ctx.hu_id_list) ? hu_ctx.hu_id_list : [];
       let hu_scales_cfg = detail_cfg.hu_micro_scales || {};
+      let is_shelf = mask_data.is_paleoshelf || null;
       let max_clamp = Number.isFinite(detail_cfg.micro_mult_max) ? Number(detail_cfg.micro_mult_max) : 6.5;
       let min_clamp = Number.isFinite(detail_cfg.micro_mult_min) ? Number(detail_cfg.micro_mult_min) : 0.14;
       let n_valid = mask_data.valid_cell_count;
@@ -204,6 +208,14 @@
       let v_idx = mask_data.valid_indices;
 
       //Function body
+      if (has_keff) {
+        coast_gain = 0.0;
+        fluv_gain *= 0.35;
+      }
+      let mod_land_gate = new Float32Array(n_valid);
+      for (let i = 0; i < n_valid; i++)
+        mod_land_gate[i] = (!is_shelf || is_shelf[i] === 0) ? 1.0 : 0.0;
+
       //Build smoothly feathered per-HU dasymetric modifiers (e.g. mesa protection in Puebloan SW & coastal/foothill balance in CA)
       let hu_coast_sc = new Float32Array(n_valid).fill(1.0);
       let hu_fluv_sc = new Float32Array(n_valid).fill(1.0);
@@ -243,14 +255,18 @@
         hu_tpi_sc = ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, hu_tpi_sc, b_rad, 3, null, false);
       }
 
-      let elev_sm2 = elev ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, elev, 2, 2, null, false) : null;
-      let elev_sm6 = elev ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, elev, 6, 2, null, false) : null;
-      let tri_sm3 = tri ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, tri, 3, 2, null, false) : null;
-      let f_sm2 = forest ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, forest, 2, 2, null, false) : null;
+      let elev_sm2 = elev ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, elev, 2, 2, null, false, mod_land_gate) : null;
+      let elev_sm6 = elev ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, elev, 6, 2, null, false, mod_land_gate) : null;
+      let tri_sm3 = tri ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, tri, 3, 2, null, false, mod_land_gate) : null;
+      let f_sm2 = forest ? ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, forest, 2, 2, null, false, mod_land_gate) : null;
       let sum_v = 0;
       let cnt_v = 0;
 
       for (let i = 0; i < n_valid; i++) {
+        if (is_shelf && is_shelf[i] === 1) {
+          out[i] = 1.0;
+          continue;
+        }
         let g = v_idx[i];
         let cx = g % grid_w;
         let cy = Math.floor(g/grid_w);
@@ -267,7 +283,7 @@
             if (dx === 0 && dy === 0) continue;
             let nv = p2v[nr*grid_w + ((cx + dx + grid_w) % grid_w)];
 
-            if (nv >= 0) {
+            if (nv >= 0 && (!is_shelf || is_shelf[nv] === 0)) {
               if (elev) e_nb_sum += elev[nv];
               if (slope) s_nb_sum += slope[nv];
               if (tri) t_nb_sum += tri[nv];
@@ -331,8 +347,13 @@
 
       let inv_mean = (cnt_v > 0 && sum_v > 0) ? (cnt_v/sum_v) : 1.0;
 
-      for (let i = 0; i < n_valid; i++)
+      for (let i = 0; i < n_valid; i++) {
+        if (is_shelf && is_shelf[i] === 1) {
+          out[i] = 1.0;
+          continue;
+        }
         out[i] = Math.max(min_clamp, Math.min(max_clamp, out[i]*inv_mean));
+      }
       bio_covs._centaur_micro_dasy = out;
 
       //Return statement
@@ -456,7 +477,9 @@
       arg2_hu_ctx,
       arg3_field,
       arg4_d_decliff,
-      arg5_detail_cfg
+      arg5_detail_cfg,
+      arg6_year,
+      arg7_k_eff_yr
     ) {
       //Convert from parameters
       let mask_data = arg0_mask_data;
@@ -498,22 +521,42 @@
       if (tot_macro <= 0) return;
 
       //2. Extract zero-mean high-frequency rural HYDE texture (zero macro regional skew)
-      let d_macro = (d_decliff && hyde_hf_exp > 0) ?
+      let has_yr = Number.isFinite(arg6_year);
+      let yr = has_yr ? Number(arg6_year) : 1500;
+      let lk = 0.33;
+      if (yr <= -4000) lk = 0.90;
+      else if (yr <= -1000) lk = 0.90 - 0.35*(yr + 4000)/3000.0;
+      else if (yr <= 0) lk = 0.55 - 0.10*(yr + 1000)/1000.0;
+      else if (yr <= 1000) lk = 0.45 - 0.07*yr/1000.0;
+      else if (yr <= 1500) lk = 0.38 - 0.05*(yr - 1000)/500.0;
+      else if (yr < 1850) lk = 0.33 - 0.07*(yr - 1500)/350.0;
+      else lk = 0.26;
+      let has_k = Boolean(arg7_k_eff_yr);
+      let um_exp = has_k ? Math.max(0.15, 1.0 - 0.78*lk) : 1.0;
+      let eff_hyde_hf = has_k ? (hyde_hf_exp*(1.0 - lk)) : hyde_hf_exp;
+      let is_shelf = mask_data.is_paleoshelf || null;
+
+      let d_macro = (d_decliff && eff_hyde_hf > 1e-4) ?
         ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, d_decliff, pyc_rad, pyc_passes, null, false, d_decliff) : null;
 
       for (let i = 0; i < n_valid; i++) {
         let v = field[i];
 
         if (!(v > 0)) continue;
+        if (is_shelf && is_shelf[i] === 1) {
+          raw_dasy[i] = v;
+          continue;
+        }
         let um_i = u_micro ? u_micro[i] : 1.0;
+        let um_eff = Math.pow(um_i, um_exp);
         let dhf_i = 1.0;
 
-        if (d_decliff && d_macro && d_decliff[i] > 0 && d_macro[i] > 1e-6) {
+        if (eff_hyde_hf > 1e-4 && d_decliff && d_macro && d_decliff[i] > 0 && d_macro[i] > 1e-6) {
           let r_hf = Math.max(0.16, Math.min(6.2, d_decliff[i]/d_macro[i]));
 
-          dhf_i = Math.pow(r_hf, hyde_hf_exp);
+          dhf_i = Math.pow(r_hf, eff_hyde_hf);
         }
-        raw_dasy[i] = v*um_i*dhf_i;
+        raw_dasy[i] = v*um_eff*dhf_i;
       }
 
       //3. Mesoscale pycnophylactic flux conservation (conserves mass over every ~65 km neighbourhood)

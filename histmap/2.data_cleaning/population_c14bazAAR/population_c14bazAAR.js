@@ -902,9 +902,15 @@
         if (!fs.existsSync(this.output_density_folder)) fs.mkdirSync(this.output_density_folder, { recursive: true });
         let popd_out_path = path.join(this.output_density_folder, `popd_${yr}.png`);
         let popd_data = new Float32Array(total_pixels);
+        let dy_km = (Math.PI/180)*(1/12)*6371.0088;
         for (let p = 0; p < total_pixels; p++) {
           let a_val = land_area_raster.data[p] || 0;
-          popd_data[p] = (a_val > 0) ? (popc_data[p]/a_val) : 0;
+          let dens_la = a_val;
+          if (dens_la <= 0 && popc_data[p] > 0) {
+            let lat_rad = (90 - (Math.floor(p/4320) + 0.5)*(180/2160))*(Math.PI/180);
+            dens_la = Math.max(1.0, dy_km*dy_km*Math.cos(lat_rad));
+          }
+          popd_data[p] = (dens_la > 0) ? (popc_data[p]/dens_la) : 0;
         }
         GeoPNG.saveNumberRasterImage({ file_path: popd_out_path, format: "float32", function: function (idx) { return popd_data[idx]; }, height: 2160, width: 4320 });
 

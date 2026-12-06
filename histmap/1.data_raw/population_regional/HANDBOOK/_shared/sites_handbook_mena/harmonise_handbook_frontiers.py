@@ -77,7 +77,7 @@ def encode_float32_png(arr, out_path):
   Image.fromarray(u8, mode="RGBA").save(out_path, compress_level=6)
 
 
-def solve_frontier_ribbon(hb_field, nbr_field, hb_mask, nbr_mask, max_dist_px=20.0, screen_len_px=7.5, iters=120, mosaic_scale=1.0, local_scale_grid=None):
+def solve_frontier_ribbon(hb_field, nbr_field, hb_mask, nbr_mask, max_dist_px=34.0, screen_len_px=16.0, iters=140, mosaic_scale=1.0, local_scale_grid=None):
   """Solves screened Laplace `(grad^2 - kappa^2) u = 0` on a tight bounding box around a single frontier."""
   # Identify HANDBOOK pixels adjacent (8-connected) to neighbour mask
   nbr_only = nbr_mask & (~hb_mask)
@@ -86,12 +86,13 @@ def solve_frontier_ribbon(hb_field, nbr_field, hb_mask, nbr_mask, max_dist_px=20
   if not border_px.any():
     return hb_field
 
-  # Tight bounding box with 26 px margin
+  # Tight bounding box with pad margin
+  pad = int(max_dist_px) + 10
   rs, cs = np.where(border_px)
-  r0 = max(0, int(rs.min()) - 28)
-  r1 = min(hb_mask.shape[0], int(rs.max()) + 29)
-  c0 = max(0, int(cs.min()) - 28)
-  c1 = min(hb_mask.shape[1], int(cs.max()) + 29)
+  r0 = max(0, int(rs.min()) - pad)
+  r1 = min(hb_mask.shape[0], int(rs.max()) + pad + 1)
+  c0 = max(0, int(cs.min()) - pad)
+  c1 = min(hb_mask.shape[1], int(cs.max()) + pad + 1)
 
   sub_hb = hb_mask[r0:r1, c0:c1]
   sub_nb = nbr_only[r0:r1, c0:c1]
@@ -105,27 +106,14 @@ def solve_frontier_ribbon(hb_field, nbr_field, hb_mask, nbr_mask, max_dist_px=20
 
   # Distance inside HANDBOOK from the border
   dist_b = distance_transform_edt(~sub_bp)
-  # Seed any zero-masked 1-px outer border pixel facing an active neighbour pixel so ridge-mask mismatches don't cause 2+ dex cliffs
   sh, sw = sub_hf.shape
-  seeded_hf = sub_hf.copy()
-  brs_all, bcs_all = np.where(sub_bp)
-  for rr, cc in zip(brs_all, bcs_all):
-    if seeded_hf[rr, cc] > 0.0:
-      continue
-    nb_vals = []
-    for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
-      nr, nc = rr + dr, cc + dc
-      if 0 <= nr < sh and 0 <= nc < sw and sub_nb[nr, nc] and sub_nf[nr, nc] > 0.05:
-        nb_vals.append(float(sub_nf[nr, nc]))
-    if nb_vals:
-      seeded_hf[rr, cc] = float(np.median(nb_vals))
+  ribbon = sub_hb & (dist_b <= max_dist_px) & (sub_hf > 0.0)
 
-  ribbon = sub_hb & (dist_b <= max_dist_px) & (seeded_hf > 0.0)
-
-  # Compute Dirichlet log-ratio target at every active border pixel using direct 4-connected neighbour first
-  u_dir = np.zeros_like(seeded_hf, dtype=np.float64)
-  is_dir = np.zeros(seeded_hf.shape, dtype=bool)
-  brs, bcs = np.where(sub_bp & (seeded_hf > 0.0))
+  # Compute mean-centered Dirichlet log-ratio target at every active border pixel
+  u_dir = np.zeros_like(sub_hf, dtype=np.float64)
+  is_dir = np.zeros(sub_hf.shape, dtype=bool)
+  brs, bcs = np.where(sub_bp & (sub_hf > 0.0))
+  border_raw = []
   for rr, cc in zip(brs, bcs):
     nb_vals = []
     for dr, dc in ((-1, 0), (1, 0), (0, -1), (0, 1)):
@@ -139,14 +127,18 @@ def solve_frontier_ribbon(hb_field, nbr_field, hb_mask, nbr_mask, max_dist_px=20
           if 0 <= nr < sh and 0 <= nc < sw and sub_nb[nr, nc] and sub_nf[nr, nc] > 0.0:
             nb_vals.append(float(sub_nf[nr, nc]))
     if nb_vals:
-      # Geometric median minimises worst-case log10 step across corner pixels bordering two contrasting neighbour cells
       target = float(np.exp(np.median(np.log(np.maximum(nb_vals, 1e-3)))))
-      raw_u = np.log(max(target, 1e-3) / max(float(seeded_hf[rr, cc]), 1e-3))
-      u_dir[rr, cc] = float(np.clip(raw_u, -6.0, 6.0))
-      is_dir[rr, cc] = True
+      raw_u = np.log(max(target, 1e-3) / max(float(sub_hf[rr, cc]), 1e-3))
+      border_raw.append((rr, cc, float(raw_u)))
 
-  if not is_dir.any():
+  if not border_raw:
     return hb_field
+
+  med_u = float(np.median([item[2] for item in border_raw]))
+  for rr, cc, raw_u in border_raw:
+    local_u = (raw_u - med_u) * 0.75
+    u_dir[rr, cc] = float(np.clip(local_u, -0.65, 0.65))
+    is_dir[rr, cc] = True
 
   # Solve screened Laplace `(u_N + u_S + u_E + u_W - (4 + kappa2) u) = 0` on ribbon interior
   kappa2 = 1.0 / (screen_len_px ** 2)
@@ -166,9 +158,9 @@ def solve_frontier_ribbon(hb_field, nbr_field, hb_mask, nbr_mask, max_dist_px=20
 
   # Apply smooth multiplicative adjustment strictly on ribbon pixels
   out = hb_field.copy()
-  sub_out = seeded_hf.copy()
+  sub_out = sub_hf.copy()
   active = ribbon & (np.abs(u) > 1e-4)
-  sub_out[active] = seeded_hf[active] * np.exp(u[active])
+  sub_out[active] = sub_hf[active] * np.exp(u[active])
   out[r0:r1, c0:c1] = sub_out
   return out
 
@@ -290,11 +282,11 @@ def main():
     p_sc = _interp_scale(yr, pol_scales)
 
     # Harmonise Greater Caucasus (POLARIS), Kopet Dag / Amu Darya (SARAY), Durand/Makran (INDUS), and Thrace (MAGNETIC)
-    hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, pol_mask, max_dist_px=20.0, screen_len_px=7.5, iters=120, mosaic_scale=p_sc, local_scale_grid=loc_sc)
-    hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, sar_mask, max_dist_px=20.0, screen_len_px=7.5, iters=120, mosaic_scale=p_sc, local_scale_grid=loc_sc)
-    hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, ind_mask, max_dist_px=18.0, screen_len_px=6.5, iters=100, mosaic_scale=p_sc, local_scale_grid=loc_sc)
+    hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, pol_mask, max_dist_px=34.0, screen_len_px=16.0, iters=140, mosaic_scale=p_sc, local_scale_grid=loc_sc)
+    hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, sar_mask, max_dist_px=34.0, screen_len_px=16.0, iters=140, mosaic_scale=p_sc, local_scale_grid=loc_sc)
+    hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, ind_mask, max_dist_px=34.0, screen_len_px=16.0, iters=140, mosaic_scale=p_sc, local_scale_grid=loc_sc)
     if mag_mask is not None:
-      hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, mag_mask, max_dist_px=16.0, screen_len_px=6.0, iters=120, mosaic_scale=1.0, local_scale_grid=None)
+      hb_f = solve_frontier_ribbon(hb_f, pol_nbr, hb_mask, mag_mask, max_dist_px=34.0, screen_len_px=16.0, iters=140, mosaic_scale=1.0, local_scale_grid=None)
     if yr >= 1880:
       hb_f = re_conserve_subadmin_mass(hb_f, pre_f, mod_sub_id if yr >= 1960 else hist_sub_id)
     encode_float32_png(hb_f, hb_p)

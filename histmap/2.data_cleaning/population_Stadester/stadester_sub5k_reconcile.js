@@ -331,6 +331,10 @@
     sub_urban_f32 = population_Stadester_rasters.getSubUrbanSettlementsData(year, {
       min_urban_raster_population: min_urban_pop
     });
+    let direct_u5_f32 = (!base_urban_rgba && !base_urban_arr && typeof population_Stadester_rasters.getUrbanSettlementsData === "function") ?
+      population_Stadester_rasters.getUrbanSettlementsData(year, {
+        min_urban_raster_population: min_urban_pop
+      }) : null;
     u5_visc = new Float32Array(total_px);
     subu_visc = new Float32Array(total_px);
 
@@ -357,8 +361,9 @@
       } else if (base_urban_arr) {
         let bv = base_urban_arr[idx];
         if (bv >= 0.01 && Number.isFinite(bv)) u5 = bv;
-      } else if (urb_f32[idx] >= 0.01) {
-        u5 = urb_f32[idx];
+      } else {
+        if (urb_f32[idx] >= 0.01) u5 = urb_f32[idx];
+        if (direct_u5_f32 && direct_u5_f32[idx] >= 0.01 && direct_u5_f32[idx] > u5) u5 = direct_u5_f32[idx];
       }
 
       if (su > 0) subu_visc[idx] = su;
@@ -370,6 +375,9 @@
       let idx = viscount_pixels[k];
 
       if (pop_f32[idx] > 0 || (subu_visc[idx] <= 0 && u5_visc[idx] <= 0)) continue;
+      let eff_la_idx = (hollinger_land_area && hollinger_land_area[idx] > 0) ?
+        hollinger_land_area[idx] : (land_area ? land_area[idx] : 0);
+      if (eff_la_idx > 0) continue;
       let r = Math.floor(idx/width);
       let c = idx % width;
       let best_d2 = 99;
@@ -404,7 +412,7 @@
 
     //Capture coastal stray-water settlements just outside owner_grid adjacency if neighbour is Viscount
     for (let i = 0; i < total_px; i++) {
-      if (is_visc[i] === 1 || (owner_grid && owner_grid[i] > 0) || (land_area && land_area[i] > 0)) continue;
+      if (is_visc[i] === 1 || (owner_grid && owner_grid[i] > 0) || (land_area && land_area[i] > 0) || (hollinger_land_area && hollinger_land_area[i] > 0)) continue;
       let su = sub_urban_f32[i];
       let u5 = 0;
 
@@ -416,6 +424,8 @@
         }
       } else if (base_urban_arr && base_urban_arr[i] >= 0.01) {
         u5 = base_urban_arr[i];
+      } else if (direct_u5_f32 && direct_u5_f32[i] >= 0.01) {
+        u5 = direct_u5_f32[i];
       }
       if (su <= 0 && u5 <= 0) continue;
 
@@ -446,6 +456,13 @@
       if (best_j >= 0) {
         subu_visc[best_j] += su;
         u5_visc[best_j] += u5;
+        rur_f32[i] = Math.max(0, rur_f32[i] - su);
+        urb_f32[i] = Math.max(0, urb_f32[i] - u5);
+        changed_set.add(i);
+      } else if (rur_f32[i] < su || urb_f32[i] < u5) {
+        if (rur_f32[i] < su) rur_f32[i] = su;
+        if (urb_f32[i] < u5) urb_f32[i] = u5;
+        changed_set.add(i);
       }
     }
 
@@ -530,14 +547,22 @@
     for (let k = 0; k < pre_urban_indices.length; k++)
       changed_set.add(pre_urban_indices[k]);
 
+    let nominal_row_area = new Float32Array(height);
+    let dy_km = (Math.PI/180)*(180/height)*6371.0088;
+    for (let r = 0; r < height; r++) {
+      let lat_rad = (90 - (r + 0.5)*(180/height))*(Math.PI/180);
+      nominal_row_area[r] = Math.max(1.0, dy_km*dy_km*Math.cos(lat_rad));
+    }
+
     changed_set.forEach(function (arg0_idx) {
       let eff_la = (hollinger_land_area && hollinger_land_area[arg0_idx] > 0) ?
         hollinger_land_area[arg0_idx] : (land_area ? land_area[arg0_idx] : 0);
       let t_val = rur_f32[arg0_idx] + urb_f32[arg0_idx];
       let t_out = (t_val >= 1e-6) ? t_val : 0;
+      let dens_la = (eff_la > 0) ? eff_la : nominal_row_area[Math.floor(arg0_idx/width)];
 
       pop_f32[arg0_idx] = t_out;
-      popd_f32[arg0_idx] = (eff_la > 0 && t_out > 0) ? t_out/eff_la : 0;
+      popd_f32[arg0_idx] = (dens_la > 0 && t_out > 0) ? t_out/dens_la : 0;
 
       if (is_rgba_mode) {
         let p4 = arg0_idx*4;

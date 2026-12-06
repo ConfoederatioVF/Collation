@@ -288,6 +288,7 @@
       let is_shelf = mask_data.is_paleoshelf || null;
       let lu_raw = new Float32Array(mask_data.valid_cell_count);
       let min_area = 0.75*mask_data.mean_cell_land_area_km2;
+      let mod_la = mask_data.modern_land_area || null;
       let n_valid = mask_data.valid_cell_count;
       let perm_ice = bio_covs.perm_ice;
       let total_px = mask_data.grid_width*mask_data.grid_height;
@@ -307,11 +308,12 @@
         if (cell_area[i] <= 0 || perm_ice[i] <= 0.05) continue;
         let gidx = valid_indices[i];
         let local_a = Math.max(min_area, cell_area[i]);
-        let d = hyde_rur ? (hyde_rur[i]/local_a) : 0;
+        let hyde_a = (mod_la && (!is_shelf || is_shelf[i] === 0) && mod_la[i] > 0) ? Math.max(min_area, mod_la[i]) : local_a;
+        let d = hyde_rur ? (hyde_rur[i]/hyde_a) : 0;
         let rice_v = rice_grid ? rice_grid[gidx] : 0;
 
         d_raw[i] = d;
-        lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/local_a);
+        lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/hyde_a);
       }
 
       let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache);
@@ -484,19 +486,28 @@
       let island_arr = d_obj.island_arr || ViscountHUResidualHelpers.loadIslandArrivalYear(mask_data, cache);
       let k_eff_yr = d_obj.k_eff_yr || ViscountHUResidualHelpers.loadCarryingCapacityForYear(mask_data, year, cache);
       let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, hyde_yr, cache) || mask_data.cell_land_area;
-      let lambda_k = 0.72;
+      let lambda_k = 0.90;
       let lu_cnt = 0;
       let lu_sum = 0;
 
-      if (year >= 1850) lambda_k = 0.35;
-      else if (year > 1650) lambda_k = 0.50 - 0.15*(year - 1650)/200.0;
-      else if (year >= 1000) lambda_k = 0.50;
-      else if (year > -4000) lambda_k = 0.72 - 0.22*(year + 4000)/5000.0;
+      if (year >= 1850) lambda_k = 0.26;
+      else if (year > 1500) lambda_k = 0.33 - 0.07*(year - 1500)/350.0;
+      else if (year >= 1000) lambda_k = 0.38 - 0.05*(year - 1000)/500.0;
+      else if (year >= 0) lambda_k = 0.45 - 0.07*year/1000.0;
+      else if (year >= -1000) lambda_k = 0.55 - 0.10*(year + 1000)/1000.0;
+      else if (year > -4000) lambda_k = 0.90 - 0.35*(year + 4000)/3000.0;
+
+      let k_cnt = 0;
+      let k_sum = 0;
 
       for (let i = 0; i < n_valid; i++) {
         if (lu_decliff[i] > 0) {
           lu_sum += lu_decliff[i];
           lu_cnt++;
+        }
+        if (k_eff_yr && k_eff_yr[i] > 0 && la_yr[i] > 0) {
+          k_sum += k_eff_yr[i];
+          k_cnt++;
         }
         if (la_yr[i] <= 0 || perm_ice[i] <= 0.05) continue;
         if (island_arr && island_arr[i] > -90000 && year < island_arr[i]) continue;
@@ -506,13 +517,13 @@
         let bd = 0;
 
         if (shelf_exposed) {
-          if (d_h > 0 && d_k > 0) bd = Math.pow(d_h, 0.30)*Math.pow(d_k, 0.70);
+          if (d_h > 0 && d_k > 0) bd = Math.pow(d_h, 1.0 - lambda_k)*Math.pow(d_k, lambda_k);
           else if (d_k > 0) bd = d_k;
           else bd = d_h;
         } else if (d_h > 0 && d_k > 0) {
           bd = Math.pow(d_h, 1.0 - lambda_k)*Math.pow(d_k, lambda_k);
         } else if (d_k > 0) {
-          bd = 0.65*d_k;
+          bd = 0.85*d_k;
         } else {
           bd = d_h;
         }
@@ -523,6 +534,7 @@
         }
       }
       let mean_d_base = Math.max(0.015, base_sum/Math.max(1, base_cnt));
+      let mean_k_eff = Math.max(0.01, k_sum/Math.max(1, k_cnt));
       let mean_lu = Math.max(0.005, lu_sum/Math.max(1, lu_cnt));
 
       for (let i = 0; i < n_valid; i++) {
@@ -555,12 +567,17 @@
           prior_dens[i] = 0;
           continue;
         }
-        let u_nat_c = Math.max(0.005, Math.min(2.5, u_nat[i]));
+        let u_nat_c = k_eff_yr ?
+          Math.max(0.05, Math.min(2.5, k_eff_yr[i]/mean_k_eff)) :
+          Math.max(0.005, Math.min(2.5, u_nat[i]));
+        let w_legacy = k_eff_yr ? Math.max(0.0, 1.0 - lambda_k) : 1.0;
         let lu_val = lu_decliff[i] > 0 ?
           (0.65*Math.pow(lu_decliff[i]/mean_lu, 0.50) + 0.35*(0.78*u_nat_c + 0.22*u_eco[i])) :
           (0.78*u_nat_c + 0.22*u_eco[i]);
-        let fluv_val = u_fluv ? (0.55 + 0.45*u_fluv[i]) : 1.0;
-        let coast_val = u_coast ? (0.55 + 0.45*u_coast[i]) : 1.0;
+        let fluv_val = k_eff_yr ?
+          ((u_fluv && !shelf_exposed) ? (1.0 + w_legacy*0.35*(u_fluv[i] - 0.35)) : 1.0) :
+          (u_fluv ? (0.55 + 0.45*u_fluv[i]) : 1.0);
+        let coast_val = k_eff_yr ? 1.0 : (u_coast ? (0.55 + 0.45*u_coast[i]) : 1.0);
         let den_val = 0.50*(0.7*u_nat_c + 0.3*u_eco[i]) + 0.85*Math.min(2.0, u_den[i]);
         let ice_env = (config.kriging_config && config.kriging_config.apply_ice_sheet_mask && year <= -5500) ?
           ViscountHUResidualHelpers.getLaurentideCordilleranIceFactor(mask_data, i, year) : 1.0;
@@ -573,10 +590,10 @@
         //Mild topographic modulation avoiding double-penalisation already captured in K_total
         let ue_i = u_elev ? u_elev[i] : 1.0;
         let us_i = u_slope ? u_slope[i] : 1.0;
-        let eff_pow = k_eff_yr ? eff_terr_pow : terr_pow;
-        let terr_mult = Math.pow(Math.max(0.06, ue_i*us_i), eff_pow);
+        let eff_pow = k_eff_yr ? (0.18*w_legacy) : terr_pow;
+        let terr_mult = shelf_exposed ? 1.0 : Math.pow(Math.max(0.06, ue_i*us_i), eff_pow);
 
-        if (terr_mult < 0.90 && (set_norm > 0.03 || lu_decliff[i] > 0.008)) {
+        if (!shelf_exposed && terr_mult < 0.90 && (set_norm > 0.03 || lu_decliff[i] > 0.008)) {
           let terr_ev = Math.min(1.0, 0.85*set_norm + 6.5*lu_decliff[i]);
 
           terr_mult = Math.max(terr_mult, 0.92*terr_ev);
@@ -603,14 +620,16 @@
           }
         }
 
-        let phi_hu = hu_ctx.w_hyde[i]*1.05 + hu_ctx.w_landuse[i]*lu_val + hu_ctx.w_dendro[i]*den_val +
+        let phi_hu_raw = hu_ctx.w_hyde[i]*1.05 + hu_ctx.w_landuse[i]*lu_val + hu_ctx.w_dendro[i]*den_val +
           hu_ctx.w_fluvial[i]*fluv_val + hu_ctx.w_coastal[i]*coast_val + hu_ctx.w_settlement[i]*0.30;
+        let phi_hu = k_eff_yr ? ((1.0 - w_legacy) + w_legacy*phi_hu_raw) : phi_hu_raw;
         let sett_add = hu_ctx.w_settlement[i]*mean_d_base*1.85*set_norm*(0.45 + 0.55*Math.min(1.5, u_nat_c));
         let dendro_add = (u_den[i] > 0) ? (hu_ctx.w_dendro[i]*mean_d_base*1.25*Math.min(2.0, u_den[i])*(0.40 + 0.60*lu_val)) : 0;
 
         prior_dens[i] = perm_ice[i]*ice_env*steppe_mult*terr_mult*(base_dens*phi_hu + sett_add + dendro_add);
       }
-      ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, prior_dens, la_yr, 64);
+      if (!k_eff_yr)
+        ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, prior_dens, la_yr, 64);
 
       let res = { d_decliff: d_decliff, is_hab_yr: dyn_hab, k_eff_yr: k_eff_yr, lu_decliff: lu_decliff, prior_dens: prior_dens, u_set: u_set };
 
@@ -713,7 +732,7 @@
         let target_sites = Math.max(1, (bundle.obs_bundle.period_totals && bundle.obs_bundle.period_totals[pkey]) ? bundle.obs_bundle.period_totals[pkey] : 1);
 
         if (cdd_cfg)
-          ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, field, prior_bundles[p].d_decliff, cdd_cfg);
+          ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, field, prior_bundles[p].d_decliff, cdd_cfg, rep_years[p], prior_bundles[p].k_eff_yr);
         if (rep_years[p] <= strict_cut && bio_covs.uopp_valid && n_valid >= 2000)
           ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, field, bio_covs.uopp_valid, 0.85, prior_bundles[p].k_eff_yr);
         for (let i = 0; i < n_valid; i++) sum += field[i];
@@ -919,7 +938,7 @@
               rk_pop[i] = la_yr[i]*prior_b.prior_dens[i]*res_mult;
             }
             if (hu_ctx.centaur_dasymetric_detail && hu_ctx.centaur_dasymetric_detail.enabled)
-              ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, rk_pop, prior_b.d_decliff, hu_ctx.centaur_dasymetric_detail);
+              ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, rk_pop, prior_b.d_decliff, hu_ctx.centaur_dasymetric_detail, yr, prior_b.k_eff_yr);
             if (yr <= strict_cut && bio_covs.uopp_valid)
               ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, rk_pop, bio_covs.uopp_valid, hu_ctx.urban_core_cap_mult || 0.78, prior_b.k_eff_yr);
           } else if (h_z_list.length > 0) {

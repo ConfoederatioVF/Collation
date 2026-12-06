@@ -179,6 +179,8 @@ let { PNG } = global.pngjs || require("pngjs");
         let j_dv = new DataView(j_png.data.buffer, j_png.data.byteOffset, j_png.data.byteLength);
         let u_field = new Float32Array(n_valid);
 
+        let border_raw = [];
+
         for (let b = 0; b < border_list.length; b++) {
           let vi = border_list[b];
           let j_val = this.readPosF32(j_png.data, j_dv, valid_indices[vi]*4);
@@ -200,7 +202,18 @@ let { PNG } = global.pngjs || require("pngjs");
             let c_ref = acc/wsum;
             let raw_u = Math.log(Math.max(1e-3, c_ref)/Math.max(1e-3, j_val));
 
-            u_field[vi] = Math.max(-2.2, Math.min(2.2, raw_u*0.85*taper));
+            border_raw.push({ raw_u: raw_u, vi: vi });
+          }
+        }
+        if (border_raw.length > 0) {
+          let sorted_u = border_raw.map(function (arg0_e) { return arg0_e.raw_u; }).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+          let med_u = sorted_u[Math.floor(0.5*sorted_u.length)];
+
+          for (let b = 0; b < border_raw.length; b++) {
+            let item = border_raw[b];
+            let local_u = (item.raw_u - med_u)*0.75*taper;
+
+            u_field[item.vi] = Math.max(-0.65, Math.min(0.65, local_u));
           }
         }
 

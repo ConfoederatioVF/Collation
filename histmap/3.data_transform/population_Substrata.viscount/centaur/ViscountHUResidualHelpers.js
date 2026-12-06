@@ -923,9 +923,9 @@
           let d_bio = alpha_k*kv;
 
           if (d_arr[i] <= 0)
-            d_arr[i] = 0.50*d_bio;
+            d_arr[i] = 0.85*d_bio;
           else if (d_arr[i] < 0.20*d_bio)
-            d_arr[i] = 0.35*d_arr[i] + 0.65*(0.40*d_bio);
+            d_arr[i] = 0.30*d_arr[i] + 0.70*(0.65*d_bio);
           else if (year <= strict_cut && kv < 0.08 && d_arr[i] > 6.0*d_bio)
             d_arr[i] = 6.0*d_bio;
         }
@@ -1013,7 +1013,7 @@
         }
         if (wsum > 0) {
           hop[i] = 1;
-          log_val[i] = acc/wsum - 0.035;
+          log_val[i] = acc/wsum;
           queue.push(i);
         } else {
           log_val[i] = fallback_log;
@@ -1037,7 +1037,7 @@
 
             if (nv >= 0 && is_shelf[nv] === 1 && (!la_yr || la_yr[nv] > 0) && hop[nv] < 0) {
               hop[nv] = hop[cur] + 1;
-              log_val[nv] = log_val[cur] - 0.025;
+              log_val[nv] = log_val[cur];
               queue.push(nv);
             }
           }
@@ -1082,7 +1082,7 @@
             }
             if (cnt > 0) {
               hop[i] = rad;
-              log_val[i] = acc/cnt - 0.025*rad;
+              log_val[i] = acc/cnt;
               bridge_queue.push(i);
               found = true;
             }
@@ -1104,7 +1104,7 @@
 
               if (nv >= 0 && is_shelf[nv] === 1 && (!la_yr || la_yr[nv] > 0) && hop[nv] < 0) {
                 hop[nv] = hop[cur] + 1;
-                log_val[nv] = log_val[cur] - 0.025;
+                log_val[nv] = log_val[cur];
                 bridge_queue.push(nv);
               }
             }
@@ -1144,10 +1144,8 @@
 
       for (let k = 0; k < shelf_list.length; k++) {
         let i = shelf_list[k];
-        let d_h = (hop[i] > 0) ? hop[i] : 25;
-        let dec = Math.max(0.28, Math.exp(-0.022*Math.min(40, d_h)));
 
-        field[i] = Math.exp(log_val[i])*dec;
+        field[i] = Math.exp(log_val[i]);
       }
     }
 
