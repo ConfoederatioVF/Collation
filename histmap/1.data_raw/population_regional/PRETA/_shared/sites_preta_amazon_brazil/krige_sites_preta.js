@@ -323,6 +323,7 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         }
 
         let f_keys = Object.keys(surface.fields);
+        let has_k_eff_pre = Boolean(surface.bio_covs && surface.bio_covs.k_eff_base);
 
         for (let k_idx = 0; k_idx < f_keys.length; k_idx++) {
           let fk = f_keys[k_idx];
@@ -346,7 +347,8 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
                 elig[i] = 1;
               }
             }
-            PretaKrigingHelpers.smoothTropicalInfill(mask_data, fld, elig, 32, 0.88, 0.004);
+            if (!has_k_eff_pre)
+              PretaKrigingHelpers.smoothTropicalInfill(mask_data, fld, elig, 32, 0.88, 0.004);
             for (let i = 0; i < fld.length; i++) {
               if (elig[i] === 1) fld[i] = fld[i]*(0.45 + 0.55*tp_basin_w[i]);
               if (fld[i] < 0.002) fld[i] = 0;
@@ -363,7 +365,8 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
                 elig[i] = 1;
               }
             }
-            PretaKrigingHelpers.smoothTropicalInfill(mask_data, fld, elig, 32, 0.90, 0.002);
+            if (!has_k_eff_pre)
+              PretaKrigingHelpers.smoothTropicalInfill(mask_data, fld, elig, 32, 0.90, 0.002);
             for (let i = 0; i < fld.length; i++) kept_sum += fld[i];
           }
           if (kept_sum > 0 && raw_sum > 0) {

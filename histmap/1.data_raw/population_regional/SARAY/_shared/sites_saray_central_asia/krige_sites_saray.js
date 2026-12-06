@@ -778,7 +778,6 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
 
       if (typeof global.gc === "function") global.gc();
       this.C_applySmoothHabitabilityTapering(domain, surface, { enforce_unhab_floor_only: true, unhab_grid: unhab_grid });
-      this.D_decliffSurfacesAndBenchmarkRasters(mask_data, "", surface.fields, unhab_grid);
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
 
       this.E_writeJurisdictionAndFrontierDiagnostics(domain, frontier_meta);
@@ -787,7 +786,6 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       domain = null;
       unhab_grid = null;
       if (typeof global.gc === "function") global.gc();
-      this.D_decliffSurfacesAndBenchmarkRasters(mask_data, pop_dir, null, null);
 
       //Return statement
       return {

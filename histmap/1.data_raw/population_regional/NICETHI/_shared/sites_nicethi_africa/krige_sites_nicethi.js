@@ -222,7 +222,6 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
     static run () {
       //Declare local instance variables
       let orig_build = ViscountBiophysicalCovariates.buildStaticCovariates;
-      let orig_decliff = ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture;
       let self_cls = this;
       let surface = null;
       let t0 = Date.now();
@@ -232,26 +231,12 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
       let obs = ViscountMaternKriging.B_computeEmpiricalBayesIntensities(domain);
       let krig = ViscountMaternKriging.C_fitTwoScaleNonStationaryMatern(obs);
 
-      //Temporarily hook buildStaticCovariates & sub_iso de-cliffer strictly within this NICETHI process so sibling projects are never affected
+      //Temporarily hook buildStaticCovariates strictly within this NICETHI process so sibling projects are never affected
       ViscountBiophysicalCovariates.buildStaticCovariates = function (arg0_m, arg1_c, arg2_o) {
         let covs = orig_build.call(ViscountBiophysicalCovariates, arg0_m, arg1_c, arg2_o);
 
         self_cls.applyAfricaAgroEcologicalCalibration(arg0_m, covs);
         return covs;
-      };
-      ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture = function (
-        arg0_m,
-        arg1_f,
-        arg2_s,
-        arg3_e,
-        arg4_r,
-        arg5_iw,
-        arg6_bs,
-        arg7_ro,
-        arg8_ev,
-        arg9_k
-      ) {
-        return ViscountHUResidualHelpers.removeSubIsoCliffs(arg0_m, arg1_f, arg2_s, arg3_e, arg4_r, arg5_iw, arg6_bs, arg7_ro, arg8_ev, arg9_k);
       };
       try {
         surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
@@ -292,7 +277,6 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         };
       } finally {
         ViscountBiophysicalCovariates.buildStaticCovariates = orig_build;
-        ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture = orig_decliff;
       }
     }
   };

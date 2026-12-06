@@ -188,16 +188,6 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
             let dom_map = new Map([[1, dom_pxs]]);
             let targ_map = new Map([[1, pre_mass]]);
 
-            this.softenExtremeCliffsPycnophylactic(
-              pre_pop,
-              all_in,
-              [1],
-              dom_map,
-              targ_map,
-              { n_down: n_down, n_left: n_left, n_right: n_right, n_up: n_up },
-              n_valid,
-              yr
-            );
             for (let v = 0; v < n_valid; v++) {
               let p4 = valid_indices[v]*4;
 
@@ -389,18 +379,6 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
             }
           }
         }
-
-        //3b. Strictly pycnophylactic thresholded extreme-cliff limiter (1600..2025)
-        this.softenExtremeCliffsPycnophylactic(
-          cur_pop,
-          in_sub,
-          unit_active,
-          snap.unit_pixels,
-          unit_target,
-          { n_down: n_down, n_left: n_left, n_right: n_right, n_up: n_up },
-          n_valid,
-          yr
-        );
 
         //4. Verify strict mass conservation per unit & per country and write updated float32 GeoPNG
         let c_act = new Map();

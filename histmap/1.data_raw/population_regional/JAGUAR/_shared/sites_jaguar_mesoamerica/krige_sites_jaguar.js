@@ -2,7 +2,6 @@
 let fs = require("fs");
 let path = require("path");
 let { JaguarCentaurFrontierHarmoniser } = require(path.join(__dirname, "JaguarCentaurFrontierHarmoniser.js"));
-let { JaguarSubadminDasymetric } = require(path.join(__dirname, "JaguarSubadminDasymetric.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -127,7 +126,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
 
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
-      let subadmin_meta = JaguarSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = { deferred_to_stage_a: true, scaling_mode: "discrete_scanline" };
       let frontier_meta = JaguarCentaurFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
 
@@ -168,12 +167,7 @@ if (require.main === module) {
     elapsed_seconds: res.elapsed_seconds,
     frontier_meta: res.frontier_meta,
     generated_years: res.raster_meta.generated_years,
-    subadmin_meta: {
-      mass_conservation_passed: res.subadmin_meta.mass_conservation_passed,
-      worst_country_rel_err: res.subadmin_meta.worst_country_rel_err,
-      worst_unit_rel_err: res.subadmin_meta.worst_unit_rel_err,
-      years_scaled: res.subadmin_meta.years_scaled
-    },
+    subadmin_meta: res.subadmin_meta,
     tau1_dimensionless: res.diag.tau1_dimensionless,
     tau2_dimensionless: res.diag.tau2_dimensionless,
     valid_cells: res.diag.valid_cells,

@@ -293,8 +293,6 @@
 
       //Declare local instance variables
       let active_zone_of_v = new Int32Array(context.n_valid).fill(-1);
-      let blur_passes = (context.manifest.smoothing && context.manifest.smoothing.interior_multiplier_blur_passes) || 3;
-      let blur_radius = (context.manifest.smoothing && context.manifest.smoothing.interior_multiplier_blur_radius_px) || 10;
       let calibrated = new Float32Array(context.n_valid);
       let has_mult = new Uint8Array(context.n_valid);
       let height = context.height;
@@ -452,11 +450,9 @@
       //2b. Priority 3 National Epoch Masks (`1400..2026 AD`) calibration across both `dom === 1` and `dom === 2`
       if (year >= 1400 && context.national_epoch_entries && context.national_epoch_entries.length > 0) {
         if (year <= 1900) {
-          //Smooth Priority 1+2 log-multipliers FIRST (including harmonic fill of inter-mask gaps) before baking into `calibrated`
-          population_Substrata_russia_masks.fillUnsetLogMultHarmonic(context, log_mult, has_mult, calibrated);
-          population_Substrata_russia_masks.smoothLogMultTent(context, log_mult, calibrated, Math.max(8, blur_radius), Math.max(3, blur_passes));
+          //Apply Priority 1+2 discrete scanline multipliers directly before Priority 3
           for (let i = 0; i < n_valid; i++)
-            calibrated[i] = (calibrated[i] > 0) ? calibrated[i]*Math.exp(log_mult[i]) : 0;
+            calibrated[i] = (calibrated[i] > 0 && has_mult[i]) ? Math.max(1e-4, calibrated[i]*Math.exp(log_mult[i])) : calibrated[i];
           log_mult.fill(0);
           has_mult.fill(0);
           active_zone_of_v.fill(-1);
@@ -527,56 +523,17 @@
         }
       }
 
-      //3. Iterative C^2 separable-tent Gaussian log-multiplier calibration across internal & cross-domain boundaries
-      //For crisp GHSL/WorldPop years (>= 1975), apply direct per-zone areal scaling without tent-blur or cross-domain smearing
+      //3. Discrete scanline areal scaling across all active zones (zero blur, zero interior-pinned warping)
       let base_cal = Float32Array.from(calibrated);
-      let w_int = mosaic_mod.computeZoneInteriorWeights(context, active_zone_of_v);
 
-      if (year >= 1975) {
-        for (let i = 0; i < n_valid; i++) {
-          if (base_cal[i] > 0) {
-            calibrated[i] = has_mult[i] ? Math.max(1e-4, base_cal[i]*Math.exp(log_mult[i])) : base_cal[i];
-          } else {
-            calibrated[i] = 0;
-          }
-        }
-      } else {
-        population_Substrata_russia_masks.fillUnsetLogMultHarmonic(context, log_mult, has_mult, base_cal);
-        population_Substrata_russia_masks.smoothLogMultTent(context, log_mult, base_cal, blur_radius, blur_passes);
+      for (let i = 0; i < n_valid; i++) {
+        if (base_cal[i] > 0)
+          calibrated[i] = has_mult[i] ? Math.max(1e-4, base_cal[i]*Math.exp(log_mult[i])) : base_cal[i];
+        else
+          calibrated[i] = 0;
+      }
 
-        for (let iter = 0; iter < 3; iter++) {
-          let iter_rad = (iter === 0) ? blur_radius : Math.max(6, Math.round(blur_radius*0.75));
-          let iter_passes = (iter === 0) ? blur_passes : 2;
-          let zone_sums = new Float64Array(zone_targets.length);
-
-          for (let i = 0; i < n_valid; i++) {
-            let zid = active_zone_of_v[i];
-
-            if (zid >= 0 && base_cal[i] > 0)
-              zone_sums[zid] += base_cal[i]*Math.exp(log_mult[i]);
-          }
-          for (let z = 0; z < zone_targets.length; z++) {
-            let zt = zone_targets[z];
-
-            if (zone_sums[z] > 0 && zt.target_pop > 0) {
-              let dz = Math.max(-1.8, Math.min(1.8, 0.80*Math.log(zt.target_pop/zone_sums[z])));
-
-              for (let x = 0; x < zt.pixels.length; x++) {
-                let v_idx = px_to_valid[zt.pixels[x]];
-
-                if (v_idx >= 0 && base_cal[v_idx] > 0) log_mult[v_idx] += dz;
-              }
-            }
-          }
-          population_Substrata_russia_masks.smoothLogMultTent(context, log_mult, base_cal, iter_rad, iter_passes);
-        }
-
-        //4. Apply C^2-smooth multipliers and conserve residual zone mass strictly in zone interiors (zero border cliffs)
-        for (let i = 0; i < n_valid; i++)
-          calibrated[i] = (base_cal[i] > 0) ? Math.max(1e-4, base_cal[i]*Math.exp(log_mult[i])) : 0;
-
-        mosaic_mod.conserveZoneTargetsInteriorPinned(calibrated, active_zone_of_v, w_int, zone_targets);
-
+      if (year < 1975) {
         //5. Cross-domain (`dom 1 <-> dom 2`) smooth multiplicative log-ratio seam blend within 8 pixels of internal borders
         {
           let seam_copy = new Float32Array(calibrated);
@@ -628,7 +585,7 @@
       return {
         active_zone_of_v: active_zone_of_v,
         calibrated_rural: calibrated,
-        w_int: w_int,
+        w_int: null,
         zone_targets: zone_targets
       };
     }
@@ -884,10 +841,8 @@
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
       let px_to_valid = context.pixel_to_valid;
       let start_ms = Date.now();
-      let temp_weight = (context.manifest.smoothing && Number.isFinite(context.manifest.smoothing.temporal_log_Laplacian_weight)) ?
-        context.manifest.smoothing.temporal_log_Laplacian_weight : 0.15;
+      let subadmin_year_stats = {};
       let urban_series = [];
-      let w_int_series = [];
       let year_summaries = {};
       let zone_targets_series = [];
 
@@ -912,43 +867,17 @@
             cal_obj.zone_targets,
             { base_rural: cal_obj.calibrated_rural, is_ghsl_era: yr >= 1975 }
           );
-          if (sub_res.applied && yr < 1975 && mosaic_mod)
-            cal_obj.w_int = mosaic_mod.computeZoneInteriorWeights(context, cal_obj.active_zone_of_v);
+          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
+            subadmin_year_stats[yr] = sub_res;
         }
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);
         urban_series.push(urban_valid);
-        w_int_series.push(cal_obj.w_int || null);
         zone_targets_series.push(cal_obj.zone_targets);
       }
       context._kriged_png_cache = null;
 
-      let temporally_smoothed = calibrated_series.map((arr) => new Float32Array(arr));
-      for (let t = 1; t < n_years - 1; t++) {
-        let yr = hyde_years[t];
-        if (yr >= 1975 || hyde_years[t + 1] >= 1975) continue;
-        let prev_arr = calibrated_series[t - 1];
-        let curr_arr = calibrated_series[t];
-        let next_arr = calibrated_series[t + 1];
-        let out_arr = temporally_smoothed[t];
-        let dt_prev = Math.max(1, yr - hyde_years[t - 1]);
-        let dt_next = Math.max(1, hyde_years[t + 1] - yr);
-        let alpha_t = dt_prev/(dt_prev + dt_next);
-
-        for (let i = 0; i < n_valid; i++) {
-          let v_curr = curr_arr[i];
-          let v_prev = prev_arr[i];
-          let v_next = next_arr[i];
-          if (v_curr > 0 && v_prev > 0 && v_next > 0) {
-            let log_interp = (1 - alpha_t)*Math.log(v_prev) + alpha_t*Math.log(v_next);
-            let log_curr = Math.log(v_curr);
-            out_arr[i] = Math.exp((1 - temp_weight)*log_curr + temp_weight*log_interp);
-          }
-        }
-
-        if (active_zones_series[t] && w_int_series[t])
-          mosaic_mod.conserveZoneTargetsInteriorPinned(out_arr, active_zones_series[t], w_int_series[t], zone_targets_series[t]);
-      }
+      let temporally_smoothed = calibrated_series;
 
       if (!fs.existsSync(out_folder)) fs.mkdirSync(out_folder, { recursive: true });
 
@@ -1011,9 +940,6 @@
           r_feathered_arr[i] = r_feathered;
         }
 
-        if (yr < 1975 && az_t && w_int_series[t])
-          mosaic_mod.conserveZoneTargetsInteriorPinned(r_feathered_arr, az_t, w_int_series[t], zt_t);
-
         for (let i = 0; i < n_valid; i++) {
           let r_f = r_feathered_arr[i];
           let u_val = u_arr[i];
@@ -1030,6 +956,8 @@
         }
 
         if (yr < 1975) {
+          let pinhole_touched_zones = new Set();
+
           for (let ph_pass = 0; ph_pass < 2; ph_pass++) {
             let ph_updates = [];
 
@@ -1057,8 +985,16 @@
               }
               if (cnt === 8) ph_updates.push([i, 0.85*(acc/8.0)]);
             }
-            for (let p = 0; p < ph_updates.length; p++) comb_arr[ph_updates[p][0]] = ph_updates[p][1];
+            for (let p = 0; p < ph_updates.length; p++) {
+              let p_v = ph_updates[p][0];
+              let p_z = az_t ? az_t[p_v] : -1;
+
+              comb_arr[p_v] = ph_updates[p][1];
+              if (p_z >= 0) pinhole_touched_zones.add(p_z);
+            }
           }
+          if (pinhole_touched_zones.size > 0 && mosaic_mod && typeof mosaic_mod.conserveZoneTargetsUniformScanline === "function")
+            mosaic_mod.conserveZoneTargetsUniformScanline(comb_arr, az_t, zt_t, pinhole_touched_zones);
         }
 
         for (let i = 0; i < n_valid; i++) {
@@ -1086,6 +1022,17 @@
           belarus_ukraine: Math.round(bu_sum),
           combined: Math.round(rus_sum + bu_sum)
         };
+      }
+
+      if (
+        global.ViscountSubadminScaler &&
+        typeof global.ViscountSubadminScaler.F_writeMassConservationAudit === "function" &&
+        Object.keys(subadmin_year_stats).length > 0
+      ) {
+        global.ViscountSubadminScaler.F_writeMassConservationAudit(
+          path.join(context.root_dir, "histmap/1.data_raw/population_regional/POLARIS"),
+          subadmin_year_stats
+        );
       }
 
       console.log(`[population_Substrata_russia] Completed compositing ${n_years} benchmark rasters in ${((Date.now() - start_ms)/1000).toFixed(2)}s.`);

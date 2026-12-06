@@ -220,9 +220,11 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
       let v_idx = mask_data.valid_indices;
       let keep_modern = new Uint8Array(n_valid);
 
+      let uopp_valid = this._uopp_ref || null;
+
       //Function body
       for (let i = 0; i < n_valid; i++) {
-        if (hab_mask[i] === 1 || (is_shelf && is_shelf[i] === 1 && la_yr[i] > 0)) {
+        if (hab_mask[i] === 1 || (is_shelf && is_shelf[i] === 1 && la_yr[i] > 0) || (uopp_valid && uopp_valid[i] > 3.5) || field[i] >= 500) {
           keep_modern[i] = 1;
           continue;
         }
@@ -348,11 +350,6 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
                 if (Math.floor(sub_i[i]/1000) === 818 && work_field[i] > 0) work_field[i] *= eg_sc;
             }
           }
-          if (yr > 1920) {
-            if (self_cls._hab_mask_ref)
-              self_cls.pruneModernDesertPolygonDust(arg0_mask_data, work_field, self_cls._hab_mask_ref, la_yr);
-            self_cls.smoothCliffsMassConserving(arg0_mask_data, work_field, la_yr, 0.44, 5, self_cls._sub_iso_ref);
-          }
           return orig_write_png.call(ViscountHUResidualHelpers, arg0_mask_data, work_field, arg2_out_path);
         }
         return orig_write_png.call(ViscountHUResidualHelpers, arg0_mask_data, arg1_field, arg2_out_path);
@@ -375,6 +372,7 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         let field_keys = Object.keys(surface.fields || {});
 
         self_cls._sub_iso_ref = (bio_covs && bio_covs.sub_iso_valid) ? bio_covs.sub_iso_valid : null;
+        self_cls._uopp_ref = uopp_valid;
 
         surface.strict_hab_mask = strict_hab;
         for (let i = 0; i < field_keys.length; i++) {

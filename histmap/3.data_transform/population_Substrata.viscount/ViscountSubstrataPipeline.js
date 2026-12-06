@@ -367,10 +367,8 @@
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : ctx.hyde_years)).slice().sort((a, b) => a - b));
       if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
       let start_ms = Date.now();
-      let temp_weight = (ctx.manifest && ctx.manifest.smoothing && Number.isFinite(ctx.manifest.smoothing.temporal_log_Laplacian_weight)) ?
-        ctx.manifest.smoothing.temporal_log_Laplacian_weight : 0.15;
+      let subadmin_year_stats = {};
       let urban_series = [];
-      let w_int_series = [];
       let year_summaries = {};
       let zone_targets_series = [];
 
@@ -391,45 +389,18 @@
             cal_obj.zone_targets,
             { base_rural: cal_obj.calibrated_rural, is_ghsl_era: yr >= 1975 }
           );
-          if (sub_res.applied && yr < 1975 && global.ViscountSubstrataMosaic)
-            cal_obj.w_int = global.ViscountSubstrataMosaic.computeZoneInteriorWeights(ctx, cal_obj.active_zone_of_v);
+          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
+            subadmin_year_stats[yr] = sub_res;
         }
 
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);
         urban_series.push(urban_valid);
-        w_int_series.push(cal_obj.w_int || null);
         zone_targets_series.push(cal_obj.zone_targets || []);
       }
 
-      //Temporal log-Laplacian smoothing with interior-pinned zone conservation (zero border cliffs); disabled for crisp GHSL >= 1975
-      let temporally_smoothed = calibrated_series.map(function (arg0_arr) { return new Float32Array(arg0_arr); });
-
-      for (let t = 1; t < hyde_years.length - 1; t++) {
-        let yr = hyde_years[t];
-        if (yr >= 1975 || hyde_years[t + 1] >= 1975) continue;
-        let prev_arr = calibrated_series[t - 1];
-        let curr_arr = calibrated_series[t];
-        let next_arr = calibrated_series[t + 1];
-        let out_arr = temporally_smoothed[t];
-        let dt_prev = Math.max(1, yr - hyde_years[t - 1]);
-        let dt_next = Math.max(1, hyde_years[t + 1] - yr);
-        let alpha_t = dt_prev/(dt_prev + dt_next);
-
-        for (let i = 0; i < ctx.n_valid; i++) {
-          let v_curr = curr_arr[i];
-          let v_prev = prev_arr[i];
-          let v_next = next_arr[i];
-
-          if (v_curr > 0 && v_prev > 0 && v_next > 0) {
-            let log_interp = (1 - alpha_t)*Math.log(v_prev) + alpha_t*Math.log(v_next);
-
-            out_arr[i] = Math.exp((1 - temp_weight)*Math.log(v_curr) + temp_weight*log_interp);
-          }
-        }
-        if (active_zones_series[t] && w_int_series[t])
-          global.ViscountSubstrataMosaic.conserveZoneTargetsInteriorPinned(out_arr, active_zones_series[t], w_int_series[t], zone_targets_series[t]);
-      }
+      //Discrete scanline areal scaling preserves 100% of within-unit spatial variance (zero temporal/interior blur)
+      let temporally_smoothed = calibrated_series;
 
       if (!fs.existsSync(out_folder)) fs.mkdirSync(out_folder, { recursive: true });
       for (let t = 0; t < hyde_years.length; t++) {
@@ -444,8 +415,6 @@
         let base_dv = new DataView(base_png.data.buffer, base_png.data.byteOffset, base_png.data.byteLength);
         let cal_arr = temporally_smoothed[t];
         let comb_arr = new Float32Array(ctx.n_valid);
-        let has_legacy_pre_ad = false;
-        let legacy_az = (yr <= 0 && az_t) ? new Int32Array(ctx.n_valid).fill(-1) : null;
         let sum_val = 0;
         let u_arr = urban_series[t];
         let zt_t = zone_targets_series[t] || [];
@@ -461,16 +430,12 @@
             comb_arr[i] = (zt.target_pop === 0) ? 0 : ((yr >= 1975) ? r_v : (r_v + u_arr[i]*u_sc));
           } else {
             comb_arr[i] = (yr <= 0) ? Math.max(r_v, u_arr[i]) : r_v;
-            if (legacy_az && zid >= 0) {
-              legacy_az[i] = zid;
-              has_legacy_pre_ad = true;
-            }
           }
         }
-        if (yr <= 0 && has_legacy_pre_ad && legacy_az && w_int_series[t])
-          global.ViscountSubstrataMosaic.conserveZoneTargetsInteriorPinned(comb_arr, legacy_az, w_int_series[t], zt_t);
 
         if (yr < 1975) {
+          let pinhole_touched_zones = new Set();
+
           for (let ph_pass = 0; ph_pass < 2; ph_pass++) {
             let ph_updates = [];
 
@@ -498,8 +463,16 @@
               }
               if (cnt === 8) ph_updates.push([i, 0.85*(acc/8.0)]);
             }
-            for (let p = 0; p < ph_updates.length; p++) comb_arr[ph_updates[p][0]] = ph_updates[p][1];
+            for (let p = 0; p < ph_updates.length; p++) {
+              let p_v = ph_updates[p][0];
+              let p_z = az_t ? az_t[p_v] : -1;
+
+              comb_arr[p_v] = ph_updates[p][1];
+              if (p_z >= 0) pinhole_touched_zones.add(p_z);
+            }
           }
+          if (pinhole_touched_zones.size > 0 && global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.conserveZoneTargetsUniformScanline === "function")
+            global.ViscountSubstrataMosaic.conserveZoneTargetsUniformScanline(comb_arr, az_t, zt_t, pinhole_touched_zones);
         }
 
         for (let i = 0; i < ctx.n_valid; i++) {
@@ -522,6 +495,17 @@
           global.ViscountSubstrataMosaic.applyOneSidedSeamBlend(ctx, base_png.data, base_dv, options);
         fs.writeFileSync(dst_path, PNG.sync.write(base_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
         year_summaries[yr] = { combined: Math.round(sum_val) };
+      }
+
+      if (
+        global.ViscountSubadminScaler &&
+        typeof global.ViscountSubadminScaler.F_writeMassConservationAudit === "function" &&
+        Object.keys(subadmin_year_stats).length > 0
+      ) {
+        global.ViscountSubadminScaler.F_writeMassConservationAudit(
+          path.join(ctx.root_dir, "histmap/1.data_raw/population_regional/POLARIS"),
+          subadmin_year_stats
+        );
       }
 
       //Return statement

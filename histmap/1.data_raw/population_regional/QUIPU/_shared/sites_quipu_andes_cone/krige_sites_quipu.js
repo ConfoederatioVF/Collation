@@ -3,7 +3,6 @@ let fs = require("fs");
 let path = require("path");
 let { PNG } = require("pngjs");
 let { QuipuPretaFrontierHarmoniser } = require(path.join(__dirname, "QuipuPretaFrontierHarmoniser.js"));
-let { QuipuSubadminDasymetric } = require(path.join(__dirname, "QuipuSubadminDasymetric.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -147,7 +146,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
 
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
       let frontier_meta = QuipuPretaFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
-      let subadmin_meta = QuipuSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = { deferred_to_stage_a: true, scaling_mode: "discrete_scanline" };
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
 
       //Propagate provenance breakdown, unique domestic site sum & subadmin HGIS audit into kriging_diagnostics.json
@@ -189,7 +188,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let domain = ViscountMaternKriging.A_loadDomainConfigAndSites(this.CONFIG_REL, { project_root: this.PROJECT_ROOT });
       let surface = { bio_covs: null, kriging_bundle: { mask_data: domain.mask_data } };
       let frontier_meta = QuipuPretaFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
-      let subadmin_meta = QuipuSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = { deferred_to_stage_a: true, scaling_mode: "discrete_scanline" };
       let diag_p = path.join(__dirname, "config/kriging_diagnostics.json");
 
       if (fs.existsSync(diag_p)) {
@@ -217,12 +216,7 @@ if (require.main === module) {
     console.log(JSON.stringify({
       elapsed_seconds: post.elapsed_seconds,
       frontier_meta: post.frontier_meta,
-      subadmin_meta: {
-        mass_conservation_passed: post.subadmin_meta.mass_conservation_passed,
-        worst_country_rel_err: post.subadmin_meta.worst_country_rel_err,
-        worst_unit_rel_err: post.subadmin_meta.worst_unit_rel_err,
-        years_scaled: post.subadmin_meta.years_scaled
-      }
+      subadmin_meta: post.subadmin_meta
     }, null, 2));
   } else {
     let res = global.QuipuKrigingRunner.run();
@@ -231,12 +225,7 @@ if (require.main === module) {
       elapsed_seconds: res.elapsed_seconds,
       frontier_meta: res.frontier_meta,
       generated_years: res.raster_meta.generated_years,
-      subadmin_meta: {
-        mass_conservation_passed: res.subadmin_meta.mass_conservation_passed,
-        worst_country_rel_err: res.subadmin_meta.worst_country_rel_err,
-        worst_unit_rel_err: res.subadmin_meta.worst_unit_rel_err,
-        years_scaled: res.subadmin_meta.years_scaled
-      },
+      subadmin_meta: res.subadmin_meta,
       tau1_dimensionless: res.diag.tau1_dimensionless,
       tau2_dimensionless: res.diag.tau2_dimensionless,
       valid_cells: res.diag.valid_cells,

@@ -402,6 +402,8 @@
           out_grid[local_idx] = any_val_sum/any_w_sum;
         else if (popc_grid[local_idx] > 0 && fallback_grid && fallback_grid[local_idx] > 0)
           out_grid[local_idx] = fallback_grid[local_idx];
+        else if (popc_grid[local_idx] > 0)
+          out_grid[local_idx] = Math.min(popc_grid[local_idx], Math.min(250.0, Math.max(1.0, 0.25*popc_grid[local_idx])));
         else
           out_grid[local_idx] = 0;
       }

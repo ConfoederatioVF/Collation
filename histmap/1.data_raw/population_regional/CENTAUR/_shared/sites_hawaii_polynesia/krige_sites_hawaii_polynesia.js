@@ -309,11 +309,6 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
           let vals = this.readFloatRasterValid(kp, valid_indices);
 
           if (!vals) continue;
-          CentaurKrigingPostprocess.applyIslandIsotropicModeration(mask_data, vals, null, {
-            max_diff_thr: 1.02,
-            max_passes: 6,
-            min_iso_blend: 0.015
-          });
           ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, vals, kp);
         }
       }
@@ -331,7 +326,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
         let vals = this.readFloatRasterValid(pp, valid_indices);
 
         if (!vals) continue;
-        if (yr < 800) {
+        if (yr < 1000) {
           let samoa_sum = 0;
 
           for (let x = 0; x < n_valid; x++) {
@@ -340,7 +335,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
             if (lat > 0) vals[x] = 0;
             else samoa_sum += vals[x];
           }
-          let samoa_target = 1000 + 4000*Math.max(0, Math.min(1, (yr + 1000)/1800));
+          let samoa_target = 1000 + 4000*Math.max(0, Math.min(1, (yr + 1000)/2000));
 
           if (samoa_sum > 0) {
             let sc = samoa_target/samoa_sum;
@@ -349,13 +344,6 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
               if (vals[x] > 0) vals[x] *= sc;
           }
         }
-        let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, yr, cache) || mask_data.cell_land_area;
-
-        CentaurKrigingPostprocess.applyIslandIsotropicModeration(mask_data, vals, la_yr, {
-          max_diff_thr: 1.05,
-          max_passes: 8,
-          min_iso_blend: 0.0
-        });
         ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, vals, pp);
       }
     }

@@ -284,9 +284,6 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         return arr;
       };
 
-      let hla_1500 = getHollingerGlobal(1500);
-      let desert_dist = this.computeDesertEdgeDistance(mask_data, hab_mask, hla_1500);
-      let p1900_glob = readGlobalFloat32Direct(path.join(hyde_dir, "popc_1900AD.png"), null);
       let pop_reuse = new Float32Array(total_px);
       let rur_reuse = new Float32Array(total_px);
       let reuse_img = new PNG({ colorType: 6, height: gh, width: gw });
@@ -294,7 +291,6 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
       let f_dv = new DataView(f_buf);
       let out = new Float32Array(n_valid);
       let png_opts = global.ViscountKrigingGPU ? global.ViscountKrigingGPU.getFastPNGWriteOptions() : { colorType: 6, deflateLevel: 1, filterType: 0 };
-      let taper_mults = [1.0, 0.015, 0.14, 0.50];
 
       for (let y_idx = 0; y_idx < hyde_years.length; y_idx++) {
         let yr = hyde_years[y_idx];
@@ -328,60 +324,13 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         //2. Smooth harmonic palaeoshelf interpolation when exposed
         this.smoothHarmonicPaleoshelf(mask_data, out, hla_glob, in_dom);
 
-        //3. Anchor pre-1975 rural mass to HYDE rurc or fill 1975-2026 sparse pastoral zero-holes
-        let lbl = ViscountHUResidualHelpers.resolveHYDEYearLabel(yr);
-        let rur_path = path.join(hyde_dir, `rurc_${lbl}.png`);
-        let pop_path = path.join(hyde_dir, `popc_${lbl}.png`);
-
-        if (!fs.existsSync(rur_path) && yr >= 2025) rur_path = path.join(hyde_dir, "rurc_2025AD.png");
-        if (!fs.existsSync(pop_path) && yr >= 2025) pop_path = path.join(hyde_dir, "popc_2025AD.png");
-        let rur_glob = fs.existsSync(rur_path) ? readGlobalFloat32Direct(rur_path, rur_reuse) : null;
-        let pop_glob = fs.existsSync(pop_path) ? readGlobalFloat32Direct(pop_path, pop_reuse) : null;
-
-        if (yr >= 1975) {
-          let pre_sum = 0;
-
-          for (let i = 0; i < n_valid; i++) pre_sum += out[i];
-          for (let i = 0; i < n_valid; i++) {
-            let g = v_idx[i];
-
-            if (out[i] > 0 || hla_glob[g] <= 0 || in_dom[g] === 0 || (perm_ice && perm_ice[i] <= 0.05)) continue;
-            if (rur_glob && rur_glob[g] > 0) {
-              out[i] = Math.max(1e-4, rur_glob[g]);
-            } else if (pop_glob && pop_glob[g] > 0 && hab_mask && hab_mask[i] === 1) {
-              out[i] = Math.max(1e-4, 0.25*pop_glob[g]);
-            } else if (hab_mask && hab_mask[i] === 1 && p1900_glob[g] > 0) {
-              let cx = g % gw;
-              let cy = Math.floor(g/gw);
-              let n_acc = 0;
-              let n_cnt = 0;
-
-              for (let dy = -1; dy <= 1; dy++) {
-                let ny = cy + dy;
-
-                if (ny < 0 || ny >= gh) continue;
-                for (let dx = -1; dx <= 1; dx++) {
-                  if (dx === 0 && dy === 0) continue;
-                  let nv = p2v[ny*gw + ((cx + dx + gw) % gw)];
-
-                  if (nv >= 0 && out[nv] > 0) {
-                    n_acc += out[nv];
-                    n_cnt++;
-                  }
-                }
-              }
-              if (n_cnt > 0) out[i] = Math.max(1e-4, Math.min(0.5, 0.08*(n_acc/n_cnt)));
-            }
-          }
-          let post_sum = 0;
-
-          for (let i = 0; i < n_valid; i++) post_sum += out[i];
-          if (pre_sum > 0 && post_sum > 0) {
-            let sc = pre_sum/post_sum;
-
-            for (let i = 0; i < n_valid; i++) out[i] *= sc;
-          }
-        } else {
+        //3. Anchor pre-1975 rural mass to HYDE rurc; leave yr >= 1975 GHSL output unmodified
+        if (yr < 1975) {
+          let lbl = ViscountHUResidualHelpers.resolveHYDEYearLabel(yr);
+          let rur_path = path.join(hyde_dir, `rurc_${lbl}.png`);
+          let pop_path = path.join(hyde_dir, `popc_${lbl}.png`);
+          let rur_glob = fs.existsSync(rur_path) ? readGlobalFloat32Direct(rur_path, rur_reuse) : null;
+          let pop_glob = fs.existsSync(pop_path) ? readGlobalFloat32Direct(pop_path, pop_reuse) : null;
           let rur_dom = 0;
           let pop_dom = 0;
           let cur_sum = 0;
@@ -401,27 +350,6 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
             let sc = target_rur/cur_sum;
 
             for (let i = 0; i < n_valid; i++) out[i] *= sc;
-          }
-        }
-
-        //4. Taper terrestrial desert margins (yr <= 1920) to remove binary circular halo jumps
-        if (yr <= 1920 && desert_dist.length === n_valid) {
-          let pre_t = 0;
-          let post_t = 0;
-
-          for (let i = 0; i < n_valid; i++) {
-            pre_t += out[i];
-            let dd = desert_dist[i];
-
-            if (out[i] > 0 && dd >= 1 && dd <= 3)
-              out[i] = Math.max(1e-5, out[i]*taper_mults[dd]);
-            post_t += out[i];
-          }
-          if (pre_t > 0 && post_t > 0) {
-            let sc = pre_t/post_t;
-
-            for (let i = 0; i < n_valid; i++)
-              if (out[i] > 0) out[i] = Math.max(1e-5, out[i]*sc);
           }
         }
 

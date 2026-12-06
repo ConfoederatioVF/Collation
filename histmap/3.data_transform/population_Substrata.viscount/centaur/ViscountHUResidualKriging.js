@@ -903,7 +903,7 @@
         if (hyde_rur_raw)
           for (let i = 0; i < n_valid; i++) hyde_sum += hyde_rur_raw[i];
         let target_mass = options.is_polynesia ?
-          ((yr >= 800) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : 1e4) :
+          ((yr >= 1000) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : 5e3) :
           ((hyde_sum > 100) ? hyde_sum : Math.max(2e4, Math.round(6e5*Math.exp((yr - 1500)/3200))));
 
         let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(bundle.mask_data, yr, cache) || cell_area;
@@ -980,8 +980,8 @@
           }
 
           if (rk_pop && is_samoa) {
-            let hi_sc = (yr < 950) ? ((yr < 800) ? 0.001 : (0.05 + 0.95*Math.max(0, (yr - 800)/150))) : 1.0;
-            let sam_sc = (yr < 950) ? ((yr <= -1000) ? 0.08 : (0.15 + 0.85*Math.max(0, (yr + 1000)/1950))) : 1.0;
+            let hi_sc = (yr < 1100) ? ((yr < 1000) ? 0.0 : (0.25 + 0.75*Math.max(0, (yr - 1000)/100))) : 1.0;
+            let sam_sc = (yr < 1000) ? ((yr <= -1000) ? 0.08 : (0.15 + 0.85*Math.max(0, (yr + 1000)/2000))) : 1.0;
 
             for (let i = 0; i < n_valid; i++) rk_pop[i] *= (is_samoa[i] ? sam_sc : hi_sc);
           }
@@ -1000,7 +1000,7 @@
 
         let census_pop = null;
 
-        if (!use_county_frontier && w_krig_max < 0.999) {
+        if (!use_county_frontier) {
           let c_min = 1.0;
 
           for (let i = 0; i < n_valid; i++)
@@ -1021,11 +1021,28 @@
         let ccf_field = use_county_frontier ?
           ViscountCountyCensusFrontier.C_evaluateCensusCountyAndFrontierSurface(bundle, bio_covs, hu_ctx, rk_pop, yr, ccf_cfg, cache) : null;
         let d_raw_out = null;
+        let raw_popc_grid = null;
 
-        if (yr >= 1800 && yr < 1975 && hyde_rur_raw) {
+        if (yr >= 1800 && yr < 1975 && (hyde_rur_raw || yr >= 1880)) {
+          if (yr >= 1880) {
+            let cov_p = (cfg.kriging_config && cfg.kriging_config.covariate_paths) ? cfg.kriging_config.covariate_paths : {};
+            let h_dir = path.resolve(bundle.mask_data.project_root || ".", cov_p.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters");
+            let ex_lbl = (Math.round(yr) < 0) ? `${Math.abs(Math.round(yr))}BC` : `${Math.round(yr)}AD`;
+            let p_ex = path.join(h_dir, `popc_${ex_lbl}.png`);
+            let p_res = (fs.existsSync(p_ex) && fs.statSync(p_ex).size > 0) ?
+              p_ex : path.join(h_dir, `popc_${ViscountHUResidualHelpers.resolveHYDEYearLabel(yr)}.png`);
+
+            if (fs.existsSync(p_res))
+              raw_popc_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(p_res, grid_w*grid_h, cache);
+          }
           d_raw_out = new Float32Array(n_valid);
           for (let i = 0; i < n_valid; i++) {
-            if (la_yr[i] > 0 && hyde_rur_raw[i] > 0) d_raw_out[i] = hyde_rur_raw[i]/Math.max(1.0, la_yr[i]);
+            if (la_yr[i] <= 0) continue;
+            let hv = hyde_rur_raw ? hyde_rur_raw[i] : 0;
+            let rv = raw_popc_grid ? raw_popc_grid[valid_indices[i]] : 0;
+            let mv = (rv > hv) ? rv : hv;
+
+            if (mv > 0) d_raw_out[i] = mv/Math.max(1.0, la_yr[i]);
           }
         }
         let ep_out = global.ViscountEpochHabitability.C_evaluateEpochHabitabilityMask(
@@ -1055,12 +1072,18 @@
           else if (yr < 1975 && is_hab_arr[i] === 0) v = 0;
           else if (ccf_field && v <= 0) v = 0;
           else {
+            if (yr >= 1880 && yr < 1975 && v <= 0 && !ccf_field && raw_popc_grid && raw_popc_grid[valid_indices[i]] > 0) {
+              let rv = raw_popc_grid[valid_indices[i]];
+
+              v = Math.min(rv, Math.min(500.0, Math.max(1.0, 0.25*rv)));
+            }
             elig_out[i] = 1;
             v = (v > 0) ? Math.max(1e-5, v) : 0;
           }
           out_field[i] = v;
         }
-        ViscountHUResidualHelpers.closeZeroPinholes(bundle.mask_data, out_field, elig_out, 5, 0.45, 2, 1e-4);
+        if (yr < 1975)
+          ViscountHUResidualHelpers.closeZeroPinholes(bundle.mask_data, out_field, elig_out, 5, 0.45, 2, 1e-4);
 
         if (b_px >= 0)
           out_field[b_px] = (yr < 1609) ? 0 : Math.max(10, 450 + Math.max(0, yr - 1609)*140);

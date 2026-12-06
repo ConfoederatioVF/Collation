@@ -353,23 +353,6 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
-        //3b. Strictly pycnophylactic thresholded extreme-cliff limiter (1800..2025):
-        //    Softens unphysical >3.6x single-pixel HYDE arid-desert grid/road jumps (|dlog10| > 0.54)
-        //    while leaving 100% of normal valleys, rivers & coasts untouched, re-normalising EVERY
-        //    sub-administrative polygon back to its exact target mass on every pass.
-        if (yr >= 1800) {
-          this.softenExtremeCliffsPycnophylactic(
-            cur_pop,
-            in_sub,
-            unit_active,
-            snap.unit_pixels,
-            unit_target,
-            { n_down: n_down, n_left: n_left, n_right: n_right, n_up: n_up },
-            n_valid,
-            yr
-          );
-        }
-
         //4. Verify strict mass conservation per unit & per country and write updated float32 GeoPNG
         let c_act = new Map();
         let c_targ = new Map();

@@ -55,13 +55,6 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
             if (strict_hab[x] === 0) f_arr[x] = 0;
           }
         }
-        this.C_moderateSinglePixelCliffs(mask_data, f_arr, null, {
-          damping: 0.20,
-          max_step_log10: 0.96,
-          min_area: 1.0,
-          min_val: 0.01,
-          passes: 16
-        });
       }
 
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
@@ -174,15 +167,6 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
               }
               png = null;
               ViscountHUResidualHelpers.trimRasterCache(la_cache, 2, 1);
-              let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, yr, la_cache) || mask_data.cell_land_area;
-
-              this.C_moderateSinglePixelCliffs(mask_data, field, la_yr, {
-                damping: 0.20,
-                max_step_log10: (yr >= 1950) ? 0.75 : 0.92,
-                min_area: 5.0,
-                min_val: 0.01,
-                passes: (yr >= 1950) ? 20 : 16
-              });
               if (bio_covs.perm_ice) {
                 for (let x = 0; x < n_valid; x++)
                   if (bio_covs.perm_ice[x] <= 0.05) field[x] = 0;

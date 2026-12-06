@@ -358,8 +358,8 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
       let pop_1870_ref = null;
       let ghsl_1975_rur = null;
 
-      //Preload 1975 satellite rural reference lazily only if 1951..1974 years exist
-      let need_1975 = target_years.some(function (arg0_y) { return arg0_y >= 1951 && arg0_y <= 1974; });
+      //Preload 1975 satellite rural reference lazily whenever 1871..1974 years exist
+      let need_1975 = target_years.some(function (arg0_y) { return arg0_y >= 1871 && arg0_y <= 1974; });
 
       if (need_1975) {
         let g75_path = path.join(out_dir, "popc_1975.png");
@@ -378,17 +378,29 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
             pop_1870_ref = this.readFloatRasterValid(path.join(out_dir, "popc_1870.png"), valid_indices);
 
           let hyde_lbl = ViscountHUResidualHelpers.resolveHYDEYearLabel(yr);
+          let k_eff_yr = ViscountHUResidualHelpers.loadCarryingCapacityForYear(mask_data, yr, cache);
+          let popc_masked = ViscountUrbanMask.loadUrbanMaskedHYDEPopcRaster(mask_data, yr, cache, cfg);
+          let raw_pop_path = path.join(hyde_raw_dir, `popc_${hyde_lbl}.png`);
+          let raw_popc = CentaurKrigingPostprocess.readGlobalFloatValid(raw_pop_path, valid_indices);
           let rur_path = path.join(hyde_raw_dir, `rurc_${hyde_lbl}.png`);
           let rurc = CentaurKrigingPostprocess.readGlobalFloatValid(rur_path, valid_indices);
           let rur_dens = new Float32Array(n_valid);
           let rur_sum = 0;
+          let uopp = bio_covs.uopp_valid || null;
 
-          if (rurc) {
+          if (rurc || popc_masked || raw_popc) {
             for (let i = 0; i < n_valid; i++) {
               if (perm_ice[i] <= 0.05 || la_yr[i] <= 0) continue;
-              if (rurc[i] > 0) {
-                rur_dens[i] = rurc[i]/Math.max(1.0, la_yr[i]);
-                rur_sum += rurc[i];
+              let r_raw = rurc ? rurc[i] : 0;
+              let pm_v = popc_masked ? popc_masked[i] : 0;
+
+              if (pm_v > 0 && (r_raw <= 0 || (uopp && uopp[i] > 3.5 && r_raw < 0.45*pm_v)))
+                r_raw = pm_v;
+              if (r_raw <= 0 && raw_popc && raw_popc[i] > 0)
+                r_raw = Math.min(raw_popc[i], Math.min(500.0, Math.max(1.0, 0.35*raw_popc[i])));
+              if (r_raw > 0) {
+                rur_dens[i] = r_raw/Math.max(1.0, la_yr[i]);
+                rur_sum += r_raw;
               }
             }
           }
@@ -403,7 +415,8 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
               0.02,
               5.5,
               yr <= 1915,
-              bio_covs.elev_valid
+              bio_covs.elev_valid,
+              k_eff_yr
             ) : rur_dens;
           let out_field = new Float32Array(n_valid);
           let dec_sum = 0;
@@ -421,37 +434,32 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
             for (let i = 0; i < n_valid; i++) out_field[i] *= sc;
           }
 
-          //Preserve decaying 1870 Indigenous habitation inside hab_mask only (zero Arctic spill)
-          if (yr <= 1920 && pop_1870_ref) {
-            let w_ind = 0.35*Math.max(0, (1920 - yr)/50.0);
+          //Continuous 1871..1974 boreal/Indigenous & satellite rural bridge (zero 1920->1930 drop or 1955->1960 jump)
+          let w_sat_full = Math.pow(Math.max(0, Math.min(1, (yr - 1870)/105.0)), 1.65);
+          let w_sat_late = (yr >= 1951) ? Math.pow(Math.max(0, Math.min(1, (yr - 1950)/25.0)), 1.35) : 0.0;
 
-            for (let i = 0; i < n_valid; i++) {
-              if (out_field[i] <= 0 && hab_mask && hab_mask[i] === 1 && perm_ice[i] > 0.05 && la_yr[i] > 0 && pop_1870_ref[i] > 0)
-                out_field[i] = Math.max(1e-4, w_ind*pop_1870_ref[i]);
-            }
-          }
+          for (let i = 0; i < n_valid; i++) {
+            if (perm_ice[i] <= 0.05 || la_yr[i] <= 0) continue;
+            let r_v = out_field[i];
+            let g_v = ghsl_1975_rur ? ghsl_1975_rur[i] : 0;
+            let p70 = pop_1870_ref ? pop_1870_ref[i] : 0;
 
-          //Smooth 1951..1974 transition toward 1975 GHSL rural without pre-1950 Arctic leakage
-          if (yr >= 1951 && ghsl_1975_rur) {
-            let w_sat = Math.pow(Math.max(0, Math.min(1, (yr - 1950)/25.0)), 1.35);
+            if (r_v > 0) {
+              if (w_sat_late > 0 && g_v > 0) out_field[i] = (1.0 - w_sat_late)*r_v + w_sat_late*g_v;
+            } else if (hab_mask && hab_mask[i] === 1 && p70 > 0) {
+              let v_bridge = (1.0 - w_sat_full)*0.35*p70 + w_sat_full*g_v;
 
-            for (let i = 0; i < n_valid; i++) {
-              if (perm_ice[i] <= 0.05 || la_yr[i] <= 0) continue;
-              let r_v = out_field[i];
-              let g_v = ghsl_1975_rur[i];
+              if (v_bridge >= 1e-4) out_field[i] = v_bridge;
+            } else if (g_v > 0 && yr >= 1920) {
+              let w_fr = Math.pow(Math.max(0, Math.min(1, (yr - 1920)/55.0)), 1.85);
+              let v_fr = w_fr*g_v;
 
-              if (r_v > 0 || yr >= 1960)
-                out_field[i] = (1.0 - w_sat)*r_v + w_sat*g_v;
+              if (v_fr >= 0.02 || (uopp && uopp[i] > 1.5 && v_fr >= 1e-4)) out_field[i] = v_fr;
             }
           }
 
           for (let i = 0; i < n_valid; i++)
             if (out_field[i] > 0) out_field[i] = Math.max(1e-5, out_field[i]);
-          CentaurKrigingPostprocess.relaxCliffWallsAndSpikes(mask_data, out_field, la_yr, {
-            max_passes: 8,
-            spike_thr: 1.08,
-            wall_min_run: 10
-          });
           if (b_px >= 0) out_field[b_px] = Math.max(10, 450 + Math.max(0, yr - 1609)*140);
           ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, out_field, out_path);
           if (y_i % 4 === 3) {
@@ -460,25 +468,7 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
           }
           continue;
         }
-        if (yr >= 1975) continue;
-        if (yr >= 1700 && yr <= 1870) continue;
-
-        if (!fs.existsSync(out_path)) continue;
-        let vals = this.readFloatRasterValid(out_path, valid_indices);
-
-        if (!vals) continue;
-        CentaurKrigingPostprocess.relaxCliffWallsAndSpikes(mask_data, vals, la_yr, {
-          max_passes: 10,
-          spike_thr: 1.08,
-          wall_min_run: 9
-        });
-        if (b_px >= 0)
-          vals[b_px] = (yr < 1609) ? 0 : Math.max(10, 450 + Math.max(0, yr - 1609)*140);
-        ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, vals, out_path);
-        if (y_i % 4 === 3) {
-          if (cache && cache.size > 4) ViscountHUResidualHelpers.trimRasterCache(cache, 4, 2);
-          if (typeof global.gc === "function") global.gc();
-        }
+        continue;
       }
     }
 

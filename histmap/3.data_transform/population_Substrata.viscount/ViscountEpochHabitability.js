@@ -455,7 +455,20 @@
       let use_mod_frontier = Boolean(year >= 1800 && d_raw);
       let memo_key = `ehab_res31_${year}_${use_mod_frontier ? 1 : 0}`;
 
-      if (cache && cache.has(memo_key)) return cache.get(memo_key);
+      if (cache && cache.has(memo_key)) {
+        let cached_res = cache.get(memo_key);
+
+        if (year >= 1880 && use_mod_frontier && cached_res && cached_res.is_hab_yr) {
+          let cached_hab = cached_res.is_hab_yr;
+
+          for (let i = 0; i < n_valid; i++) {
+            if (cached_hab[i] === 0 && d_raw[i] >= 2.0 && la_yr[i] > 0 && (!perm_ice || perm_ice[i] > 0.05) &&
+              (!island_arr || island_arr[i] <= -90000 || year >= island_arr[i]))
+              cached_hab[i] = 1;
+          }
+        }
+        return cached_res;
+      }
 
       let crop_f = clim.crop_f;
       let d_arch = s_ctx.d_arch;
@@ -488,6 +501,11 @@
       for (let i = 0; i < n_valid; i++) {
         if (!(la_yr[i] > 0) || (perm_ice && perm_ice[i] <= 0.05)) continue;
         if (island_arr && island_arr[i] > -90000 && year < island_arr[i]) continue;
+        if (year >= 1880 && use_mod_frontier && d_raw[i] >= 2.0) {
+          is_hab_yr[i] = 1;
+          p_occ[i] = 0.999;
+          continue;
+        }
         let e_m = z_p10[i];
 
         if (e_m >= 4900.0 || (s_ctx.elev_v && s_ctx.elev_v[i] >= 5000.0)) continue;
@@ -500,6 +518,7 @@
         let cf = crop_f[i];
         let gf = grz_f[i];
         let kt = k_terr ? k_terr[i] : 0.25;
+        let ke_raw = k_eff_krig ? k_eff_krig[i] : kt;
         let slp = slope_p25[i];
         let rp = riv_prom[i];
         let w_i = w_eff ? w_eff[i] : 0.5;
@@ -508,7 +527,7 @@
         let zr = z_rel[i];
 
         //Exact verified site/settlement or strong industrial frontier guarantee on non-ice, <4,900 m land
-        if (d_arch[i] <= 0.5 || d_sett[i] <= 0.5 || (use_mod_frontier && d_raw[i] >= 0.35 && kt > 0.0)) {
+        if (d_arch[i] <= 0.5 || d_sett[i] <= 0.5 || (use_mod_frontier && d_raw[i] >= 0.35 && (kt > 0.0 || ke_raw > 0.0))) {
           is_hab_yr[i] = 1;
           p_occ[i] = 0.999;
           continue;

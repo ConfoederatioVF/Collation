@@ -46,26 +46,26 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       if (opts.scan_dir) scan_dirs.push(opts.scan_dir);
       let scan_errs = this.scanScriptsForAntipatterns(scan_dirs);
       for (let i = 0; i < scan_errs.length; i++) errors.push(scan_errs[i]);
+      if (opts.scan_only)
+        return { errors: errors, summary: { rasters_checked: 0, scripts_scanned: true }, warnings: warnings };
 
       let velk_dir = opts.velkscala_dir || path.join(svea_root, "histmap/2.data_cleaning/population_Velkscala");
       let pop_dir = path.join(velk_dir, "population_rasters");
       let rur_dir = path.join(velk_dir, "population_rural_rasters");
       if (!fs.existsSync(pop_dir) || !fs.existsSync(rur_dir)) {
-        if (opts.scan_only)
-          return { errors: errors, summary: { rasters_checked: 0, scripts_scanned: true }, warnings: warnings };
         errors.push(`Missing Velkscala raster folders in ${velk_dir}`);
         return { errors: errors, summary: {}, warnings: warnings };
       }
 
       let union_mask = this.buildProjectUnionMask(ctx.proj_entry, svea_root, 4320, 2160);
-      let shard_data = this.loadProjectShards(ctx.proj_entry, svea_root);
+      let shard_data = this.loadProjectShards(ctx.proj_entry, svea_root, years, errors, warnings);
       let cities = shard_data.cities;
       let shard_mtime = shard_data.newest_mtime;
       let has_micro_islands = Boolean(ctx.defaults && ctx.defaults.has_micro_islands);
       let rad = has_micro_islands ? 2 : 1;
 
-      // 2. Check 3-Phase metro reconciliation & 1974->1975 DEGURBA continuity on compiled shards
-      let metro_stats = this.auditMetroContinuity(cities, errors, warnings);
+      // 2. 3-Phase metro reconciliation & 1974->1975 DEGURBA continuity already streamed per shard to avoid OOM
+      let metro_stats = shard_data.metro_stats || this.auditMetroContinuity(cities, errors, warnings);
 
       let land_p = path.join(svea_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
       let land_valid = null;
@@ -322,41 +322,59 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
     },
 
     /**
-     * Loads compiled shard settlements for `arg0_proj` from Stadestér 2.0 visualisation outputs.
+     * Streams compiled shard settlements for `arg0_proj` one shard at a time, running metro continuity
+     * diagnostics inline and retaining only minimal sub-5k coordinates/values for `arg2_target_years`.
      * @alias velkscala_reconciliation_auditor.loadProjectShards
      *
      * @param {Object|null} arg0_proj
      * @param {string} arg1_svea_root
+     * @param {Array<number>} [arg2_target_years]
+     * @param {Array<string>} [arg3_errors]
+     * @param {Array<string>} [arg4_warnings]
      *
-     * @returns {{ cities: Array<Object>, newest_mtime: number }}
+     * @returns {{ cities: Array<Object>, metro_stats: Object, newest_mtime: number }}
      */
-    loadProjectShards (arg0_proj, arg1_svea_root) {
+    loadProjectShards (arg0_proj, arg1_svea_root, arg2_target_years, arg3_errors, arg4_warnings) {
       //Convert from parameters
+      let errors = Array.isArray(arg3_errors) ? arg3_errors : null;
       let proj = arg0_proj;
       let svea_root = arg1_svea_root;
+      let target_years = Array.isArray(arg2_target_years) ? arg2_target_years : null;
+      let warnings = Array.isArray(arg4_warnings) ? arg4_warnings : null;
 
       //Guard clauses
-      if (!proj) return { cities: [], newest_mtime: 0 };
+      if (!proj) return { cities: [], metro_stats: { degurba_shocks: 0, negative_metro_vals: 0 }, newest_mtime: 0 };
       let shard_dir = path.join(svea_root, "histmap/5.data_visualisation/stadester/stadester_2.0");
       let man_path = path.join(shard_dir, "stadester_manifest.json");
-      if (!fs.existsSync(man_path)) return { cities: [], newest_mtime: 0 };
+      if (!fs.existsSync(man_path)) return { cities: [], metro_stats: { degurba_shocks: 0, negative_metro_vals: 0 }, newest_mtime: 0 };
 
       //Declare local instance variables
       let cities = [];
+      let degurba_shocks = [];
       let man = JSON.parse(fs.readFileSync(man_path, "utf8"));
+      let negative_metro_vals = 0;
       let newest_mtime = 0;
-      let target_key = String(proj.key || "").toUpperCase();
-      let regions = Array.isArray(man.regions) ? man.regions : [];
       let reg = null;
+      let regions = Array.isArray(man.regions) ? man.regions : [];
+      let target_key = String(proj.key || "").toUpperCase();
+      let target_yr_strs = [];
 
       //Function body
+      if (target_years) {
+        for (let i = 0; i < target_years.length; i++) {
+          let y = Number(target_years[i]);
+          if (Number.isFinite(y) && y <= 1974) target_yr_strs.push(String(y));
+        }
+      }
+
       for (let i = 0; i < regions.length; i++) {
         if (String(regions[i].key || "").toUpperCase() === target_key) {
           reg = regions[i];
           break;
         }
       }
-      if (!reg || !Array.isArray(reg.files)) return { cities: [], newest_mtime: 0 };
+      if (!reg || !Array.isArray(reg.files))
+        return { cities: [], metro_stats: { degurba_shocks: 0, negative_metro_vals: 0 }, newest_mtime: 0 };
 
       for (let i = 0; i < reg.files.length; i++) {
         let fp = path.join(shard_dir, reg.files[i]);
@@ -366,12 +384,62 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         let data = JSON.parse(fs.readFileSync(fp, "utf8"));
         if (data && typeof data === "object") {
           let vals = Object.values(data);
-          for (let x = 0; x < vals.length; x++) cities.push(vals[x]);
+          for (let x = 0; x < vals.length; x++) {
+            let c = vals[x];
+            let pop = (c && c.population && typeof c.population === "object") ? c.population : null;
+            if (!pop) continue;
+
+            let is_metro = (c.extent_type === "metro") || /agglomeration|metropolitan/i.test(String(c.name || ""));
+            let ykeys = Object.keys(pop);
+            for (let z = 0; z < ykeys.length; z++) {
+              let v = Number(pop[ykeys[z]]);
+              if (Number.isFinite(v) && v < 0) negative_metro_vals++;
+            }
+            if (is_metro && pop["1974"] > 50000 && pop["1975"] > 0) {
+              let r = Number(pop["1975"])/Number(pop["1974"]);
+              if (r > 1.35 || r < 0.70)
+                degurba_shocks.push(`${c.name}(1974=${Math.round(pop["1974"])}->1975=${Math.round(pop["1975"])})`);
+            }
+
+            if (!Array.isArray(c.coords) || c.coords.length < 2) continue;
+            let sub_pop = null;
+            if (target_yr_strs.length > 0) {
+              for (let y = 0; y < target_yr_strs.length; y++) {
+                let yk = target_yr_strs[y];
+                let pv = (pop[yk] !== undefined) ? Number(pop[yk]) : 0;
+                if (pv > 0 && pv < 5000) {
+                  if (!sub_pop) sub_pop = {};
+                  sub_pop[yk] = pv;
+                }
+              }
+            } else if (!target_years) {
+              for (let z = 0; z < ykeys.length; z++) {
+                let yk = ykeys[z];
+                let yn = Number(yk);
+                let pv = Number(pop[yk]);
+                if (Number.isFinite(yn) && yn <= 1974 && pv > 0 && pv < 5000) {
+                  if (!sub_pop) sub_pop = {};
+                  sub_pop[yk] = pv;
+                }
+              }
+            }
+            if (sub_pop) cities.push({ coords: [Number(c.coords[0]), Number(c.coords[1])], population: sub_pop });
+          }
         }
+        data = null;
       }
 
+      if (errors && negative_metro_vals > 0)
+        errors.push(`[METRO_RECON] Detected ${negative_metro_vals} negative population value(s) in compiled shards; negative metro residuals must be redistributed and the metro datapoint removed for year t.`);
+      if (warnings && degurba_shocks.length > 0)
+        warnings.push(`[METRO_DEGURBA] ${degurba_shocks.length} metro datapoint(s) show >35% jump across 1974->1975 DEGURBA boundary: ${degurba_shocks.slice(0, 5).join(", ")}`);
+
       //Return statement
-      return { cities: cities, newest_mtime: newest_mtime };
+      return {
+        cities: cities,
+        metro_stats: { degurba_shocks: degurba_shocks.length, negative_metro_vals: negative_metro_vals },
+        newest_mtime: newest_mtime
+      };
     },
 
     /**

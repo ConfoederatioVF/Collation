@@ -293,11 +293,21 @@
       //Function body
       let hyde_rur_grid = fs.existsSync(hyde_rur_path) ?
         this.readCachedGlobalFloat(hyde_rur_path, total_px, cache) : null;
+      let raw_popc_grid = null;
+
+      if (year >= 1880 && year < 1975) {
+        let exact_pop_path = path.join(hyde_raw_dir, `popc_${exact_hyde_lbl}.png`);
+        let hyde_pop_path = (fs.existsSync(exact_pop_path) && fs.statSync(exact_pop_path).size > 0) ?
+          exact_pop_path : path.join(hyde_raw_dir, `popc_${hyde_lbl}.png`);
+
+        if (fs.existsSync(hyde_pop_path))
+          raw_popc_grid = this.readCachedGlobalFloat(hyde_pop_path, total_px, cache);
+      }
       let popc_masked = (year < 1975) ?
         ViscountUrbanMask.loadUrbanMaskedHYDEPopcRaster(mask_data, year, cache, config) : null;
       let hyde_dens = new Float32Array(n_valid);
 
-      if (hyde_rur_grid || popc_masked) {
+      if (hyde_rur_grid || popc_masked || raw_popc_grid) {
         for (let i = 0; i < n_valid; i++) {
           if (perm_ice[i] <= 0.05 || cell_area[i] <= 0) continue;
           let gidx = valid_indices[i];
@@ -305,6 +315,8 @@
 
           if (popc_masked && popc_masked[i] > 0 && (r_raw <= 0 || (uopp && uopp[i] > 3.5 && r_raw < 0.45*popc_masked[i])))
             r_raw = popc_masked[i];
+          if (r_raw <= 0 && raw_popc_grid && raw_popc_grid[gidx] > 0)
+            r_raw = Math.min(raw_popc_grid[gidx], Math.min(500.0, Math.max(1.0, 0.35*raw_popc_grid[gidx])));
           hyde_dens[i] = Math.max(0, r_raw)/Math.max(1.0, cell_area[i]);
         }
         if (year <= 1910 && n_valid >= 2000 && bio_covs.sub_iso_valid) {
@@ -346,7 +358,7 @@
           let r_raw = Math.max(0, tot_p - Math.min(tot_p*0.88, urb_p));
           let is_heavy_core = (urb_p >= 25000) || (uopp && uopp[i] > 18.0 && tot_p > 15000);
 
-          if (is_heavy_core) core_mask[gidx] = 1;
+          if (is_heavy_core) core_mask[gidx] = 2;
           else full_rur[gidx] = r_raw;
         }
         let clean_ghsl = ViscountUrbanMask.inpaintUrbanMaskGrid(
@@ -361,8 +373,18 @@
           null
         );
 
-        for (let i = 0; i < n_valid; i++)
-          ghsl_rur[i] = (cell_area[i] > 0 && perm_ice[i] > 0.05) ? perm_ice[i]*Math.max(0, clean_ghsl[valid_indices[i]]) : 0;
+        for (let i = 0; i < n_valid; i++) {
+          if (cell_area[i] > 0 && perm_ice[i] > 0.05) {
+            let gidx = valid_indices[i];
+            let g_val = Math.max(0, clean_ghsl[gidx]);
+
+            if (g_val <= 0 && ghs_pop_grid[gidx] > 0)
+              g_val = Math.min(ghs_pop_grid[gidx], Math.min(500.0, Math.max(1.0, 0.12*ghs_pop_grid[gidx])));
+            ghsl_rur[i] = perm_ice[i]*g_val;
+          } else {
+            ghsl_rur[i] = 0;
+          }
+        }
       }
 
       let macro_rad = (year > 1870 && year <= 1890) ? 6 : 12;
@@ -735,69 +757,35 @@
 
 
     /**
-     * Removes straight `sub_iso` state/province cliffs using isotropic cross-border Gaussian smoothing
-     * feathered by chamfer distance from internal borders (`w_b = 1,0` right on every border) without
-     * subtracting state interiors, preventing inverted border steps and urban-inpaint tier spikes.
+     * Removes straight `sub_iso` state/province cliffs without Gaussian interior blurring by delegating to
+     * `ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture` (`log_f + w_b*(l_cross - l_same)`
+     * over carrying-capacity-normalised log residuals).
      * @alias ViscountHUResidualHelpers.removeSubIsoCliffs
      */
     static removeSubIsoCliffs (arg0_mask_data, arg1_field, arg2_sub_iso, arg3_eps, arg4_rad_px, arg5_interior_weight, arg6_border_sigma, arg7_remove_state_offsets, arg8_elev_valid, arg9_k_eff_yr) {
-      let border_sigma = (arg6_border_sigma !== undefined) ? arg6_border_sigma : 6.0;
-      let elev_valid = arg8_elev_valid || null;
-      let eps_cap = (arg3_eps !== undefined) ? arg3_eps : 0.004;
-      let field = arg1_field;
-      let k_eff_yr = arg9_k_eff_yr || null;
-      let mask_data = arg0_mask_data;
-      let rad_px = (arg4_rad_px !== undefined) ? arg4_rad_px : 14;
-      let remove_offsets = (arg7_remove_state_offsets !== undefined) ? Boolean(arg7_remove_state_offsets) : true;
-      let sub_iso = arg2_sub_iso;
-      let w_int_base = (arg5_interior_weight !== undefined) ? arg5_interior_weight : 0.04;
-      let n_valid = mask_data.valid_cell_count;
-      let log_f = new Float32Array(n_valid);
-      let out = new Float32Array(n_valid);
-      let pos_cnt = 0;
-      let pos_sum = 0;
+      let cdd_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "ViscountCentaurDasymetricDetail.js"))) ?
+        path.join(__dirname, "ViscountCentaurDasymetricDetail.js") :
+        path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur/ViscountCentaurDasymetricDetail.js");
+      let cdd_cls = global.ViscountCentaurDasymetricDetail || (fs.existsSync(cdd_p) ? require(cdd_p).ViscountCentaurDasymetricDetail : null);
 
-      for (let i = 0; i < n_valid; i++) {
-        if (field[i] > 0) {
-          pos_sum += field[i];
-          pos_cnt++;
-        }
-      }
-      if (pos_cnt === 0) return field;
-      let dist_b = this.getOrComputeSubIsoBorderDist(mask_data, sub_iso);
-      let work_field = field;
-
-      if (remove_offsets && sub_iso) {
-        work_field = ViscountUrbanMask.harmoniseSubIsoStateOffsets(mask_data, field, sub_iso, dist_b, k_eff_yr);
-        pos_cnt = 0;
-        pos_sum = 0;
-        for (let i = 0; i < n_valid; i++) {
-          if (work_field[i] > 0) {
-            pos_sum += work_field[i];
-            pos_cnt++;
-          }
-        }
-      }
-      let eps_floor = Math.max(1e-7, 1e-4*(pos_sum/Math.max(1, pos_cnt)));
-
-      for (let i = 0; i < n_valid; i++)
-        if (work_field[i] > 0) log_f[i] = Math.log(Math.max(eps_floor, work_field[i]));
-      let l_iso = this.smoothGaussianGrid(mask_data, log_f, rad_px, 3, null, false, work_field, elev_valid);
-
-      for (let i = 0; i < n_valid; i++) {
-        if (work_field[i] <= 0) {
-          out[i] = 0;
-          continue;
-        }
-        let d_b = dist_b ? dist_b[i] : 24.0;
-        let w_b = w_int_base + (1.0 - w_int_base)*Math.exp(-(d_b*d_b)/(2.0*border_sigma*border_sigma));
-        let l_corr = w_b*l_iso[i] + (1.0 - w_b)*log_f[i];
-
-        out[i] = Math.exp(Math.max(-16, Math.min(12, l_corr)));
+      if (cdd_cls && typeof cdd_cls.C_removeSubIsoCliffsPreserveMicroTexture === "function") {
+        //Return statement
+        return cdd_cls.C_removeSubIsoCliffsPreserveMicroTexture(
+          arg0_mask_data,
+          arg1_field,
+          arg2_sub_iso,
+          arg3_eps,
+          arg4_rad_px,
+          arg5_interior_weight,
+          arg6_border_sigma,
+          arg7_remove_state_offsets,
+          arg8_elev_valid,
+          arg9_k_eff_yr
+        );
       }
 
       //Return statement
-      return out;
+      return arg1_field;
     }
 
 

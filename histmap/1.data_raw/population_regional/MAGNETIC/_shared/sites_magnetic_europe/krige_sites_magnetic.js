@@ -3,7 +3,6 @@ let fs = require("fs");
 let path = require("path");
 let { PNG } = require("pngjs");
 let { MagneticPolarisFrontierHarmoniser } = require(path.join(__dirname, "MagneticPolarisFrontierHarmoniser.js"));
-let { MagneticSubadminDasymetric } = require(path.join(__dirname, "MagneticSubadminDasymetric.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -130,7 +129,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
       let frontier_meta = MagneticPolarisFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
-      let subadmin_meta = MagneticSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = { deferred_to_stage_a: true, scaling_mode: "discrete_scanline" };
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
 
       //Propagate provenance breakdown, unique domestic site sum & subadmin HGIS audit into kriging_diagnostics.json

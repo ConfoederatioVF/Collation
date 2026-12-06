@@ -432,10 +432,8 @@ let { PNG } = global.pngjs || require("pngjs");
 
       //4. Fixed-point iteration matching exact post-calibration ViscountSubstrataMosaic frontier values
       let arc_nbrs = ctx.border_arc_nbrs;
-      let blur_passes = (sar_ctx.manifest && sar_ctx.manifest.smoothing && Number.isFinite(sar_ctx.manifest.smoothing.interior_multiplier_blur_passes)) ?
-        Math.max(3, sar_ctx.manifest.smoothing.interior_multiplier_blur_passes) : 4;
-      let blur_r = (sar_ctx.manifest && sar_ctx.manifest.smoothing && Number.isFinite(sar_ctx.manifest.smoothing.interior_multiplier_blur_radius_px)) ?
-        sar_ctx.manifest.smoothing.interior_multiplier_blur_radius_px : 10;
+      let blur_passes = 0;
+      let blur_r = 0;
       let n_fp = Number.isFinite(options.fixed_point_iters) ? Number(options.fixed_point_iters) : 8;
       let orig_zone_sum = new Float64Array(zones.length);
       let u = new Float32Array(n_valid);

@@ -542,6 +542,36 @@
       width: width
     });
 
+    //Heal isolated single-pixel exact-zero interior rural pinholes surrounded 8/8 by > 5,0 neighbours on land
+    let raw_land = global._cached_stadester_raw_land_mask || null;
+    let pinhole_updates = [];
+
+    for (let r = 1; r < height - 1; r++) {
+      let ro = r*width;
+      for (let c = 1; c < width - 1; c++) {
+        let idx = ro + c;
+        if (rur_f32[idx] !== 0 || urb_f32[idx] !== 0) continue;
+        if (raw_land) {
+          if (raw_land[idx] === 0) continue;
+        } else if (land_area && land_area[idx] <= 0 && (!hollinger_land_area || hollinger_land_area[idx] <= 0)) {
+          continue;
+        }
+
+        let n0 = rur_f32[idx - width - 1], n1 = rur_f32[idx - width], n2 = rur_f32[idx - width + 1];
+        let n3 = rur_f32[idx - 1], n4 = rur_f32[idx + 1];
+        let n5 = rur_f32[idx + width - 1], n6 = rur_f32[idx + width], n7 = rur_f32[idx + width + 1];
+
+        if (n0 > 5.0 && n1 > 5.0 && n2 > 5.0 && n3 > 5.0 && n4 > 5.0 && n5 > 5.0 && n6 > 5.0 && n7 > 5.0)
+          pinhole_updates.push([idx, 0.85*(n0 + n1 + n2 + n3 + n4 + n5 + n6 + n7)/8.0]);
+      }
+    }
+    for (let k = 0; k < pinhole_updates.length; k++) {
+      let p_idx = pinhole_updates[k][0];
+      let p_val = pinhole_updates[k][1];
+      rur_f32[p_idx] = p_val;
+      changed_set.add(p_idx);
+    }
+
     for (let k = 0; k < viscount_pixels.length; k++)
       changed_set.add(viscount_pixels[k]);
     for (let k = 0; k < pre_urban_indices.length; k++)

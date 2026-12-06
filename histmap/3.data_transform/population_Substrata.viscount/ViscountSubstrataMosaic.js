@@ -77,8 +77,7 @@
       let out_folder = (options.output_folder) ? options.output_folder :
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
       let start_ms = Date.now();
-      let temp_weight = (context.manifest && context.manifest.smoothing && Number.isFinite(context.manifest.smoothing.temporal_log_Laplacian_weight)) ?
-        context.manifest.smoothing.temporal_log_Laplacian_weight : 0.15;
+      let subadmin_year_stats = {};
       let year_summaries = {};
 
       //Function body
@@ -88,7 +87,6 @@
         if (fs.existsSync(ccf_p)) ccf_cls = require(ccf_p).ViscountCountyCensusFrontier;
       }
       let active_zone_series = [];
-      let border_wt_series = [];
       let calibrated_series = [];
       let source_keys = Object.keys((context.manifest && context.manifest.substrata_sources) ? context.manifest.substrata_sources : {});
       let subadmin_disc = (global.ViscountSubadminScaler) ?
@@ -432,173 +430,12 @@
             zone_targets_by_id,
             { base_rural: base_rural, ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: is_ghsl_era }
           );
+          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
+            subadmin_year_stats[yr] = sub_res;
         }
 
-        if (!is_ghsl_era) {
-          //3-pass separable tent smoothing of log-multipliers within each source domain (zero uninhabited leakage)
-          let blur_r = (context.manifest && context.manifest.smoothing && Number.isFinite(context.manifest.smoothing.interior_multiplier_blur_radius_px)) ?
-            context.manifest.smoothing.interior_multiplier_blur_radius_px : 5;
-          let blur_passes = (context.manifest && context.manifest.smoothing && Number.isFinite(context.manifest.smoothing.interior_multiplier_blur_passes)) ?
-            Math.max(3, context.manifest.smoothing.interior_multiplier_blur_passes) : 3;
-          if (ccf_active && Number.isFinite(ccf_cfg.interior_multiplier_blur_radius_px)) blur_r = Number(ccf_cfg.interior_multiplier_blur_radius_px);
-          if (ccf_active && Number.isFinite(ccf_cfg.interior_multiplier_blur_passes)) blur_passes = Number(ccf_cfg.interior_multiplier_blur_passes);
-          if (sub_res && sub_res.applied) {
-            blur_r = Math.min(blur_r, 3);
-            blur_passes = Math.max(2, Math.min(blur_passes, 3));
-          }
-          let log_mult = new Float32Array(n_valid);
-          let tmp_mult = new Float32Array(n_valid);
-
-          for (let v = 0; v < n_valid; v++) {
-            log_mult[v] = (touched[v] && base_rural[v] > 0) ?
-              Math.log(Math.max(1e-6, rural_valid[v])/Math.max(1e-6, base_rural[v])) : 0;
-          }
-
-          let next_log = Float32Array.from(log_mult);
-          let next_touched = Uint8Array.from(touched);
-
-          for (let iter = 0; iter < 8; iter++) {
-            let changed = 0;
-
-            for (let v = 0; v < n_valid; v++) {
-              if (touched[v] || base_rural[v] <= 0 || active_zone_of_v[v] >= 0) continue;
-              let px = context.valid_indices[v];
-              let dom_id = context.pixel_domain[px];
-              let r = Math.floor(px/context.width);
-              let c = px % context.width;
-              let acc = 0;
-              let has_e = false;
-              let has_n = false;
-              let has_s = false;
-              let has_w = false;
-              let n_nb = 0;
-              let wt_sum = 0;
-
-              for (let dy = -1; dy <= 1; dy++) {
-                let nr = r + dy;
-
-                if (nr < 0 || nr >= context.height) continue;
-                for (let dx = -1; dx <= 1; dx++) {
-                  if (dx === 0 && dy === 0) continue;
-                  let nv = context.pixel_to_valid[nr*context.width + ((c + dx + context.width) % context.width)];
-
-                  if (nv >= 0 && touched[nv] && base_rural[nv] > 0 && context.pixel_domain[context.valid_indices[nv]] === dom_id) {
-                    let wt = (dx === 0 || dy === 0) ? 1.0 : 0.707;
-
-                    acc += log_mult[nv]*wt;
-                    n_nb++;
-                    wt_sum += wt;
-                    if (dy === -1 && dx === 0) has_n = true;
-                    if (dy === 1 && dx === 0) has_s = true;
-                    if (dy === 0 && dx === -1) has_w = true;
-                    if (dy === 0 && dx === 1) has_e = true;
-                  }
-                }
-              }
-              if (wt_sum > 0 && (n_nb >= 4 || (has_n && has_s) || (has_w && has_e))) {
-                next_log[v] = acc/wt_sum;
-                next_touched[v] = 1;
-                changed++;
-              }
-            }
-            if (changed === 0) break;
-            log_mult.set(next_log);
-            touched.set(next_touched);
-          }
-
-          for (let v = 0; v < n_valid; v++) {
-            if (!touched[v] && base_rural[v] > 0 && active_zone_of_v[v] < 0) {
-              log_mult[v] = 0;
-              touched[v] = 1;
-            }
-          }
-
-          let used_native_blur = false;
-          if (blur_r > 0 && global.GeoPNG && GeoPNG.native && GeoPNG.native.isAvailable()) {
-            let valid_idx_i32 = (context.valid_indices instanceof Int32Array) ?
-              context.valid_indices : Int32Array.from(context.valid_indices);
-            let p2v_i32 = (context.pixel_to_valid instanceof Int32Array) ?
-              context.pixel_to_valid : Int32Array.from(context.pixel_to_valid);
-            let dom_u8 = (context.pixel_domain instanceof Uint8Array) ?
-              context.pixel_domain : Uint8Array.from(context.pixel_domain);
-            let touched_u8 = (touched instanceof Uint8Array) ? touched : Uint8Array.from(touched);
-            let base_f32 = (base_rural instanceof Float32Array) ? base_rural : Float32Array.from(base_rural);
-
-            used_native_blur = GeoPNG.native.viscountMosaicTentBlur(
-              log_mult,
-              touched_u8,
-              base_f32,
-              valid_idx_i32,
-              p2v_i32,
-              dom_u8,
-              context.width,
-              context.height,
-              blur_r,
-              blur_passes
-            );
-          }
-
-          if (!used_native_blur) {
-            for (let pass = 0; blur_r > 0 && pass < blur_passes; pass++) {
-              for (let v = 0; v < n_valid; v++) {
-                if (!touched[v] || base_rural[v] <= 0) { tmp_mult[v] = 0; continue; }
-                let px = context.valid_indices[v];
-                let dom_id = context.pixel_domain[px];
-                let r = Math.floor(px/context.width);
-                let c = px % context.width;
-                let acc = 0;
-                let wt_sum = 0;
-
-                for (let dc = -blur_r; dc <= blur_r; dc++) {
-                  let nc = (c + dc + context.width) % context.width;
-                  let nv = context.pixel_to_valid[r*context.width + nc];
-                  if (nv >= 0 && touched[nv] && base_rural[nv] > 0 && context.pixel_domain[context.valid_indices[nv]] === dom_id) {
-                    let wt = blur_r + 1 - Math.abs(dc);
-                    acc += log_mult[nv]*wt;
-                    wt_sum += wt;
-                  }
-                }
-                tmp_mult[v] = (wt_sum > 0) ? acc/wt_sum : log_mult[v];
-              }
-              for (let v = 0; v < n_valid; v++) {
-                if (!touched[v] || base_rural[v] <= 0) continue;
-                let px = context.valid_indices[v];
-                let dom_id = context.pixel_domain[px];
-                let r = Math.floor(px/context.width);
-                let c = px % context.width;
-                let acc = 0;
-                let wt_sum = 0;
-
-                for (let dr = -blur_r; dr <= blur_r; dr++) {
-                  let nr = r + dr;
-                  if (nr < 0 || nr >= context.height) continue;
-                  let nv = context.pixel_to_valid[nr*context.width + c];
-                  if (nv >= 0 && touched[nv] && base_rural[nv] > 0 && context.pixel_domain[context.valid_indices[nv]] === dom_id) {
-                    let wt = blur_r + 1 - Math.abs(dr);
-                    acc += tmp_mult[nv]*wt;
-                    wt_sum += wt;
-                  }
-                }
-                log_mult[v] = (wt_sum > 0) ? acc/wt_sum : tmp_mult[v];
-              }
-            }
-          }
-
-          for (let v = 0; v < n_valid; v++) {
-            if (!touched[v] || base_rural[v] <= 0) {
-              if (rural_valid[v] <= 0) rural_valid[v] = 0;
-              continue;
-            }
-            rural_valid[v] = Math.max(1e-4, base_rural[v]*Math.exp(log_mult[v]));
-          }
-        }
-        let w_int = this.computeZoneInteriorWeights(context, active_zone_of_v);
-
-        if (!is_ghsl_era)
-          this.conserveZoneTargetsInteriorPinned(rural_valid, active_zone_of_v, w_int, zone_targets_by_id);
-
+        //Discrete scanline areal scaling preserves 100% of within-unit spatial texture and 0-px boundary fidelity
         active_zone_series.push(active_zone_of_v);
-        border_wt_series.push(w_int);
         calibrated_series.push(rural_valid);
         urban_series.push(urban_valid);
         zone_targets_series.push(zone_targets_by_id);
@@ -617,25 +454,14 @@
         let cal_arr = calibrated_series[t];
         let out_png = PNG.sync.read(fs.readFileSync(read_path));
         let out_dv = new DataView(out_png.data.buffer, out_png.data.byteOffset, out_png.data.byteLength);
+        let pinhole_touched_zones = new Set();
         let smoothed_r = new Float32Array(n_valid);
         let total_pop = 0;
-        let u_arr = urban_series[t];
-        let w_int = border_wt_series[t];
         let z_targets = zone_targets_series[t];
-        let t_w = (ccf_cfg && yr >= ccf_cfg.start_year && yr <= ccf_cfg.end_year && Number.isFinite(ccf_cfg.temporal_log_Laplacian_weight)) ? Number(ccf_cfg.temporal_log_Laplacian_weight) : temp_weight;
 
-        if (is_ghsl_era) {
-          smoothed_r.set(cal_arr);
-        } else {
-          for (let i = 0; i < n_valid; i++) {
-            if (cal_arr[i] > 0) {
-              let prev_v = (t > 0 && calibrated_series[t - 1][i] > 0) ? calibrated_series[t - 1][i] : cal_arr[i];
-              let next_v = (t + 1 < hyde_years.length && hyde_years[t + 1] < 1975 && calibrated_series[t + 1][i] > 0) ? calibrated_series[t + 1][i] : cal_arr[i];
-
-              smoothed_r[i] = Math.max(1e-4, Math.exp((1 - t_w)*Math.log(cal_arr[i]) + 0.5*t_w*(Math.log(prev_v) + Math.log(next_v))));
-            }
-          }
-          //Fill isolated inland zero pinholes in 2 passes prior to zone conservation
+        smoothed_r.set(cal_arr);
+        if (!is_ghsl_era) {
+          //Fill isolated inland zero pinholes in 2 passes prior to exact uniform scanline zone conservation
           for (let ph_pass = 0; ph_pass < 2; ph_pass++) {
             let ph_updates = [];
 
@@ -669,9 +495,16 @@
               else if (cnt4 >= 4 && context.fallback_hab_mask && context.fallback_hab_mask[g] === 1)
                 ph_updates.push([i, 0.85*(acc4/cnt4)]);
             }
-            for (let p = 0; p < ph_updates.length; p++) smoothed_r[ph_updates[p][0]] = ph_updates[p][1];
+            for (let p = 0; p < ph_updates.length; p++) {
+              let p_v = ph_updates[p][0];
+              let p_z = active_zones[p_v];
+
+              smoothed_r[p_v] = ph_updates[p][1];
+              if (p_z >= 0) pinhole_touched_zones.add(p_z);
+            }
           }
-          this.conserveZoneTargetsInteriorPinned(smoothed_r, active_zones, w_int, z_targets);
+          if (pinhole_touched_zones.size > 0)
+            this.conserveZoneTargetsUniformScanline(smoothed_r, active_zones, z_targets, pinhole_touched_zones);
         }
 
         for (let i = 0; i < n_valid; i++) {
@@ -695,6 +528,17 @@
           this.applyOneSidedSeamBlend(context, out_png.data, out_dv, options);
         fs.writeFileSync(out_png_path, PNG.sync.write(out_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
         year_summaries[yr] = { combined: Math.round(total_pop) };
+      }
+
+      if (
+        global.ViscountSubadminScaler &&
+        typeof global.ViscountSubadminScaler.F_writeMassConservationAudit === "function" &&
+        Object.keys(subadmin_year_stats).length > 0
+      ) {
+        global.ViscountSubadminScaler.F_writeMassConservationAudit(
+          global.ViscountSubadminScaler.resolveProjectDirFromContext(context),
+          subadmin_year_stats
+        );
       }
 
       //Return statement
@@ -797,6 +641,56 @@
 
       //Return statement
       return w_int;
+    }
+
+
+    /**
+     * Uniformly re-normalises specified zones (e.g. after isolated pinhole infill) using discrete scanline scaling
+     * without interior/border bias.
+     * @alias ViscountSubstrataMosaic.conserveZoneTargetsUniformScanline
+     *
+     * @param {Float32Array} arg0_field
+     * @param {Int32Array} arg1_active_zones
+     * @param {Array<Object>} arg2_zone_targets
+     * @param {Set<number>|null} [arg3_touched_zones]
+     */
+    static conserveZoneTargetsUniformScanline (arg0_field, arg1_active_zones, arg2_zone_targets, arg3_touched_zones) {
+      //Convert from parameters
+      let active_zones = arg1_active_zones;
+      let field = arg0_field;
+      let touched_zones = arg3_touched_zones || null;
+      let z_targets = arg2_zone_targets;
+
+      //Guard clauses
+      if (!field || !active_zones || !Array.isArray(z_targets) || z_targets.length === 0) return;
+
+      //Declare local instance variables
+      let curr_sums = new Float64Array(z_targets.length);
+      let scalars = new Float64Array(z_targets.length).fill(1.0);
+
+      //Function body
+      for (let i = 0; i < field.length; i++) {
+        let zid = active_zones[i];
+
+        if (zid < 0 || field[i] <= 0) continue;
+        if (touched_zones && !touched_zones.has(zid)) continue;
+        curr_sums[zid] += field[i];
+      }
+      for (let z = 0; z < z_targets.length; z++) {
+        if (touched_zones && !touched_zones.has(z)) continue;
+        let tgt = z_targets[z] ? Number(z_targets[z].rural_target_pop) : -1;
+
+        if (tgt > 0 && curr_sums[z] > 1e-6)
+          scalars[z] = tgt/curr_sums[z];
+      }
+      for (let i = 0; i < field.length; i++) {
+        let zid = active_zones[i];
+
+        if (zid < 0 || field[i] <= 0) continue;
+        if (touched_zones && !touched_zones.has(zid)) continue;
+        if (scalars[zid] !== 1.0)
+          field[i] = Math.max(1e-4, field[i]*scalars[zid]);
+      }
     }
 
 

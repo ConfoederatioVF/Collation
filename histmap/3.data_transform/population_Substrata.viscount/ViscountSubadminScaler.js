@@ -194,6 +194,7 @@
       let grid_h = Number(context.height) || 2160;
       let grid_w = Number(context.width) || 4320;
       let is_ghsl_era = Boolean(options.is_ghsl_era !== undefined ? options.is_ghsl_era : (year >= 1975));
+      let max_unit_rel_err = 0;
       let orig_len = Array.isArray(zone_targets_by_id) ? zone_targets_by_id.length : 0;
       let claimed_count = new Int32Array(orig_len);
       let rem_sum = new Float64Array(orig_len);
@@ -201,6 +202,8 @@
       let sum_chapter_cov = 0;
       let sum_project_total = 0;
       let sum_sub_raw = 0;
+      let total_actual_pop = 0;
+      let total_target_pop = 0;
       let unit_recs = [];
 
       if (year < 1800) {
@@ -229,7 +232,7 @@
         let base_sum = 0;
         let curr_sum = 0;
         let f_counts = null;
-        let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_/i.test(String(u.source || "")));
+        let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(String(u.source || "")));
         let settled_sum = 0;
 
         if (is_settler_census && final_snap) f_counts = new Map();
@@ -333,7 +336,7 @@
           for (let i = 0; i < dom_v.length; i++) {
             let v_idx = dom_v[i];
             if (rural_valid[v_idx] > 0) {
-              rural_valid[v_idx] = Math.max(1e-4, rural_valid[v_idx]*scalar);
+              rural_valid[v_idx] = Math.max(1e-8, rural_valid[v_idx]*scalar);
               if (touched) touched[v_idx] = 1;
             }
           }
@@ -348,10 +351,27 @@
           if (seed_v.length === 0) seed_v = dom_v;
           let per_px = rural_target_pop/seed_v.length;
           for (let i = 0; i < seed_v.length; i++) {
-            rural_valid[seed_v[i]] = Math.max(1e-4, per_px);
+            rural_valid[seed_v[i]] = Math.max(1e-8, per_px);
             if (options.base_rural) options.base_rural[seed_v[i]] = rural_valid[seed_v[i]];
             if (touched) touched[seed_v[i]] = 1;
           }
+        }
+        let eff_target = (target_pop === 0) ? 0 :
+          ((curr_sum > 0 && rural_target_pop > 0) ? rural_target_pop : ((curr_sum === 0 && rural_target_pop > 0) ? rural_target_pop : 0));
+
+        if (target_pop === 0 || (curr_sum > 0 && rural_target_pop > 0) || (curr_sum === 0 && rural_target_pop > 0)) {
+          let unit_actual = 0;
+
+          for (let i = 0; i < dom_v.length; i++) {
+            let v_idx = dom_v[i];
+
+            if (rural_valid[v_idx] > 0) unit_actual += rural_valid[v_idx];
+          }
+          let u_err = Math.abs(unit_actual - eff_target)/Math.max(1.0, eff_target);
+
+          if (u_err > max_unit_rel_err) max_unit_rel_err = u_err;
+          total_actual_pop += unit_actual;
+          total_target_pop += eff_target;
         }
         scaled_units++;
       }
@@ -373,7 +393,13 @@
       }
 
       //Return statement
-      return { applied: scaled_units > 0, scaled_units: scaled_units };
+      return {
+        applied: scaled_units > 0,
+        max_unit_rel_err: max_unit_rel_err,
+        scaled_units: scaled_units,
+        total_actual_pop: total_actual_pop,
+        total_target_pop: total_target_pop
+      };
     }
 
     /**
@@ -576,6 +602,80 @@
 
       //Return statement
       return { errors: errors, linked_entities: linked_entities };
+    }
+
+    /**
+     * Step F: Writes discrete scanline Stage A sub-administrative mass-conservation audit JSONs
+     * to `_shared/subadmin_hgis/subadmin_mass_conservation_audit.json` and mirrors into any existing
+     * domain `config/subadmin_mass_conservation_audit.json`.
+     * @alias ViscountSubadminScaler.F_writeMassConservationAudit
+     *
+     * @param {string} arg0_project_dir
+     * @param {Object} arg1_year_stats
+     *
+     * @returns {Object|null}
+     */
+    static F_writeMassConservationAudit (arg0_project_dir, arg1_year_stats) {
+      //Convert from parameters
+      let project_dir = String(arg0_project_dir || "");
+      let year_stats = (arg1_year_stats && typeof arg1_year_stats === "object") ? arg1_year_stats : {};
+
+      //Declare local instance variables
+      let hgis_dir = path.join(project_dir, "_shared/subadmin_hgis");
+      let shared_dir = path.join(project_dir, "_shared");
+      let yr_keys = Object.keys(year_stats).map(Number).filter(Number.isFinite).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
+      //Guard clauses
+      if (!project_dir || !fs.existsSync(hgis_dir) || yr_keys.length === 0) return null;
+
+      //Function body
+      let sample_years = {};
+      let worst_unit_rel_err = 0;
+
+      for (let i = 0; i < yr_keys.length; i++) {
+        let yr = yr_keys[i];
+        let st = year_stats[yr];
+        if (!st) continue;
+        let u_err = Number(st.max_unit_rel_err) || 0;
+
+        if (u_err > worst_unit_rel_err) worst_unit_rel_err = u_err;
+        if (yr % 100 === 0 || yr === 1750 || yr === 1790 || yr === 1820 || yr === 1850 || yr === 1955 || yr === 1970 || yr === 1980 || yr === 2020) {
+          sample_years[String(yr)] = {
+            active_units: Number(st.scaled_units) || 0,
+            max_unit_rel_err: Number(u_err.toExponential(3)),
+            total_actual_pop: Math.round(Number(st.total_actual_pop) || 0),
+            total_target_pop: Math.round(Number(st.total_target_pop) || 0)
+          };
+        }
+      }
+
+      let audit_out = {
+        generated_at_gmt0: new Date().toISOString(),
+        mass_conservation_passed: (worst_unit_rel_err <= 1e-4),
+        sample_years: sample_years,
+        scaling_mode: "discrete_scanline",
+        worst_unit_rel_err: Number(worst_unit_rel_err.toExponential(3)),
+        years_scaled: yr_keys.length
+      };
+      let json_str = JSON.stringify(audit_out, null, 2);
+
+      fs.writeFileSync(path.join(hgis_dir, "subadmin_mass_conservation_audit.json"), json_str);
+      if (fs.existsSync(shared_dir)) {
+        let subdirs = fs.readdirSync(shared_dir);
+
+        for (let i = 0; i < subdirs.length; i++) {
+          let d_name = subdirs[i];
+
+          if (!d_name.startsWith("sites_")) continue;
+          let cand_audit = path.join(shared_dir, d_name, "config/subadmin_mass_conservation_audit.json");
+
+          if (fs.existsSync(cand_audit))
+            fs.writeFileSync(cand_audit, json_str);
+        }
+      }
+
+      //Return statement
+      return audit_out;
     }
 
     /**

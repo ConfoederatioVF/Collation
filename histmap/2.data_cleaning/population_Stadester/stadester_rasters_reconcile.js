@@ -1507,8 +1507,6 @@
       let mid = mask_ids[i];
       bg_sc_grid[i] = (mid >= 0 && mid < num_masks) ? sc_bg_arr[mid] : fb_sc.sc_bg;
     }
-    let smooth_bg_sc = population_Stadester_rasters.smoothRuralLogScalarField(sub_f32, bg_sc_grid);
-
     let cfg = global.population_Stadester_config;
     let min_urban_pop = (params.min_urban_raster_population !== undefined) ?
       Number(params.min_urban_raster_population) :
@@ -1535,7 +1533,7 @@
 
       let bg = (s > u + su) ? (s - u - su) : 0;
       let mid = mask_ids[i];
-      let sc_b = smooth_bg_sc[i];
+      let sc_b = bg_sc_grid[i];
       let sc_s = (mid >= 0 && mid < num_masks) ? sc_sub_arr[mid] : fb_sc.sc_sub;
       let sc_u = (mid >= 0 && mid < num_masks) ? sc_u5_arr[mid] : fb_sc.sc_u5;
 
@@ -1890,13 +1888,11 @@
       let m = pixel_to_mask ? pixel_to_mask[i] : null;
       fb_bg_sc_grid[i] = (m && mask_scalar[m] !== undefined) ? mask_scalar[m].sc_bg : fb_sc.sc_bg;
     }
-    let smooth_fb_bg = population_Stadester_rasters.smoothRuralLogScalarField(sub_f32, fb_bg_sc_grid);
-
-    //Pass 2: Apply three-tier scalars cleanly preserving rural + sub-5k + urban mass
+    //Pass 2: Apply three-tier discrete scanline scalars cleanly preserving rural + sub-5k + urban mass
     for (let i = 0; i < total_pixels; i++) {
       let m = pixel_to_mask ? pixel_to_mask[i] : null;
       let sc = (m && mask_scalar[m] !== undefined) ? mask_scalar[m] : fb_sc;
-      let r = raw_rural_data[i]*sc.sc_sub + raw_urban_data[i]*smooth_fb_bg[i];
+      let r = raw_rural_data[i]*sc.sc_sub + raw_urban_data[i]*fb_bg_sc_grid[i];
       let u = u5_f32[i]*sc.sc_u5;
 
       if (u > 0 && u < 0.01) {

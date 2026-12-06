@@ -3,7 +3,6 @@ let child_process = require("child_process");
 let fs = require("fs");
 let path = require("path");
 let { PNG } = require("pngjs");
-let { AustralSubadminDasymetric } = require(path.join(__dirname, "AustralSubadminDasymetric.js"));
 let { AustralTemporalAndWaterMask } = require(path.join(__dirname, "AustralTemporalAndWaterMask.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
@@ -281,7 +280,52 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
 
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
-      let subadmin_meta = AustralSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
+      //Enforce pre-settlement arrival chronology and Hollinger water masking without Tobler/subadmin blurring
+      {
+        let pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
+
+        if (fs.existsSync(pop_dir)) {
+          let n_valid = mask_data.valid_cell_count;
+          let pop_files = fs.readdirSync(pop_dir)
+            .filter(function (arg0_f) { return /^popc_-?\d+\.png$/.test(arg0_f); })
+            .sort();
+          let valid_indices = mask_data.valid_indices;
+
+          for (let f = 0; f < pop_files.length; f++) {
+            let m_yr = pop_files[f].match(/^popc_(-?\d+)\.png$/);
+
+            if (!m_yr) continue;
+            let yr = parseInt(m_yr[1], 10);
+            let pop_path = path.join(pop_dir, pop_files[f]);
+            let png = PNG.sync.read(fs.readFileSync(pop_path));
+            let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
+            let arr = new Float32Array(n_valid);
+
+            for (let v = 0; v < n_valid; v++) {
+              let p4 = valid_indices[v]*4;
+
+              if ((png.data[p4] | png.data[p4 + 1] | png.data[p4 + 2] | png.data[p4 + 3]) === 0) continue;
+              let val = dv.getFloat32(p4, false);
+
+              if (Number.isFinite(val) && val > 0) arr[v] = val;
+            }
+            AustralTemporalAndWaterMask.applyMaskToField(mask_data, arr, yr, {
+              arrival_years: arrival_years,
+              hollinger_cache: hollinger_cache,
+              project_root: this.PROJECT_ROOT
+            });
+            for (let v = 0; v < n_valid; v++) {
+              let p4 = valid_indices[v]*4;
+
+              if (arr[v] > 0) dv.setFloat32(p4, Math.max(1e-5, arr[v]), false);
+              else dv.setUint32(p4, 0, false);
+            }
+            fs.writeFileSync(pop_path, PNG.sync.write(png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
+          }
+          hollinger_cache.clear();
+        }
+      }
+      let subadmin_meta = { deferred_to_stage_a: true, scaling_mode: "discrete_scanline" };
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
       let extra_diag = this.computeExtraDiagnostics(surface);
 
@@ -341,8 +385,7 @@ if (require.main === module) {
     elapsed_seconds: res.elapsed_seconds,
     extra_diag: res.extra_diag,
     generated_years: res.raster_meta.generated_years,
-    subadmin_worst_unit_err: res.subadmin_meta.worst_unit_rel_err,
-    subadmin_years_scaled: res.subadmin_meta.years_scaled,
+    subadmin_meta: res.subadmin_meta,
     tau1_dimensionless: res.diag.tau1_dimensionless,
     tau2_dimensionless: res.diag.tau2_dimensionless,
     valid_cells: res.diag.valid_cells,
