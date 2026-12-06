@@ -1193,7 +1193,9 @@
       sc_bg = (denom > 0) ? rem/denom : 0;
       sc_u5 = (denom > 0) ? (u5_w*rem)/denom : 0;
     } else {
-      let bg_keep = Math.min(0.15*target_s, 0.35*bg_sum);
+      let bg_cap = (sub_sum > 1.2*target_s) ? 0.05 :
+        ((sub_sum > target_s) ? (0.15 - 0.10*((sub_sum - target_s)/(0.2*target_s))) : 0.15);
+      let bg_keep = Math.min(bg_cap*target_s, 0.35*bg_sum);
       sc_bg = (bg_sum > 0) ? bg_keep/bg_sum : 0;
       let rem_s = target_s - bg_keep;
       if (u5_sum > 0) {

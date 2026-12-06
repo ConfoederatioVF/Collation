@@ -268,20 +268,43 @@
           }
         }
         let base_rural = Float32Array.from(rural_valid);
+        let sub_res = null;
+        if (global.ViscountSubadminScaler) {
+          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+            context,
+            yr,
+            rural_valid,
+            urban_valid,
+            active_zone_of_v,
+            touched,
+            zone_targets_by_id,
+            { base_rural: base_rural, ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: is_ghsl_era }
+          );
+          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
+            subadmin_year_stats[yr] = sub_res;
+        }
+
+        //Bottom-up hierarchy: higher-level chapter/national masks scale ON TOP of subadmin-scaled rural_valid
+        let pre_higher_rural = Float32Array.from(rural_valid);
+        let sub_orig_len = zone_targets_by_id.length;
+        let sub_init_cnt = new Int32Array(sub_orig_len);
+        if (sub_orig_len > 0) {
+          for (let v = 0; v < n_valid; v++) {
+            let sz = active_zone_of_v[v];
+            if (sz >= 0 && sz < sub_orig_len) sub_init_cnt[sz]++;
+          }
+        }
         let target_groups = [
           context.macro_entry ? [context.macro_entry] : [],
           context.specialist_entries || [],
           context.national_epoch_entries || []
         ];
-        let touched = new Uint8Array(n_valid);
-        let active_zone_of_v = new Int32Array(n_valid).fill(-1);
-        let ccf_active = Boolean(ccf_cfg && ccf_cls && yr >= ccf_cfg.start_year && yr <= ccf_cfg.end_year);
-        let county_mask = ccf_active ? ccf_cls.D_loadMosaicCountyMaskForYear(context, yr, ccf_cfg) : null;
+        let ccf_cls_cached = ccf_active ? ccf_cls : null;
         let cand_list = [];
+        let hi_cand_of_v = new Int32Array(n_valid).fill(-1);
         let zero_urban = need_urban ? new Float32Array(n_valid) : urban_valid;
-        let zone_targets_by_id = [];
 
-        //Pass 1: Stamp final zone ownership so partially superseded earlier-epoch polygons are known
+        //Pass 1: Stamp higher-level zone ownership separately so non-covered/sliver pixels retain subadmin ownership
         for (let g = 0; g < target_groups.length; g++) {
           let group = target_groups[g];
           for (let x = 0; x < group.length; x++) {
@@ -302,9 +325,9 @@
               for (let a = 0; a < zone.pixels.length; a++) {
                 let v_idx = context.pixel_to_valid[zone.pixels[a]];
                 if (v_idx >= 0) {
-                  active_zone_of_v[v_idx] = cand_id;
+                  hi_cand_of_v[v_idx] = cand_id;
                   orig_v++;
-                  if (base_rural[v_idx] > 0) orig_base_sum += base_rural[v_idx];
+                  if (pre_higher_rural[v_idx] > 0) orig_base_sum += pre_higher_rural[v_idx];
                 }
               }
               cand_list.push({
@@ -318,15 +341,15 @@
           }
         }
 
-        //Pass 2: Count surviving pixels per candidate, drop <10% boundary slivers, prorate partial polygons, and calibrate popc directly
+        //Pass 2: Count surviving pixels per higher-level candidate, drop <10% slivers, and scale pre_higher_rural
         let kept_base_sum = new Float64Array(cand_list.length);
         let kept_pixels_by_cand = new Array(cand_list.length);
         for (let c = 0; c < cand_list.length; c++) kept_pixels_by_cand[c] = [];
         for (let v = 0; v < n_valid; v++) {
-          let cid = active_zone_of_v[v];
+          let cid = hi_cand_of_v[v];
           if (cid >= 0) {
             kept_pixels_by_cand[cid].push(context.valid_indices[v]);
-            if (base_rural[v] > 0) kept_base_sum[cid] += base_rural[v];
+            if (pre_higher_rural[v] > 0) kept_base_sum[cid] += pre_higher_rural[v];
           }
         }
 
@@ -338,7 +361,7 @@
           if (kp.length/cand.orig_v < 0.10) {
             for (let a = 0; a < kp.length; a++) {
               let v_idx = context.pixel_to_valid[kp[a]];
-              if (v_idx >= 0) active_zone_of_v[v_idx] = -1;
+              if (v_idx >= 0) hi_cand_of_v[v_idx] = -1;
             }
             continue;
           }
@@ -347,11 +370,11 @@
             ((cand.orig_base_sum > 0) ? (kept_base_sum[c]/cand.orig_base_sum) : (kp.length/cand.orig_v));
           let target_pop = cand.target_pop*surv_frac;
           let z_id = zone_targets_by_id.length;
-          let ccf_res = county_mask ? ccf_cls.E_calibrateZoneWithCountyFrontier(
+          let ccf_res = county_mask && ccf_cls_cached ? ccf_cls_cached.E_calibrateZoneWithCountyFrontier(
             context,
             { ...cand.zone, pixels: kp },
             county_mask,
-            base_rural,
+            pre_higher_rural,
             zero_urban,
             rural_valid,
             touched,
@@ -367,7 +390,7 @@
             let v_idx = context.pixel_to_valid[kp[a]];
             if (v_idx >= 0) {
               active_zone_of_v[v_idx] = z_id;
-              if (base_rural[v_idx] > 0) curr_sum += base_rural[v_idx];
+              if (pre_higher_rural[v_idx] > 0) curr_sum += pre_higher_rural[v_idx];
             }
           }
 
@@ -379,8 +402,8 @@
             let scalar = rural_target_pop/curr_sum;
             for (let a = 0; a < kp.length; a++) {
               let v_idx = context.pixel_to_valid[kp[a]];
-              if (v_idx >= 0 && base_rural[v_idx] > 0) {
-                rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx]*scalar);
+              if (v_idx >= 0 && pre_higher_rural[v_idx] > 0) {
+                rural_valid[v_idx] = Math.max(1e-8, pre_higher_rural[v_idx]*scalar);
                 touched[v_idx] = 1;
               }
             }
@@ -402,8 +425,7 @@
               for (let a = 0; a < target_px.length; a++) {
                 let v_idx = context.pixel_to_valid[target_px[a]];
                 if (v_idx >= 0) {
-                  rural_valid[v_idx] = Math.max(1e-4, per_px);
-                  base_rural[v_idx] = rural_valid[v_idx];
+                  rural_valid[v_idx] = Math.max(1e-8, per_px);
                   touched[v_idx] = 1;
                 }
               }
@@ -418,20 +440,25 @@
             }
           }
         }
-        let sub_res = null;
-        if (global.ViscountSubadminScaler) {
-          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
-            context,
-            yr,
-            rural_valid,
-            urban_valid,
-            active_zone_of_v,
-            touched,
-            zone_targets_by_id,
-            { base_rural: base_rural, ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: is_ghsl_era }
-          );
-          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
-            subadmin_year_stats[yr] = sub_res;
+        if (sub_orig_len > 0) {
+          let sub_rem_cnt = new Int32Array(sub_orig_len);
+          let sub_rem_sum = new Float64Array(sub_orig_len);
+
+          for (let v = 0; v < n_valid; v++) {
+            let sz = active_zone_of_v[v];
+            if (sz >= 0 && sz < sub_orig_len) {
+              sub_rem_cnt[sz]++;
+              if (rural_valid[v] > 0) sub_rem_sum[sz] += rural_valid[v];
+            }
+          }
+          for (let sz = 0; sz < sub_orig_len; sz++) {
+            if (sub_rem_cnt[sz] > 0 && sub_rem_cnt[sz] < sub_init_cnt[sz]) {
+              let zt = zone_targets_by_id[sz];
+              if (!zt) continue;
+              zt.rural_target_pop = (sub_rem_sum[sz] > 0) ? sub_rem_sum[sz] : -1;
+              zt.target_pop = zt.rural_target_pop;
+            }
+          }
         }
 
         //Discrete scanline areal scaling preserves 100% of within-unit spatial texture and 0-px boundary fidelity
@@ -689,7 +716,7 @@
         if (zid < 0 || field[i] <= 0) continue;
         if (touched_zones && !touched_zones.has(zid)) continue;
         if (scalars[zid] !== 1.0)
-          field[i] = Math.max(1e-4, field[i]*scalars[zid]);
+          field[i] = Math.max(1e-8, field[i]*scalars[zid]);
       }
     }
 

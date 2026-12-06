@@ -876,7 +876,7 @@
 
           active_zone_of_v[v_idx] = z_id;
           if (base_rural[v_idx] > 0) {
-            rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx]);
+            rural_valid[v_idx] = Math.max(1e-8, base_rural[v_idx]);
             touched[v_idx] = 1;
           }
         }
@@ -953,15 +953,15 @@
               let add_s = (w_conc_sum > 0 && core_rur_target > core_rur_sum) ?
                 (core_rur_target - core_rur_sum)*(Math.pow(base_rural[v_idx], 1.15)/w_conc_sum) : 0;
 
-              rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx] + add_s);
+              rural_valid[v_idx] = Math.max(1e-8, base_rural[v_idx] + add_s);
             } else {
-              rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx]*scalar);
+              rural_valid[v_idx] = Math.max(1e-8, base_rural[v_idx]*scalar);
             }
             touched[v_idx] = 1;
           }
         } else {
           if (base_rural[v_idx] > 0) {
-            rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx]);
+            rural_valid[v_idx] = Math.max(1e-8, base_rural[v_idx]);
             touched[v_idx] = 1;
           }
         }

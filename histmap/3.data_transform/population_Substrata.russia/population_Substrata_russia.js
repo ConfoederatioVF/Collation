@@ -452,7 +452,7 @@
         if (year <= 1900) {
           //Apply Priority 1+2 discrete scanline multipliers directly before Priority 3
           for (let i = 0; i < n_valid; i++)
-            calibrated[i] = (calibrated[i] > 0 && has_mult[i]) ? Math.max(1e-4, calibrated[i]*Math.exp(log_mult[i])) : calibrated[i];
+            calibrated[i] = (calibrated[i] > 0 && has_mult[i]) ? Math.max(1e-8, calibrated[i]*Math.exp(log_mult[i])) : calibrated[i];
           log_mult.fill(0);
           has_mult.fill(0);
           active_zone_of_v.fill(-1);
@@ -528,7 +528,7 @@
 
       for (let i = 0; i < n_valid; i++) {
         if (base_cal[i] > 0)
-          calibrated[i] = has_mult[i] ? Math.max(1e-4, base_cal[i]*Math.exp(log_mult[i])) : base_cal[i];
+          calibrated[i] = has_mult[i] ? Math.max(1e-8, base_cal[i]*Math.exp(log_mult[i])) : base_cal[i];
         else
           calibrated[i] = 0;
       }
@@ -575,7 +575,7 @@
             if (jnt_w > 0 && own_w > 0 && seam_copy[i] > 0) {
               let blend_w = 0.75*(1 - (cd - 1)/6.0);
               let delta_log = Math.max(-0.85, Math.min(0.85, (jnt_sum/jnt_w) - (own_sum/own_w)));
-              calibrated[i] = Math.max(1e-4, seam_copy[i]*Math.exp(blend_w*delta_log));
+              calibrated[i] = Math.max(1e-8, seam_copy[i]*Math.exp(blend_w*delta_log));
             }
           }
         }
@@ -855,20 +855,31 @@
         let yr = hyde_years[i];
         let urban_valid = (yr >= 1975) ? new Float32Array(n_valid) : this.loadUrbanValidForYear(context, yr);
         let mosaic_valid = this.B_mosaicKrigedSubstrataForYear(context, yr, urban_valid);
-        let cal_obj = this.C_computeCalibratedFieldForYear(context, mosaic_valid, yr, urban_valid);
-        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {
+        let sub_az = new Int32Array(n_valid).fill(-1);
+        let sub_zt = [];
+        if (global.ViscountSubadminScaler && mosaic_valid) {
           let sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
             context,
             yr,
-            cal_obj.calibrated_rural,
+            mosaic_valid,
             urban_valid,
-            cal_obj.active_zone_of_v,
+            sub_az,
             null,
-            cal_obj.zone_targets,
-            { base_rural: cal_obj.calibrated_rural, is_ghsl_era: yr >= 1975 }
+            sub_zt,
+            { base_rural: Float32Array.from(mosaic_valid), is_ghsl_era: yr >= 1975 }
           );
           if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
             subadmin_year_stats[yr] = sub_res;
+        }
+        let cal_obj = this.C_computeCalibratedFieldForYear(context, mosaic_valid, yr, urban_valid);
+        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural && sub_zt.length > 0) {
+          global.ViscountSubadminScaler.G_mergeResidualSubadminZones(
+            cal_obj.active_zone_of_v,
+            cal_obj.zone_targets,
+            cal_obj.calibrated_rural,
+            sub_az,
+            sub_zt
+          );
         }
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);

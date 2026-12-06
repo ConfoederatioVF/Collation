@@ -654,6 +654,7 @@
         mass_conservation_passed: (worst_unit_rel_err <= 1e-4),
         sample_years: sample_years,
         scaling_mode: "discrete_scanline",
+        scaling_order: "bottom_up_subadmin_then_higher",
         worst_unit_rel_err: Number(worst_unit_rel_err.toExponential(3)),
         years_scaled: yr_keys.length
       };
@@ -676,6 +677,79 @@
 
       //Return statement
       return audit_out;
+    }
+
+    /**
+     * Merges uncovered sub-administrative zone ownership (`sub_az[v] >= 0`) into a higher-level
+     * `active_zone_of_v` / `zone_targets` pair after bottom-up delegate calibration, recalculating
+     * remaining pixel targets whenever a higher-level mask partially overlaps a sub-admin unit.
+     * @alias ViscountSubadminScaler.G_mergeResidualSubadminZones
+     *
+     * @param {Int32Array} arg0_active_zone_of_v
+     * @param {Array<Object>} arg1_zone_targets
+     * @param {Float32Array} arg2_calibrated
+     * @param {Int32Array} arg3_sub_az
+     * @param {Array<Object>} arg4_sub_zt
+     *
+     * @returns {number} Count of merged residual subadmin zones
+     */
+    static G_mergeResidualSubadminZones (arg0_active_zone_of_v, arg1_zone_targets, arg2_calibrated, arg3_sub_az, arg4_sub_zt) {
+      //Convert from parameters
+      let active_zone_of_v = arg0_active_zone_of_v;
+      let calibrated = arg2_calibrated;
+      let sub_az = arg3_sub_az;
+      let sub_zt = arg4_sub_zt;
+      let zone_targets = arg1_zone_targets;
+
+      //Guard clauses
+      if (!active_zone_of_v || !Array.isArray(zone_targets) || !calibrated || !sub_az || !Array.isArray(sub_zt) || sub_zt.length === 0)
+        return 0;
+
+      //Declare local instance variables
+      let n_sub = sub_zt.length;
+      let n_valid = Math.min(active_zone_of_v.length, sub_az.length, calibrated.length);
+      let remap = new Int32Array(n_sub).fill(-1);
+      let sub_init_cnt = new Int32Array(n_sub);
+      let sub_rem_cnt = new Int32Array(n_sub);
+      let sub_rem_sum = new Float64Array(n_sub);
+
+      //Function body
+      for (let v = 0; v < n_valid; v++) {
+        let sz = sub_az[v];
+        if (sz < 0 || sz >= n_sub) continue;
+        sub_init_cnt[sz]++;
+        if (active_zone_of_v[v] < 0) {
+          sub_rem_cnt[sz]++;
+          if (calibrated[v] > 0) sub_rem_sum[sz] += calibrated[v];
+        }
+      }
+
+      let merged_cnt = 0;
+      for (let sz = 0; sz < n_sub; sz++) {
+        if (sub_rem_cnt[sz] === 0) continue;
+        let orig = sub_zt[sz];
+        if (!orig) continue;
+        let cloned = { ...orig };
+        if (sub_rem_cnt[sz] < sub_init_cnt[sz]) {
+          cloned.rural_target_pop = (sub_rem_sum[sz] > 0) ? sub_rem_sum[sz] : -1;
+          cloned.target_pop = cloned.rural_target_pop;
+        }
+        remap[sz] = zone_targets.length;
+        zone_targets.push(cloned);
+        merged_cnt++;
+      }
+
+      if (merged_cnt > 0) {
+        for (let v = 0; v < n_valid; v++) {
+          if (active_zone_of_v[v] >= 0) continue;
+          let sz = sub_az[v];
+          if (sz >= 0 && sz < n_sub && remap[sz] >= 0)
+            active_zone_of_v[v] = remap[sz];
+        }
+      }
+
+      //Return statement
+      return merged_cnt;
     }
 
     /**
