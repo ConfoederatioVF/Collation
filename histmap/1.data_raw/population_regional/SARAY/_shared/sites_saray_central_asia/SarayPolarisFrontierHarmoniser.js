@@ -25,10 +25,10 @@ let { PNG } = global.pngjs || require("pngjs");
    */
   global.SarayPolarisFrontierHarmoniser = class {
     static DEFAULT_BORDER_ARC_SMOOTH_PASSES = 1;
-    static DEFAULT_SCREENING_LENGTH_PX = 44.0;
+    static DEFAULT_SCREENING_LENGTH_PX = 18.0;
     static DEFAULT_SOUTH_LAT_CUT = 44.5;
-    static DEFAULT_TAPER_END_YEAR = 1920;
-    static DEFAULT_TAPER_START_YEAR = 1870;
+    static DEFAULT_TAPER_END_YEAR = 1926;
+    static DEFAULT_TAPER_START_YEAR = 1910;
 
     /**
      * Step A: Loads canonical POLARIS and SARAY areal-mask contexts (read-only) and precomputes
@@ -436,7 +436,7 @@ let { PNG } = global.pngjs || require("pngjs");
         Math.max(3, sar_ctx.manifest.smoothing.interior_multiplier_blur_passes) : 4;
       let blur_r = (sar_ctx.manifest && sar_ctx.manifest.smoothing && Number.isFinite(sar_ctx.manifest.smoothing.interior_multiplier_blur_radius_px)) ?
         sar_ctx.manifest.smoothing.interior_multiplier_blur_radius_px : 10;
-      let n_fp = Number.isFinite(options.fixed_point_iters) ? Number(options.fixed_point_iters) : 6;
+      let n_fp = Number.isFinite(options.fixed_point_iters) ? Number(options.fixed_point_iters) : 8;
       let orig_zone_sum = new Float64Array(zones.length);
       let u = new Float32Array(n_valid);
       let u_b = new Float32Array(n_valid);
@@ -446,13 +446,13 @@ let { PNG } = global.pngjs || require("pngjs");
       for (let i = 0; i < n_valid; i++) {
         let zid = active_zone_of_v[i];
 
-        if (zid >= 0 && border_zone_set.has(zid) && base_field[i] > 0)
+        if (zid >= 0 && base_field[i] > 0)
           orig_zone_sum[zid] += base_field[i];
       }
 
       let applyModulatedPreservingZoneMass = function (arg0_u_arr) {
-        let res_f = new Float32Array(n_valid);
         let new_zone_sum = new Float64Array(zones.length);
+        let res_f = new Float32Array(n_valid);
 
         for (let i = 0; i < n_valid; i++) {
           if (base_field[i] <= 0) continue;
@@ -461,12 +461,13 @@ let { PNG } = global.pngjs || require("pngjs");
           res_f[i] = v;
           let zid = active_zone_of_v[i];
 
-          if (zid >= 0 && border_zone_set.has(zid)) new_zone_sum[zid] += v;
+          if (zid >= 0)
+            new_zone_sum[zid] += v;
         }
         for (let i = 0; i < n_valid; i++) {
           let zid = active_zone_of_v[i];
 
-          if (zid >= 0 && border_zone_set.has(zid) && res_f[i] > 0 && new_zone_sum[zid] > 0 && orig_zone_sum[zid] > 0)
+          if (zid >= 0 && new_zone_sum[zid] > 0 && orig_zone_sum[zid] > 0)
             res_f[i] *= orig_zone_sum[zid]/new_zone_sum[zid];
         }
         return res_f;
@@ -477,7 +478,7 @@ let { PNG } = global.pngjs || require("pngjs");
 
         //Simulate exact ViscountSubstrataMosaic calibration pipeline for this year
         let sim_cal = this.simulateSarayMosaicCalibration(sar_ctx, trial_base, sar_urban, zones, active_zone_of_v, w_int, blur_r, blur_passes);
-        let step_gain = (fp < 2) ? 0.80 : 0.72;
+        let step_gain = (fp < 2) ? 0.85 : 0.75;
 
         for (let k = 0; k < active_border.length; k++) {
           let vi = active_border[k];
@@ -487,7 +488,7 @@ let { PNG } = global.pngjs || require("pngjs");
           let err = w_yr*(log_p_target[vi] - Math.log(s_val));
           let cand = u_b[vi] + step_gain*err;
 
-          u_b[vi] = Math.max(-3.6, Math.min(2.6, cand));
+          u_b[vi] = Math.max(-5.5, Math.min(5.5, cand));
         }
 
         //1 gentle 1D border-arc smoothing pass removes 1-px raster staircasing while preserving river corridors
@@ -514,8 +515,14 @@ let { PNG } = global.pngjs || require("pngjs");
         });
       }
 
-      //5. Compute final harmonised field (preserving steppe-zone mass in 2.population_rasters) & diagnostics
+      //5. Compute final harmonised field (preserving steppe-zone mass in 2.population_rasters) & effective u for 1.kriged_rasters
       out_field = applyModulatedPreservingZoneMass(u);
+      let eff_u = new Float32Array(n_valid);
+
+      for (let i = 0; i < n_valid; i++) {
+        if (base_field[i] > 1e-9 && out_field[i] > 0)
+          eff_u[i] = Math.log(out_field[i]/base_field[i]);
+      }
 
       let final_sim = this.simulateSarayMosaicCalibration(sar_ctx, out_field, sar_urban, zones, active_zone_of_v, w_int, blur_r, blur_passes);
       let abs_diffs = [];
@@ -545,7 +552,7 @@ let { PNG } = global.pngjs || require("pngjs");
         med_abs_log10: Number(med_abs.toFixed(4)),
         med_signed_log10: Number(med_signed.toFixed(4)),
         p90_abs_log10: Number(p90_abs.toFixed(4)),
-        u_field: u,
+        u_field: eff_u,
         w_yr: Number(w_yr.toFixed(3))
       };
     }
@@ -606,7 +613,10 @@ let { PNG } = global.pngjs || require("pngjs");
             w_yr: res.w_yr
           };
         }
+        if (typeof global.gc === "function" && (i % 5 === 4)) global.gc();
       }
+      ctx = null;
+      if (typeof global.gc === "function") global.gc();
 
       //Transfer converged epoch-matched northern-steppe log-modulation to `surface.fields` (`1.kriged_rasters`)
       let avail_yrs = Array.from(u_by_year.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });

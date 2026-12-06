@@ -127,6 +127,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       };
 
       //Precompute 4-connected valid neighbours for 1-px pycnophylactic multiplier relaxation
+      let la_cache = new Map();
       let n_down = new Int32Array(n_valid).fill(-1);
       let n_left = new Int32Array(n_valid).fill(-1);
       let n_right = new Int32Array(n_valid).fill(-1);
@@ -157,6 +158,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         //cliff-wall softening to eliminate HYDE 3.5 synthetic meridian walls (e.g. -70.12W Atacama)
         //while preserving 100% of normal fluvial/topographic sharpness & exact domain mass.
         if (yr < 1600) {
+          let la_yr = this.loadHollingerLandAreaForYear(mask_data, root_dir, yr, la_cache);
           let pre_path = path.join(pop_dir, pop_files[f]);
           let pre_png = PNG.sync.read(fs.readFileSync(pre_path));
           let pre_dv = new DataView(pre_png.data.buffer, pre_png.data.byteOffset, pre_png.data.byteLength);
@@ -164,6 +166,10 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           let pre_mass = 0;
 
           for (let v = 0; v < n_valid; v++) {
+            if (la_yr && la_yr[v] <= 0) {
+              pre_pop[v] = 0;
+              continue;
+            }
             let pv = this.readPosF32(pre_png.data, pre_dv, valid_indices[v]*4);
 
             pre_pop[v] = pv;
@@ -193,13 +199,22 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
               yr
             );
             for (let v = 0; v < n_valid; v++) {
-              if (pre_pop[v] > 0)
-                pre_dv.setFloat32(valid_indices[v]*4, Math.max(1e-5, pre_pop[v]), false);
+              let p4 = valid_indices[v]*4;
+
+              if (pre_pop[v] > 0 && (!la_yr || la_yr[v] > 0)) {
+                pre_dv.setFloat32(p4, Math.max(1e-5, pre_pop[v]), false);
+              } else {
+                pre_png.data[p4] = 0;
+                pre_png.data[p4 + 1] = 0;
+                pre_png.data[p4 + 2] = 0;
+                pre_png.data[p4 + 3] = 0;
+              }
             }
             fs.writeFileSync(pre_path, PNG.sync.write(pre_png, { colorType: 6, deflateLevel: 6, filterType: 0 }));
           }
           continue;
         }
+        let la_yr = this.loadHollingerLandAreaForYear(mask_data, root_dir, yr, la_cache);
         let snap_yr = this.resolveSnapshotYear(yr, avail_snaps);
         let snap = loadSnapshot(snap_yr);
 
@@ -210,7 +225,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         let base_w = new Float32Array(n_valid);
 
         for (let v = 0; v < n_valid; v++)
-          base_w[v] = this.readPosF32(png.data, dv, valid_indices[v]*4);
+          base_w[v] = (la_yr && la_yr[v] <= 0) ? 0 : this.readPosF32(png.data, dv, valid_indices[v]*4);
 
         //Remove any residual modern sub_iso border step strictly for pre-1945 years before historical scaling
         let sub_iso_v = (surface && surface.bio_covs && surface.bio_covs.sub_iso_valid) ? surface.bio_covs.sub_iso_valid : null;
@@ -234,8 +249,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
-        //1. Screen units for genuine direct census enumerations vs fallback/sliver/anomalous single-year drops
-        let dup_sig_counts = new Map();
+        //1. Screen units for attested scalable census targets (all reliable non-synthetic censuses conserved)
         let unit_active = [];
         let unit_base_sum = new Map();
         let unit_interp_val = new Map();
@@ -245,62 +259,57 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           let u_meta = snap.units_by_id.get(arg1_uid);
 
           if (!u_meta) return;
+          let is_scalable = (
+            snap_yr === yr &&
+            (!global.ViscountSubadminScaler || global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) &&
+            u_meta.population !== null &&
+            u_meta.population !== undefined
+          );
+          let t_val = is_scalable ? Number(u_meta.population) : NaN;
+          let has_valid_target = (is_scalable && Number.isFinite(t_val) && t_val >= 0);
           let b_sum = 0;
 
           for (let k = 0; k < arg0_pxs.length; k++)
             b_sum += base_w[arg0_pxs[k]];
-          if (!(b_sum > 0)) return;
+          if (b_sum <= 0 && has_valid_target && t_val > 0) {
+            let land_pxs = [];
+
+            for (let k = 0; k < arg0_pxs.length; k++) {
+              let pv = arg0_pxs[k];
+
+              if (!la_yr || la_yr[pv] > 0) land_pxs.push(pv);
+            }
+            if (land_pxs.length > 0) {
+              for (let k = 0; k < land_pxs.length; k++) {
+                let pv = land_pxs[k];
+
+                base_w[pv] = la_yr ? la_yr[pv] : 1.0;
+                b_sum += base_w[pv];
+              }
+            }
+          }
+          if (!(b_sum > 0) && !(has_valid_target && t_val === 0)) return;
 
           unit_base_sum.set(arg1_uid, b_sum);
           unit_active.push(arg1_uid);
-
-          if (snap_yr !== yr) return;
-          if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
-          if (u_meta.population === null || u_meta.population === undefined) return;
-          let t_val = Number(u_meta.population);
-
-          if (!Number.isFinite(t_val) || t_val <= 0) return;
-          unit_interp_val.set(arg1_uid, t_val);
-
-          let sig = `${u_meta.country || "X"}|${Math.round(t_val)}`;
-
-          dup_sig_counts.set(sig, (dup_sig_counts.get(sig) || 0) + 1);
+          if (has_valid_target)
+            unit_interp_val.set(arg1_uid, t_val);
         });
 
         if (unit_active.length === 0) continue;
 
-        let country_base_dc = new Map();
-        let country_enum_dc = new Map();
-
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
-          let b_sum = unit_base_sum.get(uid);
-          let t_val = unit_interp_val.get(uid);
 
-          if (!(t_val > 0)) continue;
-          let cc = u_meta.country || "QUIPU";
-          let sig = `${cc}|${Math.round(t_val)}`;
-          let is_dup_national = (t_val > 250000 && (dup_sig_counts.get(sig) || 0) >= 2);
-          let ratio = t_val/Math.max(1.0, b_sum);
-          let is_extreme_outlier = (ratio > 15.0 || ratio < 0.04);
-          let is_tiny_sliver = (u_meta.pixel_count <= 2 && t_val > 250000);
-
-          if (is_dup_national || is_extreme_outlier || is_tiny_sliver) continue;
+          if (!unit_interp_val.has(uid)) continue;
           unit_is_trusted_census.set(uid, true);
-          country_base_dc.set(cc, (country_base_dc.get(cc) || 0) + b_sum);
-          country_enum_dc.set(cc, (country_enum_dc.get(cc) || 0) + t_val);
         }
 
-        //Assign exact mass-conserving targets:
-        //- Census era (1876+): exact direct sub-administrative census mass for trusted census units
-        //- Pre-census colonial/early-republican era (1600..1875): scale trusted sub-admin shares within each country's base_w total
-        let use_exact_census = (yr >= 1876);
+        //Assign exact mass-conserving attested targets directly for every trusted scalable unit
         let unit_target = new Map();
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
           let b_sum = unit_base_sum.get(uid);
 
           if (!unit_is_trusted_census.get(uid)) {
@@ -309,17 +318,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
           let t_raw = unit_interp_val.get(uid);
 
-          if (use_exact_census) {
-            unit_target.set(uid, t_raw);
-          } else {
-            let cc = u_meta.country || "QUIPU";
-            let c_base = country_base_dc.get(cc) || b_sum;
-            let c_enum = country_enum_dc.get(cc) || t_raw;
-            let scaled = t_raw*(c_base/Math.max(1.0, c_enum));
-            let clamped = Math.max(b_sum*0.25, Math.min(b_sum*3.8, scaled));
-
-            unit_target.set(uid, clamped);
-          }
+          unit_target.set(uid, t_raw);
         }
 
         //2. Initialise pycnophylactic dasymetric density field inside every sub-administrative unit
@@ -413,7 +412,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
           let u_meta = snap.units_by_id.get(uid);
-          let cc = u_meta.country || "QUIPU";
+          let cc = u_meta.country || String(u_meta.code || "QUIPU").split("_")[0];
           let pxs = snap.unit_pixels.get(uid);
           let targ = unit_target.get(uid);
           let act = 0;
@@ -439,11 +438,16 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         if (max_c_err > worst_country_err) worst_country_err = max_c_err;
 
         for (let v = 0; v < n_valid; v++) {
-          if (!in_sub[v]) continue;
           let p4 = valid_indices[v]*4;
 
-          if (cur_pop[v] > 0)
+          if (cur_pop[v] > 0 && (!la_yr || la_yr[v] > 0)) {
             dv.setFloat32(p4, Math.max(1e-5, cur_pop[v]), false);
+          } else {
+            png.data[p4] = 0;
+            png.data[p4 + 1] = 0;
+            png.data[p4 + 2] = 0;
+            png.data[p4 + 3] = 0;
+          }
         }
         fs.writeFileSync(pop_path, PNG.sync.write(png, { colorType: 6, deflateLevel: 6, filterType: 0 }));
 
@@ -518,6 +522,91 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
       //Return statement
       return 0;
+    }
+
+
+    /**
+     * Loads and caches Hollinger `land_area_<yr>.png` (km2) mapped onto `mask_data.valid_indices`
+     * so inland water/wetland cells (`land_area <= 0`) are strictly masked prior to disaggregation.
+     * @alias QuipuSubadminDasymetric.loadHollingerLandAreaForYear
+     *
+     * @param {Object} arg0_mask_data
+     * @param {string} arg1_root_dir
+     * @param {number} arg2_year
+     * @param {Map} [arg3_cache]
+     *
+     * @returns {Float32Array|null}
+     */
+    static loadHollingerLandAreaForYear (arg0_mask_data, arg1_root_dir, arg2_year, arg3_cache) {
+      //Convert from parameters
+      let cache = arg3_cache;
+      let mask_data = arg0_mask_data;
+      let root_dir = arg1_root_dir;
+      let yr = Number(arg2_year) || 0;
+
+      //Guard clauses
+      if (!mask_data || !mask_data.valid_indices || !root_dir) return null;
+
+      //Declare local instance variables
+      let rdir = path.join(root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters");
+
+      if (!fs.existsSync(rdir)) return null;
+      if (!this._hollinger_la_years) {
+        let yrs = [];
+        let ents = fs.readdirSync(rdir);
+
+        for (let i = 0; i < ents.length; i++) {
+          let m = ents[i].match(/^land_area_(-?\d+)\.png$/);
+
+          if (m) yrs.push(parseInt(m[1], 10));
+        }
+        yrs.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+        this._hollinger_la_years = yrs;
+      }
+
+      let yrs = this._hollinger_la_years;
+
+      if (!yrs || yrs.length === 0) return null;
+
+      //Function body
+      let best = yrs[0];
+      let best_d = Math.abs(yrs[0] - yr);
+
+      for (let i = 1; i < yrs.length; i++) {
+        let d = Math.abs(yrs[i] - yr);
+
+        if (d < best_d) {
+          best_d = d;
+          best = yrs[i];
+        }
+      }
+      if (cache && cache.has(best)) return cache.get(best);
+
+      let fp = path.join(rdir, `land_area_${best}.png`);
+
+      if (!fs.existsSync(fp)) return null;
+      let png = PNG.sync.read(fs.readFileSync(fp));
+      let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
+      let n_valid = mask_data.valid_cell_count;
+      let out = new Float32Array(n_valid);
+      let valid_indices = mask_data.valid_indices;
+
+      for (let v = 0; v < n_valid; v++) {
+        let val = this.readPosF32(png.data, dv, valid_indices[v]*4);
+
+        if (val > 0) out[v] = val;
+      }
+      if (cache) {
+        if (cache.size >= 8) {
+          let oldest = cache.keys().next().value;
+
+          cache.delete(oldest);
+        }
+        cache.set(best, out);
+      }
+
+      //Return statement
+      return out;
     }
 
 

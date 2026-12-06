@@ -7,6 +7,11 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
     require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js"));
   } catch (e) {}
 }
+if (!global.ViscountHUResidualHelpers && typeof require !== "undefined") {
+  try {
+    require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js"));
+  } catch (e) {}
+}
 
 //Initialise functions
 {
@@ -261,6 +266,137 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
 
     /**
+     * Strictly mass-conserving thresholded log10-density cliff regulariser across all benchmark years.
+     * Leaves gradients with `|Δlog10(density)| <= threshold` completely untouched while smoothing extreme
+     * single-pixel terrain/GHSL/coastline jumps (`audit_border_cliffs.js` compliance) and re-normalising
+     * every scaled sub-administrative polygon as well as the unscaled domain remainder to exact targets.
+     * @alias MagneticSubadminDasymetric.regulariseExtremeCliffs
+     */
+    static regulariseExtremeCliffs (arg0_field, arg1_la_yr, arg2_nbrs, arg3_unit_active, arg4_unit_pixels, arg5_unit_target, arg6_domain_target, arg7_passes, arg8_threshold_log10) {
+      //Convert from parameters
+      let domain_target = Number(arg6_domain_target) || 0;
+      let field = arg0_field;
+      let la_yr = arg1_la_yr;
+      let n_down = arg2_nbrs.n_down;
+      let n_left = arg2_nbrs.n_left;
+      let n_right = arg2_nbrs.n_right;
+      let n_up = arg2_nbrs.n_up;
+      let passes = Number(arg7_passes) || 12;
+      let thr = Number(arg8_threshold_log10) || 0.54;
+      let unit_active = arg3_unit_active;
+      let unit_pixels = arg4_unit_pixels;
+      let unit_target = arg5_unit_target;
+
+      //Declare local instance variables
+      let inv_ln10 = 1.0/Math.LN10;
+      let n_valid = field.length;
+      let in_sub = new Uint8Array(n_valid);
+      let log10_d = new Float32Array(n_valid);
+      let next_l = new Float32Array(n_valid);
+      let unscaled_target = 0;
+
+      if (unit_active && unit_pixels) {
+        for (let i = 0; i < unit_active.length; i++) {
+          let pxs = unit_pixels.get(unit_active[i]);
+
+          for (let k = 0; k < pxs.length; k++) in_sub[pxs[k]] = 1;
+        }
+      }
+      for (let v = 0; v < n_valid; v++)
+        if (!in_sub[v]) unscaled_target += field[v];
+
+      //Function body
+      for (let pass = 0; pass < passes; pass++) {
+        for (let v = 0; v < n_valid; v++) {
+          let la = la_yr ? la_yr[v] : 50.0;
+
+          log10_d[v] = (field[v] >= 0.05 && la >= 5.0) ? (Math.log(field[v]/la)*inv_ln10) : -99.0;
+        }
+        let any_changed = false;
+
+        for (let v = 0; v < n_valid; v++) {
+          let lv = log10_d[v];
+
+          if (lv < -50.0) {
+            next_l[v] = lv;
+            continue;
+          }
+          let delta = 0.0;
+          let hits = 0;
+          let nbrs = [n_up[v], n_down[v], n_left[v], n_right[v]];
+
+          for (let d = 0; d < 4; d++) {
+            let nv = nbrs[d];
+
+            if (nv < 0) continue;
+            let lnv = log10_d[nv];
+
+            if (lnv < -50.0) continue;
+            let diff = lnv - lv;
+            let ad = Math.abs(diff);
+
+            if (ad > thr) {
+              let excess = ad - thr;
+
+              delta += (diff > 0 ? excess : -excess);
+              hits++;
+            }
+          }
+          if (hits > 0) {
+            next_l[v] = lv + 0.28*(delta/hits);
+            any_changed = true;
+          } else {
+            next_l[v] = lv;
+          }
+        }
+        if (!any_changed) break;
+
+        for (let v = 0; v < n_valid; v++) {
+          if (next_l[v] > -50.0 && next_l[v] !== log10_d[v]) {
+            let la = la_yr ? la_yr[v] : 50.0;
+
+            field[v] = Math.max(1e-5, Math.pow(10.0, next_l[v])*la);
+          }
+        }
+
+        if (unit_active && unit_active.length > 0 && unit_pixels && unit_target) {
+          for (let i = 0; i < unit_active.length; i++) {
+            let uid = unit_active[i];
+            let pxs = unit_pixels.get(uid);
+            let s_now = 0;
+
+            for (let k = 0; k < pxs.length; k++) s_now += field[pxs[k]];
+            if (s_now > 0) {
+              let corr = unit_target.get(uid)/s_now;
+
+              for (let k = 0; k < pxs.length; k++) field[pxs[k]] *= corr;
+            }
+          }
+          if (unscaled_target > 0) {
+            let s_uns = 0;
+
+            for (let v = 0; v < n_valid; v++) if (!in_sub[v]) s_uns += field[v];
+            if (s_uns > 0) {
+              let c_uns = unscaled_target/s_uns;
+
+              for (let v = 0; v < n_valid; v++) if (!in_sub[v]) field[v] *= c_uns;
+            }
+          }
+        } else if (domain_target > 0) {
+          let s_dom = 0;
+
+          for (let v = 0; v < n_valid; v++) s_dom += field[v];
+          if (s_dom > 0) {
+            let corr = domain_target/s_dom;
+
+            for (let v = 0; v < n_valid; v++) field[v] *= corr;
+          }
+        }
+      }
+    }
+
+
+    /**
      * Applies strictly mass-conserving pycnophylactic sub-administrative dasymetric disaggregation
      * across `1500..2025` onto `2.population_rasters/popc_<yr>.png` and exports a machine-verifiable
      * conservation audit JSON (`subadmin_mass_conservation_audit.json`).
@@ -381,25 +517,28 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       }
 
       let pop_files = fs.readdirSync(pop_dir).filter(function (arg0_f) { return /^popc_-?\d+\.png$/.test(arg0_f); });
+      let hab_cache = (surface && surface.hab_cache) ? surface.hab_cache : null;
 
       for (let f = 0; f < pop_files.length; f++) {
         let m_yr = pop_files[f].match(/^popc_(-?\d+)\.png$/);
 
         if (!m_yr) continue;
         let yr = parseInt(m_yr[1], 10);
-
-        if (yr < 1500) continue;
-        let snap_yr = this.resolveSnapshotYear(yr, avail_snaps);
-        let snap = loadSnapshot(snap_yr);
-
-        if (!snap) continue;
         let pop_path = path.join(pop_dir, pop_files[f]);
         let png = PNG.sync.read(fs.readFileSync(pop_path));
         let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
         let base_w = new Float32Array(n_valid);
+        let dom_sum = 0;
 
-        for (let v = 0; v < n_valid; v++)
-          base_w[v] = this.readPosF32(png.data, dv, valid_indices[v]*4);
+        for (let v = 0; v < n_valid; v++) {
+          let pv = this.readPosF32(png.data, dv, valid_indices[v]*4);
+
+          base_w[v] = pv;
+          dom_sum += pv;
+        }
+        let la_yr = (global.ViscountHUResidualHelpers && global.ViscountHUResidualHelpers.loadHollingerLandAreaForYear) ?
+          (global.ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, yr, hab_cache) || mask_data.cell_land_area) :
+          mask_data.cell_land_area;
 
         //Remove any residual post-1945 modern sub_iso border step (e.g. HYDE Oder-Neisse line)
         //strictly for pre-1945 years BEFORE period-authentic historical sub-administrative scaling!
@@ -415,7 +554,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         //rural mass inside small metropolitan NUTS-2 regions like London/Paris/Berlin/Vienna in 1500-1850)
         let uopp_v = (surface && surface.bio_covs && surface.bio_covs.uopp_valid) ? surface.bio_covs.uopp_valid : null;
 
-        if (yr <= 1850 && uopp_v) {
+        if (yr >= 1500 && yr <= 1850 && uopp_v) {
           for (let v = 0; v < n_valid; v++) {
             if (uopp_v[v] > 3.8 && base_w[v] > 0) {
               let att = 1.0/(1.0 + 0.045*(uopp_v[v] - 3.8));
@@ -425,86 +564,60 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
-        //1. Compute exact sub-administrative target mass per polygon (reconciled within each country so
-        //   sub-administrative census shares & totals are 100% mass-conserving without distorting macro totals)
-        let country_base_mass = new Map();
-        let country_enum_mass = new Map();
+        let snap_yr = (yr >= 1500) ? this.resolveSnapshotYear(yr, avail_snaps) : null;
+        let snap = (snap_yr !== null) ? loadSnapshot(snap_yr) : null;
+
+        //1. Compute exact sub-administrative target mass per polygon for attested years >= 1500
         let unit_raw_target = new Map();
         let unit_base_sum = new Map();
         let unit_active = [];
 
-        snap.unit_pixels.forEach(function (arg0_pxs, arg1_uid) {
-          let u_meta = snap.units_by_id.get(arg1_uid);
+        if (yr >= 1500 && snap && snap_yr === yr) {
+          snap.unit_pixels.forEach(function (arg0_pxs, arg1_uid) {
+            let u_meta = snap.units_by_id.get(arg1_uid);
 
-          if (!u_meta || !arg0_pxs || arg0_pxs.length === 0) return;
-          if (snap_yr !== yr) return;
-          if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
-          if (u_meta.population === null || u_meta.population === undefined) return;
-          let target_raw = Number(u_meta.population);
+            if (!u_meta || !arg0_pxs || arg0_pxs.length === 0) return;
+            if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
+            if (u_meta.population === null || u_meta.population === undefined) return;
+            let target_raw = Number(u_meta.population);
 
-          if (!Number.isFinite(target_raw) || target_raw <= 0) return;
-          let b_sum = 0;
+            if (!Number.isFinite(target_raw) || target_raw <= 0) return;
+            let b_sum = 0;
 
-          for (let k = 0; k < arg0_pxs.length; k++)
-            b_sum += base_w[arg0_pxs[k]];
-          if (!(b_sum > 0)) return;
-          let cc = u_meta.country || "EU";
+            for (let k = 0; k < arg0_pxs.length; k++)
+              b_sum += base_w[arg0_pxs[k]];
+            if (!(b_sum > 0)) return;
 
-          unit_raw_target.set(arg1_uid, target_raw);
-          unit_base_sum.set(arg1_uid, b_sum);
-          country_base_mass.set(cc, (country_base_mass.get(cc) || 0) + b_sum);
-          country_enum_mass.set(cc, (country_enum_mass.get(cc) || 0) + target_raw);
-          unit_active.push(arg1_uid);
-        });
-
-        if (unit_active.length === 0) continue;
-
-        //Use exact scraped census enumerations directly for census-era snapshots (1860+ across ALL 37 countries!),
-        //and smoothly scale 1500-1859 scraped sub-administrative shares to the reconciled European macro trajectory
-        //(McEvedy & Jones / Maddison / chapter totals: 74M in 1500 -> 122M in 1750 -> 156M in 1800 -> 223M in 1850)
-        //so there is ZERO 1850->1860 cliff while maintaining exact per-unit pycnophylactic conservation!
-        let use_exact_census_mass = (yr >= 1860);
-        let pre1860_macro_anchors = [
-          [1500, 74000000],
-          [1600, 87500000],
-          [1700, 101000000],
-          [1750, 122500000],
-          [1800, 156000000],
-          [1810, 168500000],
-          [1820, 181500000],
-          [1830, 195500000],
-          [1840, 209500000],
-          [1850, 223500000],
-          [1860, 240000000]
-        ];
-        let macro_scale_factor = 1.0;
-
-        if (!use_exact_census_mass) {
-          let target_eu_total = this.interpolateSubadminSeries(pre1860_macro_anchors, yr);
-          let cur_eu_base = 0;
-
-          country_base_mass.forEach(function (arg0_v) { cur_eu_base += arg0_v; });
-          if (target_eu_total > 0 && cur_eu_base > 0)
-            macro_scale_factor = target_eu_total/cur_eu_base;
+            unit_raw_target.set(arg1_uid, target_raw);
+            unit_base_sum.set(arg1_uid, b_sum);
+            unit_active.push(arg1_uid);
+          });
         }
+
+        if (unit_active.length === 0) {
+          this.regulariseExtremeCliffs(base_w, la_yr, {
+            n_down: n_down, n_left: n_left, n_right: n_right, n_up: n_up
+          }, null, null, null, dom_sum, yr >= 1975 ? 16 : 12, 0.54);
+          for (let v = 0; v < n_valid; v++) {
+            let p4 = valid_indices[v]*4;
+
+            if (base_w[v] > 0)
+              dv.setFloat32(p4, Math.max(1e-5, base_w[v]), false);
+          }
+          fs.writeFileSync(pop_path, PNG.sync.write(png, { colorType: 6, deflateLevel: 6, filterType: 0 }));
+          continue;
+        }
+
+        //Use attested historical sub-administrative enumerations directly for every scalable unit
+        //with a non-null reliable target (matching AustralSubadminDasymetric and ViscountSubadminScaler),
+        //so partial-coverage pre-1860 years never inflate reliable provinces to fill Europe's macro total.
         let unit_target = new Map();
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
-          let cc = u_meta.country || "EU";
           let t_raw = unit_raw_target.get(uid);
 
-          let is_fallback_unit = (cc === "HB_FALLBACK" || cc === "DEFACTO_FALLBACK");
-
-          if (use_exact_census_mass && !is_fallback_unit) {
-            unit_target.set(uid, t_raw);
-          } else {
-            let c_base = (country_base_mass.get(cc) || 1)*macro_scale_factor;
-            let c_enum = country_enum_mass.get(cc) || 1;
-
-            unit_target.set(uid, t_raw*(c_base/c_enum));
-          }
+          unit_target.set(uid, t_raw);
         }
 
         //2. Initialise pycnophylactic dasymetric density field inside every sub-administrative unit
@@ -526,11 +639,46 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
+        //2b. Screened-Laplace extension of sub-administrative multiplier log(m) onto unscaled (!in_sub) neighbours
+        //    so partial-coverage snapshots (1700, 1800, 1850, 1880) join smoothly without border cliffs
+        //    (e.g. Sweden vs Finland, Prussia vs non-Prussian states, Romania vs Bulgaria/Hungary).
+        let log_m = new Float32Array(n_valid);
+        let next_m = new Float32Array(n_valid);
+        let kappa2 = 1.0/(14.0*14.0);
+
+        for (let v = 0; v < n_valid; v++)
+          log_m[v] = (in_sub[v] && base_w[v] > 0 && cur_pop[v] > 0) ? Math.log(cur_pop[v]/base_w[v]) : 0.0;
+
+        for (let iter = 0; iter < 18; iter++) {
+          for (let v = 0; v < n_valid; v++) {
+            if (in_sub[v] || base_w[v] <= 0) {
+              next_m[v] = log_m[v];
+              continue;
+            }
+            let acc = 0.0;
+            let wsum = kappa2;
+            let nbrs = [n_up[v], n_down[v], n_left[v], n_right[v]];
+
+            for (let d = 0; d < 4; d++) {
+              let nv = nbrs[d];
+
+              if (nv >= 0 && base_w[nv] > 0) {
+                acc += log_m[nv];
+                wsum += 1.0;
+              }
+            }
+            next_m[v] = acc/wsum;
+          }
+          log_m.set(next_m);
+        }
+        for (let v = 0; v < n_valid; v++) {
+          if (!in_sub[v] && base_w[v] > 0)
+            cur_pop[v] = base_w[v]*Math.exp(Math.max(-2.5, Math.min(2.5, log_m[v])));
+        }
+
         //3. Gentle 3-pass Tobler Pycnophylactic Multiplier Relaxation (1-px smoothing ONLY on the
         //   multiplier m = P / w across polygon boundaries, NEVER blurring crisp 5' suitability w,
         //   followed by EXACT per-polygon mass re-normalisation on every pass!)
-        let log_m = new Float32Array(n_valid);
-        let next_m = new Float32Array(n_valid);
         let relax_passes = 3;
 
         for (let pass = 0; pass < relax_passes; pass++) {
@@ -579,6 +727,11 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
+        //3b. Strictly mass-conserving extreme cliff regularisation across polygon & terrain/GHSL walls
+        this.regulariseExtremeCliffs(cur_pop, la_yr, {
+          n_down: n_down, n_left: n_left, n_right: n_right, n_up: n_up
+        }, unit_active, snap.unit_pixels, unit_target, dom_sum, yr >= 1975 ? 16 : 12, 0.54);
+
         //4. Verify strict mass conservation per unit & per country and write updated float32 GeoPNG
         let max_u_err = 0;
         let tot_target = 0;
@@ -589,7 +742,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
           let u_meta = snap.units_by_id.get(uid);
-          let cc = u_meta.country || "EU";
+          let cc = u_meta.country || String(u_meta.code || "EU").split("_")[0];
           let pxs = snap.unit_pixels.get(uid);
           let targ = unit_target.get(uid);
           let act = 0;
@@ -615,7 +768,6 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         if (max_c_err > worst_country_err) worst_country_err = max_c_err;
 
         for (let v = 0; v < n_valid; v++) {
-          if (!in_sub[v]) continue;
           let p4 = valid_indices[v]*4;
 
           if (cur_pop[v] > 0)

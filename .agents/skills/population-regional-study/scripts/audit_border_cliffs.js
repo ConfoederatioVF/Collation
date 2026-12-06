@@ -7,7 +7,55 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 {
   let border_cliffs_auditor = {
     /**
-     * Audits internal single-pixel log10 cliffs and aligned cliff-wall run lengths on one float32 GeoPNG.
+     * Loads and caches a 4320x2160 Hollinger land_area_<yr>.png (km2) closest to the raster filename's year
+     * so density cliffs are never conflated with fractional coastline pixel-area transitions.
+     * @alias border_cliffs_auditor.resolveLandAreaForRaster
+     */
+    resolveLandAreaForRaster (arg0_png_path, arg1_svea_root) {
+      let png_path = arg0_png_path;
+      let svea_root = arg1_svea_root;
+      if (!svea_root) return null;
+      let rdir = path.join(svea_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters");
+      if (!fs.existsSync(rdir)) return null;
+      if (!this._la_years_cache) {
+        let yrs = [];
+        let ents = fs.readdirSync(rdir);
+        for (let i = 0; i < ents.length; i++) {
+          let m = ents[i].match(/^land_area_(-?\d+)\.png$/);
+          if (m) yrs.push(parseInt(m[1], 10));
+        }
+        yrs.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+        this._la_years_cache = yrs;
+        this._la_grid_cache = new Map();
+      }
+      let yrs = this._la_years_cache;
+      if (!yrs || yrs.length === 0) return null;
+      let bn = path.basename(png_path);
+      let ym = bn.match(/(-?\d+)(?:AD|BC)?\.png$/i);
+      let yr = 1500;
+      if (ym) {
+        yr = parseInt(ym[1], 10);
+        if (/BC\.png$/i.test(bn) && yr > 0) yr = -yr;
+      }
+      let best = yrs[0];
+      let best_d = Math.abs(yrs[0] - yr);
+      for (let i = 1; i < yrs.length; i++) {
+        let d = Math.abs(yrs[i] - yr);
+        if (d < best_d) { best_d = d; best = yrs[i]; }
+      }
+      if (this._la_grid_cache.has(best)) return this._la_grid_cache.get(best);
+      let fp = path.join(rdir, `land_area_${best}.png`);
+      let dec = viscount_audit_utils.decodeFloat32Png(fp);
+      if (this._la_grid_cache.size >= 8) {
+        let fk = this._la_grid_cache.keys().next().value;
+        this._la_grid_cache.delete(fk);
+      }
+      this._la_grid_cache.set(best, dec.data);
+      return dec.data;
+    },
+
+    /**
+     * Audits internal single-pixel density log10 cliffs and aligned cliff-wall run lengths on one float32 GeoPNG.
      * @alias border_cliffs_auditor.auditSingleRaster
      *
      * @param {string} arg0_png_path
@@ -24,6 +72,9 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let dec = viscount_audit_utils.decodeFloat32Png(png_path);
       let f = dec.data;
       let h = dec.height;
+      let is_pop_headcount = /(?:popc_|population_|stadester_population)/i.test(path.basename(png_path));
+      let la_grid = is_pop_headcount ?
+        (options.la_grid || this.resolveLandAreaForRaster(png_path, options.svea_root || viscount_audit_utils.findSveaRoot(png_path))) : null;
       let max_p99_soft = Number(options.max_p99_soft) || 1.25;
       let max_wall = Number(options.max_wall_px) || 18;
       let v = dec.valid;
@@ -33,15 +84,18 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let diffs = [];
       let max_run = 0;
 
-      //Horizontal step checks + vertical wall run tracking
+      //Horizontal step checks + vertical wall run tracking (comparing land-area normalised density on >= 5 km2 cells)
       let col_run = new Int32Array(w);
       for (let r = 0; r < h; r++) {
         let row_off = r*w;
         let row_run = 0;
         for (let c = 0; c < w - 1; c++) {
           let idx = row_off + c;
-          if (v[idx] && v[idx + 1] && f[idx] >= 0.05 && f[idx + 1] >= 0.05) {
-            let d = Math.abs(Math.log10(f[idx]) - Math.log10(f[idx + 1]));
+          let la0 = la_grid ? la_grid[idx] : 50.0;
+          let la1 = la_grid ? la_grid[idx + 1] : 50.0;
+          let la_d = (r < h - 1 && la_grid) ? la_grid[idx + w] : 50.0;
+          if (v[idx] && v[idx + 1] && f[idx] >= 0.05 && f[idx + 1] >= 0.05 && la0 >= 5.0 && la1 >= 5.0) {
+            let d = Math.abs(Math.log10((f[idx]/la0)/(f[idx + 1]/la1)));
             diffs.push(d);
             if (d >= 0.602) {
               col_run[c]++;
@@ -53,8 +107,8 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
             col_run[c] = 0;
           }
 
-          if (r < h - 1 && v[idx] && v[idx + w] && f[idx] >= 0.05 && f[idx + w] >= 0.05) {
-            let dv = Math.abs(Math.log10(f[idx]) - Math.log10(f[idx + w]));
+          if (r < h - 1 && v[idx] && v[idx + w] && f[idx] >= 0.05 && f[idx + w] >= 0.05 && la0 >= 5.0 && la_d >= 5.0) {
+            let dv = Math.abs(Math.log10((f[idx]/la0)/(f[idx + w]/la_d)));
             diffs.push(dv);
             if (dv >= 0.602) {
               row_run++;
@@ -150,6 +204,159 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
     },
 
     /**
+     * Audits cross-ISO3 land border cliffs and national mass-inflation outliers against HYDE baseline rasters.
+     * @alias border_cliffs_auditor.auditIso3Discontinuities
+     *
+     * @param {string} arg0_target_dir
+     * @param {string} arg1_svea_root
+     * @param {Object} [arg2_options]
+     *
+     * @returns {Object}
+     */
+    auditIso3Discontinuities (arg0_target_dir, arg1_svea_root, arg2_options) {
+      //Convert from parameters
+      let options = arg2_options || {};
+      let svea_root = arg1_svea_root;
+      let target_dir = arg0_target_dir;
+
+      //Declare local instance variables
+      let errors = Array.isArray(options.errors) ? options.errors : [];
+      let warnings = Array.isArray(options.warnings) ? options.warnings : [];
+      let iso_path = svea_root ? path.join(svea_root, "histmap/1.data_raw/metadata_HYDE/general_files/iso_cr.asc") : "";
+
+      //Guard clauses
+      if (!iso_path || !fs.existsSync(iso_path))
+        return { checked_years: 0, errors: errors, warnings: warnings };
+
+      //Function body
+      let txt = fs.readFileSync(iso_path, "utf8");
+      let lines = txt.split(/\r?\n/);
+      let w = 4320;
+      let h = 2160;
+      let nd = -9999;
+      let start_row = 0;
+
+      for (let i = 0; i < Math.min(12, lines.length); i++) {
+        let t = lines[i].trim();
+        if (/^ncols/i.test(t)) w = parseInt(t.split(/\s+/)[1], 10);
+        else if (/^nrows/i.test(t)) h = parseInt(t.split(/\s+/)[1], 10);
+        else if (/^nodata_value/i.test(t)) nd = parseFloat(t.split(/\s+/)[1]);
+        else if (/^[-0-9]/.test(t)) {
+          start_row = i;
+          break;
+        }
+      }
+      let iso_grid = new Int32Array(w*h);
+      let k_idx = 0;
+
+      for (let r = start_row; r < lines.length && k_idx < w*h; r++) {
+        let parts = lines[r].trim().split(/\s+/);
+        for (let j = 0; j < parts.length && k_idx < w*h; j++) {
+          if (!parts[j]) continue;
+          let v = parseInt(parts[j], 10);
+          iso_grid[k_idx++] = (v === nd || isNaN(v)) ? 0 : v;
+        }
+      }
+
+      let pop_dir = path.join(target_dir, "2.population_rasters");
+      let vel_dir = path.join(target_dir, "population_rasters");
+      let is_velk = (!fs.existsSync(pop_dir) && fs.existsSync(vel_dir));
+      let scan_dir = fs.existsSync(pop_dir) ? pop_dir : (is_velk ? vel_dir : target_dir);
+      let probe_years = [1000, 1500, 1700, 1800, 1850, 1900];
+      let checked_years = 0;
+
+      for (let y_i = 0; y_i < probe_years.length; y_i++) {
+        let yr = probe_years[y_i];
+        let fn_cand = is_velk ? `population_${yr}.png` : `popc_${yr}.png`;
+        let rp = path.join(scan_dir, fn_cand);
+        let hp = path.join(svea_root, `histmap/2.data_cleaning/landuse_HYDE/rasters/popc_${yr}AD.png`);
+
+        if (!fs.existsSync(rp) || !fs.existsSync(hp)) continue;
+        let f_dec = viscount_audit_utils.decodeFloat32Png(rp);
+        let h_dec = viscount_audit_utils.decodeFloat32Png(hp);
+        let f = f_dec.data;
+        let hd = h_dec.data;
+        let by_iso = new Map();
+        let border_pairs = new Map();
+
+        for (let r = 0; r < h; r++) {
+          let ro = r*w;
+          for (let c = 0; c < w; c++) {
+            let i = ro + c;
+            let val = f[i];
+            let ic = iso_grid[i];
+
+            if (!(val >= 0.05) || !(ic > 0)) continue;
+            let irec = by_iso.get(ic);
+            if (!irec) {
+              irec = { n: 0, sum_h: 0, sum_v: 0 };
+              by_iso.set(ic, irec);
+            }
+            irec.n++;
+            irec.sum_v += val;
+            irec.sum_h += hd[i];
+
+            let nbrs = [];
+            if (c + 1 < w) nbrs.push(i + 1);
+            if (r + 1 < h) nbrs.push(i + w);
+            for (let n_i = 0; n_i < nbrs.length; n_i++) {
+              let j = nbrs[n_i];
+              let ic2 = iso_grid[j];
+              if (!(ic2 > 0) || ic === ic2 || !(f[j] >= 0.05)) continue;
+              let a = Math.min(ic, ic2);
+              let b = Math.max(ic, ic2);
+              let pkey = `${a}-${b}`;
+              let prec = border_pairs.get(pkey);
+              if (!prec) {
+                prec = { h: [], v: [] };
+                border_pairs.set(pkey, prec);
+              }
+              let va = (ic === a) ? val : f[j];
+              let vb = (ic === a) ? f[j] : val;
+              prec.v.push(Math.log10(va/vb));
+              let ha = (ic === a) ? hd[i] : hd[j];
+              let hb = (ic === a) ? hd[j] : hd[i];
+              if (ha >= 0.05 && hb >= 0.05) prec.h.push(Math.log10(ha/hb));
+            }
+          }
+        }
+
+        border_pairs.forEach(function (arg0_rec, arg1_pair) {
+          if (arg0_rec.v.length < 15) return;
+          arg0_rec.v.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+          let mv = arg0_rec.v[Math.floor(arg0_rec.v.length/2)];
+          if (Math.abs(mv) < 0.48) return;
+          arg0_rec.h.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+          let mh = (arg0_rec.h.length >= 10) ? arg0_rec.h[Math.floor(arg0_rec.h.length/2)] : 0;
+          if (Math.abs(mv) > Math.abs(mh) + 0.25) {
+            errors.push(`[ISO3_BORDER_CLIFF] yr=${yr} pair=${arg1_pair} px=${arg0_rec.v.length} vis_med_log10=${mv.toFixed(3)} (${Math.pow(10, Math.abs(mv)).toFixed(2)}x) vs hyde=${mh.toFixed(3)} (${Math.pow(10, Math.abs(mh)).toFixed(2)}x).`);
+          }
+        });
+
+        let iso_ratios = [];
+        by_iso.forEach(function (arg0_rec, arg1_ic) {
+          if (arg0_rec.n >= 40 && arg0_rec.sum_h >= 50000)
+            iso_ratios.push({ ic: arg1_ic, r: arg0_rec.sum_v/arg0_rec.sum_h, sum_h: arg0_rec.sum_h, sum_v: arg0_rec.sum_v });
+        });
+        if (iso_ratios.length >= 2) {
+          let sr = iso_ratios.map(function (arg0_x) { return arg0_x.r; }).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+          let med_r = sr[Math.floor(sr.length/2)];
+          for (let x = 0; x < iso_ratios.length; x++) {
+            let item = iso_ratios[x];
+            let rel = item.r/Math.max(1e-6, med_r);
+            if (item.r >= 8.0 && rel >= 8.0) {
+              errors.push(`[ISO3_MASS_INFLATION] yr=${yr} iso=${item.ic} vis=${Math.round(item.sum_v)} vs hyde=${Math.round(item.sum_h)} (${item.r.toFixed(2)}x HYDE, ${rel.toFixed(2)}x domain median).`);
+            }
+          }
+        }
+        checked_years++;
+      }
+
+      //Return statement
+      return { checked_years: checked_years, errors: errors, warnings: warnings };
+    },
+
+    /**
      * Audits a domain directory (`1.kriged_rasters/` + `2.population_rasters/`) or single raster PNG.
      * @alias border_cliffs_auditor.runAudit
      *
@@ -179,7 +386,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         let r = this.auditSingleRaster(target, options);
         audited.push(r);
         errors.push(...r.errors);
-      } else {
+      } else if (!options.audit_iso3 || options.check_inter_region) {
         let subdirs = ["1.kriged_rasters", "2.population_rasters"];
         for (let i = 0; i < subdirs.length; i++) {
           let d = path.join(target, subdirs[i]);
@@ -201,10 +408,15 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         seam_res = this.auditInterRegionSeams(proj, target, svea_root, errors, warnings);
       }
 
+      let iso3_res = null;
+      if (options.audit_iso3)
+        iso3_res = this.auditIso3Discontinuities(target, svea_root, { errors: errors, warnings: warnings });
+
       //Return statement
       return {
         audited_count: audited.length,
         errors: errors,
+        iso3: iso3_res,
         seams: seam_res,
         warnings: warnings
       };
@@ -213,16 +425,17 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 
   if (require.main === module) {
     let argv = process.argv.slice(2);
-    let opts = { check_inter_region: false, project: "" };
+    let opts = { audit_iso3: false, check_inter_region: false, project: "" };
     let target = "";
     for (let i = 0; i < argv.length; i++) {
       if (argv[i] === "--check-inter-region") opts.check_inter_region = true;
+      else if (argv[i] === "--audit-iso3") opts.audit_iso3 = true;
       else if (argv[i] === "--project" && argv[i + 1]) { opts.project = argv[i + 1]; i++; }
       else if (argv[i].startsWith("--project=")) opts.project = argv[i].slice(10);
       else if (!argv[i].startsWith("--") && !target) target = argv[i];
     }
     if (!target) {
-      console.error("[audit_border_cliffs] Usage: node audit_border_cliffs.js <domain_dir_or_png> [--check-inter-region --project <KEY>]");
+      console.error("[audit_border_cliffs] Usage: node audit_border_cliffs.js <domain_dir_or_png> [--check-inter-region --project <KEY>] [--audit-iso3]");
       process.exit(1);
     }
     let res = border_cliffs_auditor.runAudit(target, opts);

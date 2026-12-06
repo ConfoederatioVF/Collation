@@ -1,8 +1,10 @@
 //Import modules
+let child_process = require("child_process");
 let fs = require("fs");
 let path = require("path");
 let { PNG } = require("pngjs");
 let { AustralSubadminDasymetric } = require(path.join(__dirname, "AustralSubadminDasymetric.js"));
+let { AustralTemporalAndWaterMask } = require(path.join(__dirname, "AustralTemporalAndWaterMask.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -245,10 +247,20 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let strict_hab = (bio_covs && bio_covs.hab_mask) ? bio_covs.hab_mask : null;
       let uopp_valid = (bio_covs && bio_covs.uopp_valid) ? bio_covs.uopp_valid : null;
 
+      let arrival_years = AustralTemporalAndWaterMask.buildArrivalYearGrid(mask_data, this.PROJECT_ROOT);
+      let hollinger_cache = new Map();
+      let rep_year_map = {};
+      let periods_cfg = (domain.config && Array.isArray(domain.config.periods)) ? domain.config.periods : [];
+
+      for (let i = 0; i < periods_cfg.length; i++)
+        rep_year_map[periods_cfg[i].key] = Number(periods_cfg[i].representative_year);
+
       surface.strict_hab_mask = strict_hab;
 
       for (let i = 0; i < field_keys.length; i++) {
-        let f_arr = surface.fields[field_keys[i]];
+        let pkey = field_keys[i];
+        let f_arr = surface.fields[pkey];
+        let rep_yr = Number.isFinite(rep_year_map[pkey]) ? rep_year_map[pkey] : 1500;
 
         if (!f_arr) continue;
         if (uopp_valid)
@@ -258,7 +270,13 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
             if (strict_hab[x] === 0) f_arr[x] = 0;
           }
         }
+        AustralTemporalAndWaterMask.applyMaskToField(mask_data, f_arr, rep_yr, {
+          arrival_years: arrival_years,
+          hollinger_cache: hollinger_cache,
+          project_root: this.PROJECT_ROOT
+        });
       }
+      hollinger_cache.clear();
 
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
 
@@ -291,6 +309,17 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
         diag_disk.urban_backproj_p95_ratio = extra_diag.urban_backproj_p95_ratio;
         diag_disk.urban_core_med_ratio = extra_diag.urban_core_med_ratio;
         fs.writeFileSync(diag_p, JSON.stringify(diag_disk, null, 2));
+      }
+
+      //Refresh Pacific-centred diagnostic overview sheets & AUSTRAL-masked Velkscala verification sheet
+      let vis_script = path.join(this.PROJECT_ROOT, "histmap/1.data_raw/population_regional/AUSTRAL/_shared/scripts/render_austral_diagnostics_visual.py");
+
+      if (fs.existsSync(vis_script)) {
+        try {
+          child_process.execFileSync("python", [vis_script], { stdio: "inherit" });
+        } catch (e) {
+          console.error("[AustralKrigingRunner] Diagnostic visual refresh warning:", e.message);
+        }
       }
 
       //Return statement

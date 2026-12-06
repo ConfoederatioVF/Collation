@@ -40,8 +40,8 @@
       let dist_px = context.z_seam_blend.dist_px;
       let grid_h = context.height || 2160;
       let grid_w = context.width || 4320;
-      let log_max = Math.log(Number(options.max_seam_ratio) || 4.0);
-      let log_min = Math.log(Number(options.min_seam_ratio) || 0.25);
+      let log_max = Math.log(Number(options.max_seam_ratio) || 4096.0);
+      let log_min = Math.log(Number(options.min_seam_ratio) || (1.0/64.0));
       let n_valid = context.valid_indices.length;
       let owner_z = context.z_seam_blend.owner_z_grid;
       let p2v = context.pixel_to_valid;

@@ -218,14 +218,12 @@
 
         if (d < 0.002) {
           if (is_micro_island) {
-            let r19 = hyde_rur_1900 ? (hyde_rur_1900[i]/local_area) : 0;
             let bio = (0.55*u_fluvial[i] + 0.45*u_coastal[i])*u_nat[i];
 
-            d = Math.max(d, 0.22*r19 + 0.06*bio + 0.004);
+            d = Math.max(d, 0.06*bio + 0.002);
           } else if (d_site <= 5.5) {
-            let r19 = hyde_rur_1900 ? (hyde_rur_1900[i]/local_area) : 0;
             let rad_taper = Math.exp(-0.55*d_site);
-            let oasis = Math.max(0.004, 0.10*r19 + 0.018*(0.65*u_fluvial[i] + 0.35*u_coastal[i]));
+            let oasis = Math.max(0.002, 0.018*(0.65*u_fluvial[i] + 0.35*u_coastal[i]));
 
             d = Math.max(d, rad_taper*oasis);
           } else {

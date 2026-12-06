@@ -104,50 +104,11 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let strict_hab = (bio_covs && bio_covs.hab_mask) ? bio_covs.hab_mask : null;
 
       surface.strict_hab_mask = strict_hab;
-      if (strict_hab && domain && Array.isArray(domain.obs_list)) {
-        let gh = mask_data.grid_height || 2160;
-        let gw = mask_data.grid_width || 4320;
-        let readF32 = (arg0_rel) => {
-          let p_abs = path.join(this.PROJECT_ROOT, arg0_rel);
-          if (!fs.existsSync(p_abs)) return null;
-          let d = PNG.sync.read(fs.readFileSync(p_abs)).data;
-          let out = new Float32Array(gw*gh);
-          for (let k = 0; k < gw*gh; k++) {
-            let v = d.readFloatBE(k*4);
-            if (Number.isFinite(v) && v > 0) out[k] = v;
-          }
-          return out;
-        };
-        let p15 = readF32("histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1500AD.png");
-        let p10 = readF32("histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1000AD.png");
-        let p19 = readF32("histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1900AD.png");
-        let kk10 = readF32("histmap/1.data_raw/population_KK10LUH2/KK10/KK10_1500.png");
-        let obs_rc = domain.obs_list.map((o) => [
-          Math.min(gh - 1, Math.max(0, Math.floor((90.0 - o.lat)*gh/180.0))),
-          Math.min(gw - 1, Math.max(0, Math.floor((o.lon + 180.0)*gw/360.0)))
-        ]);
-        let v_idx = mask_data.valid_indices;
-        let cla_arr = mask_data.cell_land_area;
-        for (let x = 0; x < strict_hab.length; x++) {
-          if (strict_hab[x] === 0) continue;
-          let gi = v_idx[x];
-          let cla = Math.max(1.0, cla_arr[x]);
-          let dh = Math.max(p15 ? p15[gi] : 0, p10 ? p10[gi] : 0, p19 ? 0.15*p19[gi] : 0)/cla;
-          let dk = kk10 ? (kk10[gi]/cla) : 0;
-          if (dh >= 0.002 || dk >= 0.002) continue;
-          let cr = Math.floor(gi/gw);
-          let cc = gi % gw;
-          let min_d2 = 1e9;
-          for (let k = 0; k < obs_rc.length; k++) {
-            let dr = cr - obs_rc[k][0];
-            if (Math.abs(dr) > 6) continue;
-            let dc = cc - obs_rc[k][1];
-            let d2 = dr*dr + dc*dc;
-            if (d2 < min_d2) min_d2 = d2;
-            if (min_d2 <= 36.0) break;
-          }
-          if (min_d2 > 36.0) strict_hab[x] = 0;
-        }
+      if (strict_hab) {
+        let k_eff_base = (bio_covs && bio_covs.k_eff_base) ? bio_covs.k_eff_base : null;
+
+        for (let x = 0; x < strict_hab.length; x++)
+          if (k_eff_base && k_eff_base[x] >= 0.003) strict_hab[x] = 1;
       }
 
       let uopp_valid = (bio_covs && bio_covs.uopp_valid) ? bio_covs.uopp_valid : null;
@@ -168,8 +129,8 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
 
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
-      let subadmin_meta = MagneticSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
       let frontier_meta = MagneticPolarisFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = MagneticSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
 
       //Propagate provenance breakdown, unique domestic site sum & subadmin HGIS audit into kriging_diagnostics.json

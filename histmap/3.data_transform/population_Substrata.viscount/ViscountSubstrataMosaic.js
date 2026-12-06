@@ -91,15 +91,18 @@
       let border_wt_series = [];
       let calibrated_series = [];
       let source_keys = Object.keys((context.manifest && context.manifest.substrata_sources) ? context.manifest.substrata_sources : {});
+      let subadmin_disc = (global.ViscountSubadminScaler) ?
+        global.ViscountSubadminScaler.A_discoverSubadminRasters(global.ViscountSubadminScaler.resolveProjectDirFromContext(context)) : null;
       let urban_series = [];
       let zone_targets_series = [];
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
         let is_ghsl_era = (yr >= 1975);
+        let need_urban = (yr > 0 && yr < 1800 && Boolean(subadmin_disc && subadmin_disc.years_map && subadmin_disc.years_map.has(yr)));
         let urban_valid = new Float32Array(n_valid);
 
-        if (!is_ghsl_era) {
+        if (need_urban) {
           let base_path = path.join(context.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_base_rasters", `stadester_base_${yr}.png`);
           let urban_path = path.join(context.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_urban_rasters", `stadester_urban_${yr}.png`);
           let u_read_path = fs.existsSync(base_path) ? base_path : urban_path;
@@ -276,7 +279,11 @@
         let active_zone_of_v = new Int32Array(n_valid).fill(-1);
         let ccf_active = Boolean(ccf_cfg && ccf_cls && yr >= ccf_cfg.start_year && yr <= ccf_cfg.end_year);
         let county_mask = ccf_active ? ccf_cls.D_loadMosaicCountyMaskForYear(context, yr, ccf_cfg) : null;
+        let cand_list = [];
+        let zero_urban = need_urban ? new Float32Array(n_valid) : urban_valid;
         let zone_targets_by_id = [];
+
+        //Pass 1: Stamp final zone ownership so partially superseded earlier-epoch polygons are known
         for (let g = 0; g < target_groups.length; g++) {
           let group = target_groups[g];
           for (let x = 0; x < group.length; x++) {
@@ -289,75 +296,126 @@
               if (zone.domain && (yr < zone.domain[0] || yr > zone.domain[1])) continue;
               let raw_target = this.resolveZoneTargetPopulation(zone.population, yr);
               if (raw_target < 0) continue;
+              let cand_id = cand_list.length;
+              let orig_base_sum = 0;
+              let orig_v = 0;
               let target_pop = raw_target*(zone.domain_fraction !== undefined ? zone.domain_fraction : 1.0);
-              let curr_sum = 0;
-              let settled_sum = 0;
-              let z_id = zone_targets_by_id.length;
-              let ccf_res = county_mask ? ccf_cls.E_calibrateZoneWithCountyFrontier(context, zone, county_mask, base_rural, urban_valid, rural_valid, touched, active_zone_of_v, z_id, target_pop, ccf_cfg) : null;
-              if (ccf_res && ccf_res.handled) { zone_targets_by_id.push(ccf_res); continue; }
+
               for (let a = 0; a < zone.pixels.length; a++) {
                 let v_idx = context.pixel_to_valid[zone.pixels[a]];
                 if (v_idx >= 0) {
-                  active_zone_of_v[v_idx] = z_id;
-                  if (base_rural[v_idx] > 0) curr_sum += base_rural[v_idx];
-                  if (urban_valid[v_idx] > 0) settled_sum += urban_valid[v_idx];
+                  active_zone_of_v[v_idx] = cand_id;
+                  orig_v++;
+                  if (base_rural[v_idx] > 0) orig_base_sum += base_rural[v_idx];
                 }
               }
+              cand_list.push({
+                entry: entry,
+                orig_base_sum: orig_base_sum,
+                orig_v: orig_v,
+                target_pop: target_pop,
+                zone: zone
+              });
+            }
+          }
+        }
 
-              let rural_target_pop = 0;
-              let settled_scale = 0;
+        //Pass 2: Count surviving pixels per candidate, drop <10% boundary slivers, prorate partial polygons, and calibrate popc directly
+        let kept_base_sum = new Float64Array(cand_list.length);
+        let kept_pixels_by_cand = new Array(cand_list.length);
+        for (let c = 0; c < cand_list.length; c++) kept_pixels_by_cand[c] = [];
+        for (let v = 0; v < n_valid; v++) {
+          let cid = active_zone_of_v[v];
+          if (cid >= 0) {
+            kept_pixels_by_cand[cid].push(context.valid_indices[v]);
+            if (base_rural[v] > 0) kept_base_sum[cid] += base_rural[v];
+          }
+        }
 
-              if (target_pop > 0) {
-                if (settled_sum < 0.90*target_pop) {
-                  rural_target_pop = target_pop - settled_sum;
-                  settled_scale = 1.0;
-                } else {
-                  rural_target_pop = 0.10*target_pop;
-                  settled_scale = 0.90*target_pop/settled_sum;
+        for (let c = 0; c < cand_list.length; c++) {
+          let cand = cand_list[c];
+          let kp = kept_pixels_by_cand[c];
+          if (cand.orig_v === 0 || kp.length === 0) continue;
+
+          if (kp.length/cand.orig_v < 0.10) {
+            for (let a = 0; a < kp.length; a++) {
+              let v_idx = context.pixel_to_valid[kp[a]];
+              if (v_idx >= 0) active_zone_of_v[v_idx] = -1;
+            }
+            continue;
+          }
+
+          let surv_frac = (kp.length === cand.orig_v) ? 1.0 :
+            ((cand.orig_base_sum > 0) ? (kept_base_sum[c]/cand.orig_base_sum) : (kp.length/cand.orig_v));
+          let target_pop = cand.target_pop*surv_frac;
+          let z_id = zone_targets_by_id.length;
+          let ccf_res = county_mask ? ccf_cls.E_calibrateZoneWithCountyFrontier(
+            context,
+            { ...cand.zone, pixels: kp },
+            county_mask,
+            base_rural,
+            zero_urban,
+            rural_valid,
+            touched,
+            active_zone_of_v,
+            z_id,
+            target_pop,
+            ccf_cfg
+          ) : null;
+          if (ccf_res && ccf_res.handled) { zone_targets_by_id.push(ccf_res); continue; }
+
+          let curr_sum = 0;
+          for (let a = 0; a < kp.length; a++) {
+            let v_idx = context.pixel_to_valid[kp[a]];
+            if (v_idx >= 0) {
+              active_zone_of_v[v_idx] = z_id;
+              if (base_rural[v_idx] > 0) curr_sum += base_rural[v_idx];
+            }
+          }
+
+          let rural_target_pop = target_pop;
+          let settled_scale = 0.0;
+
+          zone_targets_by_id.push({ rural_target_pop: rural_target_pop, settled_scale: settled_scale, target_pop: target_pop });
+          if (curr_sum > 0 && rural_target_pop > 0) {
+            let scalar = rural_target_pop/curr_sum;
+            for (let a = 0; a < kp.length; a++) {
+              let v_idx = context.pixel_to_valid[kp[a]];
+              if (v_idx >= 0 && base_rural[v_idx] > 0) {
+                rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx]*scalar);
+                touched[v_idx] = 1;
+              }
+            }
+          } else if (curr_sum === 0 && rural_target_pop > 0) {
+            let target_px = [];
+
+            if (kp.length > 25 && context.fallback_hab_mask) {
+              for (let a = 0; a < kp.length; a++) {
+                let px = kp[a];
+
+                if (context.pixel_to_valid[px] >= 0 && context.fallback_hab_mask[px] === 1)
+                  target_px.push(px);
+              }
+            }
+            if (target_px.length === 0 && kp.length <= 25) target_px = kp;
+            if (target_px.length > 0) {
+              let per_px = rural_target_pop/target_px.length;
+
+              for (let a = 0; a < target_px.length; a++) {
+                let v_idx = context.pixel_to_valid[target_px[a]];
+                if (v_idx >= 0) {
+                  rural_valid[v_idx] = Math.max(1e-4, per_px);
+                  base_rural[v_idx] = rural_valid[v_idx];
+                  touched[v_idx] = 1;
                 }
               }
-              zone_targets_by_id.push({ rural_target_pop: rural_target_pop, settled_scale: settled_scale, target_pop: target_pop });
-              if (curr_sum > 0 && rural_target_pop > 0) {
-                let scalar = rural_target_pop/curr_sum;
-                for (let a = 0; a < zone.pixels.length; a++) {
-                  let v_idx = context.pixel_to_valid[zone.pixels[a]];
-                  if (v_idx >= 0 && base_rural[v_idx] > 0) {
-                    rural_valid[v_idx] = Math.max(1e-4, base_rural[v_idx]*scalar);
-                    touched[v_idx] = 1;
-                  }
-                }
-              } else if (curr_sum === 0 && rural_target_pop > 0) {
-                let target_px = [];
-
-                if (zone.pixels.length > 25 && context.fallback_hab_mask) {
-                  for (let a = 0; a < zone.pixels.length; a++) {
-                    let px = zone.pixels[a];
-
-                    if (context.pixel_to_valid[px] >= 0 && context.fallback_hab_mask[px] === 1)
-                      target_px.push(px);
-                  }
-                }
-                if (target_px.length === 0 && zone.pixels.length <= 25) target_px = zone.pixels;
-                if (target_px.length > 0) {
-                  let per_px = rural_target_pop/target_px.length;
-
-                  for (let a = 0; a < target_px.length; a++) {
-                    let v_idx = context.pixel_to_valid[target_px[a]];
-                    if (v_idx >= 0) {
-                      rural_valid[v_idx] = Math.max(1e-4, per_px);
-                      base_rural[v_idx] = rural_valid[v_idx];
-                      touched[v_idx] = 1;
-                    }
-                  }
-                }
-              } else if (target_pop === 0) {
-                for (let a = 0; a < zone.pixels.length; a++) {
-                  let v_idx = context.pixel_to_valid[zone.pixels[a]];
-                  if (v_idx >= 0) {
-                    rural_valid[v_idx] = 0;
-                    touched[v_idx] = 0;
-                  }
-                }
+            }
+          } else if (target_pop === 0) {
+            for (let a = 0; a < kp.length; a++) {
+              let v_idx = context.pixel_to_valid[kp[a]];
+              if (v_idx >= 0) {
+                rural_valid[v_idx] = 0;
+                touched[v_idx] = 0;
               }
             }
           }
@@ -385,8 +443,8 @@
           if (ccf_active && Number.isFinite(ccf_cfg.interior_multiplier_blur_radius_px)) blur_r = Number(ccf_cfg.interior_multiplier_blur_radius_px);
           if (ccf_active && Number.isFinite(ccf_cfg.interior_multiplier_blur_passes)) blur_passes = Number(ccf_cfg.interior_multiplier_blur_passes);
           if (sub_res && sub_res.applied) {
-            blur_r = Math.min(blur_r, 2);
-            blur_passes = Math.min(blur_passes, 2);
+            blur_r = Math.min(blur_r, 3);
+            blur_passes = Math.max(2, Math.min(blur_passes, 3));
           }
           let log_mult = new Float32Array(n_valid);
           let tmp_mult = new Float32Array(n_valid);
@@ -394,6 +452,42 @@
           for (let v = 0; v < n_valid; v++) {
             log_mult[v] = (touched[v] && base_rural[v] > 0) ?
               Math.log(Math.max(1e-6, rural_valid[v])/Math.max(1e-6, base_rural[v])) : 0;
+          }
+
+          let fill_mask = new Uint8Array(n_valid);
+
+          for (let iter = 0; iter < 8; iter++) {
+            for (let v = 0; v < n_valid; v++) {
+              if ((touched[v] && !fill_mask[v]) || base_rural[v] <= 0 || active_zone_of_v[v] >= 0) continue;
+              let px = context.valid_indices[v];
+              let dom_id = context.pixel_domain[px];
+              let r = Math.floor(px/context.width);
+              let c = px % context.width;
+              let acc = 0;
+              let wt_sum = 0;
+
+              for (let dy = -1; dy <= 1; dy++) {
+                let nr = r + dy;
+
+                if (nr < 0 || nr >= context.height) continue;
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (dx === 0 && dy === 0) continue;
+                  let nv = context.pixel_to_valid[nr*context.width + ((c + dx + context.width) % context.width)];
+
+                  if (nv >= 0 && touched[nv] && base_rural[nv] > 0 && context.pixel_domain[context.valid_indices[nv]] === dom_id) {
+                    let wt = (dx === 0 || dy === 0) ? 1.0 : 0.707;
+
+                    acc += log_mult[nv]*wt;
+                    wt_sum += wt;
+                  }
+                }
+              }
+              if (wt_sum > 0) {
+                log_mult[v] = acc/wt_sum;
+                touched[v] = 1;
+                fill_mask[v] = 1;
+              }
+            }
           }
 
           let used_native_blur = false;
@@ -518,28 +612,35 @@
               smoothed_r[i] = Math.max(1e-4, Math.exp((1 - t_w)*Math.log(cal_arr[i]) + 0.5*t_w*(Math.log(prev_v) + Math.log(next_v))));
             }
           }
-          //Fill isolated inland zero pinholes surrounded by 8 neighbours > 5,0 prior to zone conservation
-          let ph_updates = [];
-          for (let i = 0; i < n_valid; i++) {
-            let az = active_zones[i];
-            if (smoothed_r[i] > 0 || (az >= 0 && z_targets[az].target_pop === 0)) continue;
-            let g = context.valid_indices[i];
-            let cy = Math.floor(g/context.width);
-            let cx = g % context.width;
-            if (cy <= 0 || cy >= context.height - 1) continue;
-            let acc = 0;
-            let cnt = 0;
+          //Fill isolated inland zero pinholes in 2 passes prior to zone conservation
+          for (let ph_pass = 0; ph_pass < 2; ph_pass++) {
+            let ph_updates = [];
 
-            for (let dy = -1; dy <= 1; dy++) {
-              for (let dx = -1; dx <= 1; dx++) {
-                if (dx === 0 && dy === 0) continue;
-                let nv = context.pixel_to_valid[(cy + dy)*context.width + ((cx + dx + context.width) % context.width)];
-                if (nv >= 0 && smoothed_r[nv] > 5.0) { acc += smoothed_r[nv]; cnt++; }
+            for (let i = 0; i < n_valid; i++) {
+              let az = active_zones[i];
+
+              if (smoothed_r[i] > 0 || (az >= 0 && z_targets[az].target_pop === 0)) continue;
+              let g = context.valid_indices[i];
+              let cy = Math.floor(g/context.width);
+              let cx = g % context.width;
+
+              if (cy <= 0 || cy >= context.height - 1) continue;
+              let acc = 0;
+              let cnt = 0;
+
+              for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (dx === 0 && dy === 0) continue;
+                  let nv = context.pixel_to_valid[(cy + dy)*context.width + ((cx + dx + context.width) % context.width)];
+
+                  if (nv >= 0 && smoothed_r[nv] > 4.0) { acc += smoothed_r[nv]; cnt++; }
+                }
               }
+              if (cnt === 8 || (cnt >= 4 && context.fallback_hab_mask && context.fallback_hab_mask[g] === 1))
+                ph_updates.push([i, 0.85*(acc/cnt)]);
             }
-            if (cnt === 8) ph_updates.push([i, 0.25*(acc/8.0)]);
+            for (let p = 0; p < ph_updates.length; p++) smoothed_r[ph_updates[p][0]] = ph_updates[p][1];
           }
-          for (let p = 0; p < ph_updates.length; p++) smoothed_r[ph_updates[p][0]] = ph_updates[p][1];
           this.conserveZoneTargetsInteriorPinned(smoothed_r, active_zones, w_int, z_targets);
         }
 
@@ -547,8 +648,7 @@
           let az = active_zones[i];
           let idx = context.valid_indices[i];
           let p4 = idx*4;
-          let u_sc = (az >= 0 && z_targets[az]) ? z_targets[az].settled_scale : 1.0;
-          let val = (az >= 0 && z_targets[az].target_pop === 0) ? 0 : (smoothed_r[i] + u_arr[i]*u_sc);
+          let val = (az >= 0 && z_targets[az].target_pop === 0) ? 0 : smoothed_r[i];
 
           if (val > 0) {
             out_dv.setFloat32(p4, val, false);
@@ -817,6 +917,17 @@
             if (pixel_domain[idx] !== 0) continue;
             let p4 = idx*4;
             if ((s_png.data[p4] | s_png.data[p4 + 1] | s_png.data[p4 + 2] | s_png.data[p4 + 3]) !== 0)
+              pixel_domain[idx] = dom_code;
+          }
+        }
+        let paleo_sample_path = path.join(root_dir, src.rasters_folder || "", "popc_-10000.png");
+
+        if (fs.existsSync(paleo_sample_path)) {
+          let ps_png = PNG.sync.read(fs.readFileSync(paleo_sample_path));
+          for (let idx = 0; idx < n_pixels; idx++) {
+            if (pixel_domain[idx] !== 0) continue;
+            let p4 = idx*4;
+            if ((ps_png.data[p4] | ps_png.data[p4 + 1] | ps_png.data[p4 + 2] | ps_png.data[p4 + 3]) !== 0)
               pixel_domain[idx] = dom_code;
           }
         }

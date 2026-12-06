@@ -38,7 +38,7 @@ import re
 import sys
 import numpy as np
 import openpyxl
-from PIL import Image
+from PIL import Image, ImageDraw
 from scipy.ndimage import binary_dilation
 from scipy.spatial import cKDTree
 import shapefile
@@ -308,8 +308,128 @@ def load_domain_frontier_and_elev():
   return dom, frontier, land, elev
 
 
+def build_organic_hybas_clusters(arg0_dom_mask, arg1_land_area, arg2_sf_l6, arg3_flds_l6):
+  """Tessellates PRETA domain into organic HydroBASINS L6 sub-watersheds <= 3.400 km2 and <= 9,5 px span
+  using deterministic Farthest-Point Sampling + 2-step Lloyd Centroidal Voronoi relaxation,
+  eliminating rectilinear 1-degree lattice punch-holes under edt <= 6,0 px while preserving watershed geometry."""
+  valid_dom = arg0_dom_mask & (arg1_land_area > 0)
+  img = Image.new("I", (W, H), 0)
+  draw = ImageDraw.Draw(img)
+
+  def draw_poly(poly, val):
+    if poly.is_empty:
+      return
+    ext = list(poly.exterior.coords)
+    if len(ext) >= 3:
+      draw.polygon([((x + 180.0) * 12.0, (90.0 - y) * 12.0) for x, y in ext], fill=int(val))
+    for hole in poly.interiors:
+      hc = list(hole.coords)
+      if len(hc) >= 3:
+        draw.polygon([((x + 180.0) * 12.0, (90.0 - y) * 12.0) for x, y in hc], fill=0)
+
+  for idx in range(len(arg2_sf_l6.records())):
+    shp = arg2_sf_l6.shape(idx)
+    bb = shp.bbox
+    if bb[2] < -82.0 or bb[0] > -33.0 or bb[3] < -35.0 or bb[1] > 10.5:
+      continue
+    geom = shape(shp.__geo_interface__)
+    if geom.is_empty:
+      continue
+    wid = idx + 1
+    if geom.geom_type == "Polygon":
+      draw_poly(geom, wid)
+    elif geom.geom_type in ("MultiPolygon", "GeometryCollection"):
+      for part in geom.geoms:
+        if part.geom_type == "Polygon":
+          draw_poly(part, wid)
+
+  ws_grid = np.array(img, dtype=np.int32, copy=True)
+  # Assign any unlabelled coastal domain edge pixels to their nearest HydroBASINS L6 watershed
+  labelled_m = valid_dom & (ws_grid > 0)
+  unlabelled_m = valid_dom & (ws_grid == 0)
+  if unlabelled_m.any() and labelled_m.any():
+    sr, sc = np.where(labelled_m)
+    ur, uc = np.where(unlabelled_m)
+    tree_ws = cKDTree(np.column_stack([sr, sc]))
+    _, nn_i = tree_ws.query(np.column_stack([ur, uc]))
+    ws_grid[ur, uc] = ws_grid[sr[nn_i], sc[nn_i]]
+
+  dom_r, dom_c = np.where(valid_dom)
+  dom_w = ws_grid[dom_r, dom_c]
+  order = np.argsort(dom_w, kind="mergesort")
+  dom_r = dom_r[order]
+  dom_c = dom_c[order]
+  dom_w = dom_w[order]
+  uniq_w, split_idx = np.unique(dom_w, return_index=True)
+
+  extra_clusters = []
+  max_area_km2 = 3400.0
+  target_area_km2 = 2850.0
+
+  for u_i, wid in enumerate(uniq_w):
+    if wid <= 0:
+      continue
+    s0 = split_idx[u_i]
+    s1 = split_idx[u_i + 1] if (u_i + 1 < len(uniq_w)) else len(dom_w)
+    rs = dom_r[s0:s1]
+    cs = dom_c[s0:s1]
+    areas = arg1_land_area[rs, cs].astype(np.float64)
+    tot_a = float(areas.sum())
+    if tot_a < 100.0:
+      continue
+
+    mean_lat = 90.0 - (float(rs.mean()) + 0.5) * 180.0 / H
+    cos_lat = max(0.30, math.cos(math.radians(mean_lat)))
+    r_span = float(rs.max() - rs.min())
+    c_span = float(cs.max() - cs.min()) * cos_lat
+    max_span = max(r_span, c_span)
+
+    k_area = int(math.ceil(tot_a / target_area_km2)) if tot_a > max_area_km2 else 1
+    k_span = int(math.ceil(max_span / 7.8)) if (max_span > 9.5 and tot_a >= 380.0) else 1
+    k = min(len(rs), max(1, k_area, k_span))
+
+    if k == 1:
+      extra_clusters.append((f"hy_{wid}", rs, cs))
+      continue
+
+    # Deterministic Farthest-Point Sampling + 2-step Lloyd Centroidal Voronoi relaxation
+    pts_y = rs.astype(np.float64)
+    pts_x = cs.astype(np.float64) * cos_lat
+    # Start seed at deterministic pixel maximizing distance from watershed centroid
+    cy0, cx0 = float(pts_y.mean()), float(pts_x.mean())
+    d2_c = (pts_y - cy0) ** 2 + (pts_x - cx0) ** 2
+    seeds = [int(np.argmax(d2_c))]
+    min_d2 = (pts_y - pts_y[seeds[0]]) ** 2 + (pts_x - pts_x[seeds[0]]) ** 2
+    for _ in range(1, k):
+      nxt = int(np.argmax(min_d2))
+      seeds.append(nxt)
+      d2_n = (pts_y - pts_y[nxt]) ** 2 + (pts_x - pts_x[nxt]) ** 2
+      min_d2 = np.minimum(min_d2, d2_n)
+
+    sy = pts_y[seeds].copy()
+    sx = pts_x[seeds].copy()
+    assign = np.zeros(len(rs), dtype=np.int32)
+    for _ in range(3):
+      d2_mat = (pts_y[:, None] - sy[None, :]) ** 2 + (pts_x[:, None] - sx[None, :]) ** 2
+      assign = np.argmin(d2_mat, axis=1)
+      for ki in range(k):
+        m = (assign == ki)
+        if np.any(m):
+          w_m = np.maximum(1.0, areas[m])
+          sy[ki] = float(np.sum(pts_y[m] * w_m) / np.sum(w_m))
+          sx[ki] = float(np.sum(pts_x[m] * w_m) / np.sum(w_m))
+
+    for ki in range(k):
+      m = (assign == ki)
+      if np.any(m):
+        extra_clusters.append((f"hy_{wid}_{ki}", rs[m], cs[m]))
+
+  print(f"Built {len(extra_clusters):,} organic HydroBASINS L6 Voronoi sub-catchments (max <= 3,400 km2, span <= 9.5 px).")
+  return extra_clusters
+
+
 def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev, arg3_land_area=None):
-  """Builds dual HYDE 3.5 + KK10 domestic catchments (<= cap) plus HydroBASINS Level 6 frontier buffers."""
+  """Builds organic HydroBASINS-tessellated dual HYDE 3.5 + KK10 domestic catchments plus HydroBASINS Level 6 frontier buffers."""
   if arg3_land_area is None:
     la_raw = np.frombuffer(np.array(Image.open(LAND_AREA_PNG).convert("RGBA"), dtype=np.uint8).tobytes(), dtype=">u4").reshape(H, W)
     arg3_land_area = la_raw.astype(np.float64)
@@ -319,8 +439,12 @@ def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev, arg3_land_area=N
     sc = min(W - 1, max(0, int((sx + 180.0) * 12.0)))
     return float(arg2_elev[max(0, sr - 1):min(H, sr + 2), max(0, sc - 1):min(W, sc + 2)].mean())
 
+  sf = shapefile.Reader(str(HYBAS_L6_SHP))
+  flds = [f[0] for f in sf.fields[1:]]
+  organic_clusters = build_organic_hybas_clusters(arg0_dom_mask, arg3_land_area, sf, flds)
+
   dom_raw, _ = vcu.build_dual_tier_catchments_from_mask(
-    arg0_dom_mask, arg3_land_area, str(SVEA_ROOT), "preta", {"min_cluster_km2": 100.0}
+    arg0_dom_mask, arg3_land_area, str(SVEA_ROOT), "preta", {"min_cluster_km2": 100.0, "extra_clusters": organic_clusters}
   )
   catchments = []
   for dc in dom_raw:
@@ -342,9 +466,6 @@ def build_catchments(arg0_dom_mask, arg1_front_mask, arg2_elev, arg3_land_area=N
       "ade_raw_count": 0,
       "has_documented_settlement": False,
     })
-
-  sf = shapefile.Reader(str(HYBAS_L6_SHP))
-  flds = [f[0] for f in sf.fields[1:]]
 
   for i, rec in enumerate(sf.records()):
     d = dict(zip(flds, rec))

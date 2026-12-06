@@ -2,6 +2,8 @@
 let fs = require("fs");
 let path = require("path");
 let { ViscountBiophysicalCovariates } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountBiophysicalCovariates.js"));
+let { ViscountCentaurDasymetricDetail } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountCentaurDasymetricDetail.js"));
+let { ViscountHUResidualHelpers } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -125,66 +127,10 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
           u_terrain[i] = Math.max(0.05, u_elev[i]*u_slope[i]);
         }
 
-        //2. Smooth Elliptical Perennial-Alluvial Fluvial Gating (zero rectangular seams, zero arid wadi worms)
-        if (u_fluvial) {
-          let w_nile_nubia = Math.max(
-            smoothEllipsoid(lon, lat, 32.0, 18.2, 2.2, 4.8),
-            smoothEllipsoid(lon, lat, 33.2, 13.5, 2.8, 3.4)
-          );
-          let w_niger = Math.max(
-            smoothEllipsoid(lon, lat, -4.2, 14.8, 3.5, 2.6),
-            smoothEllipsoid(lon, lat, -0.2, 16.0, 3.0, 1.8),
-            smoothEllipsoid(lon, lat, 5.8, 9.2, 3.8, 4.4)
-          );
-          let w_senegal = smoothEllipsoid(lon, lat, -14.5, 16.0, 2.8, 1.5);
-          let w_chad = smoothEllipsoid(lon, lat, 15.2, 11.8, 3.4, 2.8);
-          let w_congo = Math.max(
-            smoothEllipsoid(lon, lat, 19.5, 0.5, 5.8, 4.5),
-            smoothEllipsoid(lon, lat, 15.5, -4.0, 3.2, 2.5)
-          );
-          let w_zambezi = Math.max(
-            smoothEllipsoid(lon, lat, 31.5, -16.5, 5.5, 2.4),
-            smoothEllipsoid(lon, lat, 35.2, -16.0, 2.2, 2.6)
-          );
-          let w_orange = smoothEllipsoid(lon, lat, 21.5, -28.5, 4.5, 1.4);
-
-          let is_arid_biophys = (irr_frac < 0.002 && grz_frac < 0.02 && crp_frac < 0.008 && f_v === 0) ? 1.0 : 0.0;
-          let fluv_scale = 0.22*(1.0 - 0.72*is_arid_biophys);
-
-          fluv_scale = Math.max(
-            fluv_scale,
-            0.92*w_nile_nubia,
-            0.84*w_niger,
-            0.72*w_senegal,
-            0.70*w_chad,
-            0.62*w_congo,
-            0.65*w_zambezi,
-            0.48*w_orange
-          );
-          u_fluvial[i] = 0.06 + (u_fluvial[i] - 0.06)*fluv_scale;
-        }
-
-        //3. Purely Biophysical Hyper-Arid Noise Pruning (Sahara / Namib / Danakil; ZERO lat/lon box cuts!)
-        //   Preserves sub-humid/miombo/Karoo savannas (`grz >= 0.4%`, `crp >= 0.3%`, `irr >= 0.08%`, or forest)
-        //   while organically pruning sterile Saharan/Namib/Danakil numerical dust.
-        if (hab_mask && hab_mask[i] === 1 && raw_hyde) {
-          let d_site = dist_site ? dist_site[i] : 99.0;
-          let d_st = dist_stad ? dist_stad[i] : 99.0;
-          let rh = raw_hyde[i];
-          let has_agro_pastoral = (irr_frac >= 0.0008) || (grz_frac >= 0.004) || (crp_frac >= 0.003) || (f_v > 0);
-
-          if (!has_agro_pastoral) {
-            let keep_oasis = (d_st <= 1.65) || (d_site <= 1.15 && rh >= 0.03) || (rh >= 2.20);
-
-            if (!keep_oasis) {
-              hab_mask[i] = 0;
-              pruned_desert_px++;
-            }
-          }
-        }
+        //Unified global hydro-carrying-capacity drives u_fluvial & arid gradients; no regional river ellipses or desert pruning.
       }
 
-      console.log(`[NicethiKrigingRunner] Applied purely biophysical NICETHI calibration (pruned ${pruned_desert_px} hyper-arid non-oasis pixels, zero box cuts).`);
+      console.log("[NicethiKrigingRunner] Applied unified biophysical NICETHI terrain calibration (zero box/desert cuts).");
     }
 
     /**
@@ -213,12 +159,12 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
 
       //Function body
       for (let i = 0; i < n_valid; i++)
-        if (field[i] > 0 && uopp_valid[i] <= 4.5) rural_wide[i] = field[i];
+        if (field[i] > 0 && uopp_valid[i] <= 15.0) rural_wide[i] = field[i];
 
       let wide_mean = ViscountRuralSuitability.smoothPositiveFieldOnGrid(mask_data, rural_wide, 12);
 
       for (let i = 0; i < n_valid; i++) {
-        if (field[i] <= 0 || uopp_valid[i] <= 12.0) continue;
+        if (field[i] <= 0 || uopp_valid[i] <= 20.0) continue;
         let ref_val = wide_mean[i];
 
         if (ref_val > 0 && field[i] > ref_val*max_mult)
@@ -276,6 +222,7 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
     static run () {
       //Declare local instance variables
       let orig_build = ViscountBiophysicalCovariates.buildStaticCovariates;
+      let orig_decliff = ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture;
       let self_cls = this;
       let surface = null;
       let t0 = Date.now();
@@ -285,53 +232,68 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
       let obs = ViscountMaternKriging.B_computeEmpiricalBayesIntensities(domain);
       let krig = ViscountMaternKriging.C_fitTwoScaleNonStationaryMatern(obs);
 
-      //Temporarily hook buildStaticCovariates strictly within this NICETHI process so sibling projects are never affected
+      //Temporarily hook buildStaticCovariates & sub_iso de-cliffer strictly within this NICETHI process so sibling projects are never affected
       ViscountBiophysicalCovariates.buildStaticCovariates = function (arg0_m, arg1_c, arg2_o) {
         let covs = orig_build.call(ViscountBiophysicalCovariates, arg0_m, arg1_c, arg2_o);
 
         self_cls.applyAfricaAgroEcologicalCalibration(arg0_m, covs);
         return covs;
       };
+      ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture = function (
+        arg0_m,
+        arg1_f,
+        arg2_s,
+        arg3_e,
+        arg4_r,
+        arg5_iw,
+        arg6_bs,
+        arg7_ro,
+        arg8_ev,
+        arg9_k
+      ) {
+        return ViscountHUResidualHelpers.removeSubIsoCliffs(arg0_m, arg1_f, arg2_s, arg3_e, arg4_r, arg5_iw, arg6_bs, arg7_ro, arg8_ev, arg9_k);
+      };
       try {
         surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
-      } finally {
-        ViscountBiophysicalCovariates.buildStaticCovariates = orig_build;
-      }
 
-      let bio_covs = surface.bio_covs;
-      let field_keys = Object.keys(surface.fields || {});
-      let mask_data = surface.kriging_bundle.mask_data;
-      let strict_hab = (bio_covs && bio_covs.hab_mask) ? bio_covs.hab_mask : null;
-      let uopp_valid = (bio_covs && bio_covs.uopp_valid) ? bio_covs.uopp_valid : null;
+        let bio_covs = surface.bio_covs;
+        let field_keys = Object.keys(surface.fields || {});
+        let mask_data = surface.kriging_bundle.mask_data;
+        let strict_hab = (bio_covs && bio_covs.hab_mask) ? bio_covs.hab_mask : null;
+        let uopp_valid = (bio_covs && bio_covs.uopp_valid) ? bio_covs.uopp_valid : null;
 
-      surface.strict_hab_mask = strict_hab;
+        surface.strict_hab_mask = strict_hab;
 
-      for (let i = 0; i < field_keys.length; i++) {
-        let f_arr = surface.fields[field_keys[i]];
+        for (let i = 0; i < field_keys.length; i++) {
+          let f_arr = surface.fields[field_keys[i]];
 
-        if (!f_arr) continue;
-        if (uopp_valid)
-          this.capAfricaMetroUrbanCores(mask_data, f_arr, uopp_valid, 0.85);
-        if (strict_hab) {
-          for (let x = 0; x < f_arr.length; x++) {
-            if (strict_hab[x] === 0) f_arr[x] = 0;
+          if (!f_arr) continue;
+          if (uopp_valid)
+            this.capAfricaMetroUrbanCores(mask_data, f_arr, uopp_valid, 0.85);
+          if (strict_hab) {
+            for (let x = 0; x < f_arr.length; x++) {
+              if (strict_hab[x] === 0) f_arr[x] = 0;
+            }
           }
         }
+
+        let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
+
+        if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
+        let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
+
+        diag = this.mergeProvenanceIntoDiagnostics(diag);
+
+        //Return statement
+        return {
+          diag: diag,
+          elapsed_seconds: Number(((Date.now() - t0)/1000).toFixed(2)),
+          raster_meta: raster_meta
+        };
+      } finally {
+        ViscountBiophysicalCovariates.buildStaticCovariates = orig_build;
+        ViscountCentaurDasymetricDetail.C_removeSubIsoCliffsPreserveMicroTexture = orig_decliff;
       }
-
-      let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
-
-      if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
-      let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
-
-      diag = this.mergeProvenanceIntoDiagnostics(diag);
-
-      //Return statement
-      return {
-        diag: diag,
-        elapsed_seconds: Number(((Date.now() - t0)/1000).toFixed(2)),
-        raster_meta: raster_meta
-      };
     }
   };
 }

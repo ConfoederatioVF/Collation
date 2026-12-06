@@ -17,7 +17,7 @@ let { PNG } = global.pngjs || require("pngjs");
    * @class MagneticPolarisFrontierHarmoniser
    */
   global.MagneticPolarisFrontierHarmoniser = class {
-    static DEFAULT_SCREENING_LENGTH_PX = 24.0;
+    static DEFAULT_SCREENING_LENGTH_PX = 12.0;
     static DEFAULT_WEST_LON_CUT = 18.0;
 
     static readPosF32 (arg0_data, arg1_dv, arg2_p4) {
@@ -49,9 +49,10 @@ let { PNG } = global.pngjs || require("pngjs");
 
       let root_dir = options.project_root || mask_data.project_root || path.resolve(__dirname, "../../../../../..");
       let pol_mask_path = path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/1.entire_country/8.post_soviet_space/post_soviet_space_areal_mask.png");
+      let pol_ia_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_IA_RAS/2.population_rasters");
       let r2_dir = path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
       let mag_pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
-      if (!fs.existsSync(pol_mask_path) || !fs.existsSync(r2_dir) || !fs.existsSync(mag_pop_dir))
+      if (!fs.existsSync(pol_mask_path) || (!fs.existsSync(pol_ia_dir) && !fs.existsSync(r2_dir)) || !fs.existsSync(mag_pop_dir))
         return { elapsed_seconds: 0, harmonised_years: 0 };
 
       let grid_h = mask_data.grid_height || 2160;
@@ -154,7 +155,9 @@ let { PNG } = global.pngjs || require("pngjs");
         if (!m_yr) continue;
         let yr = parseInt(m_yr[1], 10);
         if (yr >= 1940) continue;
-        let pol_file = path.join(r2_dir, files[f]);
+        let ia_file = path.join(pol_ia_dir, files[f]);
+        let r2_file = path.join(r2_dir, files[f]);
+        let pol_file = fs.existsSync(ia_file) ? ia_file : r2_file;
         if (!fs.existsSync(pol_file)) continue;
 
         let mag_path = path.join(mag_pop_dir, files[f]);

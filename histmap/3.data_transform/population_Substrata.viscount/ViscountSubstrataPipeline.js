@@ -29,6 +29,14 @@
       if (fs.existsSync(sub_p)) require(sub_p);
     } catch (e) {}
   }
+  if (!global.ViscountHUResidualHelpers && typeof require !== "undefined") {
+    try {
+      let hlp_p = (typeof __dirname !== "undefined" && fs.existsSync(path.join(__dirname, "centaur/ViscountHUResidualHelpers.js"))) ?
+        path.join(__dirname, "centaur/ViscountHUResidualHelpers.js") :
+        path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js");
+      if (fs.existsSync(hlp_p)) require(hlp_p);
+    } catch (e) {}
+  }
   if (!global.population_Substrata_russia && typeof require !== "undefined") {
     try {
       let rus_p = (typeof __dirname !== "undefined" && fs.existsSync(path.resolve(__dirname, "../population_Substrata.russia/population_Substrata_russia.js"))) ?
@@ -243,6 +251,8 @@
 
       let allowed_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
         new Set(global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years })) : null;
+      let h_helpers = global.ViscountHUResidualHelpers;
+      let h_la_cache = new Map();
       let target_dirs = [r3_dir, r4_dir];
       for (let d = 0; d < target_dirs.length; d++) {
         let t_dir = target_dirs[d];
@@ -254,6 +264,8 @@
           return (!allowed_years || allowed_years.has(parseInt(m[1])));
         });
         for (let f = 0; f < files.length; f++) {
+          let fm = files[f].match(/^popc_(-?\d+)\.png$/);
+          let yr = fm ? parseInt(fm[1], 10) : 0;
           let r2_path = path.join(r2_dir, files[f]);
           let dst_path = path.join(t_dir, files[f]);
           if (!fs.existsSync(r2_path)) continue;
@@ -265,7 +277,6 @@
 
           for (let i = 0; i < discovery.contexts.length; i++) {
             let ctx = discovery.contexts[i];
-            if (Array.isArray(options.only_projects) && !options.only_projects.includes(ctx.key)) continue;
             for (let x = 0; x < ctx.valid_indices.length; x++) {
               let idx = ctx.valid_indices[x];
               let val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, idx*4);
@@ -277,6 +288,25 @@
                 dst_png.data[p4 + 1] = 0;
                 dst_png.data[p4 + 2] = 0;
                 dst_png.data[p4 + 3] = 0;
+              }
+            }
+          }
+          if (t_dir === r4_dir && yr < 1975 && h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") {
+            if (h_la_cache.size > 4) h_la_cache.clear();
+            let h_la_grid = h_helpers.loadHollingerLandAreaGlobal(root_dir, yr, h_la_cache);
+            if (h_la_grid) {
+              let total_px = dst_png.width*dst_png.height;
+              for (let idx = 0; idx < total_px; idx++) {
+                if (h_la_grid[idx] > 0) continue;
+                let p4 = idx*4;
+                if ((dst_png.data[p4] | dst_png.data[p4 + 1] | dst_png.data[p4 + 2] | dst_png.data[p4 + 3]) === 0) continue;
+                let r2_val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
+                if (r2_val <= 0) {
+                  dst_png.data[p4] = 0;
+                  dst_png.data[p4 + 1] = 0;
+                  dst_png.data[p4 + 2] = 0;
+                  dst_png.data[p4 + 3] = 0;
+                }
               }
             }
           }
@@ -439,6 +469,38 @@
         }
         if (yr <= 0 && has_legacy_pre_ad && legacy_az && w_int_series[t])
           global.ViscountSubstrataMosaic.conserveZoneTargetsInteriorPinned(comb_arr, legacy_az, w_int_series[t], zt_t);
+
+        if (yr < 1975) {
+          for (let ph_pass = 0; ph_pass < 2; ph_pass++) {
+            let ph_updates = [];
+
+            for (let i = 0; i < ctx.n_valid; i++) {
+              let zid = az_t ? az_t[i] : -1;
+              let zt = (zid >= 0) ? zt_t[zid] : null;
+              let g = ctx.valid_indices[i];
+              let cy = Math.floor(g/ctx.width);
+              let cx = g % ctx.width;
+
+              if (comb_arr[i] > 0 || (zt && zt.target_pop === 0) || cy <= 0 || cy >= ctx.height - 1) continue;
+              let acc = 0;
+              let cnt = 0;
+
+              for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (dx === 0 && dy === 0) continue;
+                  let nv = ctx.pixel_to_valid[(cy + dy)*ctx.width + ((cx + dx + ctx.width) % ctx.width)];
+
+                  if (nv >= 0 && comb_arr[nv] > 4.0) {
+                    acc += comb_arr[nv];
+                    cnt++;
+                  }
+                }
+              }
+              if (cnt === 8) ph_updates.push([i, 0.85*(acc/8.0)]);
+            }
+            for (let p = 0; p < ph_updates.length; p++) comb_arr[ph_updates[p][0]] = ph_updates[p][1];
+          }
+        }
 
         for (let i = 0; i < ctx.n_valid; i++) {
           let idx = ctx.valid_indices[i];

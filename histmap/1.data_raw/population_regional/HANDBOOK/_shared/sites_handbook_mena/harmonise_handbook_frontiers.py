@@ -11,19 +11,64 @@ read-only!) and `u = 0` in the HANDBOOK interior beyond 18 px, preserving 100% o
 and settlement texture (`u` is smooth while `pop_new = pop_old * exp(u)` keeps every ridge/river intact).
 """
 
+import json
 import os
+import subprocess
 import sys
 import numpy as np
 from PIL import Image
 from scipy.ndimage import binary_dilation, distance_transform_edt
 
-sys.path.insert(0, r"f:\Active Projects\Project 1509 - SVEA\.agents\skills\population-regional-study\scripts")
-import audit_border_cliffs as abc
-
 SVEA = r"f:\Active Projects\Project 1509 - SVEA"
 HB_POP_DIR = os.path.join(SVEA, r"histmap\1.data_raw\population_regional\HANDBOOK\_shared\sites_handbook_mena\2.population_rasters")
 PROD_R2 = os.path.join(SVEA, r"histmap\3.data_transform\population_Substrata.outlier_removal\rasters_2.scaled_to_regions")
 HB_MASK_PNG = os.path.join(SVEA, r"histmap\1.data_raw\population_regional\HANDBOOK\_shared\sites_handbook_mena\config\handbook_domain_mask.png")
+
+
+class _AuditHelpers:
+  @staticmethod
+  def _load_json_or_json5(path):
+    if path.lower().endswith(".json"):
+      with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+    out = subprocess.check_output(
+      ["node", "-e", "const fs=require('fs'),J=require('json5');process.stdout.write(JSON.stringify(J.parse(fs.readFileSync(process.argv[1],'utf8'))))", path],
+      cwd=SVEA,
+      text=True,
+      encoding="utf-8",
+    )
+    return json.loads(out)
+
+  @staticmethod
+  def decode_float32_png(path):
+    raw = np.asarray(Image.open(path).convert("RGBA"), dtype=np.uint8)
+    f32 = raw.reshape(-1, 4).copy().view(">f4").reshape(raw.shape[:2])
+    valid = np.isfinite(f32) & (f32 > 0.0)
+    return np.where(valid, f32, 0.0).astype(np.float64), valid
+
+  @classmethod
+  def _build_project_mask(cls, p_cfg, svea_root):
+    mask = np.zeros((2160, 4320), dtype=bool)
+    man_rel = p_cfg.get("areal_masks_manifest", "")
+    if not man_rel:
+      return mask
+    man_abs = os.path.join(svea_root, man_rel)
+    if not os.path.isfile(man_abs):
+      return mask
+    man = cls._load_json_or_json5(man_abs)
+    for src in (man.get("substrata_sources") or {}).values():
+      dm_rel = src.get("domain_mask_png", "")
+      if not dm_rel:
+        continue
+      dm_abs = os.path.join(svea_root, dm_rel)
+      if not os.path.isfile(dm_abs):
+        continue
+      raw = np.asarray(Image.open(dm_abs).convert("RGBA"), dtype=np.uint8)
+      mask |= (raw[:, :, 3] > 0) & (raw[:, :, :3].sum(axis=2) > 0)
+    return mask
+
+
+abc = _AuditHelpers
 
 
 def encode_float32_png(arr, out_path):

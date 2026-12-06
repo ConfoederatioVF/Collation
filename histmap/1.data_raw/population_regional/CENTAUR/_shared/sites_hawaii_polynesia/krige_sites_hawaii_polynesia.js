@@ -2,7 +2,9 @@
 let fs = require("fs");
 let path = require("path");
 let { PNG } = require("pngjs");
+let { CentaurKrigingPostprocess } = require(path.resolve(__dirname, "../scripts/CentaurKrigingPostprocess.js"));
 let { ViscountBiophysicalCovariates } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountBiophysicalCovariates.js"));
+let { ViscountHUResidualHelpers } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -36,8 +38,14 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       //Guard clause: delegate to per-HU residual kriging + census/GHSL engine when active
       let rk_cfg = (surface && surface.kriging_bundle && surface.kriging_bundle.config) ? surface.kriging_bundle.config : {};
 
-      if (rk_cfg.kriging_config && rk_cfg.kriging_config.residual_kriging_mode === "hu_hyde_residual")
-        return ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: true });
+      if (rk_cfg.kriging_config && rk_cfg.kriging_config.residual_kriging_mode === "hu_hyde_residual") {
+        let res = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: true });
+
+        this.C_postprocessPolynesiaRasters(surface);
+
+        //Return statement
+        return res;
+      }
 
       //Declare local instance variables
       let bio_covs = surface.bio_covs;
@@ -263,6 +271,96 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
     }
 
     /**
+     * Step C: Enforces uninhabited pre-colonisation zeros (`< -1000` across both archipelagos,
+     * `< 800` in Hawai'i) and island-conserving isotropic gradient/anisotropy moderation across
+     * `1.kriged_rasters/` and `2.population_rasters/`.
+     * @alias HawaiiPolynesiaKrigingRunner.C_postprocessPolynesiaRasters
+     *
+     * @param {Object} arg0_surface_bundle
+     *
+     * @returns {void}
+     */
+    static C_postprocessPolynesiaRasters (arg0_surface_bundle) {
+      //Convert from parameters
+      let surface = arg0_surface_bundle;
+
+      //Declare local instance variables
+      let bundle = surface.kriging_bundle;
+      let cache = surface.hab_cache || new Map();
+      let cfg = bundle.config;
+      let domain_dir = bundle.mask_data.domain_dir;
+      let grid_h = bundle.mask_data.grid_height;
+      let grid_w = bundle.mask_data.grid_width;
+      let hyde_years = (cfg.kriging_config && Array.isArray(cfg.kriging_config.all_hyde_years)) ?
+        cfg.kriging_config.all_hyde_years : [];
+      let k_dir = path.join(domain_dir, cfg.output_kriged_rasters_subfolder || "1.kriged_rasters");
+      let mask_data = bundle.mask_data;
+      let n_valid = mask_data.valid_cell_count;
+      let out_dir = path.join(domain_dir, cfg.output_population_rasters_subfolder || "2.population_rasters");
+      let valid_indices = mask_data.valid_indices;
+
+      //Function body
+      //1. Moderate extreme micro-gradients & Manhattan anisotropy on 1.kriged_rasters/*.png
+      if (fs.existsSync(k_dir)) {
+        let k_files = fs.readdirSync(k_dir).filter(function (arg0_f) { return /\.png$/i.test(arg0_f); });
+
+        for (let i = 0; i < k_files.length; i++) {
+          let kp = path.join(k_dir, k_files[i]);
+          let vals = this.readFloatRasterValid(kp, valid_indices);
+
+          if (!vals) continue;
+          CentaurKrigingPostprocess.applyIslandIsotropicModeration(mask_data, vals, null, {
+            max_diff_thr: 1.02,
+            max_passes: 6,
+            min_iso_blend: 0.015
+          });
+          ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, vals, kp);
+        }
+      }
+
+      //2. Zero uninhabited pre-colonisation windows and moderate population density jumps
+      for (let i = 0; i < hyde_years.length; i++) {
+        let yr = hyde_years[i];
+        let pp = path.join(out_dir, `popc_${yr}.png`);
+
+        if (!fs.existsSync(pp)) continue;
+        if (yr < -1000) {
+          ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, new Float32Array(n_valid), pp);
+          continue;
+        }
+        let vals = this.readFloatRasterValid(pp, valid_indices);
+
+        if (!vals) continue;
+        if (yr < 800) {
+          let samoa_sum = 0;
+
+          for (let x = 0; x < n_valid; x++) {
+            let lat = 90 - (Math.floor(valid_indices[x]/grid_w) + 0.5)*180/grid_h;
+
+            if (lat > 0) vals[x] = 0;
+            else samoa_sum += vals[x];
+          }
+          let samoa_target = 1000 + 4000*Math.max(0, Math.min(1, (yr + 1000)/1800));
+
+          if (samoa_sum > 0) {
+            let sc = samoa_target/samoa_sum;
+
+            for (let x = 0; x < n_valid; x++)
+              if (vals[x] > 0) vals[x] *= sc;
+          }
+        }
+        let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, yr, cache) || mask_data.cell_land_area;
+
+        CentaurKrigingPostprocess.applyIslandIsotropicModeration(mask_data, vals, la_yr, {
+          max_diff_thr: 1.05,
+          max_passes: 8,
+          min_iso_blend: 0.0
+        });
+        ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, vals, pp);
+      }
+    }
+
+    /**
      * Reads a Big-Endian float32 RGBA GeoPNG into a Float32Array over valid mask indices.
      * @alias HawaiiPolynesiaKrigingRunner.readFloatRasterValid
      *
@@ -333,12 +431,18 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
      * @returns {Object}
      */
     static run () {
+      ViscountHUResidualHelpers.writeFloat32GeoPNG = function (arg0_mask, arg1_field, arg2_out_path) {
+        CentaurKrigingPostprocess.writeFloat32GeoPNGReuse(arg0_mask, arg1_field, arg2_out_path);
+      };
+
       let domain = ViscountMaternKriging.A_loadDomainConfigAndSites(this.CONFIG_REL, { project_root: this.PROJECT_ROOT });
       let obs = ViscountMaternKriging.B_computeEmpiricalBayesIntensities(domain);
       let krig = ViscountMaternKriging.C_fitTwoScaleNonStationaryMatern(obs);
       let surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
       let raster_meta = this.B_generatePopulationRasters(surface);
+
+      CentaurKrigingPostprocess.enrichDiagnosticsProvenance(surface.kriging_bundle.mask_data.domain_dir, this.PROJECT_ROOT, true);
 
       //Return statement
       return { diag: diag, raster_meta: raster_meta };

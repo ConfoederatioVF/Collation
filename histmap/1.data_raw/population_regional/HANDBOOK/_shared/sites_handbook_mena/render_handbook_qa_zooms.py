@@ -120,12 +120,12 @@ def render_zoom_sheet():
     river_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "_gis_cache", "ne_50m_rivers_lake_centerlines.geojson")
 
   windows = [
-    ("(A) Nile Delta, Valley & Libyan Oases (Kriged AD 135)", k_f, k_v, (24.0, 36.5), (22.0, 32.5), "viridis"),
+    ("(A) Nile Basin: Delta, Upper Egypt & Nubia (Kriged AD 135)", k_f, k_v, (24.0, 38.5), (12.0, 32.5), "viridis"),
     ("(B) Fertile Crescent: Tigris-Euphrates & Levant (AD 1000)", p_f, p_v, (33.5, 49.5), (29.0, 38.5), "magma"),
-    ("(C) Maghreb, Atlas & Saharan Radial Oases (AD 1000)", p_f, p_v, (-10.5, 16.0), (24.0, 37.5), "magma"),
+    ("(C) Maghreb, Atlas & Saharan/Mauritanian Oases (AD 1000)", p_f, p_v, (-17.5, 16.0), (15.5, 37.5), "magma"),
     ("(D) Anatolia, Cyprus & Transcaucasia Relief (AD 1000)", p_f, p_v, (26.0, 50.5), (34.5, 43.8), "magma"),
-    ("(E) Iranian Plateau, Zagros & Afghanistan Valleys (AD 1000)", p_f, p_v, (47.5, 72.5), (26.0, 39.5), "magma"),
-    ("(F) Arabian Peninsula, Hijaz & Yemen Radial Oases (AD 1000)", p_f, p_v, (35.0, 60.0), (12.2, 30.0), "magma"),
+    ("(E) Iranian Plateau, Zagros & Khorasan Relief (AD 1000)", p_f, p_v, (44.5, 63.5), (25.0, 39.5), "magma"),
+    ("(F) Arabian Peninsula, Hijaz & Yemen Highlands (AD 1000)", p_f, p_v, (35.0, 60.0), (12.2, 30.0), "magma"),
   ]
 
   fig, axes = plt.subplots(2, 3, figsize=(17, 10), dpi=300)
@@ -182,7 +182,7 @@ def render_subadmin_sheet():
   p2010, v2010 = decode_f32(os.path.join(DOMAIN_DIR, "2.population_rasters", "popc_2010.png"))
   audit = json.load(open(audit_p, "r", encoding="utf-8"))
 
-  lon_b, lat_b = (-18.0, 75.5), (12.0, 44.0)
+  lon_b, lat_b = (-18.0, 64.5), (8.5, 44.0)
   c0, c1 = int((lon_b[0] + 180.0) * 4320 / 360.0), int((lon_b[1] + 180.0) * 4320 / 360.0)
   r0, r1 = int((90.0 - lat_b[1]) * 2160 / 180.0), int((90.0 - lat_b[0]) * 2160 / 180.0)
   ext = [-180.0 + c0 * 360.0 / 4320.0, -180.0 + c1 * 360.0 / 4320.0, 90.0 - r1 * 180.0 / 2160.0, 90.0 - r0 * 180.0 / 2160.0]
@@ -202,6 +202,8 @@ def render_subadmin_sheet():
     cmap_tab = plt.get_cmap("tab20")
     for f in gj.get("features", []):
       iso = (f.get("properties") or {}).get("iso3", "UNK")
+      if iso == "AFG":
+        continue
       if iso not in iso_palette:
         iso_palette[iso] = cmap_tab(len(iso_palette) % 20)
       g = shape(f["geometry"])
@@ -311,7 +313,7 @@ def render_subadmin_sheet():
 def render_historical_epochs_sheet():
   """Renders 4-epoch historical demographic evolution across HANDBOOK (-2000, 100, 1000, 1700 AD)
   for direct historical-record verification."""
-  lon_b, lat_b = (-18.0, 75.5), (12.0, 44.0)
+  lon_b, lat_b = (-18.0, 64.5), (8.5, 44.0)
   c0, c1 = int((lon_b[0] + 180.0) * 4320 / 360.0), int((lon_b[1] + 180.0) * 4320 / 360.0)
   r0, r1 = int((90.0 - lat_b[1]) * 2160 / 180.0), int((90.0 - lat_b[0]) * 2160 / 180.0)
   ext = [-180.0 + c0 * 360.0 / 4320.0, -180.0 + c1 * 360.0 / 4320.0, 90.0 - r1 * 180.0 / 2160.0, 90.0 - r0 * 180.0 / 2160.0]

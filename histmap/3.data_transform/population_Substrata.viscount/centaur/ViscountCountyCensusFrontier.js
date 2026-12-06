@@ -250,7 +250,7 @@
         let r_val = (raw_grid && raw_grid[gidx] > 0) ? raw_grid[gidx] : 0;
         let c_t = u_coast ? u_coast[i] : 0;
         let f_t = u_fluv ? u_fluv[i] : 0;
-        let m_frac = Math.max(0, Math.min(1.0, (u_maxln ? u_maxln[i] : la_i)/la_i));
+        let m_frac = u_maxln ? Math.max(0, Math.min(1.0, u_maxln[i])) : 1.0;
         let t_t = u_terr ? Math.max(0.05, Math.min(1.5, u_terr[i])) : 0.85;
 
         hyde_1600_dens[i] = (hyde_1600_arr && hyde_1600_arr[i] > 0) ? hyde_1600_arr[i]/la_i : 0;

@@ -181,16 +181,17 @@
       //Function body
       let is_ghsl_era = Boolean(options.is_ghsl_era !== undefined ? options.is_ghsl_era : (year >= 1975));
       let orig_len = Array.isArray(zone_targets_by_id) ? zone_targets_by_id.length : 0;
-      let orig_rural = new Float64Array(orig_len);
-      let orig_total = new Float64Array(orig_len);
-      let claimed_rural = new Float64Array(orig_len);
-      let claimed_total = new Float64Array(orig_len);
+      let claimed_count = new Int32Array(orig_len);
+      let rem_sum = new Float64Array(orig_len);
       let scaled_units = 0;
+      let sum_chapter_cov = 0;
+      let sum_project_total = 0;
+      let sum_sub_raw = 0;
+      let unit_recs = [];
 
-      for (let z = 0; z < orig_len; z++) {
-        let zt = zone_targets_by_id[z] || {};
-        orig_rural[z] = Number.isFinite(Number(zt.rural_target_pop)) ? Number(zt.rural_target_pop) : 0;
-        orig_total[z] = Number.isFinite(Number(zt.target_pop)) ? Number(zt.target_pop) : 0;
+      if (year < 1800) {
+        for (let v = 0; v < context.n_valid; v++)
+          if (rural_valid[v] > 0) sum_project_total += rural_valid[v];
       }
 
       snap.unit_pixels.forEach(function (arg0_pixels, arg1_uid) {
@@ -209,7 +210,7 @@
 
         //Proportional fraction keeps frontier-straddling divisions mass-consistent across z-priority boundaries
         let dom_frac = dom_v.length/arg0_pixels.length;
-        let target_pop = raw_target*dom_frac;
+        let unit_target = raw_target*dom_frac;
         let curr_sum = 0;
         let settled_sum = 0;
         for (let i = 0; i < dom_v.length; i++) {
@@ -217,20 +218,30 @@
           if (rural_valid[v_idx] > 0) curr_sum += rural_valid[v_idx];
           if (urban_valid && urban_valid[v_idx] > 0) settled_sum += urban_valid[v_idx];
         }
+        sum_chapter_cov += curr_sum;
+        sum_sub_raw += unit_target;
+        unit_recs.push({
+          curr_sum: curr_sum,
+          dom_v: dom_v,
+          settled_sum: settled_sum,
+          target_pop: unit_target
+        });
+      });
 
-        let rural_target_pop = 0;
-        let settled_scale = 1.0;
-        if (target_pop > 0) {
-          if (is_ghsl_era) {
-            rural_target_pop = target_pop;
-          } else if (settled_sum < 0.90*target_pop) {
-            rural_target_pop = target_pop - settled_sum;
-            settled_scale = 1.0;
-          } else {
-            rural_target_pop = 0.10*target_pop;
-            settled_scale = 0.90*target_pop/settled_sum;
-          }
-        }
+      let fiscal_mult = (year < 1800 && sum_project_total > 0 && sum_chapter_cov >= 0.40*sum_project_total && sum_sub_raw > 0 && sum_sub_raw < 0.70*sum_chapter_cov) ?
+        (sum_chapter_cov/sum_sub_raw) : 1.0;
+
+      for (let r = 0; r < unit_recs.length; r++) {
+        let rec = unit_recs[r];
+        let dom_v = rec.dom_v;
+        let curr_sum = rec.curr_sum;
+        let target_pop = rec.target_pop*fiscal_mult;
+
+        if (year < 1800 && rec.settled_sum > target_pop && curr_sum > target_pop)
+          target_pop = Math.min(curr_sum, 1.25*rec.settled_sum);
+
+        let rural_target_pop = target_pop;
+        let settled_scale = 0.0;
 
         if (active_zone_of_v && zone_targets_by_id) {
           let z_id = zone_targets_by_id.length;
@@ -240,15 +251,11 @@
             settled_scale: settled_scale,
             target_pop: target_pop
           });
-          let per_px_rural = rural_target_pop/dom_v.length;
-          let per_px_total = target_pop/dom_v.length;
           for (let i = 0; i < dom_v.length; i++) {
             let v_idx = dom_v[i];
             let prev_z = active_zone_of_v[v_idx];
-            if (prev_z >= 0 && prev_z < orig_len) {
-              claimed_rural[prev_z] += per_px_rural;
-              claimed_total[prev_z] += per_px_total;
-            }
+            if (prev_z >= 0 && prev_z < orig_len)
+              claimed_count[prev_z]++;
             active_zone_of_v[v_idx] = z_id;
           }
         }
@@ -284,16 +291,22 @@
           }
         }
         scaled_units++;
-      });
+      }
 
-      for (let z = 0; z < orig_len; z++) {
-        if (claimed_total[z] <= 0 && claimed_rural[z] <= 0) continue;
-        let zt = zone_targets_by_id[z];
-        if (!zt) continue;
-        if (orig_rural[z] > 0)
-          zt.rural_target_pop = (orig_rural[z] > claimed_rural[z]) ? (orig_rural[z] - claimed_rural[z]) : -1;
-        if (orig_total[z] > 0)
-          zt.target_pop = Math.max(1e-3, orig_total[z] - claimed_total[z]);
+      if (active_zone_of_v && zone_targets_by_id) {
+        for (let v = 0; v < context.n_valid; v++) {
+          let z = active_zone_of_v[v];
+          if (z >= 0 && z < orig_len && rural_valid[v] > 0)
+            rem_sum[z] += rural_valid[v];
+        }
+        for (let z = 0; z < orig_len; z++) {
+          if (claimed_count[z] === 0) continue;
+          let zt = zone_targets_by_id[z];
+          if (!zt) continue;
+          let rem = rem_sum[z];
+          zt.rural_target_pop = (rem > 0) ? rem : -1;
+          zt.target_pop = (rem > 0) ? rem : -1;
+        }
       }
 
       //Return statement

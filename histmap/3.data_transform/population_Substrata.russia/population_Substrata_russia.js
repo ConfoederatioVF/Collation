@@ -992,8 +992,6 @@
 
         let az_t = active_zones_series[t];
         let comb_arr = new Float32Array(n_valid);
-        let has_legacy_pre_ad = false;
-        let legacy_az = (yr <= 0 && az_t) ? new Int32Array(n_valid).fill(-1) : null;
         let r_feathered_arr = new Float32Array(n_valid);
         let zt_t = zone_targets_series[t] || [];
 
@@ -1027,16 +1025,41 @@
 
             comb_arr[i] = (zt.target_pop === 0) ? 0 : ((yr >= 1975) ? r_f : (r_f + u_val*u_sc));
           } else {
-            comb_arr[i] = (yr <= 0) ? Math.max(r_f, u_val) : r_f;
-            if (legacy_az && zid >= 0) {
-              legacy_az[i] = zid;
-              has_legacy_pre_ad = true;
-            }
+            comb_arr[i] = r_f;
           }
         }
 
-        if (yr <= 0 && has_legacy_pre_ad && legacy_az && w_int_series[t])
-          mosaic_mod.conserveZoneTargetsInteriorPinned(comb_arr, legacy_az, w_int_series[t], zt_t);
+        if (yr < 1975) {
+          for (let ph_pass = 0; ph_pass < 2; ph_pass++) {
+            let ph_updates = [];
+
+            for (let i = 0; i < n_valid; i++) {
+              let zid = (az_t) ? az_t[i] : -1;
+              let zt = (zid >= 0) ? zt_t[zid] : null;
+              let g = context.valid_indices[i];
+              let cy = Math.floor(g/context.width);
+              let cx = g % context.width;
+
+              if (comb_arr[i] > 0 || (zt && zt.target_pop === 0) || cy <= 0 || cy >= context.height - 1) continue;
+              let acc = 0;
+              let cnt = 0;
+
+              for (let dy = -1; dy <= 1; dy++) {
+                for (let dx = -1; dx <= 1; dx++) {
+                  if (dx === 0 && dy === 0) continue;
+                  let nv = px_to_valid[(cy + dy)*context.width + ((cx + dx + context.width) % context.width)];
+
+                  if (nv >= 0 && comb_arr[nv] > 4.0) {
+                    acc += comb_arr[nv];
+                    cnt++;
+                  }
+                }
+              }
+              if (cnt === 8) ph_updates.push([i, 0.85*(acc/8.0)]);
+            }
+            for (let p = 0; p < ph_updates.length; p++) comb_arr[ph_updates[p][0]] = ph_updates[p][1];
+          }
+        }
 
         for (let i = 0; i < n_valid; i++) {
           let idx = context.valid_indices[i];

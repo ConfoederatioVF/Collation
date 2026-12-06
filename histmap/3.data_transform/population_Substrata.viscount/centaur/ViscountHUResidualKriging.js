@@ -277,19 +277,15 @@
       if (cache && cache.has(ckey)) return cache.get(ckey);
 
       //Declare local instance variables
-      let cell_area = mask_data.cell_land_area;
+      let cell_area = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, year, cache) || mask_data.cell_land_area;
       let cov_paths = (config.kriging_config && config.kriging_config.covariate_paths) ?
         config.kriging_config.covariate_paths : {};
       let d_raw = new Float32Array(mask_data.valid_cell_count);
-      let dist_catch = bio_covs.dist_catch_px;
-      let dist_site = bio_covs.dist_site_px;
       let elev_valid = bio_covs.elev_valid || null;
       let hab_mask = bio_covs.hab_mask;
       let hyde_lbl = ViscountHUResidualHelpers.resolveHYDEYearLabel(year);
-      let hyde_raw_dir = path.resolve(mask_data.project_root || ".", cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters");
       let hyde_rur = ViscountUrbanMask.loadUrbanMaskedHYDEPopcRaster(mask_data, year, cache, config);
-      let hyde_rur_1900 = bio_covs.hyde_rur_1900;
-      let is_micro_island = (mask_data.valid_cell_count < 2000);
+      let is_shelf = mask_data.is_paleoshelf || null;
       let lu_raw = new Float32Array(mask_data.valid_cell_count);
       let min_area = 0.75*mask_data.mean_cell_land_area_km2;
       let n_valid = mask_data.valid_cell_count;
@@ -308,54 +304,37 @@
       let grz_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("grazing"), total_px, cache);
 
       for (let i = 0; i < n_valid; i++) {
+        if (cell_area[i] <= 0 || perm_ice[i] <= 0.05) continue;
         let gidx = valid_indices[i];
-        let is_hab = (year <= strict_cut) ?
-          (hab_mask ? (hab_mask[i] === 1) : (perm_ice[i] > 0.05)) :
-          (perm_ice[i] > 0.05);
-
-        if (!is_hab) continue;
         let local_a = Math.max(min_area, cell_area[i]);
         let d = hyde_rur ? (hyde_rur[i]/local_a) : 0;
-        let d_s = dist_site ? dist_site[i] : 99.0;
-        let d_c = dist_catch ? dist_catch[i] : 99.0;
-
-        if (d < 0.002) {
-          let r19 = hyde_rur_1900 ? (hyde_rur_1900[i]/local_a) : 0;
-          let hb = (bio_covs.hyde_hab_dens && bio_covs.hyde_hab_dens[i] >= 0.002) ? bio_covs.hyde_hab_dens[i] : 0;
-
-          if (hb > 0)
-            d = Math.max(d, 0.12*hb);
-          if (is_micro_island && d_c <= 5.6) {
-            d = Math.max(d, 0.22*r19 + 0.004);
-          } else if (d_s <= 2.4 && d_c <= 5.6) {
-            d = Math.max(d, Math.exp(-0.65*d_s)*Math.max(0.004, 0.08*r19));
-          }
-        }
-        d_raw[i] = d;
         let rice_v = rice_grid ? rice_grid[gidx] : 0;
 
+        d_raw[i] = d;
         lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/local_a);
       }
 
-      let dc_rad = remove_state_offsets ? 12 : 10;
-      let dc_sig = remove_state_offsets ? 5.0 : 4.8;
-      let d_decliff = (n_valid >= 2000 && bio_covs.sub_iso_valid && year < 1850) ?
-        ViscountHUResidualHelpers.removeSubIsoCliffs(mask_data, d_raw, bio_covs.sub_iso_valid, 0.004, dc_rad, 0.02, dc_sig, remove_state_offsets, elev_valid) :
+      let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache);
+      let elig_hab = ep_hab.is_hab_yr;
+
+      for (let i = 0; i < n_valid; i++)
+        if (elig_hab[i] === 0) lu_raw[i] = 0;
+
+      ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, d_raw, cell_area, 64);
+      ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, lu_raw, cell_area, 64);
+
+      let eff_rm_offsets = remove_state_offsets;
+      let dc_rad = Math.max(remove_state_offsets ? 12 : 10, (year <= 0) ? 16 : 0);
+      let dc_sig = Math.max(remove_state_offsets ? 5.0 : 4.8, (year <= 0) ? 11.0 : 0);
+      let d_decliff = (n_valid >= 2000 && bio_covs.sub_iso_valid && year <= 1910) ?
+        ViscountHUResidualHelpers.removeSubIsoCliffs(mask_data, d_raw, bio_covs.sub_iso_valid, 0.004, dc_rad, (year <= 0) ? 0.08 : 0.02, dc_sig, eff_rm_offsets, elev_valid, ep_hab.k_eff_yr) :
         d_raw;
-      let elig_hab = new Uint8Array(n_valid);
 
-      for (let i = 0; i < n_valid; i++) {
-        let is_hab = (year <= strict_cut) ?
-          (hab_mask ? (hab_mask[i] === 1) : (perm_ice[i] > 0.05)) :
-          (perm_ice[i] > 0.05);
-
-        if (is_hab) elig_hab[i] = 1;
-      }
       ViscountHUResidualHelpers.closeZeroPinholes(mask_data, d_decliff, elig_hab, 4, 0.48, 2, 0);
-      let lu_decliff = (n_valid >= 2000 && bio_covs.sub_iso_valid && year < 1850) ?
-        ViscountHUResidualHelpers.removeSubIsoCliffs(mask_data, lu_raw, bio_covs.sub_iso_valid, 0.002, dc_rad, 0.02, dc_sig, remove_state_offsets, elev_valid) :
+      let lu_decliff = (n_valid >= 2000 && bio_covs.sub_iso_valid && year <= 1910) ?
+        ViscountHUResidualHelpers.removeSubIsoCliffs(mask_data, lu_raw, bio_covs.sub_iso_valid, 0.002, dc_rad, (year <= 0) ? 0.08 : 0.02, dc_sig, eff_rm_offsets, elev_valid, ep_hab.k_eff_yr) :
         lu_raw;
-      let out = { d_decliff: d_decliff, lu_decliff: lu_decliff };
+      let out = { alpha_k: ep_hab.alpha_k, d_decliff: d_decliff, is_hab_yr: elig_hab, island_arr: ep_hab.island_arr, k_eff_yr: ep_hab.k_eff_yr, lu_decliff: lu_decliff };
 
       if (cache) cache.set(ckey, out);
 
@@ -495,45 +474,94 @@
         }
       }
 
-      let d_cnt = 0;
-      let d_sum = 0;
-      let hyde_exp = Number.isFinite(hu_ctx.hyde_prior_exponent) ? Number(hu_ctx.hyde_prior_exponent) : 0.30;
+      let alpha_k = Number.isFinite(d_obj.alpha_k) ? Number(d_obj.alpha_k) : 1.0;
+      let base_cnt = 0;
+      let base_dens_arr = new Float32Array(n_valid);
+      let base_sum = 0;
+      let dyn_hab = d_obj.is_hab_yr || null;
+      let eff_terr_pow = Number.isFinite(terr_pow) ? Math.min(terr_pow, 0.30) : 0.30;
+      let is_shelf = mask_data.is_paleoshelf || null;
+      let island_arr = d_obj.island_arr || ViscountHUResidualHelpers.loadIslandArrivalYear(mask_data, cache);
+      let k_eff_yr = d_obj.k_eff_yr || ViscountHUResidualHelpers.loadCarryingCapacityForYear(mask_data, year, cache);
+      let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(mask_data, hyde_yr, cache) || mask_data.cell_land_area;
+      let lambda_k = 0.72;
       let lu_cnt = 0;
       let lu_sum = 0;
 
+      if (year >= 1850) lambda_k = 0.35;
+      else if (year > 1650) lambda_k = 0.50 - 0.15*(year - 1650)/200.0;
+      else if (year >= 1000) lambda_k = 0.50;
+      else if (year > -4000) lambda_k = 0.72 - 0.22*(year + 4000)/5000.0;
+
       for (let i = 0; i < n_valid; i++) {
-        if (d_decliff[i] > 0) {
-          d_sum += Math.pow(d_decliff[i], hyde_exp);
-          d_cnt++;
-        }
         if (lu_decliff[i] > 0) {
           lu_sum += lu_decliff[i];
           lu_cnt++;
         }
+        if (la_yr[i] <= 0 || perm_ice[i] <= 0.05) continue;
+        if (island_arr && island_arr[i] > -90000 && year < island_arr[i]) continue;
+        let d_h = (d_decliff[i] > 0) ? d_decliff[i] : 0;
+        let d_k = (k_eff_yr && k_eff_yr[i] > 0) ? (alpha_k*k_eff_yr[i]) : d_h;
+        let shelf_exposed = Boolean(is_shelf && is_shelf[i] === 1 && la_yr[i] > 0);
+        let bd = 0;
+
+        if (shelf_exposed) {
+          if (d_h > 0 && d_k > 0) bd = Math.pow(d_h, 0.30)*Math.pow(d_k, 0.70);
+          else if (d_k > 0) bd = d_k;
+          else bd = d_h;
+        } else if (d_h > 0 && d_k > 0) {
+          bd = Math.pow(d_h, 1.0 - lambda_k)*Math.pow(d_k, lambda_k);
+        } else if (d_k > 0) {
+          bd = 0.65*d_k;
+        } else {
+          bd = d_h;
+        }
+        base_dens_arr[i] = bd;
+        if (bd > 0) {
+          base_sum += bd;
+          base_cnt++;
+        }
       }
-      let mean_d_base = Math.max(0.015, d_sum/Math.max(1, d_cnt));
+      let mean_d_base = Math.max(0.015, base_sum/Math.max(1, base_cnt));
       let mean_lu = Math.max(0.005, lu_sum/Math.max(1, lu_cnt));
 
       for (let i = 0; i < n_valid; i++) {
-        let is_hab = hab_mask ? (hab_mask[i] === 1) : (perm_ice[i] > 0.05);
+        if (la_yr[i] <= 0 || perm_ice[i] <= 0.05) {
+          prior_dens[i] = 0;
+          continue;
+        }
+        if (island_arr && island_arr[i] > -90000 && year < island_arr[i]) {
+          prior_dens[i] = 0;
+          continue;
+        }
+        let d_s = dist_site ? dist_site[i] : 99.0;
+        let set_norm = Math.min(2.8, u_set[i]);
+
+        if (k_eff_yr && strict_hab && year <= strict_cut && k_eff_yr[i] < 0.003 &&
+          !(k_eff_yr[i] >= 0.001 && d_s <= 1.2)) {
+          prior_dens[i] = 0;
+          continue;
+        }
+        let shelf_exposed = Boolean(is_shelf && is_shelf[i] === 1 && la_yr[i] > 0);
+        let is_hab = dyn_hab ? (dyn_hab[i] === 1) : (shelf_exposed || (hab_mask ? (hab_mask[i] === 1) : (perm_ice[i] > 0.05)));
 
         if (!is_hab && strict_hab && (year <= strict_cut || u_set[i] <= 0.02)) {
           prior_dens[i] = 0;
           continue;
         }
-        if (perm_ice[i] <= 0.05) {
+        let base_dens = base_dens_arr[i];
+
+        if (base_dens <= 0) {
           prior_dens[i] = 0;
           continue;
         }
-        let d_base = (d_decliff[i] > 0) ? Math.pow(d_decliff[i], hyde_exp) : 0;
-        let u_nat_c = Math.max(0.06, Math.min(2.2, u_nat[i]));
+        let u_nat_c = Math.max(0.005, Math.min(2.5, u_nat[i]));
         let lu_val = lu_decliff[i] > 0 ?
           (0.65*Math.pow(lu_decliff[i]/mean_lu, 0.50) + 0.35*(0.78*u_nat_c + 0.22*u_eco[i])) :
           (0.78*u_nat_c + 0.22*u_eco[i]);
         let fluv_val = u_fluv ? (0.55 + 0.45*u_fluv[i]) : 1.0;
         let coast_val = u_coast ? (0.55 + 0.45*u_coast[i]) : 1.0;
         let den_val = 0.50*(0.7*u_nat_c + 0.3*u_eco[i]) + 0.85*Math.min(2.0, u_den[i]);
-        let set_norm = Math.min(2.8, u_set[i]);
         let ice_env = (config.kriging_config && config.kriging_config.apply_ice_sheet_mask && year <= -5500) ?
           ViscountHUResidualHelpers.getLaurentideCordilleranIceFactor(mask_data, i, year) : 1.0;
 
@@ -542,11 +570,11 @@
           continue;
         }
 
-        //HYDE-inspired elevation & slope contour step-band multiplier with empirical montane-valley override
-        //(honours documented Andean/Caucasus/Yunnan terraced valleys without lifting empty high plateaus like Changtang)
+        //Mild topographic modulation avoiding double-penalisation already captured in K_total
         let ue_i = u_elev ? u_elev[i] : 1.0;
         let us_i = u_slope ? u_slope[i] : 1.0;
-        let terr_mult = Math.pow(Math.max(0.015, ue_i*us_i), terr_pow);
+        let eff_pow = k_eff_yr ? eff_terr_pow : terr_pow;
+        let terr_mult = Math.pow(Math.max(0.06, ue_i*us_i), eff_pow);
 
         if (terr_mult < 0.90 && (set_norm > 0.03 || lu_decliff[i] > 0.008)) {
           let terr_ev = Math.min(1.0, 0.85*set_norm + 6.5*lu_decliff[i]);
@@ -579,16 +607,12 @@
           hu_ctx.w_fluvial[i]*fluv_val + hu_ctx.w_coastal[i]*coast_val + hu_ctx.w_settlement[i]*0.30;
         let sett_add = hu_ctx.w_settlement[i]*mean_d_base*1.85*set_norm*(0.45 + 0.55*Math.min(1.5, u_nat_c));
         let dendro_add = (u_den[i] > 0) ? (hu_ctx.w_dendro[i]*mean_d_base*1.25*Math.min(2.0, u_den[i])*(0.40 + 0.60*lu_val)) : 0;
-        let d_s = dist_site ? dist_site[i] : 99.0;
-        let hab_gate = (d_decliff[i] > 0 || set_norm > 0.02 || (d_s <= 2.0)) ? 1.0 : 0.0;
 
-        if (!strict_hab && year > strict_cut && !is_hab) hab_gate = (d_decliff[i] > 0 || set_norm > 0.02) ? 0.55 : 0.08;
-        if (!strict_hab && year > strict_cut && is_hab && hab_gate === 0) hab_gate = 0.25;
-
-        prior_dens[i] = perm_ice[i]*ice_env*hab_gate*steppe_mult*terr_mult*(d_base*phi_hu + sett_add + dendro_add);
+        prior_dens[i] = perm_ice[i]*ice_env*steppe_mult*terr_mult*(base_dens*phi_hu + sett_add + dendro_add);
       }
+      ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, prior_dens, la_yr, 64);
 
-      let res = { d_decliff: d_decliff, lu_decliff: lu_decliff, prior_dens: prior_dens, u_set: u_set };
+      let res = { d_decliff: d_decliff, is_hab_yr: dyn_hab, k_eff_yr: k_eff_yr, lu_decliff: lu_decliff, prior_dens: prior_dens, u_set: u_set };
 
       if (cache) cache.set(ckey, res);
 
@@ -675,6 +699,10 @@
       }
       let multi = this.D_evaluateMultiDualMaternFields(bundle, prior_bundles, v_vecs, rep_years);
 
+      for (let p = 0; p < pkeys.length; p++)
+        residual_fields[pkeys[p]] = multi.r_fields[p];
+      ViscountHUResidualHelpers.relaxPaleoShelfResiduals(bundle.mask_data, residual_fields, 64);
+
       let cdd_cfg = (hu_ctx.centaur_dasymetric_detail && hu_ctx.centaur_dasymetric_detail.enabled) ? hu_ctx.centaur_dasymetric_detail : null;
       let strict_cut = Number.isFinite(hu_ctx.strict_hab_cutoff_year) ? Number(hu_ctx.strict_hab_cutoff_year) : 1650;
 
@@ -687,13 +715,12 @@
         if (cdd_cfg)
           ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, field, prior_bundles[p].d_decliff, cdd_cfg);
         if (rep_years[p] <= strict_cut && bio_covs.uopp_valid && n_valid >= 2000)
-          ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, field, bio_covs.uopp_valid, 0.85);
+          ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, field, bio_covs.uopp_valid, 0.85, prior_bundles[p].k_eff_yr);
         for (let i = 0; i < n_valid; i++) sum += field[i];
         let scale = (sum > 0) ? (target_sites/sum) : 1.0;
 
         for (let i = 0; i < n_valid; i++) field[i] *= scale;
         fields[pkey] = field;
-        residual_fields[pkey] = multi.r_fields[p];
       }
 
       //Return statement
@@ -856,8 +883,9 @@
           for (let i = 0; i < n_valid; i++) hyde_sum += hyde_rur_raw[i];
         let target_mass = options.is_polynesia ?
           ((yr >= 800) ? Math.max(2e4, Math.round(3e5*Math.exp((yr - 1750)/2500))) : 1e4) :
-          ((hyde_sum > 5e4) ? hyde_sum : Math.max(2e5, Math.round(6e5*Math.exp((yr - 1500)/3200))));
+          ((hyde_sum > 100) ? hyde_sum : Math.max(2e4, Math.round(6e5*Math.exp((yr - 1500)/3200))));
 
+        let la_yr = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(bundle.mask_data, yr, cache) || cell_area;
         let rk_pop = null;
 
         if (w_krig_max > 0.001 || use_county_frontier) {
@@ -884,16 +912,16 @@
             }
             rk_pop = new Float32Array(n_valid);
             for (let i = 0; i < n_valid; i++) {
-              if (prior_b.prior_dens[i] <= 0) continue;
+              if (prior_b.prior_dens[i] <= 0 || la_yr[i] <= 0) continue;
               let r_val = (1 - alpha)*r_a[i] + alpha*r_b[i];
               let res_mult = Math.exp(Math.max(r_clamp_min, Math.min(r_clamp_max, r_gain*r_val)));
 
-              rk_pop[i] = cell_area[i]*prior_b.prior_dens[i]*res_mult;
+              rk_pop[i] = la_yr[i]*prior_b.prior_dens[i]*res_mult;
             }
             if (hu_ctx.centaur_dasymetric_detail && hu_ctx.centaur_dasymetric_detail.enabled)
               ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, rk_pop, prior_b.d_decliff, hu_ctx.centaur_dasymetric_detail);
             if (yr <= strict_cut && bio_covs.uopp_valid)
-              ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, rk_pop, bio_covs.uopp_valid, hu_ctx.urban_core_cap_mult || 0.78);
+              ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, rk_pop, bio_covs.uopp_valid, hu_ctx.urban_core_cap_mult || 0.78, prior_b.k_eff_yr);
           } else if (h_z_list.length > 0) {
             let alpha = 0;
             let s_a = h_z_list[0].s;
@@ -971,7 +999,11 @@
 
         let ccf_field = use_county_frontier ?
           ViscountCountyCensusFrontier.C_evaluateCensusCountyAndFrontierSurface(bundle, bio_covs, hu_ctx, rk_pop, yr, ccf_cfg, cache) : null;
+        let dist_site_out = bio_covs.dist_site_px || null;
         let elig_out = new Uint8Array(n_valid);
+        let is_shelf = bundle.mask_data.is_paleoshelf || null;
+        let island_out = ViscountHUResidualHelpers.loadIslandArrivalYear(bundle.mask_data, cache);
+        let k_eff_out = ViscountHUResidualHelpers.loadCarryingCapacityForYear(bundle.mask_data, yr, cache);
         let out_field = new Float32Array(n_valid);
 
         for (let i = 0; i < n_valid; i++) {
@@ -984,8 +1016,14 @@
           else if (census_pop && rk_pop) v = wk*v_rk + (1 - wk)*v_cn;
           else v = rk_pop ? v_rk : v_cn;
 
-          if (perm_ice[i] <= 0.05) v = 0;
-          else if (yr <= strict_cut && hab_mask && hab_mask[i] === 0) v = 0;
+          let shelf_exposed = Boolean(is_shelf && is_shelf[i] === 1 && la_yr[i] > 0);
+          let is_island_unsettled = Boolean(island_out && island_out[i] > -90000 && yr < island_out[i]);
+          let is_hab_out = (k_eff_out) ?
+            (k_eff_out[i] >= 0.003 || (k_eff_out[i] >= 0.001 && dist_site_out && dist_site_out[i] <= 1.2)) :
+            ((hab_mask && hab_mask[i] === 1) || shelf_exposed);
+
+          if (is_island_unsettled || perm_ice[i] <= 0.05 || la_yr[i] <= 0) v = 0;
+          else if (yr <= strict_cut && !is_hab_out) v = 0;
           else if (ccf_field && v <= 0) v = 0;
           else {
             elig_out[i] = 1;

@@ -2,6 +2,7 @@
 let fs = global.fs || require("fs");
 let path = global.path || require("path");
 let { PNG } = global.pngjs || require("pngjs");
+let { AustralTemporalAndWaterMask } = require(path.join(__dirname, "AustralTemporalAndWaterMask.js"));
 if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
   try {
     require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js"));
@@ -59,6 +60,8 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       }
 
       let avail_snaps = [];
+      let arrival_years = AustralTemporalAndWaterMask.buildArrivalYearGrid(mask_data, root_dir);
+      let hollinger_cache = new Map();
       let r_files = fs.readdirSync(raster_dir);
 
       for (let i = 0; i < r_files.length; i++) {
@@ -164,25 +167,54 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         for (let v = 0; v < n_valid; v++)
           base_w[v] = this.readPosF32(png.data, dv, valid_indices[v]*4);
 
-        //BC years: strictly domain-mass-conserving thresholded cliff regularisation only (preserves coastal/fluvial micro-texture)
+        //BC years: enforce pre-settlement chronological arrival + Hollinger water mask, then mass-conserving cliff regularisation
         if (yr < 0) {
+          AustralTemporalAndWaterMask.applyMaskToField(mask_data, base_w, yr, {
+            arrival_years: arrival_years,
+            hollinger_cache: hollinger_cache,
+            project_root: root_dir
+          });
           let bc_sum = 0;
 
           for (let v = 0; v < n_valid; v++) bc_sum += base_w[v];
           this.regulariseExtremeCliffs(base_w, nbrs_bundle, null, null, null, bc_sum, 8, 0.56);
+          AustralTemporalAndWaterMask.applyMaskToField(mask_data, base_w, yr, {
+            arrival_years: arrival_years,
+            hollinger_cache: hollinger_cache,
+            project_root: root_dir
+          });
           for (let v = 0; v < n_valid; v++) {
             let p4 = valid_indices[v]*4;
 
             if (base_w[v] > 0) dv.setFloat32(p4, Math.max(1e-5, base_w[v]), false);
+            else dv.setUint32(p4, 0, false);
           }
           fs.writeFileSync(pop_path, PNG.sync.write(png, { colorType: 6, deflateLevel: 6, filterType: 0 }));
           continue;
         }
 
+        //Enforce pre-settlement arrival chronology & Hollinger land_area > 0 mask BEFORE subadmin scaling
+        let la_yr = AustralTemporalAndWaterMask.loadHollingerLandAreaForYear(mask_data, yr, root_dir, hollinger_cache);
+
+        AustralTemporalAndWaterMask.applyMaskToField(mask_data, base_w, yr, {
+          arrival_years: arrival_years,
+          hollinger_cache: hollinger_cache,
+          project_root: root_dir
+        });
+
         let snap_yr = this.resolveSnapshotYear(yr, avail_snaps);
         let snap = loadSnapshot(snap_yr);
 
-        if (!snap) continue;
+        if (!snap) {
+          for (let v = 0; v < n_valid; v++) {
+            let p4 = valid_indices[v]*4;
+
+            if (base_w[v] > 0) dv.setFloat32(p4, Math.max(1e-5, base_w[v]), false);
+            else dv.setUint32(p4, 0, false);
+          }
+          fs.writeFileSync(pop_path, PNG.sync.write(png, { colorType: 6, deflateLevel: 6, filterType: 0 }));
+          continue;
+        }
 
         //Pre-industrial urban-core guard preventing modern Sydney/Melbourne/Auckland footprints from absorbing rural mass
         if (yr <= 1850 && uopp_v) {
@@ -218,16 +250,30 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
           if (!(b_sum > 0)) {
             for (let k = 0; k < arg0_pxs.length; k++) {
-              base_w[arg0_pxs[k]] = 1e-4;
-              b_sum += 1e-4;
+              let pv = arg0_pxs[k];
+
+              if (yr >= arrival_years[pv] && (!la_yr || la_yr[pv] > 0)) {
+                base_w[pv] = 1e-4;
+                b_sum += 1e-4;
+              }
             }
           }
+          if (!(b_sum > 0)) return;
           unit_active.push(arg1_uid);
           unit_base_sum.set(arg1_uid, b_sum);
           unit_target.set(arg1_uid, target_raw);
         });
 
-        if (unit_active.length === 0) continue;
+        if (unit_active.length === 0) {
+          for (let v = 0; v < n_valid; v++) {
+            let p4 = valid_indices[v]*4;
+
+            if (base_w[v] > 0) dv.setFloat32(p4, Math.max(1e-5, base_w[v]), false);
+            else dv.setUint32(p4, 0, false);
+          }
+          fs.writeFileSync(pop_path, PNG.sync.write(png, { colorType: 6, deflateLevel: 6, filterType: 0 }));
+          continue;
+        }
 
         //2. Initialise pycnophylactic dasymetric density field inside every active sub-administrative unit
         let cur_pop = Float32Array.from(base_w);
@@ -304,6 +350,11 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         let cliff_passes = (yr >= 1975) ? 14 : 8;
 
         this.regulariseExtremeCliffs(cur_pop, nbrs_bundle, unit_active, snap.unit_pixels, unit_target, 0, cliff_passes, 0.56);
+        AustralTemporalAndWaterMask.applyMaskToField(mask_data, cur_pop, yr, {
+          arrival_years: arrival_years,
+          hollinger_cache: hollinger_cache,
+          project_root: root_dir
+        });
 
         //5. Verify strict per-unit & per-country mass conservation and write updated float32 GeoPNG
         let c_act = new Map();
@@ -320,6 +371,8 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
             dv.setFloat32(p4, val_f32, false);
             cur_pop[v] = dv.getFloat32(p4, false);
+          } else {
+            dv.setUint32(p4, 0, false);
           }
         }
 

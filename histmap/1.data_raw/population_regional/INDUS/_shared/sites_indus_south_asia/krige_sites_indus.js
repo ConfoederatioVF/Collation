@@ -1,5 +1,7 @@
 //Import modules
+let fs = require("fs");
 let path = require("path");
+let { PNG } = require("pngjs");
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
@@ -47,12 +49,12 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
 
       //Function body
       for (let i = 0; i < n_valid; i++)
-        if (field[i] > 0 && uopp_valid[i] <= 3.8) rural_wide[i] = field[i];
+        if (field[i] > 0 && uopp_valid[i] <= 15.0) rural_wide[i] = field[i];
 
       let wide_mean = ViscountRuralSuitability.smoothPositiveFieldOnGrid(mask_data, rural_wide, 12);
 
       for (let i = 0; i < n_valid; i++) {
-        if (field[i] <= 0 || uopp_valid[i] <= 8.0) continue;
+        if (field[i] <= 0 || uopp_valid[i] <= 20.0) continue;
         let ref_val = wide_mean[i];
 
         if (ref_val <= 0) {
@@ -83,6 +85,127 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
     }
 
     /**
+     * Restricts static HYDE `land_area.png` fallback (`has_hollinger_ever === 0`) strictly to isolated
+     * unresolved ocean micro-islands by marking Hollinger `v < 0` permanent glaciers and continental
+     * lakes/lagoons adjacent to Hollinger land as `has_hollinger_ever = 1` so `loadHollingerLandAreaForYear()`
+     * returns `0` rather than populating glaciers and inland lakes.
+     * @alias IndusKrigingRunner.restrictStaticHollingerFallbackToMicroIslands
+     *
+     * @param {Object} arg0_mask_data
+     * @param {string} arg1_project_root
+     *
+     * @returns {{ glaciers_masked: number, inland_water_masked: number, micro_islands_kept: number }}
+     */
+    static restrictStaticHollingerFallbackToMicroIslands (arg0_mask_data, arg1_project_root) {
+      //Convert from parameters
+      let mask_data = arg0_mask_data;
+      let project_root = path.resolve(arg1_project_root || ".");
+
+      //Guard clauses
+      if (!mask_data || !mask_data.has_hollinger_ever || !mask_data.valid_indices)
+        return { glaciers_masked: 0, inland_water_masked: 0, micro_islands_kept: 0 };
+
+      //Declare local instance variables
+      let glaciers_masked = 0;
+      let grid_h = mask_data.grid_height;
+      let grid_w = mask_data.grid_width;
+      let has_ever = mask_data.has_hollinger_ever;
+      let hmax_path = path.join(project_root, "histmap/3.data_transform/population_Substrata.viscount/config/hollinger_max_la.png");
+      let hollinger_dir = path.join(project_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters");
+      let inland_water_masked = 0;
+      let micro_islands_kept = 0;
+      let n_valid = mask_data.valid_cell_count;
+      let probe_years = [1500, 1900, 2026];
+      let probe_grids = [];
+      let total_px = grid_w*grid_h;
+      let v_idx = mask_data.valid_indices;
+
+      //Function body
+      for (let i = 0; i < probe_years.length; i++) {
+        let fp = path.join(hollinger_dir, `land_area_${probe_years[i]}.png`);
+
+        if (!fs.existsSync(fp)) continue;
+        let png = PNG.sync.read(fs.readFileSync(fp));
+        let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
+        let arr = new Float32Array(total_px);
+
+        for (let x = 0; x < total_px; x++) arr[x] = dv.getFloat32(x*4, false);
+        probe_grids.push(arr);
+      }
+
+      let hmax_grid = null;
+
+      if (fs.existsSync(hmax_path)) {
+        let pm_png = PNG.sync.read(fs.readFileSync(hmax_path));
+        let pm_dv = new DataView(pm_png.data.buffer, pm_png.data.byteOffset, pm_png.data.byteLength);
+
+        hmax_grid = new Float32Array(total_px);
+        for (let x = 0; x < total_px; x++) {
+          let p4 = x*4;
+
+          if ((pm_png.data[p4] | pm_png.data[p4 + 1] | pm_png.data[p4 + 2] | pm_png.data[p4 + 3]) === 0) continue;
+          let v = pm_dv.getFloat32(p4, false);
+
+          if (Number.isFinite(v) && v > 0) hmax_grid[x] = v;
+        }
+      }
+
+      for (let i = 0; i < n_valid; i++) {
+        if (has_ever[i] !== 0) continue;
+        let g = v_idx[i];
+        let is_glacier = false;
+
+        for (let x = 0; x < probe_grids.length; x++) {
+          let v = probe_grids[x][g];
+
+          if (Number.isFinite(v) && v < 0) {
+            is_glacier = true;
+            break;
+          }
+        }
+        if (is_glacier) {
+          has_ever[i] = 1;
+          glaciers_masked++;
+          continue;
+        }
+
+        let adj_land = false;
+        let cy = Math.floor(g/grid_w);
+        let cx = g % grid_w;
+
+        if (hmax_grid) {
+          for (let dy = -1; dy <= 1 && !adj_land; dy++) {
+            let ny = cy + dy;
+
+            if (ny < 0 || ny >= grid_h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              let ng = ny*grid_w + ((cx + dx + grid_w) % grid_w);
+
+              if (hmax_grid[ng] > 0) {
+                adj_land = true;
+                break;
+              }
+            }
+          }
+        }
+        if (adj_land) {
+          has_ever[i] = 1;
+          inland_water_masked++;
+        } else {
+          micro_islands_kept++;
+        }
+      }
+
+      //Return statement
+      return {
+        glaciers_masked: glaciers_masked,
+        inland_water_masked: inland_water_masked,
+        micro_islands_kept: micro_islands_kept
+      };
+    }
+
+    /**
      * Executes full Matérn kriging + 128-year dasymetric residual raster synthesis for INDUS.
      * @alias IndusKrigingRunner.run
      *
@@ -91,6 +214,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
     static run () {
       let t0 = Date.now();
       let domain = ViscountMaternKriging.A_loadDomainConfigAndSites(this.CONFIG_REL, { project_root: this.PROJECT_ROOT });
+      let fallback_stats = this.restrictStaticHollingerFallbackToMicroIslands(domain.mask_data, this.PROJECT_ROOT);
       let obs = ViscountMaternKriging.B_computeEmpiricalBayesIntensities(domain);
       let krig = ViscountMaternKriging.C_fitTwoScaleNonStationaryMatern(obs);
       let surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
@@ -124,6 +248,7 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       return {
         diag: diag,
         elapsed_seconds: Number(((Date.now() - t0)/1000).toFixed(2)),
+        fallback_stats: fallback_stats,
         raster_meta: raster_meta
       };
     }
@@ -135,6 +260,7 @@ if (require.main === module) {
 
   console.log(JSON.stringify({
     elapsed_seconds: res.elapsed_seconds,
+    fallback_stats: res.fallback_stats,
     generated_years: res.raster_meta.generated_years,
     tau1_dimensionless: res.diag.tau1_dimensionless,
     tau2_dimensionless: res.diag.tau2_dimensionless,

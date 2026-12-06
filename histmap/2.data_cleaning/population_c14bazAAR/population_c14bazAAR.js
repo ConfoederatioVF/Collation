@@ -526,6 +526,13 @@
           try { require(rasters_file); } catch (e) {}
         }
       }
+      if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) && typeof require !== "undefined") {
+        let sub5k_file = path.join(global.h2 || "./histmap/2.data_cleaning/", "population_Stadester/stadester_sub5k_reconcile.js");
+        if (fs.existsSync(sub5k_file)) {
+          try { require(sub5k_file); } catch (e) {}
+        }
+      }
+      let demote_dummy_rur = new Float32Array(4320*2160);
 
       if (!fs.existsSync(this.output_urban_folder))
         fs.mkdirSync(this.output_urban_folder, { recursive: true });
@@ -570,7 +577,12 @@
             GeoPNG.loadNumberRasterImage(src_urban_path, { format: "float32" }) : null;
 
           if (urban_raster) {
-            fs.copyFileSync(src_urban_path, urban_out_path);
+            if (global.population_Stadester_rasters && global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) {
+              population_Stadester_rasters.demoteSubThresholdUrbanComponents(urban_raster.data, demote_dummy_rur);
+              GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: (idx) => urban_raster.data[idx], height: 2160, width: 4320 });
+            } else {
+              fs.copyFileSync(src_urban_path, urban_out_path);
+            }
           } else {
             //Interpolate urban raster between surrounding Stadestér anchors and merge any direct >= 5k settlements at yr
             let direct_urb = (global.population_Stadester_rasters && global.population_Stadester_rasters.getUrbanSettlementsData) ?
@@ -595,10 +607,14 @@
                 let dir_u = (direct_urb) ? direct_urb[p] : 0;
                 u_data[p] = Math.max(interp_u, dir_u);
               }
+              if (global.population_Stadester_rasters && global.population_Stadester_rasters.demoteSubThresholdUrbanComponents)
+                population_Stadester_rasters.demoteSubThresholdUrbanComponents(u_data, demote_dummy_rur);
               urban_raster = { data: u_data, height: 2160, width: 4320 };
               GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: (idx) => u_data[idx], height: 2160, width: 4320 });
               u_data = null;
             } else if (direct_urb) {
+              if (global.population_Stadester_rasters && global.population_Stadester_rasters.demoteSubThresholdUrbanComponents)
+                population_Stadester_rasters.demoteSubThresholdUrbanComponents(direct_urb, demote_dummy_rur);
               urban_raster = { data: direct_urb, height: 2160, width: 4320 };
               GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: (idx) => direct_urb[idx], height: 2160, width: 4320 });
             } else {
@@ -684,6 +700,13 @@
           try { require(rasters_file); } catch (e) {}
         }
       }
+      if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) && typeof require !== "undefined") {
+        let sub5k_file = path.join(global.h2 || "./histmap/2.data_cleaning/", "population_Stadester/stadester_sub5k_reconcile.js");
+        if (fs.existsSync(sub5k_file)) {
+          try { require(sub5k_file); } catch (e) {}
+        }
+      }
+      let demote_dummy_rur = new Float32Array(4320*2160);
 
       if (!fs.existsSync(this.output_rural_folder))
         fs.mkdirSync(this.output_rural_folder, { recursive: true });

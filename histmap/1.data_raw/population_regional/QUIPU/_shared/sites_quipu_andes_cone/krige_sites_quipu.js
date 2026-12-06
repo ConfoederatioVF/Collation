@@ -1,6 +1,7 @@
 //Import modules
 let fs = require("fs");
 let path = require("path");
+let { PNG } = require("pngjs");
 let { QuipuPretaFrontierHarmoniser } = require(path.join(__dirname, "QuipuPretaFrontierHarmoniser.js"));
 let { QuipuSubadminDasymetric } = require(path.join(__dirname, "QuipuSubadminDasymetric.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
@@ -100,6 +101,11 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       //Declare local instance variables
       let t0 = Date.now();
       let domain = ViscountMaternKriging.A_loadDomainConfigAndSites(this.CONFIG_REL, { project_root: this.PROJECT_ROOT });
+      let orig_has_hollinger_ever = (domain && domain.mask_data && domain.mask_data.has_hollinger_ever) ?
+        Uint8Array.from(domain.mask_data.has_hollinger_ever) : null;
+
+      if (domain && domain.mask_data && domain.mask_data.has_hollinger_ever)
+        domain.mask_data.has_hollinger_ever.fill(1);
       let obs = ViscountMaternKriging.B_computeEmpiricalBayesIntensities(domain);
       let krig = ViscountMaternKriging.C_fitTwoScaleNonStationaryMatern(obs);
       let surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
@@ -112,6 +118,17 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
 
       //Function body
       surface.strict_hab_mask = strict_hab;
+      if (strict_hab) {
+        let k_eff_base = (bio_covs && bio_covs.k_eff_base) ? bio_covs.k_eff_base : null;
+
+        for (let x = 0; x < strict_hab.length; x++) {
+          if (orig_has_hollinger_ever && orig_has_hollinger_ever[x] === 0) {
+            strict_hab[x] = 0;
+            continue;
+          }
+          if (k_eff_base && k_eff_base[x] >= 0.003) strict_hab[x] = 1;
+        }
+      }
 
       for (let i = 0; i < field_keys.length; i++) {
         let f_arr = surface.fields[field_keys[i]];
@@ -129,8 +146,8 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let raster_meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
 
       if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
-      let subadmin_meta = QuipuSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
       let frontier_meta = QuipuPretaFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = QuipuSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
 
       //Propagate provenance breakdown, unique domestic site sum & subadmin HGIS audit into kriging_diagnostics.json
@@ -171,8 +188,8 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let t0 = Date.now();
       let domain = ViscountMaternKriging.A_loadDomainConfigAndSites(this.CONFIG_REL, { project_root: this.PROJECT_ROOT });
       let surface = { bio_covs: null, kriging_bundle: { mask_data: domain.mask_data } };
-      let subadmin_meta = QuipuSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
       let frontier_meta = QuipuPretaFrontierHarmoniser.harmoniseAllRasters(surface, { project_root: this.PROJECT_ROOT });
+      let subadmin_meta = QuipuSubadminDasymetric.applyAllYears(surface, { project_root: this.PROJECT_ROOT });
       let diag_p = path.join(__dirname, "config/kriging_diagnostics.json");
 
       if (fs.existsSync(diag_p)) {

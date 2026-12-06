@@ -2,10 +2,13 @@
 let fs = require("fs");
 let path = require("path");
 let { PNG } = require("pngjs");
+let { JadePostprocessHelpers } = require(path.join(__dirname, "jade_postprocess_helpers.js"));
 let { ViscountBiophysicalCovariates } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountBiophysicalCovariates.js"));
+let { ViscountHUResidualHelpers } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualHelpers.js"));
 let { ViscountHUResidualKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/centaur/ViscountHUResidualKriging.js"));
 let { ViscountMaternKriging } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountMaternKriging.js"));
 let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountRuralSuitability.js"));
+let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.data_transform/population_Substrata.viscount/ViscountUrbanMask.js"));
 
 //Initialise functions
 {
@@ -35,9 +38,34 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let surface = arg0_surface_bundle;
       let rk_cfg = (surface && surface.kriging_bundle && surface.kriging_bundle.config) ? surface.kriging_bundle.config : {};
 
-      //Guard clause: delegate to unified Viscount dasymetric residual kriging engine when active
-      if (rk_cfg.kriging_config && rk_cfg.kriging_config.residual_kriging_mode === "hu_hyde_residual")
-        return ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
+      //Guard clause: delegate to unified Viscount dasymetric residual kriging engine when active (chunked for bounded RAM)
+      if (rk_cfg.kriging_config && rk_cfg.kriging_config.residual_kriging_mode === "hu_hyde_residual") {
+        let all_yrs = (rk_cfg.kriging_config.all_hyde_years && rk_cfg.kriging_config.all_hyde_years.length > 0) ?
+          rk_cfg.kriging_config.all_hyde_years : [];
+        let meta = null;
+
+        if (all_yrs.length > 10) {
+          for (let start = 0; start < all_yrs.length; start += 8) {
+            let batch = all_yrs.slice(start, start + 8);
+
+            meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, {
+              is_polynesia: false,
+              only_years: batch
+            });
+            if (typeof global.gc === "function") global.gc();
+            let mu = process.memoryUsage();
+            console.error(`[JADE_MEM] batch ${batch[0]}..${batch[batch.length - 1]} rss=${Math.round(mu.rss/1048576)}MB ext=${Math.round(mu.external/1048576)}MB ab=${Math.round(mu.arrayBuffers/1048576)}MB`);
+          }
+          if (meta) meta.generated_years = all_yrs.length;
+        } else {
+          meta = ViscountHUResidualKriging.generateAllBenchmarkPopulationRasters(surface, { is_polynesia: false });
+        }
+
+        surface.residual_fields = null;
+        if (typeof global.gc === "function") global.gc();
+        JadePostprocessHelpers.postprocessJadeBenchmarkRasters(surface, meta, this.PROJECT_ROOT, this.readFloatRasterValid.bind(this));
+        return meta;
+      }
 
       //Declare local instance variables
       let bio_covs = surface.bio_covs;
@@ -414,65 +442,86 @@ let { ViscountRuralSuitability } = require(path.resolve(__dirname, "../../../../
       let obs = ViscountMaternKriging.B_computeEmpiricalBayesIntensities(domain);
       let krig = ViscountMaternKriging.C_fitTwoScaleNonStationaryMatern(obs);
       let surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
+      let mu_e = process.memoryUsage();
+      console.error(`[JADE_MEM] after E rss=${Math.round(mu_e.rss/1048576)}MB ext=${Math.round(mu_e.external/1048576)}MB`);
 
-      //Enforce strict union habitability mask (documented Stadestér settlements + HYDE 3.5 inhabited areas) & mega-delta urban caps
+      //Enforce strict union habitability mask (documented Stadestér settlements + HYDE 3.5 inhabited areas), Tarim dust cut, and Hollinger lakes
       let bio_covs = surface.bio_covs;
       let mask_data = surface.kriging_bundle.mask_data;
+      let gh = mask_data.grid_height || 2160;
+      let gw = mask_data.grid_width || 4320;
+      let total_px = gw*gh;
+      let in_dom = JadePostprocessHelpers.readDomainMaskBinary(path.join(this.PROJECT_ROOT, domain.config.kriging_config.domain_mask_png), total_px);
+      let is_shelf = mask_data.is_paleoshelf;
+      let hla_1500 = ViscountUrbanMask.readGlobalFloat32Raster(
+        path.join(this.PROJECT_ROOT, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_1500.png"),
+        total_px
+      );
       let strict_hab = (bio_covs && bio_covs.hab_mask) ? bio_covs.hab_mask : null;
 
       surface.strict_hab_mask = strict_hab;
-      if (strict_hab && domain && Array.isArray(domain.obs_list)) {
-        let gh = mask_data.grid_height || 2160;
-        let gw = mask_data.grid_width || 4320;
-        let p15 = this.readFloatRasterValid(path.join(this.PROJECT_ROOT, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1500AD.png"), mask_data.valid_indices);
-        let p10 = this.readFloatRasterValid(path.join(this.PROJECT_ROOT, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1000AD.png"), mask_data.valid_indices);
-        let p19 = this.readFloatRasterValid(path.join(this.PROJECT_ROOT, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1900AD.png"), mask_data.valid_indices);
-        let kk10 = this.readFloatRasterValid(path.join(this.PROJECT_ROOT, "histmap/1.data_raw/population_KK10LUH2/KK10/KK10_1500.png"), mask_data.valid_indices);
-        let obs_rc = domain.obs_list.map((o) => [
-          Math.min(gh - 1, Math.max(0, Math.floor((90.0 - o.lat)*gh/180.0))),
-          Math.min(gw - 1, Math.max(0, Math.floor((o.lon + 180.0)*gw/360.0)))
-        ]);
+      if (strict_hab) {
+        let k_eff_base = (bio_covs && bio_covs.k_eff_base) ? bio_covs.k_eff_base : null;
         let v_idx = mask_data.valid_indices;
-        let cla_arr = mask_data.cell_land_area;
+
         for (let x = 0; x < strict_hab.length; x++) {
-          if (strict_hab[x] === 0) continue;
-          let cla = Math.max(1.0, cla_arr[x]);
-          let dh = Math.max(p15 ? p15[x] : 0, p10 ? p10[x] : 0, p19 ? 0.15*p19[x] : 0)/cla;
-          let dk = kk10 ? (kk10[x]/cla) : 0;
-          if (dh >= 0.002 || dk >= 0.002) continue;
-          let gi = v_idx[x];
-          let cr = Math.floor(gi/gw);
-          let cc = gi % gw;
-          let min_d2 = 1e9;
-          for (let k = 0; k < obs_rc.length; k++) {
-            let dr = cr - obs_rc[k][0];
-            if (Math.abs(dr) > 6) continue;
-            let dc = cc - obs_rc[k][1];
-            let d2 = dr*dr + dc*dc;
-            if (d2 < min_d2) min_d2 = d2;
-            if (min_d2 <= 36.0) break;
+          let g = v_idx[x];
+
+          if (is_shelf && is_shelf[x] !== 1 && (in_dom[g] === 0 || hla_1500[g] <= 0)) {
+            strict_hab[x] = 0;
+            continue;
           }
-          if (min_d2 > 36.0) strict_hab[x] = 0;
+          if (k_eff_base && k_eff_base[x] >= 0.003) strict_hab[x] = 1;
         }
+      }
+
+      let period_map = new Map();
+
+      if (Array.isArray(domain.config.periods)) {
+        for (let i = 0; i < domain.config.periods.length; i++)
+          period_map.set(domain.config.periods[i].key, domain.config.periods[i]);
       }
 
       let uopp_valid = (bio_covs && bio_covs.uopp_valid) ? bio_covs.uopp_valid : null;
       let field_keys = Object.keys(surface.fields || {});
+      let v_idx = mask_data.valid_indices;
 
       for (let i = 0; i < field_keys.length; i++) {
-        let f_arr = surface.fields[field_keys[i]];
+        let pkey = field_keys[i];
+        let f_arr = surface.fields[pkey];
 
         if (!f_arr) continue;
+        let p_cfg = period_map.get(pkey);
+        let rep_yr = (p_cfg && Number.isFinite(p_cfg.representative_year)) ? p_cfg.representative_year : 0;
+        let hla_rep = ViscountHUResidualHelpers.loadHollingerLandAreaGlobal(this.PROJECT_ROOT, rep_yr, surface.hab_cache) || hla_1500;
+
         if (uopp_valid)
           this.capMegaDeltaUrbanCores(mask_data, f_arr, uopp_valid, 0.88);
-        if (strict_hab) {
-          for (let x = 0; x < f_arr.length; x++) {
-            if (strict_hab[x] === 0) f_arr[x] = 0;
-          }
+        for (let x = 0; x < f_arr.length; x++) {
+          let g = v_idx[x];
+
+          if (hla_rep[g] <= 0 || (in_dom[g] === 0 && (!is_shelf || is_shelf[x] !== 1)))
+            f_arr[x] = 0;
+          else if (strict_hab && strict_hab[x] === 0 && (!is_shelf || is_shelf[x] !== 1))
+            f_arr[x] = 0;
         }
+        JadePostprocessHelpers.smoothHarmonicPaleoshelf(mask_data, f_arr, hla_rep, in_dom);
       }
 
       let diag = ViscountMaternKriging.F_exportBenchmarkRastersAndDiagnostics(surface);
+      JadePostprocessHelpers.populateJurisdictionCoverageDiagnostics(domain, this.PROJECT_ROOT);
+      surface.fields = null;
+      surface.raw_potentials = null;
+      if (surface.kriging_bundle) {
+        if (surface.residual_fields) surface.kriging_bundle.kriging_models = null;
+        if (surface.kriging_bundle.obs_bundle) {
+          surface.kriging_bundle.obs_bundle.cell_nearest_obs = null;
+          surface.kriging_bundle.obs_bundle.cell_radius_km = null;
+        }
+      }
+      if (surface.hab_cache && typeof surface.hab_cache.clear === "function") surface.hab_cache.clear();
+      if (ViscountUrbanMask._global_f32_cache) ViscountUrbanMask._global_f32_cache.clear();
+      if (typeof global.gc === "function") global.gc();
       let raster_meta = this.B_generatePopulationRasters(surface);
 
       //Return statement

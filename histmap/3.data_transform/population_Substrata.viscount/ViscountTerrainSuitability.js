@@ -155,23 +155,32 @@
           b2_w = 0.62;
           b3_w = 0.28;
           b4_w = 0.09;
-        } else if (abs_lat > 23.0 && abs_lat <= 42.0) {
-          let f = (abs_lat - 23.0)/19.0;
+        } else if (abs_lat <= 33.0) {
+          //Tropical & subtropical highland belts (Andes, Tibet/Lhasa, Ethiopian Highlands): keep nival cut >= 4700 m
+          e_low = 1200.0;
+          e_mid = 2750.0;
+          e_high = 4150.0;
+          e_alp = 4700.0;
+          b2_w = 0.82;
+          b3_w = 0.54;
+          b4_w = 0.22;
+        } else if (abs_lat > 33.0 && abs_lat <= 45.0) {
+          let f = (abs_lat - 33.0)/12.0;
 
-          e_low = 800.0 - 370.0*f;
-          e_mid = 2400.0 - 1100.0*f;
-          e_high = 3950.0 - 1350.0*f;
-          e_alp = 4550.0 - 750.0*f;
-          b2_w = 0.72 - 0.10*f;
-          b3_w = 0.42 - 0.14*f;
-          b4_w = 0.16 - 0.07*f;
-        } else if (abs_lat > 42.0 && abs_lat <= 58.0) {
-          let f = (abs_lat - 42.0)/16.0;
+          e_low = 1200.0 - 770.0*f;
+          e_mid = 2750.0 - 1450.0*f;
+          e_high = 4150.0 - 1550.0*f;
+          e_alp = 4700.0 - 1100.0*f;
+          b2_w = 0.82 - 0.20*f;
+          b3_w = 0.54 - 0.26*f;
+          b4_w = 0.22 - 0.13*f;
+        } else if (abs_lat > 45.0 && abs_lat <= 58.0) {
+          let f = (abs_lat - 45.0)/13.0;
 
           e_low = 430.0 - 150.0*f;
           e_mid = 1300.0 - 550.0*f;
           e_high = 2600.0 - 1150.0*f;
-          e_alp = 3800.0 - 1800.0*f;
+          e_alp = 3600.0 - 1600.0*f;
           b2_w = 0.62;
           b3_w = 0.28;
           b4_w = 0.09;
@@ -195,13 +204,13 @@
         let b5 = smoothStep(e_m, e_alp*0.94, e_alp*1.06);
         let ue = 1.00*b1 + b2_w*b2 + b3_w*b3 + b4_w*b4 + 0.02*b5;
 
-        //Crisp 4-tier macro-slope & TRI ruggedness step bands (preserving 9 km pixels containing inter-montane terraced valleys)
+        //Crisp 4-tier macro-slope & TRI ruggedness step bands bounded at >= 0.28 (honouring steep Andes/Tibet/Sierra Madre terraces)
         let rug = Math.max(s_deg/0.38, t_m/75.0);
         let r1 = 1.0 - smoothStep(rug, 0.90, 1.15);
         let r2 = smoothStep(rug, 0.90, 1.15)*(1.0 - smoothStep(rug, 2.05, 2.40));
         let r3 = smoothStep(rug, 2.05, 2.40)*(1.0 - smoothStep(rug, 3.60, 4.15));
         let r4 = smoothStep(rug, 3.60, 4.15);
-        let us = 1.00*r1 + 0.70*r2 + 0.38*r3 + 0.14*r4;
+        let us = 1.00*r1 + 0.75*r2 + 0.48*r3 + 0.28*r4;
 
         if (is_tropical_andes && e_m <= 4250.0)
           us = 0.55 + 0.45*us;
@@ -341,6 +350,7 @@
         cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters"
       );
       let is_micro_island = (mask_data.valid_cell_count < 2000);
+      let k_eff_base = inputs.k_eff_base || null;
       let maxln_valid = inputs.maxln_valid;
       let n_valid = mask_data.valid_cell_count;
       let p2v = mask_data.pixel_to_valid_idx;
@@ -507,35 +517,49 @@
           continue;
         }
         if (perm_ice[i] <= 0.05) continue;
+        if (k_eff_base && k_eff_base[i] <= 0.0 && dist_site_px[i] > 1.2) continue;
 
-        //Branch 1: Documented Stadestér settlement proximity filter (CENTAUR union convention; always honours verified mountain settlements)
+        let k_i = k_eff_base ? k_eff_base[i] : 0.25;
+
+        //Branch 1: Documented Stadestér settlement proximity filter
         let is_stadester_hab = (!is_high_arctic_gl) &&
           (dist_catch_px[i] <= 5.6) &&
-          ((dist_stadester_px[i] <= 1.2) || (dist_stadester_px[i] <= r_sett && ut >= 0.03));
+          ((dist_stadester_px[i] <= 1.2) || (dist_stadester_px[i] <= r_sett && (k_i > 0 || ut >= 0.02)));
 
-        //Branch 2: Verified archaeological site proximity filter (allows high-altitude Andean/montane archaeological valleys)
+        //Branch 2: Verified archaeological site proximity filter
         let is_site_hab = is_micro_island ?
           (dist_catch_px[i] <= 5.6 && e_m <= 2500.0) :
-          (!is_high_arctic_gl && dist_site_px[i] <= r_site && dist_catch_px[i] <= 5.6 && (ut >= 0.02 || crop_1500 >= 0.008));
+          (!is_high_arctic_gl && dist_site_px[i] <= r_site && dist_catch_px[i] <= 5.6 && (k_i > 0 || ut >= 0.02 || crop_1500 >= 0.008));
 
-        //Branch 3: HYDE 3.5 inhabited areas with barren/nival-plateau/permafrost numerical-dust rejection
-        let is_tropical_belt = (Math.abs(lat) <= 23.0);
-        let nival_cut = is_tropical_belt ? Math.max(4450.0, extreme_elev_cut) : extreme_elev_cut;
-        let is_nival_plateau = (e_m >= nival_cut) || (!is_tropical_belt && e_m >= 3650.0 && ml < 0.08);
-        let is_siberian_permafrost = (lat >= 60.5 && lon >= 65.0 && lon <= 180.0 && ml < 0.22);
-        let is_extreme_biome = (
-          is_nival_plateau ||
-          is_siberian_permafrost ||
-          (ue <= 0.095) ||
-          (lat >= arctic_lat_cut && ml < 0.09) ||
-          (lat >= 64.5 && ml < 0.16) ||
-          (ml < 0.04 && f_v === 0 && lu_1500 < 0.005)
-        );
-        let is_hyde_hab = is_nival_plateau ?
-          ((raw_hyde_dens[i] >= 0.85 && ut >= 0.02) || (crop_1500 >= 0.008 && raw_hyde_dens[i] >= 0.05)) :
-          (is_extreme_biome ?
-            ((raw_hyde_dens[i] >= hyde_marginal_min && ut >= 0.02) || (crop_1500 >= 0.008 && raw_hyde_dens[i] >= 0.02)) :
-            (raw_hyde_dens[i] >= hyde_core_min));
+        //Branch 3: Unified physiological carrying-capacity gate (K_total >= 0.003 persons/km2) paired with documented cultivation
+        let is_hyde_hab = false;
+
+        if (k_eff_base) {
+          let is_uninhab_k = (k_i < 0.003);
+
+          is_hyde_hab = is_uninhab_k ?
+            (crop_1500 >= 0.015 && raw_hyde_dens[i] >= 0.10) :
+            true;
+        } else {
+          let is_tropical_belt = (Math.abs(lat) <= 33.0);
+          let nival_cut = is_tropical_belt ? Math.max(4700.0, extreme_elev_cut) : extreme_elev_cut;
+          let is_nival_plateau = (e_m >= nival_cut) || (!is_tropical_belt && e_m >= 3650.0 && ml < 0.08);
+          let is_siberian_permafrost = (lat >= 60.5 && lon >= 65.0 && lon <= 180.0 && ml < 0.22);
+          let is_extreme_biome = (
+            is_nival_plateau ||
+            is_siberian_permafrost ||
+            (ue <= 0.095) ||
+            (lat >= arctic_lat_cut && ml < 0.09) ||
+            (lat >= 64.5 && ml < 0.16) ||
+            (ml < 0.04 && f_v === 0 && lu_1500 < 0.005)
+          );
+
+          is_hyde_hab = is_nival_plateau ?
+            ((raw_hyde_dens[i] >= 0.85 && ut >= 0.02) || (crop_1500 >= 0.008 && raw_hyde_dens[i] >= 0.05)) :
+            (is_extreme_biome ?
+              ((raw_hyde_dens[i] >= hyde_marginal_min && ut >= 0.02) || (crop_1500 >= 0.008 && raw_hyde_dens[i] >= 0.02)) :
+              (raw_hyde_dens[i] >= hyde_core_min));
+        }
 
         if (is_stadester_hab || is_site_hab || is_hyde_hab)
           hab_mask[i] = 1;

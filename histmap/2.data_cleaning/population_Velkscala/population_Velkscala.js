@@ -159,6 +159,20 @@
         } catch (e) {}
       }
       if (typeof global.ViscountSubstrataPipeline === "undefined") return;
+      if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.reconcileAntiquityViscountSettlements) && typeof require !== "undefined") {
+        let stad_dir = path.resolve(this.bf, "../population_Stadester");
+
+        try {
+          if (!global.population_Stadester_rasters && fs.existsSync(path.join(stad_dir, "stadester_rasters.js")))
+            require(path.join(stad_dir, "stadester_rasters.js"));
+          if (fs.existsSync(path.join(stad_dir, "stadester_rasters_reconcile.js")))
+            require(path.join(stad_dir, "stadester_rasters_reconcile.js"));
+          if (fs.existsSync(path.join(stad_dir, "stadester_sub5k_reconcile.js")))
+            require(path.join(stad_dir, "stadester_sub5k_reconcile.js"));
+        } catch (e) {}
+      }
+      if (global.population_Stadester_rasters && typeof global.population_Stadester_rasters.loadStadesterLiteList === "function")
+        global.population_Stadester_rasters.loadStadesterLiteList(options);
 
       let discovery = global.ViscountSubstrataPipeline.A_discoverActiveViscountContexts(options);
 
@@ -412,13 +426,21 @@
             }
             if (!fs.existsSync(src_popc)) return;
 
-            let [popc_raw, urbc_raw, rurc_raw, popd_raw] = await Promise.all([
+            let base_stad_urb = path.join(discovery.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_base_rasters", `stadester_base_${yr}.png`);
+            let [popc_raw, urbc_raw, rurc_raw, popd_raw, base_urb_raw] = await Promise.all([
               GeoPNG.loadRawRGBAAsync(src_popc),
               fs.existsSync(src_urbc) ? GeoPNG.loadRawRGBAAsync(src_urbc) : Promise.resolve(null),
               fs.existsSync(src_rurc) ? GeoPNG.loadRawRGBAAsync(src_rurc) : Promise.resolve(null),
-              fs.existsSync(src_popd) ? GeoPNG.loadRawRGBAAsync(src_popd) : Promise.resolve(null)
+              fs.existsSync(src_popd) ? GeoPNG.loadRawRGBAAsync(src_popd) : Promise.resolve(null),
+              fs.existsSync(base_stad_urb) ? GeoPNG.loadRawRGBAAsync(base_stad_urb) : Promise.resolve(null)
             ]);
             if (!popc_raw || !popc_raw.data) return;
+
+            let h_la_cache_acc = global._velkscala_hollinger_la_cache || (global._velkscala_hollinger_la_cache = new Map());
+            let h_helpers_acc = global.ViscountHUResidualHelpers;
+            let h_la_yr_acc = (h_helpers_acc && typeof h_helpers_acc.loadHollingerLandAreaGlobal === "function") ?
+              h_helpers_acc.loadHollingerLandAreaGlobal(discovery.root_dir, yr, h_la_cache_acc) : null;
+            if (h_la_cache_acc.size > 6) h_la_cache_acc.clear();
 
             let frac = (a1 !== a0) ? (yr - a0)/Math.max(1, a1 - a0) : 0;
             let gpu_res = await GeoPNG.gpu.velkscalaAntiquityOverlayRGBA({
@@ -441,6 +463,23 @@
             });
 
             if (gpu_res) {
+              if (global.population_Stadester_rasters && typeof global.population_Stadester_rasters.reconcileAntiquityViscountSettlements === "function") {
+                global.population_Stadester_rasters.reconcileAntiquityViscountSettlements({
+                  base_urban_rgba: (base_urb_raw && base_urb_raw.data) ? base_urb_raw.data : null,
+                  height: height,
+                  hollinger_land_area: h_la_yr_acc,
+                  land_area: land_area,
+                  options: options,
+                  owner_grid: owner_grid,
+                  popc_rgba: gpu_res.popc_rgba,
+                  popd_rgba: gpu_res.popd_rgba,
+                  rurc_rgba: gpu_res.rurc_rgba,
+                  urbc_rgba: gpu_res.urbc_rgba,
+                  viscount_pixels: viscount_pixels_u32,
+                  width: width,
+                  year: yr
+                });
+              }
               await Promise.all([
                 GeoPNG.saveRawRGBAAsync({ data: gpu_res.urbc_rgba, file_path: dst_urbc, height: height, width: width }),
                 GeoPNG.saveRawRGBAAsync({ data: gpu_res.popc_rgba, file_path: dst_popc, height: height, width: width }),
@@ -566,6 +605,13 @@
         let ext_smooth = (seam_px % 2 === 0) ? ext_diff_a : ext_diff_b;
         let frac = (a1 !== a0) ? (yr - a0)/Math.max(1, a1 - a0) : 0;
 
+        let h_la_cache = global._velkscala_hollinger_la_cache || (global._velkscala_hollinger_la_cache = new Map());
+        let h_helpers = global.ViscountHUResidualHelpers;
+        let h_la_yr = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
+          h_helpers.loadHollingerLandAreaGlobal(discovery.root_dir, yr, h_la_cache) : null;
+
+        if (h_la_cache.size > 6) h_la_cache.clear();
+
         for (let x = 0; x < viscount_pixels.length; x++) {
           let px = viscount_pixels[x];
           let va = grid_a[px];
@@ -583,11 +629,33 @@
           let u_val = urbc_arr[px] || 0;
           let p_val = Math.max(0, v_vis);
           let u_eff = Math.min(u_val, p_val);
+          let eff_la = (h_la_yr && h_la_yr[px] > 0) ? h_la_yr[px] : land_area[px];
 
           urbc_arr[px] = u_eff;
           popc_arr[px] = p_val;
           rurc_arr[px] = Math.max(0, p_val - u_eff);
-          popd_arr[px] = (land_area[px] > 0) ? p_val/land_area[px] : 0;
+          popd_arr[px] = (eff_la > 0) ? p_val/eff_la : 0;
+        }
+
+        if (global.population_Stadester_rasters && typeof global.population_Stadester_rasters.reconcileAntiquityViscountSettlements === "function") {
+          let base_stad_path = path.join(discovery.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_base_rasters", `stadester_base_${yr}.png`);
+          let base_arr = loadFloatGrid(base_stad_path);
+
+          global.population_Stadester_rasters.reconcileAntiquityViscountSettlements({
+            base_urban_arr: base_arr,
+            height: height,
+            hollinger_land_area: h_la_yr,
+            land_area: land_area,
+            options: options,
+            owner_grid: owner_grid,
+            popc_arr: popc_arr,
+            popd_arr: popd_arr,
+            rurc_arr: rurc_arr,
+            urbc_arr: urbc_arr,
+            viscount_pixels: viscount_pixels,
+            width: width,
+            year: yr
+          });
         }
 
         writeFloatGrid(dst_urbc, urbc_arr);

@@ -275,7 +275,7 @@ def render_overview_sheet(arg0_domain_dir, arg1_krig_path, arg2_pop_path, arg3_o
     sc = ax0.scatter(lons, lats, c=w_arr, norm=norm_a, s=8, cmap="plasma", alpha=0.85)
     cb0 = fig.colorbar(sc, ax=ax0, fraction=0.036, pad=0.02, format=log_fmt, label="Sites per Catchment")
     apply_plain_log_cbar(cb0, 1.0, w_vmax)
-  ax0.set_title(f"(A) Observation Catchments & Rivers (n={len(lons)})")
+  ax0.set_title(f"(A) Observation Catchments & Rivers (n={len(lons)})", fontsize=10)
 
   # Panel B: Kriged surface
   k_fin = k_raw[np.isfinite(k_raw)]
@@ -286,7 +286,11 @@ def render_overview_sheet(arg0_domain_dir, arg1_krig_path, arg2_pop_path, arg3_o
   add_basemap(ax1)
   cb1 = fig.colorbar(im1, ax=ax1, fraction=0.036, pad=0.02, format=log_fmt, label="Kriged Intensity")
   apply_plain_log_cbar(cb1, vmin_k, vmax_k)
-  ax1.set_title(f"(B) Kriged Surface: {os.path.basename(arg1_krig_path)}")
+  k_label = os.path.splitext(os.path.basename(arg1_krig_path))[0]
+  if len(k_label) > 28:
+    ax1.set_title(f"(B) Kriged Surface:\n{k_label}", fontsize=10)
+  else:
+    ax1.set_title(f"(B) Kriged Surface: {k_label}", fontsize=10)
 
   # Panel C: Population surface
   p_fin = p_raw[np.isfinite(p_raw)]
@@ -297,7 +301,8 @@ def render_overview_sheet(arg0_domain_dir, arg1_krig_path, arg2_pop_path, arg3_o
   add_basemap(ax2)
   cb2 = fig.colorbar(im2, ax=ax2, fraction=0.036, pad=0.02, format=log_fmt, label="Inhabitants per 5' Cell")
   apply_plain_log_cbar(cb2, vmin_p, vmax_p)
-  ax2.set_title(f"(C) Population Benchmark: {os.path.basename(arg2_pop_path) if arg2_pop_path else 'N/A'}")
+  p_label = os.path.splitext(os.path.basename(arg2_pop_path))[0] if arg2_pop_path else "N/A"
+  ax2.set_title(f"(C) Population Benchmark: {p_label}", fontsize=10)
 
   # Panel D: Fluvial/topographic local sharpness magnitude
   vmax_g = float(np.nanpercentile(grad_mag, 98)) if np.isfinite(grad_mag).any() else 1.0
@@ -305,12 +310,12 @@ def render_overview_sheet(arg0_domain_dir, arg1_krig_path, arg2_pop_path, arg3_o
   add_basemap(ax3)
   cb3 = fig.colorbar(im3, ax=ax3, fraction=0.036, pad=0.02, format=lin_fmt, label=r"Gradient $|\nabla \log_{10}(D)|$")
   cb3.ax.yaxis.set_major_formatter(lin_fmt)
-  ax3.set_title("(D) Local Spatial Gradient Sharpness")
+  ax3.set_title("(D) Local Spatial Gradient Sharpness", fontsize=10)
 
   fig.suptitle(arg4_title, fontsize=12, fontweight="bold")
   fig.tight_layout(rect=[0, 0, 1, 0.96])
   os.makedirs(os.path.dirname(arg3_out_png), exist_ok=True)
-  fig.savefig(arg3_out_png, dpi=300)
+  fig.savefig(arg3_out_png, dpi=300, bbox_inches="tight", pad_inches=0.12)
   plt.close(fig)
   return arg3_out_png
 

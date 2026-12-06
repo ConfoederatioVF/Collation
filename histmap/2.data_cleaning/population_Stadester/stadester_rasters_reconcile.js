@@ -5,6 +5,8 @@
     try { require(path.join(__dirname, "config", "stadester_config.js")); } catch (e) {}
   if (!global.StadesterPartitionIO && typeof require !== "undefined")
     try { require(path.join(__dirname, "StadesterPartitionIO.js")); } catch (e) {}
+  if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) && typeof require !== "undefined" && fs.existsSync(path.join(__dirname, "stadester_sub5k_reconcile.js")))
+    try { require(path.join(__dirname, "stadester_sub5k_reconcile.js")); } catch (e) {}
   if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
     try {
       let vs_p = path.resolve(__dirname, "../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js");
@@ -35,6 +37,9 @@
     let use_accel_local = (options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()));
     let worker_options = (population_Stadester_rasters.buildWorkerOptions) ?
       population_Stadester_rasters.buildWorkerOptions(options) : Object.assign({}, options);
+
+    if ((use_accel_local || options.use_workers === false) && typeof population_Stadester_rasters.loadStadesterLiteList === "function")
+      population_Stadester_rasters.loadStadesterLiteList(options);
 
     //Return statement
     return GeoPNG.processTimeseriesParallel({
@@ -77,6 +82,9 @@
     let use_accel_local = (options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()));
     let worker_options = (population_Stadester_rasters.buildWorkerOptions) ?
       population_Stadester_rasters.buildWorkerOptions(options) : Object.assign({}, options);
+
+    if ((use_accel_local || options.use_workers === false) && typeof population_Stadester_rasters.loadStadesterLiteList === "function")
+      population_Stadester_rasters.loadStadesterLiteList(options);
 
     //Return statement
     return GeoPNG.processTimeseriesParallel({
@@ -989,8 +997,12 @@
     let pop_file_path = path.join(options.input_popc_folder || `${h2}/population_Stadester/stadester_population_rasters/`, `stadester_population_${year}.png`);
     let pop_raster = null;
 
-    //Native C++20 / OpenCL GPU direct BE-RGBA density calculation
-    let has_fast_accel = (options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
+    //Native C++20 / OpenCL GPU direct BE-RGBA density calculation (skipped when Hollinger dynamic landarea is active)
+    let h_helpers = global.ViscountHUResidualHelpers;
+    let h_la_years = (h_helpers && typeof h_helpers.getHollingerLandAreaYears === "function") ?
+      h_helpers.getHollingerLandAreaYears(path.resolve(__dirname, "../../..")) : [];
+    let has_hollinger_la = (h_la_years && h_la_years.length > 0);
+    let has_fast_accel = (!has_hollinger_la && options.use_gpu !== false && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
     if (has_fast_accel && fs.existsSync(pop_file_path) && fs.existsSync(landarea_file)) {
       if (!global._cached_landarea_raw_rgba || global._cached_landarea_raw_path !== landarea_file) {
         global._cached_landarea_raw_rgba = await GeoPNG.loadRawRGBAAsync(landarea_file);
@@ -1018,7 +1030,14 @@
       }
     }
 
-    //Function body (fast async CPU fallback)
+    //Function body (Hollinger palaeocoastline land_area aware density computation)
+    let h_la_grid = null;
+    if (has_hollinger_la) {
+      let h_cache = global._stadester_hollinger_la_cache || (global._stadester_hollinger_la_cache = new Map());
+      if (h_cache.size > 6) h_cache.clear();
+      h_la_grid = h_helpers.loadHollingerLandAreaGlobal(path.resolve(__dirname, "../../.."), year, h_cache);
+    }
+
     if (fs.existsSync(landarea_file)) {
       if (!global._cached_landarea_raster || global._cached_landarea_raster_path !== landarea_file) {
         global._cached_landarea_raster = await GeoPNG.loadNumberRasterImageAsync(landarea_file, { format: "int32" });
@@ -1031,7 +1050,8 @@
 
     let dens_data = new Float32Array(4320*2160);
     for (let i = 0; i < dens_data.length; i++) {
-      let km2 = (landarea_raster && landarea_raster.data[i]) ? landarea_raster.data[i] : 0;
+      let km2 = (h_la_grid && h_la_grid[i] > 0) ? h_la_grid[i] :
+        ((landarea_raster && landarea_raster.data[i]) ? landarea_raster.data[i] : 0);
       let p = (pop_raster && pop_raster.data[i]) ? pop_raster.data[i] : 0;
       if (km2 <= 0 || p < 0.01) continue;
       let val = p/km2;
@@ -1112,7 +1132,438 @@
 
 
   /**
-   * Reconciles Rural, Urban, and Total Population rasters using direct top-down areal scaling in float32.
+   * Computes mass-conserving three-tier priority scalars (`sc_bg`, `sc_sub`, `sc_u5`)
+   * satisfying `sc_bg*BG + sc_sub*SUB + sc_u5*U5 === S` whilst protecting sub-5k settlements
+   * and preserving rural background continuity.
+   * @alias population_Stadester_rasters.solveThreeTierScalars
+   *
+   * @param {number} arg0_target_s
+   * @param {number} arg1_u5_sum
+   * @param {number} arg2_sub_sum
+   * @param {number} arg3_bg_sum
+   *
+   * @returns {{sc_bg: number, sc_sub: number, sc_u5: number}}
+   */
+  population_Stadester_rasters.solveThreeTierScalars = function (arg0_target_s, arg1_u5_sum, arg2_sub_sum, arg3_bg_sum) {
+    //Convert from parameters
+    let target_s = Number(arg0_target_s) || 0;
+    let u5_sum = Number(arg1_u5_sum) || 0;
+    let sub_sum = Number(arg2_sub_sum) || 0;
+    let bg_sum = Number(arg3_bg_sum) || 0;
+
+    //Declare local instance variables
+    let bg_floor = 0.65;
+    let sc_bg = 0;
+    let sc_sub = 0;
+    let sc_u5 = 0;
+
+    //Guard clauses
+    if (target_s <= 0) {
+      if (u5_sum + sub_sum > 0) {
+        sc_sub = 1.0;
+        sc_u5 = 1.0;
+      }
+      return { sc_bg: sc_bg, sc_sub: sc_sub, sc_u5: sc_u5 };
+    }
+
+    //Function body
+    if (u5_sum + sub_sum <= target_s && (target_s - u5_sum - sub_sum) >= bg_floor*bg_sum) {
+      sc_u5 = 1.0;
+      sc_sub = 1.0;
+      sc_bg = (bg_sum > 0) ? (target_s - u5_sum - sub_sum)/bg_sum : 0;
+    } else if (sub_sum + bg_floor*bg_sum <= target_s) {
+      sc_bg = bg_floor;
+      sc_sub = 1.0;
+      sc_u5 = (u5_sum > 0) ? (target_s - sub_sum - bg_floor*bg_sum)/u5_sum : 0;
+    } else if (sub_sum <= 0.85*target_s) {
+      sc_sub = 1.0;
+      let rem = target_s - sub_sum;
+      let u5_w = (u5_sum > 0.25*target_s) ? 0.35 : 1.0;
+      let denom = bg_sum + u5_w*u5_sum;
+      sc_bg = (denom > 0) ? rem/denom : 0;
+      sc_u5 = (denom > 0) ? (u5_w*rem)/denom : 0;
+    } else {
+      let bg_keep = Math.min(0.15*target_s, 0.35*bg_sum);
+      sc_bg = (bg_sum > 0) ? bg_keep/bg_sum : 0;
+      let rem_s = target_s - bg_keep;
+      if (u5_sum > 0) {
+        let u5_w = 0.20;
+        let k_s = rem_s/(sub_sum + u5_w*u5_sum);
+        sc_sub = Math.min(1.0, k_s);
+        sc_u5 = Math.max(0, rem_s - sc_sub*sub_sum)/u5_sum;
+      } else {
+        sc_sub = (sub_sum > 0) ? rem_s/sub_sum : 0;
+        sc_u5 = 0;
+      }
+    }
+
+    //Return statement
+    return { sc_bg: sc_bg, sc_sub: sc_sub, sc_u5: sc_u5 };
+  };
+
+
+  /**
+   * Snaps coastal stray-water sub-5k settlements onto the nearest occupied substrata land pixel
+   * within `[-2..2]` and clears radial urban water bleed next to land without dropping oceanic micro-islands.
+   * @alias population_Stadester_rasters.snapCoastalAndStripWaterBleed
+   *
+   * @param {Float32Array} arg0_sub_f32
+   * @param {Float32Array} arg1_u5_f32
+   * @param {Float32Array} arg2_subu_f32
+   * @param {Uint8Array|null} arg3_raw_land
+   */
+  population_Stadester_rasters.snapCoastalAndStripWaterBleed = function (arg0_sub_f32, arg1_u5_f32, arg2_subu_f32, arg3_raw_land) {
+    //Convert from parameters
+    let raw_land = arg3_raw_land || null;
+    let sub_f32 = arg0_sub_f32;
+    let subu_f32 = arg2_subu_f32;
+    let u5_f32 = arg1_u5_f32;
+
+    //Declare local instance variables
+    let height = 2160;
+    let total_pixels = sub_f32.length;
+    let width = 4320;
+
+    //Function body
+    for (let i = 0; i < total_pixels; i++) {
+      let s_v = sub_f32[i];
+      let su_v = subu_f32[i];
+      let u_v = u5_f32[i];
+
+      if (s_v > 0 && s_v < 2.0 && u_v === 0 && su_v === 0 && raw_land && raw_land[i] === 0) {
+        sub_f32[i] = 0;
+        s_v = 0;
+      }
+      if (s_v > 0) continue;
+      if (su_v > 0 || u_v > 0) {
+        let r = Math.floor(i/width);
+        let c = i % width;
+        let best_d2 = 99;
+        let best_j = -1;
+
+        for (let dy = -2; dy <= 2; dy++) {
+          let nr = r + dy;
+          if (nr < 0 || nr >= height) continue;
+          for (let dx = -2; dx <= 2; dx++) {
+            if (dy === 0 && dx === 0) continue;
+            let nc = (c + dx + width) % width;
+            let j = nr*width + nc;
+            if (sub_f32[j] > 0) {
+              let d2 = dy*dy + dx*dx;
+              if (d2 < best_d2) {
+                best_d2 = d2;
+                best_j = j;
+              }
+            }
+          }
+        }
+        if (best_j >= 0) {
+          if (su_v > 0) {
+            subu_f32[best_j] += su_v;
+            subu_f32[i] = 0;
+          }
+          if (u_v > 0) {
+            u5_f32[best_j] += u_v;
+            u5_f32[i] = 0;
+          }
+        }
+      }
+    }
+  };
+
+
+  /**
+   * Separably smooths log rural background scalars (`4` passes, `radius = 3`) across adjacent land pixels
+   * so mask-to-mask `sc_bg` transitions remain continuous across ISO3 and regional frontiers.
+   * @alias population_Stadester_rasters.smoothRuralLogScalarField
+   *
+   * @param {Float32Array} arg0_sub_f32
+   * @param {Float32Array} arg1_bg_sc_grid
+   *
+   * @returns {Float32Array}
+   */
+  population_Stadester_rasters.smoothRuralLogScalarField = function (arg0_sub_f32, arg1_bg_sc_grid) {
+    //Convert from parameters
+    let bg_sc_grid = arg1_bg_sc_grid;
+    let sub_f32 = arg0_sub_f32;
+
+    //Declare local instance variables
+    let h = 2160;
+    let n = sub_f32.length;
+    let has_v = new Uint8Array(n);
+    let log_sc = new Float32Array(n);
+    let row_active = new Uint8Array(h);
+    let tmp = new Float32Array(n);
+    let w = 4320;
+
+    //Function body
+    for (let r = 0; r < h; r++) {
+      let ro = r*w;
+      let any_r = 0;
+      for (let c = 0; c < w; c++) {
+        let i = ro + c;
+        if (sub_f32[i] > 0) {
+          has_v[i] = 1;
+          log_sc[i] = Math.log(Math.max(0.05, bg_sc_grid[i]));
+          any_r = 1;
+        }
+      }
+      row_active[r] = any_r;
+    }
+
+    for (let pass = 0; pass < 4; pass++) {
+      for (let r = 0; r < h; r++) {
+        if (!row_active[r]) continue;
+        let ro = r*w;
+        for (let c = 0; c < w; c++) {
+          let i = ro + c;
+          if (!has_v[i]) continue;
+          let acc = 0;
+          let cnt = 0;
+          for (let dx = -3; dx <= 3; dx++) {
+            let ni = ro + ((c + dx + w) % w);
+            if (has_v[ni]) {
+              acc += log_sc[ni];
+              cnt++;
+            }
+          }
+          tmp[i] = (cnt > 0) ? acc/cnt : log_sc[i];
+        }
+      }
+      for (let r = 0; r < h; r++) {
+        if (!row_active[r]) continue;
+        let ro = r*w;
+        for (let c = 0; c < w; c++) {
+          let i = ro + c;
+          if (!has_v[i]) continue;
+          let acc = 0;
+          let cnt = 0;
+          for (let dy = -3; dy <= 3; dy++) {
+            let nr = r + dy;
+            if (nr < 0 || nr >= h) continue;
+            let ni = nr*w + c;
+            if (has_v[ni]) {
+              acc += tmp[ni];
+              cnt++;
+            }
+          }
+          log_sc[i] = (cnt > 0) ? acc/cnt : tmp[i];
+        }
+      }
+    }
+
+    let out_sc = new Float32Array(bg_sc_grid);
+    for (let i = 0; i < n; i++) {
+      if (has_v[i]) out_sc[i] = Math.exp(log_sc[i]);
+    }
+
+    //Return statement
+    return out_sc;
+  };
+
+
+  /**
+   * Fills isolated single-pixel exact-zero interior rural holes surrounded by 8 neighbours > 5,0
+   * on land pixels whilst preserving lakes and sea masks.
+   * @alias population_Stadester_rasters.fillRuralPinholes
+   *
+   * @param {Float32Array} arg0_r_arr
+   * @param {Float32Array} arg1_t_arr
+   * @param {Uint8Array|null} arg2_raw_land
+   */
+  population_Stadester_rasters.fillRuralPinholes = function (arg0_r_arr, arg1_t_arr, arg2_raw_land) {
+    //Convert from parameters
+    let r_arr = arg0_r_arr;
+    let raw_land = arg2_raw_land || null;
+    let t_arr = arg1_t_arr;
+
+    //Declare local instance variables
+    let h = 2160;
+    let updates = [];
+    let w = 4320;
+
+    //Function body
+    for (let r = 1; r < h - 1; r++) {
+      let ro = r*w;
+      for (let c = 1; c < w - 1; c++) {
+        let idx = ro + c;
+        if (r_arr[idx] !== 0 || t_arr[idx] !== 0) continue;
+        if (raw_land && raw_land[idx] === 0) continue;
+
+        let n0 = r_arr[idx - w - 1], n1 = r_arr[idx - w], n2 = r_arr[idx - w + 1];
+        let n3 = r_arr[idx - 1], n4 = r_arr[idx + 1];
+        let n5 = r_arr[idx + w - 1], n6 = r_arr[idx + w], n7 = r_arr[idx + w + 1];
+
+        if (n0 > 5.0 && n1 > 5.0 && n2 > 5.0 && n3 > 5.0 && n4 > 5.0 && n5 > 5.0 && n6 > 5.0 && n7 > 5.0)
+          updates.push([idx, 0.85*(n0 + n1 + n2 + n3 + n4 + n5 + n6 + n7)/8.0]);
+      }
+    }
+    for (let k = 0; k < updates.length; k++) {
+      let idx = updates[k][0];
+      let fv = updates[k][1];
+      r_arr[idx] = fv;
+      t_arr[idx] = fv;
+    }
+  };
+
+
+  /**
+   * Executes fast V8 typed-array three-tier demographic reconciliation over big-endian float32 RGBA buffers.
+   * @alias population_Stadester_rasters.reconcileCompactRGBA
+   *
+   * @param {Object} arg0_params
+   *
+   * @returns {{rural_rgba: Buffer, total_rgba: Buffer, urban_rgba: Buffer}|null}
+   */
+  population_Stadester_rasters.reconcileCompactRGBA = function (arg0_params) {
+    //Convert from parameters
+    let params = (arg0_params) ? arg0_params : {};
+
+    //Guard clauses
+    if (!params.substrata_rgba || !params.urban_rgba || !params.sub_urban_f32 || !params.mask_ids)
+      return null;
+
+    //Declare local instance variables
+    let mask_ids = params.mask_ids;
+    let num_masks = Math.max(1, Math.floor(Number(params.num_masks) || 1));
+    let sub_rgba = params.substrata_rgba;
+    let total_pixels = Math.floor(sub_rgba.byteLength/4);
+    let sub_dv = new DataView(sub_rgba.buffer, sub_rgba.byteOffset, sub_rgba.byteLength);
+    let urb_rgba = params.urban_rgba;
+    let urb_dv = new DataView(urb_rgba.buffer, urb_rgba.byteOffset, urb_rgba.byteLength);
+    let sub_f32 = new Float32Array(total_pixels);
+    let u5_f32 = new Float32Array(total_pixels);
+    let subu_f32 = new Float32Array(params.sub_urban_f32);
+
+    //Decode BE float32 buffers
+    for (let i = 0; i < total_pixels; i++) {
+      let p4 = i*4;
+      if ((sub_rgba[p4] | sub_rgba[p4 + 1] | sub_rgba[p4 + 2] | sub_rgba[p4 + 3]) !== 0) {
+        let sv = sub_dv.getFloat32(p4, false);
+        if (sv > 0 && Number.isFinite(sv)) sub_f32[i] = sv;
+      }
+      if ((urb_rgba[p4] | urb_rgba[p4 + 1] | urb_rgba[p4 + 2] | urb_rgba[p4 + 3]) !== 0) {
+        let uv = urb_dv.getFloat32(p4, false);
+        if (uv >= 0.01 && Number.isFinite(uv)) u5_f32[i] = uv;
+      }
+    }
+
+    population_Stadester_rasters.snapCoastalAndStripWaterBleed(sub_f32, u5_f32, subu_f32, params.raw_land_mask || null);
+
+    let g_bg = 0;
+    let g_sub = 0;
+    let g_subu = 0;
+    let g_u5 = 0;
+    let m_bg = new Float64Array(num_masks);
+    let m_sub = new Float64Array(num_masks);
+    let m_subu = new Float64Array(num_masks);
+    let m_u5 = new Float64Array(num_masks);
+
+    for (let i = 0; i < total_pixels; i++) {
+      let s = sub_f32[i];
+      let su = subu_f32[i];
+      let u = u5_f32[i];
+      let bg = (s > u + su) ? (s - u - su) : 0;
+      let mid = mask_ids[i];
+
+      g_sub += s;
+      g_u5 += u;
+      g_subu += su;
+      g_bg += bg;
+
+      if (mid >= 0 && mid < num_masks) {
+        m_sub[mid] += s;
+        m_u5[mid] += u;
+        m_subu[mid] += su;
+        m_bg[mid] += bg;
+      }
+    }
+
+    let fb_sc = population_Stadester_rasters.solveThreeTierScalars(g_sub, g_u5, g_subu, g_bg);
+    let sc_bg_arr = new Float64Array(num_masks);
+    let sc_sub_arr = new Float64Array(num_masks);
+    let sc_u5_arr = new Float64Array(num_masks);
+
+    for (let m = 0; m < num_masks; m++) {
+      let sc = population_Stadester_rasters.solveThreeTierScalars(m_sub[m], m_u5[m], m_subu[m], m_bg[m]);
+      sc_bg_arr[m] = sc.sc_bg;
+      sc_sub_arr[m] = sc.sc_sub;
+      sc_u5_arr[m] = sc.sc_u5;
+    }
+
+    let bg_sc_grid = new Float32Array(total_pixels);
+    for (let i = 0; i < total_pixels; i++) {
+      let mid = mask_ids[i];
+      bg_sc_grid[i] = (mid >= 0 && mid < num_masks) ? sc_bg_arr[mid] : fb_sc.sc_bg;
+    }
+    let smooth_bg_sc = population_Stadester_rasters.smoothRuralLogScalarField(sub_f32, bg_sc_grid);
+
+    let cfg = global.population_Stadester_config;
+    let min_urban_pop = (params.min_urban_raster_population !== undefined) ?
+      Number(params.min_urban_raster_population) :
+      ((cfg && cfg.min_urban_raster_population !== undefined) ? Number(cfg.min_urban_raster_population) : 5000);
+    let r_f32 = new Float32Array(total_pixels);
+    let t_f32 = new Float32Array(total_pixels);
+    let u_f32 = new Float32Array(total_pixels);
+    let rural_out = Buffer.allocUnsafe(total_pixels*4);
+    let total_out = Buffer.allocUnsafe(total_pixels*4);
+    let urban_out = Buffer.allocUnsafe(total_pixels*4);
+    let r_dv = new DataView(rural_out.buffer, rural_out.byteOffset, rural_out.byteLength);
+    let t_dv = new DataView(total_out.buffer, total_out.byteOffset, total_out.byteLength);
+    let u_dv = new DataView(urban_out.buffer, urban_out.byteOffset, urban_out.byteLength);
+
+    rural_out.fill(0);
+    total_out.fill(0);
+    urban_out.fill(0);
+
+    for (let i = 0; i < total_pixels; i++) {
+      let s = sub_f32[i];
+      let su = subu_f32[i];
+      let u = u5_f32[i];
+      if (s === 0 && su === 0 && u === 0) continue;
+
+      let bg = (s > u + su) ? (s - u - su) : 0;
+      let mid = mask_ids[i];
+      let sc_b = smooth_bg_sc[i];
+      let sc_s = (mid >= 0 && mid < num_masks) ? sc_sub_arr[mid] : fb_sc.sc_sub;
+      let sc_u = (mid >= 0 && mid < num_masks) ? sc_u5_arr[mid] : fb_sc.sc_u5;
+
+      let r = su*sc_s + bg*sc_b;
+      let uo = u*sc_u;
+      if (uo > 0 && uo < 0.01) {
+        r += uo;
+        uo = 0;
+      }
+      let r_out = (r >= 1e-6) ? r : 0;
+      let t_val = r_out + uo;
+      let t_out = (t_val >= 1e-6) ? t_val : 0;
+
+      r_f32[i] = r_out;
+      t_f32[i] = t_out;
+      u_f32[i] = uo;
+    }
+
+    if (typeof population_Stadester_rasters.demoteSubThresholdUrbanComponents === "function")
+      population_Stadester_rasters.demoteSubThresholdUrbanComponents(u_f32, r_f32, min_urban_pop);
+
+    population_Stadester_rasters.fillRuralPinholes(r_f32, t_f32, params.raw_land_mask || null);
+    for (let i = 0; i < total_pixels; i++) {
+      let r_v = r_f32[i];
+      let u_v = u_f32[i];
+      let t_v = Math.max(t_f32[i], r_v + u_v);
+      let p4 = i*4;
+
+      if (r_v > 0) r_dv.setFloat32(p4, r_v, false);
+      if (u_v >= 0.01) u_dv.setFloat32(p4, u_v, false);
+      if (t_v >= 1e-6) t_dv.setFloat32(p4, t_v, false);
+    }
+
+    //Return statement
+    return { rural_rgba: rural_out, total_rgba: total_out, urban_rgba: urban_out };
+  };
+
+
+  /**
    * Sums combined `rural + urban` per areal mask (active Viscount mask or ISO3 country) and scales all pixels
    * in the mask uniformly to satisfy the top-down substrata constraint without zeroing out rural pixels.
    * @alias population_Stadester_rasters.reconcileStadesterDemographics
@@ -1183,6 +1634,11 @@
 
     //GHS-POP / WorldPop modern era (1975-2025): preserve substrata total verbatim without Stadestér radial blob distortion
     if (year >= 1975 && options.preserve_ghsl_total !== false) {
+      let cfg_mod = global.population_Stadester_config;
+      let min_urban_mod = (options.min_urban_raster_population !== undefined) ?
+        Number(options.min_urban_raster_population) :
+        ((cfg_mod && cfg_mod.min_urban_raster_population !== undefined) ? Number(cfg_mod.min_urban_raster_population) : 5000);
+
       //Fast zero-alloc native C++20 direct BE-RGBA path (~7 ms vs ~120 ms JS Float64Array)
       if (!options.substrata_raster && !options.urban_raster && options.use_gpu !== false && GeoPNG.native && GeoPNG.native.isAvailable() && typeof GeoPNG.loadRawRGBAAsync === "function") {
         let resolved_urb_path = (base_file_path && fs.existsSync(base_file_path)) ? base_file_path : urban_file_path;
@@ -1197,6 +1653,9 @@
         let ghsl_res = GeoPNG.native.reconcileGHSLModernRGBA(substrata_rgba, urban_rgba);
 
         if (ghsl_res) {
+          if (typeof population_Stadester_rasters.demoteSubThresholdUrbanRGBA === "function")
+            population_Stadester_rasters.demoteSubThresholdUrbanRGBA(ghsl_res.urban_rgba, ghsl_res.rural_rgba, min_urban_mod);
+
           await Promise.all([
             GeoPNG.saveRawRGBAAsync({ data: ghsl_res.rural_rgba, file_path: rural_file_path, height: 2160, width: 4320 }),
             GeoPNG.saveRawRGBAAsync({ data: ghsl_res.total_rgba, file_path: pop_file_path, height: 2160, width: 4320 }),
@@ -1236,6 +1695,9 @@
         urban_data[i] = u_out;
         total_data[i] = tot;
       }
+
+      if (typeof population_Stadester_rasters.demoteSubThresholdUrbanComponents === "function")
+        population_Stadester_rasters.demoteSubThresholdUrbanComponents(urban_data, rural_data, min_urban_mod);
 
       await Promise.all([
         GeoPNG.saveNumberRasterImageAsync({
@@ -1278,9 +1740,9 @@
       return { pop_file_path: pop_file_path, rural_file_path: rural_file_path, urban_file_path: urban_file_path };
     }
 
-    //Native C++20 / OpenCL GPU direct BE-RGBA two-pass reconciliation (bypasses 9,33M string mask array)
-    let has_fast_accel = (options.use_gpu !== false && !options.substrata_raster && !options.urban_raster && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
-    if (has_fast_accel) {
+    //Native V8 zero-string-alloc compact-mask three-tier BE-RGBA reconciliation (< 1975)
+    let has_fast_compact = (typeof GeoPNG.loadRawRGBAAsync === "function" && typeof GeoPNG.saveRawRGBAAsync === "function");
+    if (has_fast_compact && !options.substrata_raster && !options.urban_raster) {
       let compact_mask = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
       let resolved_urb_path = (base_file_path && fs.existsSync(base_file_path)) ? base_file_path : urban_file_path;
       if (!fs.existsSync(resolved_urb_path)) {
@@ -1298,28 +1760,30 @@
       let urban_rgba = (urb_raw && urb_raw.data) ? urb_raw.data : global._cached_stadester_zero_rgba;
       let mask_ids = (compact_mask && compact_mask.id_grid) ? compact_mask.id_grid : new Int32Array(total_pixels).fill(-1);
       let num_masks = (compact_mask && compact_mask.num_masks) ? compact_mask.num_masks : 1;
+      let raw_land = global._cached_stadester_raw_land_mask || null;
 
       sub_urban_data = (options.sub_urban_data) ?
         options.sub_urban_data :
         population_Stadester_rasters.getSubUrbanSettlementsData(year, options);
 
-      let gpu_res = await GeoPNG.gpu.reconcileDemographicsRGBA({
+      let rec_res = population_Stadester_rasters.reconcileCompactRGBA({
         mask_ids: mask_ids,
         num_masks: num_masks,
+        raw_land_mask: raw_land,
         sub_urban_f32: sub_urban_data,
         substrata_rgba: substrata_rgba,
         urban_rgba: urban_rgba
       });
 
-      if (gpu_res) {
+      if (rec_res) {
         await Promise.all([
-          GeoPNG.saveRawRGBAAsync({ data: gpu_res.rural_rgba, file_path: rural_file_path, height: 2160, width: 4320 }),
-          GeoPNG.saveRawRGBAAsync({ data: gpu_res.total_rgba, file_path: pop_file_path, height: 2160, width: 4320 }),
-          GeoPNG.saveRawRGBAAsync({ data: gpu_res.urban_rgba, file_path: urban_file_path, height: 2160, width: 4320 })
+          GeoPNG.saveRawRGBAAsync({ data: rec_res.rural_rgba, file_path: rural_file_path, height: 2160, width: 4320 }),
+          GeoPNG.saveRawRGBAAsync({ data: rec_res.total_rgba, file_path: pop_file_path, height: 2160, width: 4320 }),
+          GeoPNG.saveRawRGBAAsync({ data: rec_res.urban_rgba, file_path: urban_file_path, height: 2160, width: 4320 })
         ]);
-        gpu_res = null;
+        rec_res = null;
         sub_urban_data = null;
-        console.log(`- Saved reconciled Stadestér Urban, Rural & Pop rasters for ${year} [Accel]: Total=${pop_file_path}`);
+        console.log(`- Saved reconciled Stadestér Urban, Rural & Pop rasters for ${year} [3Tier]: Total=${pop_file_path}`);
 
         //Return statement
         return { pop_file_path: pop_file_path, rural_file_path: rural_file_path, urban_file_path: urban_file_path };
@@ -1352,58 +1816,77 @@
       options.sub_urban_data :
       population_Stadester_rasters.getSubUrbanSettlementsData(year, options);
 
-    //Pass 1: Accumulate Substrata target, unscaled Urban (5k+), unscaled Rural (incl. <5k), and combined totals per areal mask
+    let sub_f32 = new Float32Array(total_pixels);
+    let u5_f32 = new Float32Array(total_pixels);
+    let subu_copy = new Float32Array(sub_urban_data ? sub_urban_data : total_pixels);
     for (let i = 0; i < total_pixels; i++) {
-      let s = (substrata_raster && substrata_raster.data[i]) ? substrata_raster.data[i] : 0;
-      let sub_u = (sub_urban_data && sub_urban_data[i]) ? sub_urban_data[i] : 0;
-      let u_raw = (urban_raster && urban_raster.data[i]) ? urban_raster.data[i] : 0;
-      let u = (u_raw >= 0.01) ? u_raw : 0;
-      let settled = u + sub_u;
-      let rr = sub_u + Math.max(0, s - settled);
-      let comb = rr + u;
+      let s_v = (substrata_raster && substrata_raster.data[i] > 0 && Number.isFinite(substrata_raster.data[i])) ? substrata_raster.data[i] : 0;
+      let u_v = (urban_raster && urban_raster.data[i] >= 0.01 && Number.isFinite(urban_raster.data[i])) ? urban_raster.data[i] : 0;
+      sub_f32[i] = s_v;
+      u5_f32[i] = u_v;
+    }
+    population_Stadester_rasters.snapCoastalAndStripWaterBleed(sub_f32, u5_f32, subu_copy, global._cached_stadester_raw_land_mask || null);
 
-      raw_rural_data[i] = rr;
-      raw_urban_data[i] = u;
+    //Pass 1: Accumulate Substrata target, U5, SUB (<5k), and BG per areal mask
+    let g_sub = 0;
+    let g_u5 = 0;
+    let g_subu = 0;
+    let g_bg = 0;
+    let mask_u5 = {};
+    let mask_subu = {};
+    let mask_bg = {};
+    for (let i = 0; i < total_pixels; i++) {
+      let s = sub_f32[i];
+      let su = subu_copy[i];
+      let u = u5_f32[i];
+      let bg = Math.max(0, s - u - su);
 
-      global_comb += comb;
-      global_sub += s;
+      raw_rural_data[i] = su;
+      raw_urban_data[i] = bg;
+
+      g_sub += s;
+      g_u5 += u;
+      g_subu += su;
+      g_bg += bg;
 
       if (pixel_to_mask) {
         let m = pixel_to_mask[i];
-
         if (m) {
-          mask_comb[m] = (mask_comb[m] || 0) + comb;
           mask_sub[m] = (mask_sub[m] || 0) + s;
+          mask_u5[m] = (mask_u5[m] || 0) + u;
+          mask_subu[m] = (mask_subu[m] || 0) + su;
+          mask_bg[m] = (mask_bg[m] || 0) + bg;
         }
       }
     }
 
-    //Compute uniform areal scalars per mask
-    fallback_scalar = (global_comb > 0 && global_sub > 0) ? (global_sub/global_comb) : 1;
+    //Compute three-tier priority scalars per mask
+    let fb_sc = population_Stadester_rasters.solveThreeTierScalars(g_sub, g_u5, g_subu, g_bg);
     if (pixel_to_mask) {
-      let all_masks = Object.keys(mask_comb);
-
-      for (let i = 0; i < all_masks.length; i++) {
-        let m = all_masks[i];
-        let c_sum = mask_comb[m] || 0;
-        let s_sum = mask_sub[m] || 0;
-
-        if (s_sum > 0 && c_sum > 0) {
-          mask_scalar[m] = s_sum/c_sum;
-        } else if (s_sum <= 0 && c_sum > 0) {
-          mask_scalar[m] = fallback_scalar;
-        } else {
-          mask_scalar[m] = 1;
-        }
-      }
+      let all_masks = new Set([...Object.keys(mask_sub), ...Object.keys(mask_u5), ...Object.keys(mask_subu), ...Object.keys(mask_bg)]);
+      all_masks.forEach(function (arg0_m) {
+        mask_scalar[arg0_m] = population_Stadester_rasters.solveThreeTierScalars(
+          mask_sub[arg0_m] || 0,
+          mask_u5[arg0_m] || 0,
+          mask_subu[arg0_m] || 0,
+          mask_bg[arg0_m] || 0
+        );
+      });
     }
 
-    //Pass 2: Multiply both rural and urban pixels in each areal mask by its scalar so Rural + Urban matches top-down target
+    let fb_bg_sc_grid = new Float32Array(total_pixels);
     for (let i = 0; i < total_pixels; i++) {
       let m = pixel_to_mask ? pixel_to_mask[i] : null;
-      let sc = (m && mask_scalar[m] !== undefined) ? mask_scalar[m] : fallback_scalar;
-      let r = raw_rural_data[i]*sc;
-      let u = raw_urban_data[i]*sc;
+      fb_bg_sc_grid[i] = (m && mask_scalar[m] !== undefined) ? mask_scalar[m].sc_bg : fb_sc.sc_bg;
+    }
+    let smooth_fb_bg = population_Stadester_rasters.smoothRuralLogScalarField(sub_f32, fb_bg_sc_grid);
+
+    //Pass 2: Apply three-tier scalars cleanly preserving rural + sub-5k + urban mass
+    for (let i = 0; i < total_pixels; i++) {
+      let m = pixel_to_mask ? pixel_to_mask[i] : null;
+      let sc = (m && mask_scalar[m] !== undefined) ? mask_scalar[m] : fb_sc;
+      let r = raw_rural_data[i]*sc.sc_sub + raw_urban_data[i]*smooth_fb_bg[i];
+      let u = u5_f32[i]*sc.sc_u5;
 
       if (u > 0 && u < 0.01) {
         r += u;
@@ -1415,6 +1898,15 @@
       let tot = urban_data[i] + rural_data[i];
       total_data[i] = (tot >= 1e-6) ? tot : 0;
     }
+
+    let cfg_fb = global.population_Stadester_config;
+    let min_urban_fb = (options.min_urban_raster_population !== undefined) ?
+      Number(options.min_urban_raster_population) :
+      ((cfg_fb && cfg_fb.min_urban_raster_population !== undefined) ? Number(cfg_fb.min_urban_raster_population) : 5000);
+    if (typeof population_Stadester_rasters.demoteSubThresholdUrbanComponents === "function")
+      population_Stadester_rasters.demoteSubThresholdUrbanComponents(urban_data, rural_data, min_urban_fb);
+
+    population_Stadester_rasters.fillRuralPinholes(rural_data, total_data, global._cached_stadester_raw_land_mask || null);
 
     //Save Rural, Total Population, and synchronised Urban rasters via fast async native PNG encoder
     await Promise.all([

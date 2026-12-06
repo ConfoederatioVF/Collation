@@ -10,7 +10,7 @@ Applies strictly mass-conserving (pycnophylactic) dasymetric disaggregation onto
 `2.population_rasters/popc_<yr>.png`:
     p_hat_i(t) = P_k(t) * w_i(t) / sum_{j in Omega_k} w_j(t)
 guaranteeing exact numerical mass conservation `|sum(p_hat_i) - P_k(t)| / P_k(t) < 1e-5`
-for every enumerated subadministrative unit k and every benchmark year t (1880-2025 AD),
+for every enumerated subadministrative unit k and every benchmark year t (1880-2026 AD),
 and emits `config/subadmin_mass_conservation_audit.json`.
 """
 
@@ -55,6 +55,54 @@ def encode_float32_png(arr, out_path):
   Image.fromarray(u8, mode="RGBA").save(out_path, compress_level=6)
 
 
+def smooth_cliffs_mass_conserving(arr, land_area, max_log_step=0.42, passes=6):
+  """Mass-conserving 4-neighbour log-gradient cliff limiter matching krige_sites_handbook.js."""
+  pos_full = (arr > 0.0) & (land_area >= 1.0)
+  rs, cs = np.where(pos_full)
+  if rs.size == 0:
+    return arr
+  r0, r1 = max(0, int(rs.min()) - 1), min(arr.shape[0], int(rs.max()) + 2)
+  c0, c1 = max(0, int(cs.min()) - 1), min(arr.shape[1], int(cs.max()) + 2)
+  sub_arr = arr[r0:r1, c0:c1]
+  sub_la = land_area[r0:r1, c0:c1]
+  pos = pos_full[r0:r1, c0:c1]
+  sum0 = float(sub_arr[pos].sum())
+  dens = np.where(pos, sub_arr / np.maximum(1.0, sub_la), 0.0)
+  for _ in range(passes):
+    li = np.where(dens > 0.0, np.log10(np.maximum(1e-6, dens)), 0.0)
+    up = np.roll(li, -1, axis=0)
+    dn = np.roll(li, 1, axis=0)
+    lf = np.roll(li, -1, axis=1)
+    rt = np.roll(li, 1, axis=1)
+    v_up = np.roll(pos, -1, axis=0)
+    v_dn = np.roll(pos, 1, axis=0)
+    v_lf = np.roll(pos, -1, axis=1)
+    v_rt = np.roll(pos, 1, axis=1)
+    v_up[-1, :] = False
+    v_dn[0, :] = False
+    v_lf[:, -1] = False
+    v_rt[:, 0] = False
+    lsum = np.where(v_up, up, 0.0) + np.where(v_dn, dn, 0.0) + np.where(v_lf, lf, 0.0) + np.where(v_rt, rt, 0.0)
+    wsum = v_up.astype(np.float64) + v_dn.astype(np.float64) + v_lf.astype(np.float64) + v_rt.astype(np.float64)
+    max_d = np.maximum(
+      np.maximum(np.where(v_up, np.abs(li - up), 0.0), np.where(v_dn, np.abs(li - dn), 0.0)),
+      np.maximum(np.where(v_lf, np.abs(li - lf), 0.0), np.where(v_rt, np.abs(li - rt), 0.0)),
+    )
+    mask_upd = pos & (wsum > 0.0) & (max_d > max_log_step)
+    if not mask_upd.any():
+      break
+    alpha = np.minimum(0.65, 0.35 * (max_d - max_log_step) / max_log_step + 0.25)
+    target_l = (1.0 - alpha) * li + alpha * (lsum / np.maximum(1.0, wsum))
+    dens = np.where(mask_upd, np.power(10.0, target_l), dens)
+  sub_out = np.where(pos, dens * sub_la, 0.0)
+  sum1 = float(sub_out.sum())
+  if sum1 > 0.0 and sum0 > 0.0:
+    sub_out *= (sum0 / sum1)
+  out = np.zeros_like(arr, dtype=np.float64)
+  out[r0:r1, c0:c1] = sub_out
+  return out
+
+
 def encode_id_png(id_grid, out_path):
   """Encodes 16-bit integer zone IDs into RGBA (R=high byte, G=low byte, B=0, A=255 if id>0 else 0)."""
   rgba = np.zeros((GRID_H, GRID_W, 4), dtype=np.uint8)
@@ -81,10 +129,13 @@ def rasterise_geojson_units(gj_path, domain_mask, land_area, out_id_png, out_met
   items = []
   for f in feats:
     try:
+      props = f.get("properties") or {}
+      if props.get("iso3") == "AFG":
+        continue
       g = shape(f["geometry"]).buffer(0)
       if g.is_empty:
         continue
-      items.append((g.area, g, f.get("properties") or {}))
+      items.append((g.area, g, props))
     except Exception:
       continue
 
@@ -266,7 +317,17 @@ def main():
       target_files.append((yr, os.path.join(POP_DIR, fn)))
   target_files.sort()
 
-  print(f"[B] Applying strictly mass-conserving dasymetric disaggregation across {len(target_files)} benchmark rasters (1880-2025)...", flush=True)
+  print(f"[B] Applying strictly mass-conserving dasymetric disaggregation across {len(target_files)} benchmark rasters (1880-2026)...", flush=True)
+  ghsl_dir = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "population_GHSL", "cleaned_rasters")
+  ghsl_yrs = []
+  if os.path.isdir(ghsl_dir):
+    for gfn in os.listdir(ghsl_dir):
+      if gfn.startswith("GHS_POP_") and gfn.endswith(".png"):
+        try:
+          ghsl_yrs.append(int(gfn.replace("GHS_POP_", "").replace(".png", "")))
+        except Exception:
+          pass
+  max_ghsl_yr = max(ghsl_yrs) if ghsl_yrs else 2025
   audit_years = {}
   global_max_rel_err = 0.0
   total_unit_year_checks = 0
@@ -274,15 +335,16 @@ def main():
 
   for yr, fpath in target_files:
     prior, _ = decode_float32_png(fpath)
-    # For satellite-era years (1975+), use cleaned GHSL raster as crisp spatial allocation weight inside
-    # each ADM2/ADM1 polygon so huge Saharan/Arabian provinces concentrate cleanly in towns/oases
-    # whilst strictly conserving 100.00% of every official subadministrative census enumeration!
+    # For satellite-era years (1975+, extending through 2026 via latest GHSL), use cleaned GHSL raster
+    # intersected with prior habitability pruning inside each ADM2/ADM1 polygon so desert polygons are never inflated
     weight_grid = prior
     if yr >= 1975:
-      ghsl_path = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "population_GHSL", "cleaned_rasters", f"GHS_POP_{yr}.png")
+      g_yr = min(yr, max_ghsl_yr)
+      ghsl_path = os.path.join(ghsl_dir, f"GHS_POP_{g_yr}.png")
       if os.path.exists(ghsl_path):
         g_arr, _ = decode_float32_png(ghsl_path)
-        weight_grid = np.where(g_arr > 0.05, g_arr, 0.0)
+        weight_grid = np.where((g_arr > 0.05) & (prior > 0.0), g_arr, 0.0)
+        weight_grid = smooth_cliffs_mass_conserving(weight_grid, land_area, max_log_step=0.42, passes=6)
     out = prior.copy()
     yr_rel_errs = []
     yr_target_sum = 0.0
@@ -387,7 +449,7 @@ def main():
     "units_within_0_01_percent_mass_conservation": total_units_exact,
     "exact_conservation_pass_rate": round(total_units_exact / max(1, total_unit_year_checks), 6),
     "global_max_unit_rel_err": float(f"{global_max_rel_err:.3e}"),
-    "representative_years": {k: audit_years[k] for k in sorted(audit_years.keys()) if int(k) in (1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025)},
+    "representative_years": {k: audit_years[k] for k in sorted(audit_years.keys()) if int(k) in (1880, 1890, 1900, 1910, 1920, 1930, 1940, 1950, 1960, 1970, 1980, 1990, 2000, 2010, 2020, 2025, 2026)},
   }
   audit_path = os.path.join(CFG_DIR, "subadmin_mass_conservation_audit.json")
   with open(audit_path, "w", encoding="utf-8") as fh:

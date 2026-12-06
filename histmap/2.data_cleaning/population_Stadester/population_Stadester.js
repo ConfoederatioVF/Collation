@@ -31,6 +31,8 @@
         require(path.join(cur_dir, "stadester_rasters.js"));
       if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.reconcileStadesterDemographics) && fs.existsSync(path.join(cur_dir, "stadester_rasters_reconcile.js")))
         require(path.join(cur_dir, "stadester_rasters_reconcile.js"));
+      if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) && fs.existsSync(path.join(cur_dir, "stadester_sub5k_reconcile.js")))
+        require(path.join(cur_dir, "stadester_sub5k_reconcile.js"));
     } catch (e) {
       console.warn(`[population_Stadester] Failed to load companion modules:`, e);
     }

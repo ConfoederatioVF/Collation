@@ -15,7 +15,7 @@ import matplotlib.colors as mcolors
 import matplotlib.ticker as mticker
 from matplotlib.collections import LineCollection
 
-_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[2] / "_shared")
+_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "_shared")
 if _SHARED_DIR not in sys.path:
   sys.path.insert(0, _SHARED_DIR)
 import viscount_plot_utils as vpu
@@ -114,12 +114,31 @@ def main():
   rivers = extract_lines(os.path.join(GIS_CACHE, "ne_50m_rivers_lake_centerlines.geojson"))
   borders = extract_lines(os.path.join(GIS_CACHE, "ne_50m_admin_0_boundary_lines_land.geojson"))
 
-  panels = [
-    ("A. Velkscala Total Population — 2000 BCE (Harappan Core)", os.path.join(VELK_DIR, "population_rasters", "population_-2000.png"), 0.5, 5000.0),
-    ("B. Velkscala Total Population — 1600 CE (Mughal–Vijayanagara Peak)", os.path.join(VELK_DIR, "population_rasters", "population_1600.png"), 5.0, 80000.0),
-    ("C. Velkscala Rural Population — 1900 CE (Imperial Census Era)", os.path.join(VELK_DIR, "population_rural_rasters", "population_rural_1900.png"), 5.0, 120000.0),
-    ("D. Velkscala Total Population — 2025 CE (Modern Urban–Rural Synthesis)", os.path.join(VELK_DIR, "population_rasters", "population_2025.png"), 10.0, 500000.0),
-  ]
+  domain_pop_2000bc = os.path.join(DOMAIN_DIR, "2.population_rasters", "popc_-2000.png")
+  velk_pop_2000bc = os.path.join(VELK_DIR, "population_rasters", "population_-2000.png")
+  use_domain_benchmarks = (
+    os.path.isfile(domain_pop_2000bc) and (
+      not os.path.isfile(velk_pop_2000bc) or
+      os.path.getmtime(domain_pop_2000bc) > os.path.getmtime(velk_pop_2000bc)
+    )
+  )
+
+  if use_domain_benchmarks:
+    panels = [
+      ("A. INDUS Kriged Population — 2000 BCE (Harappan Core)", os.path.join(DOMAIN_DIR, "2.population_rasters", "popc_-2000.png"), 0.5, 5000.0),
+      ("B. INDUS Kriged Population — 1600 CE (Mughal–Vijayanagara Peak)", os.path.join(DOMAIN_DIR, "2.population_rasters", "popc_1600.png"), 5.0, 80000.0),
+      ("C. INDUS Benchmark Population — 1900 CE (Imperial Census Era)", os.path.join(DOMAIN_DIR, "2.population_rasters", "popc_1900.png"), 5.0, 120000.0),
+      ("D. INDUS Benchmark Population — 2025 CE (Modern Urban–Rural Synthesis)", os.path.join(DOMAIN_DIR, "2.population_rasters", "popc_2025.png"), 10.0, 500000.0),
+    ]
+    sup_title = "Project INDUS — Hollinger-Aware Kriged & Benchmark Surfaces Verification (2000 BCE – 2025 CE)"
+  else:
+    panels = [
+      ("A. Velkscala Total Population — 2000 BCE (Harappan Core)", os.path.join(VELK_DIR, "population_rasters", "population_-2000.png"), 0.5, 5000.0),
+      ("B. Velkscala Total Population — 1600 CE (Mughal–Vijayanagara Peak)", os.path.join(VELK_DIR, "population_rasters", "population_1600.png"), 5.0, 80000.0),
+      ("C. Velkscala Rural Population — 1900 CE (Imperial Census Era)", os.path.join(VELK_DIR, "population_rural_rasters", "population_rural_1900.png"), 5.0, 120000.0),
+      ("D. Velkscala Total Population — 2025 CE (Modern Urban–Rural Synthesis)", os.path.join(VELK_DIR, "population_rasters", "population_2025.png"), 10.0, 500000.0),
+    ]
+    sup_title = "Project INDUS — Reconciled Velkscala Total & Rural Surfaces Verification (2000 BCE – 2025 CE)"
 
   plt.rcdefaults()
   fig, axes = plt.subplots(2, 2, figsize=(15, 11.5), dpi=300)
@@ -158,7 +177,7 @@ def main():
     cb.set_label("Persons / 5-arcmin cell", fontsize=8)
 
   fig.suptitle(
-    "Project INDUS — Reconciled Velkscala Total & Rural Surfaces Verification (2000 BCE – 2025 CE)",
+    sup_title,
     fontsize=13,
     fontweight="bold",
     y=0.985,

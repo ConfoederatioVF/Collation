@@ -49,10 +49,13 @@
       let forest_valid = new Float32Array(mask_data.valid_cell_count);
       let grid_h = mask_data.grid_height;
       let grid_w = mask_data.grid_width;
+      let garea_asc = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/metadata_HYDE/general_files/garea_cr.asc");
+      let garea_grid = fs.existsSync(garea_asc) ? this.readAscGrid(garea_asc, grid_w*grid_h) : null;
       let hyde_hab_dens = new Float32Array(mask_data.valid_cell_count);
       let hyde_rur_1000;
       let hyde_rur_1500;
       let hyde_rur_1900;
+      let k_eff_base = null;
       let lakes_path = cov_paths.lakes_geojson ? path.resolve(mask_data.project_root, cov_paths.lakes_geojson) : "";
       let maxln_asc = cov_paths.maxln_asc ? path.resolve(mask_data.project_root, cov_paths.maxln_asc) : "";
       let maxln_grid = (maxln_asc && fs.existsSync(maxln_asc)) ?
@@ -87,8 +90,15 @@
       hyde_rur_1500 = this.loadUrbanMaskedHYDEPopcRaster(mask_data, 1500, temp_cache, config);
       hyde_rur_1000 = this.loadUrbanMaskedHYDEPopcRaster(mask_data, 1000, temp_cache, config);
       hyde_rur_1900 = this.loadUrbanMaskedHYDEPopcRaster(mask_data, 1900, temp_cache, config);
+      if (!global.ViscountHUResidualHelpers && typeof require !== "undefined") {
+        let hur_helpers_p = path.join(viscount_dir, "centaur/ViscountHUResidualHelpers.js");
 
-      //1. Partition IDs + forest indicator + agricultural suitability (maxln_cr.asc) + static HYDE habitability
+        if (fs.existsSync(hur_helpers_p)) require(hur_helpers_p);
+      }
+      if (global.ViscountHUResidualHelpers && typeof ViscountHUResidualHelpers.loadCarryingCapacityForYear === "function")
+        k_eff_base = ViscountHUResidualHelpers.loadCarryingCapacityForYear(mask_data, 1500, temp_cache);
+
+      //1. Partition IDs + forest indicator + normalised agricultural suitability (maxln_cr.asc / garea) + static HYDE habitability
       let f_raw = new Float32Array(n_valid);
       let mean_maxln = 0;
       let min_area = 0.75*mask_data.mean_cell_land_area_km2;
@@ -96,8 +106,12 @@
 
       for (let i = 0; i < n_valid; i++) {
         let gidx = valid_indices[i];
+        let r = Math.floor(gidx/grid_w);
+        let lat = 90 - (r + 0.5)*180/grid_h;
+        let geom_area = (garea_grid && garea_grid[gidx] > 1.0) ? garea_grid[gidx] : Math.max(1.0, 85.4*Math.cos(lat*Math.PI/180));
         let f_val = (forest_grid && forest_grid[gidx] > 0) ? 1 : 0;
-        let max_v = (maxln_grid && maxln_grid[gidx] > 0) ? maxln_grid[gidx] : 0;
+        let max_v_km2 = (maxln_grid && maxln_grid[gidx] > 0) ? maxln_grid[gidx] : 0;
+        let max_frac = Math.max(0.0, Math.min(1.0, max_v_km2/geom_area));
         let iso_p = (sub_iso_grid) ? Math.round(sub_iso_grid[gidx]) : 0;
         let local_area = Math.max(min_area, mask_data.cell_land_area[i]);
         let nid = 0;
@@ -118,14 +132,13 @@
         sub_iso_valid[i] = (iso_p > 0) ? iso_p : 0;
         f_raw[i] = f_val;
         forest_valid[i] = f_val;
-        maxln_valid[i] = max_v;
+        maxln_valid[i] = max_frac;
         uopp_valid[i] = uopp_raw[gidx] || 0;
         hyde_hab_dens[i] = Math.max(
           hyde_rur_1500 ? hyde_rur_1500[i]/local_area : 0,
-          hyde_rur_1000 ? hyde_rur_1000[i]/local_area : 0,
-          hyde_rur_1900 ? 0.15*(hyde_rur_1900[i]/local_area) : 0
+          hyde_rur_1000 ? hyde_rur_1000[i]/local_area : 0
         );
-        mean_maxln += Math.pow(max_v, 0.80);
+        mean_maxln += Math.pow(max_frac, 0.80);
       }
       mean_maxln = Math.max(1e-4, mean_maxln/Math.max(1, n_valid));
 
@@ -135,12 +148,12 @@
       let u_nat_raw = new Float32Array(n_valid);
 
       for (let i = 0; i < n_valid; i++) {
-        let gidx = valid_indices[i];
-        let max_v = (maxln_grid && maxln_grid[gidx] > 0) ? Math.pow(maxln_grid[gidx], 0.80)/mean_maxln : 0.35;
+        let max_v = (maxln_valid[i] > 0) ? Math.pow(maxln_valid[i], 0.80)/mean_maxln : 0.35;
         let ff = Math.max(0, Math.min(1, f_smooth[i]));
         let ecotone = 4*ff*(1 - ff);
+        let k_norm = k_eff_base ? Math.max(0.005, Math.min(3.5, Math.pow(Math.max(1e-4, k_eff_base[i])/0.60, 0.70))) : max_v;
 
-        u_nat_raw[i] = Math.max(0.03, Math.min(3.5, max_v));
+        u_nat_raw[i] = Math.max(0.005, Math.min(3.5, k_eff_base ? (0.80*k_norm + 0.20*max_v) : max_v));
         u_eco[i] = Math.max(0.05, 0.45*ecotone + 0.55*ff);
       }
 
@@ -213,15 +226,30 @@
       let raw_hyde_dir = path.resolve(mask_data.project_root || ".", cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters");
       let raw_1500 = this.readGlobalFloat32Raster(path.join(raw_hyde_dir, "popc_1500AD.png"), grid_w*grid_h);
       let raw_1000 = this.readGlobalFloat32Raster(path.join(raw_hyde_dir, "popc_1000AD.png"), grid_w*grid_h);
-      let raw_1900 = this.readGlobalFloat32Raster(path.join(raw_hyde_dir, "popc_1900AD.png"), grid_w*grid_h);
       let raw_hyde_dens = new Float32Array(n_valid);
 
       for (let i = 0; i < n_valid; i++) {
         let gidx = valid_indices[i];
         let la_i = Math.max(1.0, mask_data.cell_land_area[i]);
-        let mv = Math.max(raw_1500[gidx], raw_1000[gidx], 0.15*raw_1900[gidx]);
+        let mv = Math.max(raw_1500[gidx], raw_1000[gidx]);
 
         raw_hyde_dens[i] = mv/la_i;
+      }
+
+      //Neutral shelf suitability floors for offshore Hollinger palaeocoastline pixels
+      if (mask_data.is_paleoshelf) {
+        let is_shelf = mask_data.is_paleoshelf;
+
+        for (let i = 0; i < n_valid; i++) {
+          if (is_shelf[i] !== 1) continue;
+          perm_ice[i] = 1.0;
+          u_nat[i] = Math.max(u_nat[i], 0.55);
+          u_eco[i] = Math.max(u_eco[i], 0.55);
+          u_coastal[i] = Math.max(u_coastal[i], 0.75);
+          if (terrain_bands.u_elev) terrain_bands.u_elev[i] = 1.0;
+          if (terrain_bands.u_slope) terrain_bands.u_slope[i] = 1.0;
+          terrain_bands.u_terrain[i] = 1.0;
+        }
       }
 
       let hab_bundle = ViscountTerrainSuitability.D_buildUnionHabitabilityMask(
@@ -229,6 +257,7 @@
         {
           elev_valid: terrain_raw.elev_valid,
           forest_valid: forest_valid,
+          k_eff_base: k_eff_base,
           maxln_valid: maxln_valid,
           perm_ice: perm_ice,
           raw_hyde_dens: raw_hyde_dens,
@@ -251,6 +280,7 @@
         hab_mask: hab_bundle.hab_mask,
         hyde_hab_dens: hyde_hab_dens,
         hyde_rur_1900: hyde_rur_1900,
+        k_eff_base: k_eff_base,
         maxln_valid: maxln_valid,
         part_id: part_id,
         partition_count: next_pid,
@@ -366,6 +396,8 @@
       let forest_asc = cov_paths.forest_asc ? path.resolve(mask_data.project_root, cov_paths.forest_asc) : "";
       let forest_grid = (forest_asc && fs.existsSync(forest_asc)) ?
         this.readAscGrid(forest_asc, mask_data.grid_width*mask_data.grid_height) : null;
+      let garea_asc = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/metadata_HYDE/general_files/garea_cr.asc");
+      let garea_grid = fs.existsSync(garea_asc) ? this.readAscGrid(garea_asc, mask_data.grid_width*mask_data.grid_height) : null;
       let maxln_asc = cov_paths.maxln_asc ? path.resolve(mask_data.project_root, cov_paths.maxln_asc) : "";
       let maxln_grid = (maxln_asc && fs.existsSync(maxln_asc)) ?
         this.readAscGrid(maxln_asc, mask_data.grid_width*mask_data.grid_height) : null;
@@ -391,10 +423,13 @@
         if (o < 0 || o >= n_obs) continue;
         let a = Math.max(1, mask_data.cell_land_area[i]);
         let gidx = valid_indices[i];
+        let r = Math.floor(gidx/mask_data.grid_width);
+        let lat = 90 - (r + 0.5)*180/mask_data.grid_height;
+        let geom_a = (garea_grid && garea_grid[gidx] > 1.0) ? garea_grid[gidx] : Math.max(1.0, 85.4*Math.cos(lat*Math.PI/180));
 
         o_area[o] += a;
         if (forest_grid && forest_grid[gidx] > 0) o_for[o] += a;
-        if (maxln_grid && maxln_grid[gidx] > 0) o_max[o] += a*maxln_grid[gidx];
+        if (maxln_grid && maxln_grid[gidx] > 0) o_max[o] += a*Math.max(0.0, Math.min(1.0, maxln_grid[gidx]/geom_a));
         if (uopp_grid && uopp_grid[gidx] > 10.0) o_urb[o] += a;
       }
 

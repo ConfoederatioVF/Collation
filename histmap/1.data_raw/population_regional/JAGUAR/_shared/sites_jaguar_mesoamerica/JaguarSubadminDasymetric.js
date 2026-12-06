@@ -74,6 +74,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       let grid_w = mask_data.grid_width || 4320;
       let n_valid = mask_data.valid_cell_count;
       let p2v = mask_data.pixel_to_valid_idx;
+      let iso_valid = this.loadIsoValidGrid(root_dir, mask_data);
       let snap_cache = new Map();
       let valid_indices = mask_data.valid_indices;
       let worst_country_err = 0;
@@ -177,6 +178,19 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           });
         }
 
+        //Pre-subadmin same-ISO3 macro-normalisation to HYDE popc across 1860-1949 (ramps 0->1 over 1850-1880, 1.0 over 1880-1949)
+        //so unenumerated (population: null) units and dense islands never collapse prior to sub-admin scaling
+        if (yr >= 1860 && yr <= 1949 && iso_valid) {
+          let hyde_pop_p = path.join(root_dir, `histmap/2.data_cleaning/landuse_HYDE/rasters/popc_${yr}AD.png`);
+
+          if (fs.existsSync(hyde_pop_p)) {
+            let blend_w = (yr >= 1880) ? 1.0 : Math.max(0.0, Math.min(1.0, (yr - 1850)/30.0));
+            let hyde_grid = this.readGlobalPosF32(hyde_pop_p, grid_w*grid_h);
+
+            base_w = this.applyPreSubadminHydeMacroNormalisation(mask_data, base_w, iso_valid, hyde_grid, blend_w);
+          }
+        }
+
         //Pre-industrial urban-core guard (prevents modern megacity footprints from dominating pre-1850 rural units)
         let uopp_v = (surface && surface.bio_covs && surface.bio_covs.uopp_valid) ? surface.bio_covs.uopp_valid : null;
 
@@ -218,15 +232,12 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           if (!Number.isFinite(t_val) || t_val <= 0) return;
           unit_interp_val.set(arg1_uid, t_val);
 
-          let sig = `${u_meta.country || "X"}|${Math.round(t_val)}`;
+          let sig = `${u_meta.country || String(u_meta.code || "X").split("_")[0]}|${Math.round(t_val)}`;
 
           dup_sig_counts.set(sig, (dup_sig_counts.get(sig) || 0) + 1);
         });
 
         if (unit_active.length === 0) continue;
-
-        let country_base_dc = new Map();
-        let country_enum_dc = new Map();
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
@@ -235,30 +246,30 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           let t_val = unit_interp_val.get(uid);
 
           if (!(t_val > 0)) continue;
-          let cc = u_meta.country || "JAG";
+          let cc = u_meta.country || String(u_meta.code || "JAG").split("_")[0];
           let sig = `${cc}|${Math.round(t_val)}`;
           let is_dup_national = (t_val > 250000 && (dup_sig_counts.get(sig) || 0) >= 2);
           let ratio = t_val/Math.max(1.0, b_sum);
-          let is_extreme_outlier = (t_val > 500000 && (ratio > 14.0 || ratio < 0.04));
+          let is_attested_subadmin = (u_meta.pixel_count > 2) && (
+            u_meta.is_island === true ||
+            u_meta.historically_invariant_border === true ||
+            u_meta.border_source === "primary_hgis" ||
+            (typeof u_meta.source === "string" && u_meta.source.trim().length > 0)
+          );
+          let is_extreme_outlier = is_attested_subadmin ?
+            (t_val > 500000 && ratio < 0.01) :
+            (t_val > 500000 && (ratio > 14.0 || ratio < 0.04));
           let is_tiny_sliver = (u_meta.pixel_count <= 2 && t_val > 250000);
 
           if (is_dup_national || is_extreme_outlier || is_tiny_sliver) continue;
           unit_is_trusted_census.set(uid, true);
-          country_base_dc.set(cc, (country_base_dc.get(cc) || 0) + b_sum);
-          country_enum_dc.set(cc, (country_enum_dc.get(cc) || 0) + t_val);
         }
 
-        //Assign exact mass-conserving targets:
-        //- For census era (1895+): use exact direct census enumeration for trusted census units,
-        //  preserving exact per-unit census totals while keeping uncovered slivers on base_w.
-        //- For pre-census era (1500..1894): scale trusted sub-administrative shares within each country's
-        //  base_w total so historical province ratios are reflected without distorting macro totals.
-        let use_exact_census = (yr >= 1895);
+        //Assign exact mass-conserving attested targets directly for every trusted scalable unit
         let unit_target = new Map();
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
           let b_sum = unit_base_sum.get(uid);
 
           if (!unit_is_trusted_census.get(uid)) {
@@ -267,18 +278,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
           let t_raw = unit_interp_val.get(uid);
 
-          if (use_exact_census) {
-            unit_target.set(uid, t_raw);
-          } else {
-            let cc = u_meta.country || "JAG";
-            let c_base = country_base_dc.get(cc) || b_sum;
-            let c_enum = country_enum_dc.get(cc) || t_raw;
-            let scaled = t_raw*(c_base/Math.max(1.0, c_enum));
-            //Bound pre-1895 province adjustment to prevent unphysical colonial-era cliffs
-            let clamped = Math.max(b_sum*0.25, Math.min(b_sum*3.8, scaled));
-
-            unit_target.set(uid, clamped);
-          }
+          unit_target.set(uid, t_raw);
         }
 
         //2. Initialise pycnophylactic dasymetric density field inside every sub-administrative unit
@@ -380,7 +380,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
           let u_meta = snap.units_by_id.get(uid);
-          let cc = u_meta.country || "JAG";
+          let cc = u_meta.country || String(u_meta.code || "JAG").split("_")[0];
           let pxs = snap.unit_pixels.get(uid);
           let targ = unit_target.get(uid);
           let act = 0;
@@ -447,6 +447,106 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
 
     /**
+     * Applies smooth same-ISO3 Gaussian macro-normalisation and national HYDE `popc` mass
+     * preservation onto pre-subadmin `base_w` (excluding US frontier pixels `840`), restoring
+     * dense islands and unenumerated countries while keeping 5-arcminute relief crisp.
+     * @alias JaguarSubadminDasymetric.applyPreSubadminHydeMacroNormalisation
+     *
+     * @param {Object} arg0_mask_data
+     * @param {Float32Array} arg1_base_w
+     * @param {Int32Array} arg2_iso_valid
+     * @param {Float32Array} arg3_hyde_grid
+     * @param {number} [arg4_blend_w=1.0]
+     *
+     * @returns {Float32Array}
+     */
+    static applyPreSubadminHydeMacroNormalisation (arg0_mask_data, arg1_base_w, arg2_iso_valid, arg3_hyde_grid, arg4_blend_w) {
+      //Convert from parameters
+      let base_w = arg1_base_w;
+      let blend_w = (arg4_blend_w !== undefined) ? Math.max(0.0, Math.min(1.0, Number(arg4_blend_w))) : 1.0;
+      let hyde_grid = arg3_hyde_grid;
+      let iso_valid = arg2_iso_valid;
+      let mask_data = arg0_mask_data;
+
+      //Guard clauses
+      if (!mask_data || !base_w || !iso_valid || !hyde_grid || blend_w <= 0) return base_w;
+
+      //Declare local instance variables
+      let grid_h = mask_data.grid_height || 2160;
+      let grid_w = mask_data.grid_width || 4320;
+      let iso_b_sum = new Map();
+      let iso_h_sum = new Map();
+      let n_valid = mask_data.valid_cell_count;
+      let out = Float32Array.from(base_w);
+      let p2v = mask_data.pixel_to_valid_idx;
+      let rad = 6;
+      let sig2 = 2.0*3.0*3.0;
+      let v_idx = mask_data.valid_indices;
+
+      //Function body
+      for (let v = 0; v < n_valid; v++) {
+        let ic = iso_valid[v];
+
+        if (ic <= 0 || ic === 840) continue;
+        let hv = hyde_grid[v_idx[v]];
+
+        if (hv > 0) iso_h_sum.set(ic, (iso_h_sum.get(ic) || 0) + hv);
+        if (base_w[v] <= 0) continue;
+
+        let gidx = v_idx[v];
+        let cx = gidx % grid_w;
+        let cy = Math.floor(gidx/grid_w);
+        let lat = 90.0 - (cy + 0.5)*180.0/grid_h;
+        let cos_lat = Math.max(0.25, Math.cos(lat*Math.PI/180.0));
+        let max_dx = Math.min(rad*2, Math.ceil(rad/cos_lat));
+        let b_acc = 0.0;
+        let h_acc = 0.0;
+
+        for (let dy = -rad; dy <= rad; dy++) {
+          let ny = cy + dy;
+
+          if (ny < 0 || ny >= grid_h) continue;
+          for (let dx = -max_dx; dx <= max_dx; dx++) {
+            let d2 = dy*dy + (dx*cos_lat)*(dx*cos_lat);
+
+            if (d2 > rad*rad) continue;
+            let nv = p2v[ny*grid_w + ((cx + dx + grid_w) % grid_w)];
+
+            if (nv < 0 || iso_valid[nv] !== ic) continue;
+            let wt = Math.exp(-d2/sig2);
+
+            if (base_w[nv] > 0) b_acc += wt*base_w[nv];
+            if (hyde_grid[v_idx[nv]] > 0) h_acc += wt*hyde_grid[v_idx[nv]];
+          }
+        }
+        if (b_acc > 1e-6 && h_acc > 0) {
+          let raw_mult = Math.max(0.08, Math.min(35.0, h_acc/b_acc));
+
+          out[v] = base_w[v]*Math.pow(raw_mult, blend_w);
+        }
+        iso_b_sum.set(ic, (iso_b_sum.get(ic) || 0) + out[v]);
+      }
+
+      for (let v = 0; v < n_valid; v++) {
+        let ic = iso_valid[v];
+
+        if (ic <= 0 || ic === 840 || out[v] <= 0) continue;
+        let hs = iso_h_sum.get(ic) || 0;
+        let bs = iso_b_sum.get(ic) || 0;
+
+        if (hs > 0 && bs > 1e-6) {
+          let c_mult = Math.max(0.10, Math.min(35.0, hs/bs));
+
+          out[v] = out[v]*Math.pow(c_mult, blend_w);
+        }
+      }
+
+      //Return statement
+      return out;
+    }
+
+
+    /**
      * Interpolates a historical sub-administrative enumeration series `[[year, pop], ...]` log-linearly at `yr`.
      * @alias JaguarSubadminDasymetric.interpolateSubadminSeries
      *
@@ -485,6 +585,128 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
       //Return statement
       return 0;
+    }
+
+
+    /**
+     * Loads `iso_cr.asc` onto valid mask cells and fills coastal boundary zeros via 3-pass
+     * 8-neighbour propagation so coastal Hollinger cells share their country's ISO3 code.
+     * @alias JaguarSubadminDasymetric.loadIsoValidGrid
+     *
+     * @param {string} arg0_root_dir
+     * @param {Object} arg1_mask_data
+     *
+     * @returns {Int32Array|null}
+     */
+    static loadIsoValidGrid (arg0_root_dir, arg1_mask_data) {
+      //Convert from parameters
+      let mask_data = arg1_mask_data;
+      let root_dir = arg0_root_dir;
+
+      //Declare local instance variables
+      let iso_path = path.join(root_dir, "histmap/1.data_raw/metadata_HYDE/general_files/iso_cr.asc");
+
+      //Guard clauses
+      if (!mask_data || !fs.existsSync(iso_path)) return null;
+
+      //Declare remaining variables
+      let grid_h = mask_data.grid_height || 2160;
+      let grid_w = mask_data.grid_width || 4320;
+      let iso_full = new Int32Array(grid_w*grid_h);
+      let iso_valid = new Int32Array(mask_data.valid_cell_count);
+      let lines = fs.readFileSync(iso_path, "utf8").split(/\r?\n/);
+      let n_valid = mask_data.valid_cell_count;
+      let nd = -9999;
+      let p2v = mask_data.pixel_to_valid_idx;
+      let start_row = 0;
+      let v_idx = mask_data.valid_indices;
+
+      //Function body
+      for (let i = 0; i < Math.min(12, lines.length); i++) {
+        let t = lines[i].trim();
+
+        if (/^nodata_value/i.test(t)) nd = parseFloat(t.split(/\s+/)[1]);
+        else if (/^[-0-9]/.test(t)) {
+          start_row = i;
+          break;
+        }
+      }
+      let k_idx = 0;
+
+      for (let r = start_row; r < lines.length && k_idx < grid_w*grid_h; r++) {
+        let parts = lines[r].trim().split(/\s+/);
+
+        for (let j = 0; j < parts.length && k_idx < grid_w*grid_h; j++) {
+          if (!parts[j]) continue;
+          let val = parseInt(parts[j], 10);
+
+          iso_full[k_idx++] = (val === nd || isNaN(val)) ? 0 : val;
+        }
+      }
+      for (let v = 0; v < n_valid; v++)
+        iso_valid[v] = iso_full[v_idx[v]];
+
+      for (let pass = 0; pass < 3; pass++) {
+        let updates = [];
+
+        for (let v = 0; v < n_valid; v++) {
+          if (iso_valid[v] > 0) continue;
+          let gidx = v_idx[v];
+          let cx = gidx % grid_w;
+          let cy = Math.floor(gidx/grid_w);
+          let found = 0;
+
+          for (let dy = -1; dy <= 1 && found === 0; dy++) {
+            let nr = cy + dy;
+
+            if (nr < 0 || nr >= grid_h) continue;
+            for (let dx = -1; dx <= 1; dx++) {
+              if (dx === 0 && dy === 0) continue;
+              let nv = p2v[nr*grid_w + ((cx + dx + grid_w) % grid_w)];
+
+              if (nv >= 0 && iso_valid[nv] > 0) {
+                found = iso_valid[nv];
+                break;
+              }
+            }
+          }
+          if (found > 0) updates.push([v, found]);
+        }
+        for (let u = 0; u < updates.length; u++)
+          iso_valid[updates[u][0]] = updates[u][1];
+        if (updates.length === 0) break;
+      }
+
+      //Return statement
+      return iso_valid;
+    }
+
+
+    /**
+     * Reads a global positive Big-Endian float32 GeoPNG into a flat `Float32Array`.
+     * @alias JaguarSubadminDasymetric.readGlobalPosF32
+     *
+     * @param {string} arg0_png_path
+     * @param {number} arg1_total_px
+     *
+     * @returns {Float32Array}
+     */
+    static readGlobalPosF32 (arg0_png_path, arg1_total_px) {
+      //Convert from parameters
+      let png_path = arg0_png_path;
+      let total_px = arg1_total_px;
+
+      //Declare local instance variables
+      let out = new Float32Array(total_px);
+      let png = PNG.sync.read(fs.readFileSync(png_path));
+      let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
+
+      //Function body
+      for (let i = 0; i < total_px; i++)
+        out[i] = this.readPosF32(png.data, dv, i*4);
+
+      //Return statement
+      return out;
     }
 
 

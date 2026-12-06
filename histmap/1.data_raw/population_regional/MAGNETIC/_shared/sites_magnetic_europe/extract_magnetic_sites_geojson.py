@@ -119,7 +119,7 @@ PERIODS = [
   },
   {
     "epoch_id": 6, "key": "06_late_antiquity_migration_early_mediaeval",
-    "filename": "06_late_antiquity_migration_early_mediaeval.png", "geojson_filename": "06_late_antiquity_migration_early_mediaeval.geojson",
+    "filename": "06_late_antiquity_migration.png", "geojson_filename": "06_late_antiquity_migration_early_mediaeval.geojson",
     "approx_start_year": 400, "approx_end_year": 800, "representative_year": 600,
     "name_en": "Late Antiquity, Migration Period and Early Mediaeval Europe",
     "name_de": "Spätantike, Völkerwanderung und Frühmittelalter",
@@ -146,7 +146,7 @@ PERIODS = [
   },
   {
     "epoch_id": 9, "key": "09_early_modern_confessional_mercantile",
-    "filename": "09_early_modern_confessional_mercantile.png", "geojson_filename": "09_early_modern_confessional_mercantile.geojson",
+    "filename": "09_early_modern_mercantile.png", "geojson_filename": "09_early_modern_confessional_mercantile.geojson",
     "approx_start_year": 1500, "approx_end_year": 1750, "representative_year": 1650,
     "name_en": "Early Modern Europe, Ottoman Rumelia and Atlantic Islands",
     "name_de": "Frühe Neuzeit, osmanisches Rumelien und Atlantikinseln",

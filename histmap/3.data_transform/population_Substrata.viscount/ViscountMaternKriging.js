@@ -118,11 +118,61 @@
         }
       }
 
+      let in_modern_domain = Uint8Array.from(land_mask);
+      let has_hollinger_ever = [];
+      let is_paleoshelf = [];
+      let modern_land_area = [];
       let total_area_km2 = 0;
       let valid_ux = [];
       let valid_uy = [];
       let valid_uz = [];
+      let ever_ice_or_lake_grid = null;
       let land_area_grid = new Float32Array(total_pixels);
+      let paleoshelf_max_grid = null;
+      let ever_ice_p = path.resolve(root_dir, "histmap/3.data_transform/population_Substrata.viscount/config/hollinger_ever_ice_or_lake.png");
+      let paleoshelf_max_p = path.resolve(root_dir, "histmap/3.data_transform/population_Substrata.viscount/config/hollinger_max_la.png");
+      let paleoshelf_owner_p = path.resolve(root_dir, "histmap/3.data_transform/population_Substrata.viscount/config/hollinger_paleoshelf_owner.png");
+      let paleoshelf_man_p = path.resolve(root_dir, "histmap/3.data_transform/population_Substrata.viscount/config/hollinger_paleoshelf_manifest.json");
+
+      if (fs.existsSync(ever_ice_p)) {
+        let el_png = PNG.sync.read(fs.readFileSync(ever_ice_p));
+
+        ever_ice_or_lake_grid = new Uint8Array(total_pixels);
+        for (let i = 0; i < total_pixels; i++) {
+          let p4 = i*4;
+
+          if (el_png.data[p4 + 3] > 0 && el_png.data[p4] > 0)
+            ever_ice_or_lake_grid[i] = 1;
+        }
+      }
+
+      if (k_cfg.domain_mask_png && fs.existsSync(paleoshelf_max_p)) {
+        let pm_png = PNG.sync.read(fs.readFileSync(paleoshelf_max_p));
+        let pm_dv = new DataView(pm_png.data.buffer, pm_png.data.byteOffset, pm_png.data.byteLength);
+
+        paleoshelf_max_grid = new Float32Array(total_pixels);
+        for (let i = 0; i < total_pixels; i++) {
+          let p4 = i*4;
+          if ((pm_png.data[p4] | pm_png.data[p4 + 1] | pm_png.data[p4 + 2] | pm_png.data[p4 + 3]) === 0) continue;
+          let v = pm_dv.getFloat32(p4, false);
+          if (Number.isFinite(v) && v > 0) paleoshelf_max_grid[i] = v;
+        }
+        if (fs.existsSync(paleoshelf_owner_p) && fs.existsSync(paleoshelf_man_p)) {
+          let po_man = JSON.parse(fs.readFileSync(paleoshelf_man_p, "utf8"));
+          let norm_mask = String(k_cfg.domain_mask_png).replace(/\\/g, "/");
+          let dom_code = (po_man && po_man.masks && po_man.masks[norm_mask]) ? Number(po_man.masks[norm_mask]) : 0;
+
+          if (dom_code > 0) {
+            let po_png = PNG.sync.read(fs.readFileSync(paleoshelf_owner_p));
+
+            for (let i = 0; i < total_pixels; i++) {
+              let p4 = i*4;
+              if (po_png.data[p4 + 3] > 0 && po_png.data[p4] === dom_code && paleoshelf_max_grid[i] > 0)
+                land_mask[i] = 1;
+            }
+          }
+        }
+      }
 
       for (let i = 0; i < total_pixels; i++) {
         let row = Math.floor(i/grid_w);
@@ -136,7 +186,10 @@
           let dv_a = ((land_area_png.data[p4] << 24) | (land_area_png.data[p4 + 1] << 16) | (land_area_png.data[p4 + 2] << 8) | land_area_png.data[p4 + 3]) >>> 0;
           area_val = dv_a;
         }
-        land_area_grid[i] = Math.max(0, area_val);
+        let modern_la = Math.max(0, area_val);
+        let hmax_la = (paleoshelf_max_grid && paleoshelf_max_grid[i] > 0) ? paleoshelf_max_grid[i] : 0;
+
+        land_area_grid[i] = Math.max(modern_la, hmax_la);
 
         if (k_cfg.bermuda_pixel) {
           let b_idx = k_cfg.bermuda_pixel.row*grid_w + k_cfg.bermuda_pixel.col;
@@ -153,6 +206,9 @@
           mask_grid[i] = 1;
           valid_indices.push(i);
           cell_land_area.push(land_area_grid[i]);
+          modern_land_area.push(modern_la);
+          has_hollinger_ever.push((hmax_la > 0 || (ever_ice_or_lake_grid && ever_ice_or_lake_grid[i] === 1)) ? 1 : 0);
+          is_paleoshelf.push(((modern_la <= 0 || in_modern_domain[i] === 0) && hmax_la > 0) ? 1 : 0);
           valid_ux.push(cos_lat*Math.cos(lon_r));
           valid_uy.push(cos_lat*Math.sin(lon_r));
           valid_uz.push(Math.sin(lat_r));
@@ -169,9 +225,12 @@
         earth_radius_km: earth_radius_km,
         grid_height: grid_h,
         grid_width: grid_w,
+        has_hollinger_ever: Uint8Array.from(has_hollinger_ever),
+        is_paleoshelf: Uint8Array.from(is_paleoshelf),
         land_area_grid: land_area_grid,
         mask_grid: mask_grid,
         mean_cell_land_area_km2: total_area_km2/Math.max(1, valid_indices.length),
+        modern_land_area: Float32Array.from(modern_land_area),
         pixel_to_valid_idx: pixel_to_valid_idx,
         project_root: root_dir,
         total_land_area_km2: total_area_km2,
@@ -484,6 +543,73 @@
               taph_mult = 1.38;
           }
           o.eb_densities[pkey] = (sk/ak)*taph_mult;
+        }
+      }
+
+      //Normalise national ISO3 archaeological survey intensity anomalies strictly for deep-prehistory epochs (<= -4000 BC)
+      let iso_path = path.resolve(bundle.mask_data.project_root || ".", "histmap/1.data_raw/metadata_HYDE/general_files/iso_cr.asc");
+      let iso_grid = fs.existsSync(iso_path) ?
+        ViscountBiophysicalCovariates.readAscGrid(iso_path, bundle.mask_data.grid_width*bundle.mask_data.grid_height) : null;
+
+      if (iso_grid && n_obs >= 30) {
+        let gh = bundle.mask_data.grid_height;
+        let gw = bundle.mask_data.grid_width;
+        let obs_iso = new Int32Array(n_obs);
+
+        for (let x = 0; x < n_obs; x++) {
+          let r = Math.max(0, Math.min(gh - 1, Math.floor((90 - obs_list[x].lat)*gh/180)));
+          let c = Math.max(0, Math.min(gw - 1, Math.floor((obs_list[x].lon + 180)*gw/360)));
+
+          obs_iso[x] = Math.round(iso_grid[r*gw + c] || 0);
+        }
+        for (let i = 0; i < period_configs.length; i++) {
+          let p_cfg = period_configs[i];
+          let pkey = p_cfg.key;
+          let rep_y = Number.isFinite(p_cfg.representative_year) ?
+            Number(p_cfg.representative_year) :
+            0.5*((p_cfg.approx_start_year || p_cfg.start_year || 0) + (p_cfg.approx_end_year || p_cfg.end_year || 0));
+
+          if (rep_y > -4000) continue;
+          let iso_stats = new Map();
+
+          for (let x = 0; x < n_obs; x++) {
+            let o = obs_list[x];
+            let ic = obs_iso[x];
+            let d_v = o.eb_densities[pkey] || 0;
+
+            if (o.is_frontier_buffer || ic <= 0 || d_v <= 0) continue;
+            if (!iso_stats.has(ic)) iso_stats.set(ic, { count: 0, sum: 0 });
+            let st = iso_stats.get(ic);
+
+            st.count++;
+            st.sum += d_v;
+          }
+          let iso_means = [];
+
+          for (let [ic, st] of iso_stats.entries()) {
+            if (st.count >= 2 && st.sum > 0) iso_means.push(st.sum/st.count);
+          }
+          if (iso_means.length >= 2) {
+            iso_means.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+            let med_iso = iso_means[Math.floor(0.50*(iso_means.length - 1))];
+
+            if (med_iso > 0) {
+              for (let x = 0; x < n_obs; x++) {
+                let o = obs_list[x];
+                let ic = obs_iso[x];
+                let st = iso_stats.get(ic);
+
+                if (o.is_frontier_buffer || !st || st.count < 2) continue;
+                let ratio = (st.sum/st.count)/med_iso;
+
+                if (ratio > 2.2) {
+                  let sc = (2.2 + Math.log1p(ratio - 2.2))/ratio;
+
+                  o.eb_densities[pkey] = (o.eb_densities[pkey] || 0)*sc;
+                }
+              }
+            }
+          }
         }
       }
 

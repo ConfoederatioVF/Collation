@@ -183,14 +183,31 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
             } catch (e) {}
           }
         }
+        let k15_path = svea_root ? path.join(svea_root, "histmap/3.data_transform/population_Substrata.viscount/config/carrying_capacity/k_eff_1500.png") : "";
+        let k0_path = svea_root ? path.join(svea_root, "histmap/3.data_transform/population_Substrata.viscount/config/carrying_capacity/k_eff_0.png") : "";
+        let km2_path = svea_root ? path.join(svea_root, "histmap/3.data_transform/population_Substrata.viscount/config/carrying_capacity/k_eff_-2000.png") : "";
+        let km6_path = svea_root ? path.join(svea_root, "histmap/3.data_transform/population_Substrata.viscount/config/carrying_capacity/k_eff_-6000.png") : "";
+        let km10_path = svea_root ? path.join(svea_root, "histmap/3.data_transform/population_Substrata.viscount/config/carrying_capacity/k_eff_-10000.png") : "";
+        let k15 = (k15_path && fs.existsSync(k15_path)) ? viscount_audit_utils.decodeFloat32Png(k15_path) : null;
+        let k0 = (k0_path && fs.existsSync(k0_path)) ? viscount_audit_utils.decodeFloat32Png(k0_path) : null;
+        let km2 = (km2_path && fs.existsSync(km2_path)) ? viscount_audit_utils.decodeFloat32Png(km2_path) : null;
+        let km6 = (km6_path && fs.existsSync(km6_path)) ? viscount_audit_utils.decodeFloat32Png(km6_path) : null;
+        let km10 = (km10_path && fs.existsSync(km10_path)) ? viscount_audit_utils.decodeFloat32Png(km10_path) : null;
+
         if (site_cnt > 0) {
           let edt = viscount_audit_utils.computeExactEdt2d(site_grid, w, h);
           hab = new Uint8Array(w*h);
           for (let i = 0; i < w*h; i++) {
-            let cell_la = Math.max(1.0, la.data[i]);
-            let d_h = Math.max(p15.data[i], p10 ? p10.data[i] : 0, p19 ? 0.15*p19.data[i] : 0)/cell_la;
-            let d_k = kk10 ? (kk10.data[i]/cell_la) : 0;
-            if (edt[i] <= 6.0 || d_h >= 0.002 || d_k >= 0.002) hab[i] = 1;
+            if (k15 || k0 || km2 || km6 || km10) {
+              let k_max = Math.max(k15 ? k15.data[i] : 0, k0 ? k0.data[i] : 0, km2 ? km2.data[i] : 0, km6 ? km6.data[i] : 0, km10 ? km10.data[i] : 0);
+
+              if (k_max >= 0.003 || (k_max >= 0.001 && edt[i] <= 2.5)) hab[i] = 1;
+            } else {
+              let cell_la = Math.max(1.0, la.data[i]);
+              let d_h = Math.max(p15.data[i], p10 ? p10.data[i] : 0, p19 ? 0.15*p19.data[i] : 0)/cell_la;
+              let d_k = kk10 ? (kk10.data[i]/cell_la) : 0;
+              if (edt[i] <= 6.0 || d_h >= 0.002 || d_k >= 0.002) hab[i] = 1;
+            }
           }
         }
       }

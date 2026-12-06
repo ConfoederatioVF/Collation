@@ -222,7 +222,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
     buildBoundedEnv (arg0_limits, arg1_max_ram_mb, arg2_max_threads, arg3_lock_name) {
       //Convert from parameters
       let env = Object.assign({}, process.env);
-      let ram_mb = Math.max(1024, Math.min(8192, Math.floor(Number(arg1_max_ram_mb) || 6144)));
+      let ram_mb = Math.max(1024, Math.min(65536, Math.floor(Number(arg1_max_ram_mb) || 6144)));
       let threads_str = String(Math.max(1, Math.floor(Number(arg2_max_threads) || 4)));
 
       //Function body
@@ -605,7 +605,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       }
 
       let limits = this.loadComputeLimits(svea_root);
-      let eff_ram = Math.max(1024, Math.min(8192, cli.max_ram_mb > 0 ? cli.max_ram_mb : limits.max_ram_mb));
+      let eff_ram = Math.max(1024, Math.min(65536, cli.max_ram_mb > 0 ? cli.max_ram_mb : limits.max_ram_mb));
       let eff_threads = Math.max(1, Math.min(8, cli.max_threads > 0 ? cli.max_threads : limits.max_workers));
       let lock_path = null;
       let job_handle = null;

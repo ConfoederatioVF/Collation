@@ -36,14 +36,15 @@
       let cov_paths = (config.kriging_config && config.kriging_config.covariate_paths) ?
         config.kriging_config.covariate_paths : {};
       let buffer_radius = (cov_paths.urban_mask_buffer_radius !== undefined) ?
-        Number(cov_paths.urban_mask_buffer_radius) : 2;
+        Number(cov_paths.urban_mask_buffer_radius) : 1;
       let dilated_mask;
       let extended_mask;
       let fringe_threshold = (cov_paths.urban_fringe_uopp_threshold !== undefined) ?
-        Number(cov_paths.urban_fringe_uopp_threshold) : 2.0;
+        Number(cov_paths.urban_fringe_uopp_threshold) : 14.0;
       let ghsl_2020_path;
+      let ghsl_grid = null;
       let ghsl_pop_threshold = (cov_paths.ghsl_urban_pop_threshold !== undefined) ?
-        Number(cov_paths.ghsl_urban_pop_threshold) : 50000;
+        Number(cov_paths.ghsl_urban_pop_threshold) : 200000;
       let grid_h = mask_data.grid_height;
       let grid_w = mask_data.grid_width;
       let root = mask_data.project_root || ".";
@@ -56,7 +57,7 @@
           landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
       );
       let uopp_threshold = (cov_paths.urban_uopp_threshold !== undefined) ?
-        Number(cov_paths.urban_uopp_threshold) : 10.0;
+        Number(cov_paths.urban_uopp_threshold) : 22.0;
       let global_key = `${uopp_path}|${uopp_threshold}|${buffer_radius}|${fringe_threshold}|${cov_paths.disable_ghsl_urban_union ? 0 : ghsl_pop_threshold}|${grid_w}x${grid_h}`;
 
       if (!this._global_modern_mask_cache) this._global_modern_mask_cache = new Map();
@@ -78,7 +79,7 @@
           cov_paths.ghsl_urban_2020_raster || "histmap/1.data_raw/population_GHSL/urban_rasters/GHSL_2020.png"
         );
         if (fs.existsSync(ghsl_2020_path)) {
-          let ghsl_grid = this.readGlobalUint32Raster(ghsl_2020_path, total_pixels);
+          ghsl_grid = this.readGlobalUint32Raster(ghsl_2020_path, total_pixels);
 
           for (let i = 0; i < total_pixels; i++)
             if (ghsl_grid[i] >= ghsl_pop_threshold)
@@ -89,14 +90,17 @@
       if (buffer_radius > 0) {
         let r_lim = (buffer_radius + 0.35)*(buffer_radius + 0.35);
 
-        dilated_mask = new Uint8Array(total_pixels);
+        dilated_mask = new Uint8Array(raw_mask);
         for (let i = 0; i < grid_h; i++) {
           let lat = 90 - (i + 0.5)*180/grid_h;
           let cos_lat = Math.max(0.20, Math.cos(lat*Math.PI/180));
           let max_dz = Math.min(buffer_radius*3, Math.ceil((buffer_radius + 0.35)/cos_lat));
 
-          for (let x = 0; x < grid_w; x++)
-            if (raw_mask[i*grid_w + x] === 1)
+          for (let x = 0; x < grid_w; x++) {
+            let cidx = i*grid_w + x;
+            let is_megacity = (uopp_grid[cidx] > 35.0) || (ghsl_grid && ghsl_grid[cidx] >= 400000);
+
+            if (raw_mask[cidx] === 1 && is_megacity)
               for (let y = -buffer_radius; y <= buffer_radius; y++) {
                 let local_ny = i + y;
 
@@ -110,6 +114,7 @@
                     dilated_mask[local_ny*grid_w + local_nx] = 1;
                   }
               }
+          }
         }
       } else {
         dilated_mask = raw_mask;
@@ -162,12 +167,13 @@
      * @param {Float32Array} [arg3_dist_b] - Distance-to-subdivision-border array (`>= 2,0` excludes border halos).
      * @returns {Float32Array} Multiplicatively state-harmonised positive density array (or original field if skipped).
      */
-    static harmoniseSubIsoStateOffsets (arg0_mask_data, arg1_field, arg2_sub_iso, arg3_dist_b) {
+    static harmoniseSubIsoStateOffsets (arg0_mask_data, arg1_field, arg2_sub_iso, arg3_dist_b, arg4_k_eff_yr) {
       //Convert from parameters
-      let mask_data = arg0_mask_data;
-      let field = arg1_field;
-      let sub_iso = arg2_sub_iso;
       let dist_b = arg3_dist_b;
+      let field = arg1_field;
+      let k_eff_yr = arg4_k_eff_yr || null;
+      let mask_data = arg0_mask_data;
+      let sub_iso = arg2_sub_iso;
 
       if (!mask_data || !field || !sub_iso) return field;
       if (!mask_data.pixel_to_valid_idx || !mask_data.valid_indices || !mask_data.valid_cell_count) return field;
@@ -189,7 +195,9 @@
 
       for (let i = 0; i < n_valid; i++) {
         if (field[i] <= 0) continue;
-        log_pure[i] = Math.log(Math.max(1e-5, field[i]));
+        let norm_d = (k_eff_yr && k_eff_yr[i] > 0) ? (field[i]/Math.max(1e-4, k_eff_yr[i])) : field[i];
+
+        log_pure[i] = Math.log(Math.max(1e-5, norm_d));
         if (sub_iso[i] <= 0) continue;
         let local_idx_s = s2i.get(sub_iso[i]);
 
@@ -219,6 +227,8 @@
             if (x === 0) local_nb = local_nb_h;
             if (local_nb < 0 || st_idx[local_nb] < 0 || st_idx[local_nb] === local_ia) continue;
             if (dist_b && dist_b[local_nb] < 2.0) continue;
+            if (k_eff_yr && (k_eff_yr[i] <= 0 || k_eff_yr[local_nb] <= 0 ||
+              Math.abs(Math.log(Math.max(1e-4, k_eff_yr[local_nb])/Math.max(1e-4, k_eff_yr[i]))) >= 0.85)) continue;
             let local_ib = st_idx[local_nb];
             let local_diff = log_pure[local_nb] - log_pure[i];
             let local_hi = local_ia;
@@ -275,7 +285,7 @@
           }
 
         for (let i = 0; i < n_st; i++)
-          local_c_st[i] = Math.max(-3.0, Math.min(3.0, local_c_st[i]));
+          local_c_st[i] = Math.max(-1.5, Math.min(1.5, local_c_st[i]));
 
         for (let i = 0; i < n_valid; i++) {
           if (field[i] <= 0) continue;
@@ -351,7 +361,7 @@
         let local_cy = Math.floor(local_idx/grid_w);
         let local_lat = 90 - (local_cy + 0.5)*180/grid_h;
         let local_cos = Math.max(0.20, Math.cos(local_lat*Math.PI/180));
-        let local_pos_only = (urban_mask[local_idx] === 2);
+        let local_pos_only = (urban_mask[local_idx] === 2) || (popc_grid[local_idx] > 0);
 
         if (sub_iso_grid && false) sub_iso_grid = null;
         for (let r_step = 0; r_step < radii.length && any_w_sum <= 0; r_step++) {

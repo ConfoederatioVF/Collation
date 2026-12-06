@@ -118,10 +118,10 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         if (hole_cnt > max_allowed_holes)
           errors.push(`[SWISS_CHEESE] yr=${yr}: detected ${hole_cnt} isolated exact-zero interior rural pixel(s) (limit <= ${max_allowed_holes}, indicates float32 alpha-byte decoding bug).`);
 
-        // Sub-5k floor check
+        // Sub-5k floor check across antiquity (<= 0 AD) and historical pre-GHSL (<= 1974 AD)
         let sub5k_checked = 0;
         let sub5k_dropped = 0;
-        if (yr > 1 && cities.length > 0) {
+        if (yr <= 1974 && cities.length > 0) {
           for (let i = 0; i < cities.length; i++) {
             let c_obj = cities[i];
             let pv = (c_obj.population && c_obj.population[String(yr)] !== undefined) ? Number(c_obj.population[String(yr)]) : 0;
@@ -158,7 +158,58 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           }
         }
 
-        yr_stats.push({ holes: hole_cnt, sub5k_checked: sub5k_checked, sub5k_dropped: sub5k_dropped, yr: yr });
+        // Strict >= 5,000 connected-component check on Urban rasters (population_urban & stadester_urban)
+        let urb_p = path.join(velk_dir, "population_urban_rasters", `population_urban_${yr}.png`);
+        let stad_urb_p = path.join(svea_root, "histmap/2.data_cleaning/population_Stadester/stadester_urban_rasters", `stadester_urban_${yr}.png`);
+        let urb_checks = [{ label: "population_urban", p: urb_p }];
+        if (!opts.velkscala_dir && fs.existsSync(stad_urb_p))
+          urb_checks.push({ label: "stadester_urban", p: stad_urb_p });
+
+        let lt5k_comps = 0;
+        for (let uc = 0; uc < urb_checks.length; uc++) {
+          let u_item = urb_checks[uc];
+          if (!fs.existsSync(u_item.p)) continue;
+          let u_dec = viscount_audit_utils.decodeFloat32Png(u_item.p);
+          let ud = u_dec.data;
+          let vis_u = new Uint8Array(w*h);
+          let comp_lt = 0;
+          for (let p = 0; p < w*h; p++) {
+            if (ud[p] <= 0 || vis_u[p] !== 0) continue;
+            if (use_union && !union_mask[p]) continue;
+            let q = [p];
+            let head = 0;
+            let c_sum = 0;
+            let in_union = false;
+            vis_u[p] = 1;
+            while (head < q.length) {
+              let cur = q[head++];
+              let cr = Math.floor(cur/w);
+              let cc = cur % w;
+              c_sum += ud[cur];
+              if (!use_union || union_mask[cur]) in_union = true;
+              for (let dr = -1; dr <= 1; dr++) {
+                let nr = cr + dr;
+                if (nr < 0 || nr >= h) continue;
+                for (let dc = -1; dc <= 1; dc++) {
+                  if (dr === 0 && dc === 0) continue;
+                  let nc = (cc + dc + w) % w;
+                  let np = nr*w + nc;
+                  if (ud[np] > 0 && vis_u[np] === 0) {
+                    vis_u[np] = 1;
+                    q.push(np);
+                  }
+                }
+              }
+            }
+            if (in_union && c_sum < 4999.0) comp_lt++;
+          }
+          if (comp_lt > 0) {
+            lt5k_comps += comp_lt;
+            errors.push(`[URBAN_LT5K_LEAK] yr=${yr}: ${u_item.label} contains ${comp_lt} connected urban component(s) < 5,000 inhabitants.`);
+          }
+        }
+
+        yr_stats.push({ holes: hole_cnt, lt5k_urban_comps: lt5k_comps, sub5k_checked: sub5k_checked, sub5k_dropped: sub5k_dropped, yr: yr });
       }
 
       //Return statement

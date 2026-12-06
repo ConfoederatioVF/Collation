@@ -1500,6 +1500,8 @@ def snap_coastal_fringes(arg0_id_grid, arg1_country_mask, arg2_units_list, arg3_
 
 def render_contact_sheet(arg0_items, arg1_out_png, arg2_title):
   """Renders a tight-aspect multi-year contact sheet from single-year QA PNGs."""
+  plt.rcdefaults()
+  plt.style.use("default")
   cols = 3
   rows = math.ceil(len(arg0_items) / cols)
   imgs = []

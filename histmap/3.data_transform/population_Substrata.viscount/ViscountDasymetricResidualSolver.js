@@ -423,7 +423,7 @@
       if (cap_urban_fn && bio_covs && bio_covs.uopp_valid) {
         for (let p = 0; p < n_p; p++) {
           if (years[p] <= strict_cut)
-            cap_urban_fn(mask_data, pop_fields[p], bio_covs.uopp_valid, 1.02);
+            cap_urban_fn(mask_data, pop_fields[p], bio_covs.uopp_valid, 1.02, prior_bundles[p].k_eff_yr);
         }
       }
 
@@ -556,9 +556,10 @@
       let bundle = surface.kriging_bundle;
       let cdd_cfg = (surface.hu_ctx && surface.hu_ctx.centaur_dasymetric_detail && surface.hu_ctx.centaur_dasymetric_detail.enabled) ?
         surface.hu_ctx.centaur_dasymetric_detail : null;
-      let cell_area = bundle.mask_data.cell_land_area;
+      let cell_area = ViscountHUResidualHelpers.loadHollingerLandAreaForYear(bundle.mask_data, yr, surface.hab_cache) || bundle.mask_data.cell_land_area;
       let hab_mask = bio_covs.hab_mask;
       let hu_ctx = surface.hu_ctx;
+      let is_shelf = bundle.mask_data.is_paleoshelf || null;
       let n_valid = bundle.mask_data.valid_cell_count;
       let out_field = new Float32Array(n_valid);
       let r_clamp_max = Number.isFinite(hu_ctx.residual_clamp_max) ? Number(hu_ctx.residual_clamp_max) : 1.30;
@@ -575,6 +576,8 @@
         bundle.config,
         surface.hab_cache
       );
+      let k_eff_yr = prior_b.k_eff_yr || ViscountHUResidualHelpers.loadCarryingCapacityForYear(bundle.mask_data, yr, surface.hab_cache);
+      let is_hab_yr = new Uint8Array(n_valid);
       let alpha = 0;
       let r_a = h_r_list[0].r;
       let r_b = h_r_list[0].r;
@@ -595,9 +598,23 @@
 
       let raw_sum = 0;
 
+      let strict_cut = Number.isFinite(hu_ctx.strict_hab_cutoff_year) ? Number(hu_ctx.strict_hab_cutoff_year) : 1650;
+
       for (let i = 0; i < n_valid; i++) {
-        if (hab_mask && hab_mask[i] === 0) continue;
-        if (prior_b.prior_dens[i] <= 0) continue;
+        if (cell_area[i] <= 0) continue;
+        let shelf_exp = Boolean(is_shelf && is_shelf[i] === 1 && cell_area[i] > 0);
+        let hab_i = 0;
+
+        if (yr > strict_cut) {
+          hab_i = 1;
+        } else if (k_eff_yr) {
+          hab_i = (k_eff_yr[i] >= 0.003 || (hab_mask && hab_mask[i] === 1 && k_eff_yr[i] > 0) || (shelf_exp && k_eff_yr[i] >= 0.003)) ? 1 : 0;
+        } else {
+          hab_i = (shelf_exp || !hab_mask || hab_mask[i] === 1) ? 1 : 0;
+        }
+
+        is_hab_yr[i] = hab_i;
+        if (hab_i === 0 || prior_b.prior_dens[i] <= 0) continue;
         let r_val = (1 - alpha)*r_a[i] + alpha*r_b[i];
         let v = cell_area[i]*prior_b.prior_dens[i]*Math.exp(Math.max(r_clamp_min, Math.min(r_clamp_max, r_gain*r_val)));
 
@@ -607,13 +624,12 @@
       if (cdd_cfg)
         ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, out_field, prior_b.d_decliff, cdd_cfg);
       if (yr <= 1850 && bio_covs.uopp_valid)
-        ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, out_field, bio_covs.uopp_valid, 0.94);
-      if (hab_mask)
-        ViscountHUResidualHelpers.closeZeroPinholes(bundle.mask_data, out_field, hab_mask, 5, 0.45, 2, 1e-4);
+        ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, out_field, bio_covs.uopp_valid, 0.94, k_eff_yr);
+      ViscountHUResidualHelpers.closeZeroPinholes(bundle.mask_data, out_field, is_hab_yr, 5, 0.45, 2, 1e-4);
 
       raw_sum = 0;
       for (let i = 0; i < n_valid; i++) {
-        if (hab_mask && hab_mask[i] === 0) out_field[i] = 0;
+        if (is_hab_yr[i] === 0) out_field[i] = 0;
         raw_sum += out_field[i];
       }
       if (raw_sum > 0 && target_mass > 0) {

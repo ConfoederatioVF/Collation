@@ -177,7 +177,7 @@ def render_03_zooms(na_mask, hi_mask, land_area):
     na_h8_path = NA_DIR / "1.kriged_rasters" / "08_middle_mississippian_pueblo_iii_h8.png"
     na_h8 = load_float32_geopng(na_h8_path) if na_h8_path.exists() else np.zeros((2160, 4320), dtype=np.float32)
 
-    hi_h2_path = HI_DIR / "1.kriged_rasters" / "02_expansion_wetland_h2.png"
+    hi_h2_path = HI_DIR / "1.kriged_rasters" / "02_wetland_h2.png"
     hi_h2 = load_float32_geopng(hi_h2_path) if hi_h2_path.exists() else np.zeros((2160, 4320), dtype=np.float32)
 
     zooms = [
@@ -227,8 +227,8 @@ def render_04_population(na_mask, land_area):
 
 def render_05_hawaii_polynesia(hi_mask, land_area):
     specs = [
-        ("01_colonisation_founder_h1.png", "Hawai'i h1: Polynesian Colonisation (950 AD)"),
-        ("04_protohistoric_archaic_state_h4.png", "Hawai'i h4: Ahupua'a & Archaic State Apex (1750 AD)"),
+        ("01_founder_h1.png", "Hawai'i h1: Polynesian Colonisation (950 AD)"),
+        ("04_archaic_h4.png", "Hawai'i h4: Ahupua'a & Archaic State Apex (1750 AD)"),
     ]
     fig, axes = plt.subplots(2, 2, figsize=(16, 10), dpi=220)
     for idx, (fname, title) in enumerate(specs):

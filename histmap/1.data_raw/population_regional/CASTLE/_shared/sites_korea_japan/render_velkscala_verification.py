@@ -15,7 +15,7 @@ import matplotlib.colors as mcolors
 import matplotlib.ticker as mticker
 from matplotlib.collections import LineCollection
 
-_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[2] / "_shared")
+_SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[3] / "_shared")
 if _SHARED_DIR not in sys.path:
   sys.path.insert(0, _SHARED_DIR)
 import viscount_plot_utils as vpu
@@ -127,17 +127,19 @@ def main():
   borders = extract_lines(resolve_ne_geojson("ne_50m_admin_0_boundary_lines_land.geojson"))
 
   panels = [
-    ("A. Velkscala Total Population — 2000 BCE (Middle Jomon & Chulmun)", os.path.join(VELK_DIR, "population_rasters", "population_-2000.png"), 0.5, 2500.0),
-    ("B. Velkscala Total Population — 1600 CE (Edo & Joseon Transition)", os.path.join(VELK_DIR, "population_rasters", "population_1600.png"), 5.0, 50000.0),
-    ("C. Velkscala Rural Population — 1900 CE (Meiji & Late Joseon)", os.path.join(VELK_DIR, "population_rural_rasters", "population_rural_1900.png"), 5.0, 80000.0),
-    ("D. Velkscala Total Population — 2025 CE (Modern Urban–Rural Synthesis)", os.path.join(VELK_DIR, "population_rasters", "population_2025.png"), 10.0, 500000.0),
+    ("A. Velkscala Total Population — 2000 BCE (Middle Jomon & Chulmun)", os.path.join(VELK_DIR, "population_rasters", "population_-2000.png"), 0.1, 2500.0),
+    ("B. Velkscala Total Population — 1600 CE (Edo & Joseon Transition)", os.path.join(VELK_DIR, "population_rasters", "population_1600.png"), 0.2, 50000.0),
+    ("C. Velkscala Rural Population — 1900 CE (Meiji & Late Joseon)", os.path.join(VELK_DIR, "population_rural_rasters", "population_rural_1900.png"), 0.2, 80000.0),
+    ("D. Velkscala Total Population — 2025 CE (Modern Urban–Rural Synthesis)", os.path.join(VELK_DIR, "population_rasters", "population_2025.png"), 0.5, 500000.0),
   ]
 
   plt.rcdefaults()
   fig, axes = plt.subplots(2, 2, figsize=(15, 11.5), dpi=300)
   log_fmt = mticker.FuncFormatter(format_plain_log_tick)
-  cmap = plt.get_cmap("magma").copy()
+  base_magma = plt.get_cmap("magma")
+  cmap = mcolors.ListedColormap(base_magma(np.linspace(0.08, 1.0, 256)))
   cmap.set_bad("#0d1520")
+  cmap.set_under("#140e36")
 
   for ax, (title, fp, vmin, vmax) in zip(axes.flat, panels):
     arr = decode_float32_png(fp)[r0:r1, c0:c1]
@@ -147,7 +149,7 @@ def main():
       extent=extent,
       origin="upper",
       cmap=cmap,
-      norm=mcolors.LogNorm(vmin=vmin, vmax=vmax),
+      norm=mcolors.LogNorm(vmin=vmin, vmax=vmax, clip=True),
       interpolation="nearest",
     )
     if rivers:
