@@ -316,7 +316,7 @@
         lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/hyde_a);
       }
 
-      let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache);
+      let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache, config);
       let elig_hab = ep_hab.is_hab_yr;
 
       for (let i = 0; i < n_valid; i++)
@@ -324,6 +324,12 @@
 
       ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, d_raw, cell_area, 64);
       ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, lu_raw, cell_area, 64);
+      for (let i = 0; i < n_valid; i++) {
+        if (elig_hab[i] === 0) {
+          d_raw[i] = 0;
+          lu_raw[i] = 0;
+        }
+      }
 
       let eff_rm_offsets = remove_state_offsets;
       let dc_rad = Math.max(remove_state_offsets ? 12 : 10, (year <= 0) ? 16 : 0);
@@ -333,6 +339,8 @@
         d_raw;
 
       ViscountHUResidualHelpers.closeZeroPinholes(mask_data, d_decliff, elig_hab, 4, 0.48, 2, 0);
+      for (let i = 0; i < n_valid; i++)
+        if (elig_hab[i] === 0) d_decliff[i] = 0;
       let lu_decliff = (n_valid >= 2000 && bio_covs.sub_iso_valid && year <= 1910) ?
         ViscountHUResidualHelpers.removeSubIsoCliffs(mask_data, lu_raw, bio_covs.sub_iso_valid, 0.002, dc_rad, (year <= 0) ? 0.08 : 0.02, dc_sig, eff_rm_offsets, elev_valid, ep_hab.k_eff_yr) :
         lu_raw;
@@ -523,7 +531,7 @@
         } else if (d_h > 0 && d_k > 0) {
           bd = Math.pow(d_h, 1.0 - lambda_k)*Math.pow(d_k, lambda_k);
         } else if (d_k > 0) {
-          bd = 0.85*d_k;
+          bd = 0.12*d_k;
         } else {
           bd = d_h;
         }
@@ -548,16 +556,10 @@
         }
         let d_s = dist_site ? dist_site[i] : 99.0;
         let set_norm = Math.min(2.8, u_set[i]);
-
-        if (k_eff_yr && strict_hab && year <= strict_cut && k_eff_yr[i] < 0.003 &&
-          !(k_eff_yr[i] >= 0.001 && d_s <= 1.2)) {
-          prior_dens[i] = 0;
-          continue;
-        }
         let shelf_exposed = Boolean(is_shelf && is_shelf[i] === 1 && la_yr[i] > 0);
         let is_hab = dyn_hab ? (dyn_hab[i] === 1) : (shelf_exposed || (hab_mask ? (hab_mask[i] === 1) : (perm_ice[i] > 0.05)));
 
-        if (!is_hab && strict_hab && (year <= strict_cut || u_set[i] <= 0.02)) {
+        if (!is_hab && year < 1975) {
           prior_dens[i] = 0;
           continue;
         }
@@ -568,7 +570,7 @@
           continue;
         }
         let u_nat_c = k_eff_yr ?
-          Math.max(0.05, Math.min(2.5, k_eff_yr[i]/mean_k_eff)) :
+          Math.max(0.25, Math.min(1.85, Math.pow(Math.max(0.05, k_eff_yr[i]/mean_k_eff), 0.45))) :
           Math.max(0.005, Math.min(2.5, u_nat[i]));
         let w_legacy = k_eff_yr ? Math.max(0.0, 1.0 - lambda_k) : 1.0;
         let lu_val = lu_decliff[i] > 0 ?
@@ -1018,11 +1020,25 @@
 
         let ccf_field = use_county_frontier ?
           ViscountCountyCensusFrontier.C_evaluateCensusCountyAndFrontierSurface(bundle, bio_covs, hu_ctx, rk_pop, yr, ccf_cfg, cache) : null;
-        let dist_site_out = bio_covs.dist_site_px || null;
+        let d_raw_out = null;
+
+        if (yr >= 1800 && yr < 1975 && hyde_rur_raw) {
+          d_raw_out = new Float32Array(n_valid);
+          for (let i = 0; i < n_valid; i++) {
+            if (la_yr[i] > 0 && hyde_rur_raw[i] > 0) d_raw_out[i] = hyde_rur_raw[i]/Math.max(1.0, la_yr[i]);
+          }
+        }
+        let ep_out = global.ViscountEpochHabitability.C_evaluateEpochHabitabilityMask(
+          bundle.mask_data,
+          bio_covs,
+          d_raw_out,
+          la_yr,
+          yr,
+          cfg,
+          cache
+        );
         let elig_out = new Uint8Array(n_valid);
-        let is_shelf = bundle.mask_data.is_paleoshelf || null;
-        let island_out = ViscountHUResidualHelpers.loadIslandArrivalYear(bundle.mask_data, cache);
-        let k_eff_out = ViscountHUResidualHelpers.loadCarryingCapacityForYear(bundle.mask_data, yr, cache);
+        let is_hab_arr = ep_out.is_hab_yr;
         let out_field = new Float32Array(n_valid);
 
         for (let i = 0; i < n_valid; i++) {
@@ -1035,14 +1051,8 @@
           else if (census_pop && rk_pop) v = wk*v_rk + (1 - wk)*v_cn;
           else v = rk_pop ? v_rk : v_cn;
 
-          let shelf_exposed = Boolean(is_shelf && is_shelf[i] === 1 && la_yr[i] > 0);
-          let is_island_unsettled = Boolean(island_out && island_out[i] > -90000 && yr < island_out[i]);
-          let is_hab_out = (k_eff_out) ?
-            (k_eff_out[i] >= 0.003 || (k_eff_out[i] >= 0.001 && dist_site_out && dist_site_out[i] <= 1.2)) :
-            ((hab_mask && hab_mask[i] === 1) || shelf_exposed);
-
-          if (is_island_unsettled || perm_ice[i] <= 0.05 || la_yr[i] <= 0) v = 0;
-          else if (yr <= strict_cut && !is_hab_out) v = 0;
+          if (la_yr[i] <= 0 || perm_ice[i] <= 0.05) v = 0;
+          else if (yr < 1975 && is_hab_arr[i] === 0) v = 0;
           else if (ccf_field && v <= 0) v = 0;
           else {
             elig_out[i] = 1;

@@ -430,7 +430,7 @@
             active_zone_of_v,
             touched,
             zone_targets_by_id,
-            { base_rural: base_rural, is_ghsl_era: is_ghsl_era }
+            { base_rural: base_rural, ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: is_ghsl_era }
           );
         }
 
@@ -648,19 +648,26 @@
               let cx = g % context.width;
 
               if (cy <= 0 || cy >= context.height - 1) continue;
-              let acc = 0;
-              let cnt = 0;
+              let acc4 = 0;
+              let acc8 = 0;
+              let cnt4 = 0;
+              let cnt8_pos = 0;
 
               for (let dy = -1; dy <= 1; dy++) {
                 for (let dx = -1; dx <= 1; dx++) {
                   if (dx === 0 && dy === 0) continue;
                   let nv = context.pixel_to_valid[(cy + dy)*context.width + ((cx + dx + context.width) % context.width)];
 
-                  if (nv >= 0 && smoothed_r[nv] > 4.0) { acc += smoothed_r[nv]; cnt++; }
+                  if (nv >= 0) {
+                    if (smoothed_r[nv] > 1.0) { acc8 += smoothed_r[nv]; cnt8_pos++; }
+                    if (smoothed_r[nv] > 4.0) { acc4 += smoothed_r[nv]; cnt4++; }
+                  }
                 }
               }
-              if (cnt === 8 || (cnt >= 4 && context.fallback_hab_mask && context.fallback_hab_mask[g] === 1))
-                ph_updates.push([i, 0.85*(acc/cnt)]);
+              if (cnt8_pos === 8)
+                ph_updates.push([i, 0.85*(acc8/8.0)]);
+              else if (cnt4 >= 4 && context.fallback_hab_mask && context.fallback_hab_mask[g] === 1)
+                ph_updates.push([i, 0.85*(acc4/cnt4)]);
             }
             for (let p = 0; p < ph_updates.length; p++) smoothed_r[ph_updates[p][0]] = ph_updates[p][1];
           }

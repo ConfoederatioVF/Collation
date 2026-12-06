@@ -9,6 +9,8 @@
 
   if (!global.ViscountDasymetricResidualSolver && typeof require !== "undefined")
     require(path.join(viscount_dir, "ViscountDasymetricResidualSolver.js"));
+  if (!global.ViscountEpochHabitability && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountEpochHabitability.js"));
   if (!global.ViscountKrigingGPU && typeof require !== "undefined")
     require(path.join(viscount_dir, "ViscountKrigingGPU.js"));
   if (!global.ViscountUrbanMask && typeof require !== "undefined")
@@ -805,7 +807,7 @@
      * using continuous carrying-capacity scaling `alpha_k * K_eff` (zero black confetti or 22°N border cliffs).
      * @alias ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline
      */
-    static evaluateEpochHabitabilityAndBaseline (arg0_mask_data, arg1_bio_covs, arg2_d_arr, arg3_la_yr, arg4_year, arg5_strict_cut, arg6_cache) {
+    static evaluateEpochHabitabilityAndBaseline (arg0_mask_data, arg1_bio_covs, arg2_d_arr, arg3_la_yr, arg4_year, arg5_strict_cut, arg6_cache, arg7_config) {
       //Convert from parameters
       let mask_data = arg0_mask_data;
       let bio_covs = arg1_bio_covs || {};
@@ -814,48 +816,37 @@
       let year = Number(arg4_year) || 0;
       let strict_cut = Number.isFinite(arg5_strict_cut) ? Number(arg5_strict_cut) : 1650;
       let cache = arg6_cache;
+      let config = arg7_config || {};
 
       //Guard clauses
       if (!mask_data || !d_arr) return { alpha_k: 1.0, is_hab_yr: new Uint8Array(0), island_arr: null, k_eff_yr: null };
 
       //Declare local instance variables
-      let dist_site = bio_covs.dist_site_px || null;
       let grid_h = mask_data.grid_height;
       let grid_w = mask_data.grid_width;
-      let hab_mask = bio_covs.hab_mask;
       let is_shelf = mask_data.is_paleoshelf || null;
-      let island_arr = this.loadIslandArrivalYear(mask_data, cache);
-      let k_eff_yr = this.loadCarryingCapacityForYear(mask_data, year, cache);
       let n_valid = mask_data.valid_cell_count;
-      let is_hab_yr = new Uint8Array(n_valid);
       let p2v = mask_data.pixel_to_valid_idx;
-      let perm_ice = bio_covs.perm_ice;
       let sub_iso = bio_covs.sub_iso_valid || null;
       let v_idx = mask_data.valid_indices;
 
       //Function body
+      let ep_res = global.ViscountEpochHabitability.C_evaluateEpochHabitabilityMask(
+        mask_data,
+        bio_covs,
+        d_arr,
+        la_yr,
+        year,
+        config,
+        cache
+      );
+      let is_hab_yr = ep_res.is_hab_yr;
+      let island_arr = ep_res.island_arr;
+      let k_eff_yr = ep_res.k_eff_yr || this.loadCarryingCapacityForYear(mask_data, year, cache);
+      let w_eff_yr = ep_res.w_eff_yr || null;
+
       for (let i = 0; i < n_valid; i++) {
-        if (la_yr[i] <= 0 || (perm_ice && perm_ice[i] <= 0.05)) continue;
-        if (island_arr && island_arr[i] > -90000 && year < island_arr[i]) {
-          is_hab_yr[i] = 0;
-          d_arr[i] = 0;
-          continue;
-        }
-        let shelf_exp = Boolean(is_shelf && is_shelf[i] === 1 && la_yr[i] > 0);
-        let hab_i = 0;
-
-        if (year > strict_cut) {
-          hab_i = 1;
-        } else if (k_eff_yr) {
-          let kv = k_eff_yr[i];
-
-          if (kv >= 0.003 || (kv >= 0.001 && dist_site && dist_site[i] <= 1.2))
-            hab_i = 1;
-        } else {
-          hab_i = (shelf_exp || (hab_mask ? (hab_mask[i] === 1) : true)) ? 1 : 0;
-        }
-        is_hab_yr[i] = hab_i;
-        if (hab_i === 0) d_arr[i] = 0;
+        if (is_hab_yr[i] === 0) d_arr[i] = 0;
       }
 
       //Cap extreme pre-AD HYDE single-pixel population spikes (e.g. Denmark 10000 BC) without dumping bogus urban leakage onto neighbours
@@ -921,13 +912,16 @@
 
           if (!(kv > 0)) continue;
           let d_bio = alpha_k*kv;
+          let w_sc = (w_eff_yr && w_eff_yr[i] < 0.45) ?
+            Math.pow(Math.max(0.05, w_eff_yr[i]/0.45), 1.6) : 1.0;
 
-          if (d_arr[i] <= 0)
-            d_arr[i] = 0.85*d_bio;
-          else if (d_arr[i] < 0.20*d_bio)
-            d_arr[i] = 0.30*d_arr[i] + 0.70*(0.65*d_bio);
-          else if (year <= strict_cut && kv < 0.08 && d_arr[i] > 6.0*d_bio)
+          if (d_arr[i] <= 0) {
+            d_arr[i] = 0.10*d_bio*w_sc;
+          } else if (d_arr[i] < 0.04*d_bio) {
+            d_arr[i] = 0.50*d_arr[i] + 0.50*(0.10*d_bio*w_sc);
+          } else if (year < 1975 && kv < 0.08 && d_arr[i] > 6.0*d_bio) {
             d_arr[i] = 6.0*d_bio;
+          }
         }
       }
 

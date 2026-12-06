@@ -597,18 +597,17 @@
       }
 
       let raw_sum = 0;
-
-      let strict_cut = Number.isFinite(hu_ctx.strict_hab_cutoff_year) ? Number(hu_ctx.strict_hab_cutoff_year) : 1650;
+      let dyn_hab = prior_b.is_hab_yr || null;
 
       for (let i = 0; i < n_valid; i++) {
         if (cell_area[i] <= 0) continue;
         let shelf_exp = Boolean(is_shelf && is_shelf[i] === 1 && cell_area[i] > 0);
         let hab_i = 0;
 
-        if (yr > strict_cut) {
+        if (yr >= 1975) {
           hab_i = 1;
-        } else if (k_eff_yr) {
-          hab_i = (k_eff_yr[i] >= 0.003 || (hab_mask && hab_mask[i] === 1 && k_eff_yr[i] > 0) || (shelf_exp && k_eff_yr[i] >= 0.003)) ? 1 : 0;
+        } else if (dyn_hab) {
+          hab_i = (dyn_hab[i] === 1) ? 1 : 0;
         } else {
           hab_i = (shelf_exp || !hab_mask || hab_mask[i] === 1) ? 1 : 0;
         }
@@ -622,7 +621,7 @@
         raw_sum += v;
       }
       if (cdd_cfg)
-        ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, out_field, prior_b.d_decliff, cdd_cfg);
+        ViscountCentaurDasymetricDetail.D_applyPycnophylacticDasymetricSharpening(bundle.mask_data, bio_covs, hu_ctx, out_field, prior_b.d_decliff, cdd_cfg, yr, k_eff_yr);
       if (yr <= 1850 && bio_covs.uopp_valid)
         ViscountHUResidualHelpers.capUrbanCoreSmooth(bundle.mask_data, out_field, bio_covs.uopp_valid, 0.94, k_eff_yr);
       ViscountHUResidualHelpers.closeZeroPinholes(bundle.mask_data, out_field, is_hab_yr, 5, 0.45, 2, 1e-4);

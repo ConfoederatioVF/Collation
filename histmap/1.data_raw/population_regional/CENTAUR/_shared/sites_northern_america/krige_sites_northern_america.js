@@ -317,9 +317,10 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
     }
 
     /**
-     * Step C: Applies 1700-1870 county/state seam feathering, empirical 1871-1974 HYDE rural
-     * continuity with US-Canada `sub_iso` state-offset harmonisation (eliminating 1975-GHSL
-     * Arctic spill into 1900), and mass-conserving anti-wall/anti-cliff relaxation.
+     * Step C: Preserves 1700-1870 `ViscountCountyCensusFrontier` county areal / bleeding frontier
+     * surfaces and post-1975 GHSL rasters un-blurred, synthesises empirical 1871-1974 HYDE rural
+     * continuity with US-Canada `sub_iso` state-offset harmonisation, and applies mass-conserving
+     * anti-wall/anti-cliff relaxation exclusively to pre-1700 Holocene timesteps.
      * @alias NorthAmericaKrigingRunner.C_postprocessAndGenerateModernNA
      *
      * @param {Object} arg0_surface_bundle
@@ -459,39 +460,18 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
           }
           continue;
         }
+        if (yr >= 1975) continue;
+        if (yr >= 1700 && yr <= 1870) continue;
 
         if (!fs.existsSync(out_path)) continue;
         let vals = this.readFloatRasterValid(out_path, valid_indices);
 
         if (!vals) continue;
-        if (yr >= 1700 && yr <= 1870) {
-          let snap_yr = Math.max(1700, Math.min(1870, Math.round(yr/10)*10));
-          let cid_path = path.join(this.PROJECT_ROOT, "histmap/1.data_raw/population_regional/CENTAUR/_shared/census_counties/rasters", `county_id_${snap_yr}.png`);
-          let cid_arr = null;
-
-          if (fs.existsSync(cid_path)) {
-            let png = PNG.sync.read(fs.readFileSync(cid_path));
-
-            cid_arr = new Int32Array(n_valid);
-            for (let i = 0; i < n_valid; i++) {
-              let p4 = valid_indices[i]*4;
-
-              if (png.data[p4 + 3] > 0) cid_arr[i] = (png.data[p4] << 8) | png.data[p4 + 1];
-            }
-          }
-          CentaurKrigingPostprocess.featherCountyStateSeams(mask_data, vals, la_yr, cid_arr, bio_covs.sub_iso_valid);
-          CentaurKrigingPostprocess.relaxCliffWallsAndSpikes(mask_data, vals, la_yr, {
-            max_passes: 6,
-            spike_thr: 1.15,
-            wall_min_run: 11
-          });
-        } else {
-          CentaurKrigingPostprocess.relaxCliffWallsAndSpikes(mask_data, vals, la_yr, {
-            max_passes: 10,
-            spike_thr: 1.08,
-            wall_min_run: 9
-          });
-        }
+        CentaurKrigingPostprocess.relaxCliffWallsAndSpikes(mask_data, vals, la_yr, {
+          max_passes: 10,
+          spike_thr: 1.08,
+          wall_min_run: 9
+        });
         if (b_px >= 0)
           vals[b_px] = (yr < 1609) ? 0 : Math.max(10, 450 + Math.max(0, yr - 1609)*140);
         ViscountHUResidualHelpers.writeFloat32GeoPNG(mask_data, vals, out_path);

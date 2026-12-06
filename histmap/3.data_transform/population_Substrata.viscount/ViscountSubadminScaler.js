@@ -179,6 +179,20 @@
       if (!snap) return { applied: false, scaled_units: 0 };
 
       //Function body
+      let base_rural = options.base_rural || null;
+      let ccf_cfg = (options.ccf_cfg && options.ccf_cfg.enabled) ? options.ccf_cfg : null;
+      let ccf_active = Boolean(
+        ccf_cfg &&
+        year >= Number(ccf_cfg.start_year || 1700) &&
+        year <= Number(ccf_cfg.end_year || 1870)
+      );
+      let bnd_max = ccf_active ? (Number(ccf_cfg.boundary_maturity_max) || 0.85) : 0.85;
+      let bnd_min = ccf_active ? (Number(ccf_cfg.boundary_maturity_min) || 0.15) : 0.15;
+      let dy_km = (Math.PI/180)*(1/12)*6371.0088;
+      let final_yr = ccf_active ? (Number(ccf_cfg.final_boundary_reference_year) || Number(ccf_cfg.end_year) || 1870) : year;
+      let final_snap = (ccf_active && year < final_yr) ? this.B_loadSubadminSnapshotForYear(project_dir, final_yr) : null;
+      let grid_h = Number(context.height) || 2160;
+      let grid_w = Number(context.width) || 4320;
       let is_ghsl_era = Boolean(options.is_ghsl_era !== undefined ? options.is_ghsl_era : (year >= 1975));
       let orig_len = Array.isArray(zone_targets_by_id) ? zone_targets_by_id.length : 0;
       let claimed_count = new Int32Array(orig_len);
@@ -211,20 +225,67 @@
         //Proportional fraction keeps frontier-straddling divisions mass-consistent across z-priority boundaries
         let dom_frac = dom_v.length/arg0_pixels.length;
         let unit_target = raw_target*dom_frac;
+        let area_km2 = 0;
+        let base_sum = 0;
         let curr_sum = 0;
+        let f_counts = null;
+        let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_/i.test(String(u.source || "")));
         let settled_sum = 0;
+
+        if (is_settler_census && final_snap) f_counts = new Map();
         for (let i = 0; i < dom_v.length; i++) {
           let v_idx = dom_v[i];
           if (rural_valid[v_idx] > 0) curr_sum += rural_valid[v_idx];
+          if (base_rural && base_rural[v_idx] > 0) base_sum += base_rural[v_idx];
           if (urban_valid && urban_valid[v_idx] > 0) settled_sum += urban_valid[v_idx];
+          if (is_settler_census) {
+            let px = context.valid_indices[v_idx];
+            let r = Math.floor(px/grid_w);
+            let lat_rad = (90 - (r + 0.5)*(180/grid_h))*(Math.PI/180);
+
+            area_km2 += dy_km*dy_km*Math.max(0.05, Math.cos(lat_rad));
+            if (f_counts) {
+              let fid = final_snap.id_grid[px];
+
+              if (fid > 0) f_counts.set(fid, (f_counts.get(fid) || 0) + 1);
+            }
+          }
         }
+
+        let u_c = 1.0;
+
+        if (is_settler_census) {
+          let u_bnd = 1.0;
+
+          if (f_counts) {
+            let hhi = 0;
+
+            f_counts.forEach(function (arg0_cnt) {
+              let frac = arg0_cnt/Math.max(1, dom_v.length);
+
+              hhi += frac*frac;
+            });
+            let m_bnd = Math.sqrt(Math.max(0, Math.min(1, hhi)));
+            let t_b = Math.max(0, Math.min(1, (m_bnd - bnd_min)/Math.max(1e-4, bnd_max - bnd_min)));
+
+            u_bnd = t_b*t_b*(3 - 2*t_b);
+          }
+          let c_dens = unit_target/Math.max(1, area_km2);
+          let t_d = Math.max(0, Math.min(1, (c_dens - 1.2)/1.8));
+          let u_dens = t_d*t_d*(3 - 2*t_d);
+
+          u_c = Math.max(u_bnd, u_dens);
+        }
+
         sum_chapter_cov += curr_sum;
         sum_sub_raw += unit_target;
         unit_recs.push({
+          base_sum: base_sum,
           curr_sum: curr_sum,
           dom_v: dom_v,
           settled_sum: settled_sum,
-          target_pop: unit_target
+          target_pop: unit_target,
+          u_c: u_c
         });
       });
 
@@ -237,6 +298,8 @@
         let curr_sum = rec.curr_sum;
         let target_pop = rec.target_pop*fiscal_mult;
 
+        if (rec.u_c < 0.999 && rec.base_sum > target_pop)
+          target_pop = rec.base_sum;
         if (year < 1800 && rec.settled_sum > target_pop && curr_sum > target_pop)
           target_pop = Math.min(curr_sum, 1.25*rec.settled_sum);
 

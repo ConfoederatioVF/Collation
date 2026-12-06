@@ -118,7 +118,7 @@
         lu_raw[i] = Math.max(0, (crp_grid[gidx] + 1.5*irr_grid[gidx] + 0.60*rice_v + 0.25*grz_grid[gidx])/hyde_a);
       }
 
-      let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache);
+      let ep_hab = ViscountHUResidualHelpers.evaluateEpochHabitabilityAndBaseline(mask_data, bio_covs, d_raw, cell_area, year, strict_cut, cache, config);
       let elig_hab = ep_hab.is_hab_yr;
 
       for (let i = 0; i < n_valid; i++)
@@ -126,6 +126,12 @@
 
       ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, d_raw, cell_area, 64);
       ViscountHUResidualHelpers.fillPaleoShelfPrior(mask_data, lu_raw, cell_area, 64);
+      for (let i = 0; i < n_valid; i++) {
+        if (elig_hab[i] === 0) {
+          d_raw[i] = 0;
+          lu_raw[i] = 0;
+        }
+      }
 
       let base_rad = Number.isFinite(detail_cfg.decliff_radius_px) ? Number(detail_cfg.decliff_radius_px) : 10;
       let base_sig = Number.isFinite(detail_cfg.decliff_border_sigma_px) ? Number(detail_cfg.decliff_border_sigma_px) : 4.5;
@@ -137,6 +143,8 @@
         d_raw;
 
       ViscountHUResidualHelpers.closeZeroPinholes(mask_data, d_decliff, elig_hab, 4, 0.48, 2, 0);
+      for (let i = 0; i < n_valid; i++)
+        if (elig_hab[i] === 0) d_decliff[i] = 0;
       let lu_decliff = (n_valid >= 2000 && bio_covs.sub_iso_valid && year <= 1910) ?
         this.C_removeSubIsoCliffsPreserveMicroTexture(mask_data, lu_raw, bio_covs.sub_iso_valid, 0.002, dc_rad, (year <= 0) ? 0.08 : 0.02, dc_sig, eff_rm_offsets, elev_valid, ep_hab.k_eff_yr) :
         lu_raw;
@@ -432,11 +440,19 @@
         }
       }
       let eps_floor = Math.max(1e-7, 1e-4*(pos_sum/Math.max(1, pos_cnt)));
+      let log_r = new Float32Array(n_valid);
 
-      for (let i = 0; i < n_valid; i++)
-        if (work_field[i] > 0) log_f[i] = Math.log(Math.max(eps_floor, work_field[i]));
-      let l_cross = ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, log_f, rad_px, 3, null, false, work_field, elev_valid);
-      let l_same = ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, log_f, rad_px, 3, sub_iso, false, work_field, elev_valid);
+      for (let i = 0; i < n_valid; i++) {
+        if (work_field[i] > 0) {
+          let lf = Math.log(Math.max(eps_floor, work_field[i]));
+          let kv = k_eff_yr ? Math.max(0.02, k_eff_yr[i]) : 1.0;
+
+          log_f[i] = lf;
+          log_r[i] = lf - Math.log(kv);
+        }
+      }
+      let l_cross = ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, log_r, rad_px, 3, null, false, work_field, elev_valid);
+      let l_same = ViscountHUResidualHelpers.smoothGaussianGrid(mask_data, log_r, rad_px, 3, sub_iso, false, work_field, elev_valid);
 
       for (let i = 0; i < n_valid; i++) {
         if (work_field[i] <= 0) {

@@ -260,6 +260,8 @@
           maxln_valid: maxln_valid,
           perm_ice: perm_ice,
           raw_hyde_dens: raw_hyde_dens,
+          slope_valid: terrain_raw.slope_valid,
+          tri_valid: terrain_raw.tri_valid,
           u_elev: terrain_bands.u_elev,
           u_terrain: terrain_bands.u_terrain,
           uopp_valid: uopp_valid

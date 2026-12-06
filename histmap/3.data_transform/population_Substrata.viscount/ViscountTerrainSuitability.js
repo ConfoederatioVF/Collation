@@ -6,6 +6,8 @@
     __dirname :
     path.resolve(process.cwd(), "histmap/3.data_transform/population_Substrata.viscount");
 
+  if (!global.ViscountEpochHabitability && typeof require !== "undefined")
+    require(path.join(viscount_dir, "ViscountEpochHabitability.js"));
   if (!global.ViscountUrbanMask && typeof require !== "undefined")
     require(path.join(viscount_dir, "ViscountUrbanMask.js"));
   /**
@@ -481,6 +483,21 @@
       let irr_1500 = ViscountUrbanMask.readGlobalFloat32Raster(irr_1500_path, total_px);
       let grz_1500 = ViscountUrbanMask.readGlobalFloat32Raster(grz_1500_path, total_px);
       let hab_mask = new Uint8Array(n_valid);
+      let ref_epoch_hab = (k_eff_base && global.ViscountEpochHabitability) ?
+        global.ViscountEpochHabitability.C_evaluateEpochHabitabilityMask(
+          mask_data,
+          {
+            elev_valid: elev_valid,
+            perm_ice: perm_ice,
+            slope_valid: inputs.slope_valid || null,
+            tri_valid: inputs.tri_valid || null
+          },
+          null,
+          mask_data.cell_land_area,
+          1500,
+          config,
+          null
+        ).is_hab_yr : null;
       let r_sett = Number.isFinite(hab_cfg.stadester_radius_px) ? Number(hab_cfg.stadester_radius_px) : 2.0;
       let r_site = Number.isFinite(hab_cfg.site_radius_px) ? Number(hab_cfg.site_radius_px) : 2.0;
       let hyde_core_min = Number.isFinite(hab_cfg.hyde_core_min_dens) ? Number(hab_cfg.hyde_core_min_dens) : 0.002;
@@ -531,10 +548,12 @@
           (dist_catch_px[i] <= 5.6 && e_m <= 2500.0) :
           (!is_high_arctic_gl && dist_site_px[i] <= r_site && dist_catch_px[i] <= 5.6 && (k_i > 0 || ut >= 0.02 || crop_1500 >= 0.008));
 
-        //Branch 3: Unified physiological carrying-capacity gate (K_total >= 0.003 persons/km2) paired with documented cultivation
+        //Branch 3: Unified biophysical + hydrological-corridor habitability gate (reference 1500 AD)
         let is_hyde_hab = false;
 
-        if (k_eff_base) {
+        if (ref_epoch_hab) {
+          is_hyde_hab = (ref_epoch_hab[i] === 1);
+        } else if (k_eff_base) {
           let is_uninhab_k = (k_i < 0.003);
 
           is_hyde_hab = is_uninhab_k ?
