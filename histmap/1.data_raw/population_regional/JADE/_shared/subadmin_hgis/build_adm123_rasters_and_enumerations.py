@@ -978,6 +978,7 @@ def _apply_population_and_guards(
           .replace(" Province", "")
           .replace(" Municipality", "")
           .replace(" Autonomous Region", "")
+          .replace(" Region", "")
           .replace(" Special Administrative Region", "")
           .replace(" Zhuang", "")
           .replace(" Hui", "")
@@ -1231,11 +1232,17 @@ def _apply_population_and_guards(
             emeth = "fiscal_registry"
             unc = 12.0
 
-      # Safe exact-name fallback (no spatial spillover across homophones or frontier banners!)
-      if pop is None and yr < 1400 and not uid.startswith(("jade_twn_", "jade_mng_adm2_", "jade_prc1990_cnty_", "jade_prc2010_cnty_", "jade_ch1820_", "jade_ming_")):
+      # Safe exact-name fallback (no spatial spillover across homophones, Liao/Song, or frontier banners!)
+      is_liao_ent = (lvl == 2) and (
+        ("liao" in f["source"].lower())
+        or ((f.get("parent_unit_name") or "").lower() in ("shangjing dao", "zhongjing dao", "dongjing dao", "nanjing dao", "xijing dao"))
+      )
+      if pop is None and yr < 1400 and not is_liao_ent and not uid.startswith(("jade_twn_", "jade_mng_adm2_", "jade_prc1990_cnty_", "jade_prc2010_cnty_", "jade_ch1820_", "jade_ming_")):
         p_strip = f["name"].replace(" Province", "").replace(" Municipality", "").replace(" Region", "").strip().lower()
         ru = root_by_nm.get(f["name"].lower()) or (root_by_nm.get(p_strip) if lvl == 1 else None) or root_by_cd.get(uid.replace("jade_", "").lower())
-        if ru is not None and ru.get("population") is not None:
+        ru_p = str((ru or {}).get("parent_unit_name") or "").strip().lower()
+        f_p = str(f.get("parent_unit_name") or "").strip().lower()
+        if ru is not None and ru.get("population") is not None and (lvl != 2 or not ru_p or not f_p or ru_p == f_p):
           pop = float(ru["population"])
           rel = "enumerated" if yr >= 1900 else "historical_fiscal"
           esrc = str(ru.get("source") or f.get("source") or "attested_hgis")

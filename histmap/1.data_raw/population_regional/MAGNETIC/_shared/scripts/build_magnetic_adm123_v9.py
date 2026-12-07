@@ -83,21 +83,37 @@ REGIONAL_SCHOLAR_POP = {
   "finland": {-500: 30000, 0: 50000, 500: 70000, 1000: 120000, 1300: 200000, 1500: 300000, 1600: 400000, 1700: 420000, 1750: 450000, 1800: 832700, 1850: 1637000, 1880: 2061000, 1900: 2656000, 1920: 3147600, 1930: 3462700, 1940: 3695600, 1950: 4029800, 1960: 4446200, 1970: 4598300, 1980: 4780000, 1989: 4964000},
   "poland": {-500: 400000, 0: 700000, 500: 850000, 800: 1350000, 1000: 1950000, 1200: 2850000, 1300: 3500000, 1400: 3400000, 1500: 4200000, 1600: 5500000, 1700: 5200000, 1750: 6200000, 1800: 9000000, 1920: 26800000, 1930: 31400000, 1938: 34850000, 1950: 24824000, 1960: 29561000, 1970: 32642000, 1980: 35578000, 1989: 37963000},
   "austria_hungary": {-500: 1400000, 0: 2200000, 400: 2000000, 800: 2600000, 1000: 3200000, 1200: 4500000, 1300: 5800000, 1400: 4800000, 1500: 5500000, 1600: 7000000, 1700: 9000000, 1750: 13000000, 1800: 18500000, 1850: 30500000, 1880: 37883000, 1900: 45405000, 1910: 51390000, 1920: 27443000, 1930: 29370000, 1950: 28661000, 1960: 30686000, 1970: 32138000, 1980: 33569000, 1989: 33662000},
+  "iceland": {-500: 1000, 0: 2000, 500: 5000, 900: 25000, 1000: 50000, 1200: 70000, 1400: 50000, 1500: 55000, 1600: 52000, 1700: 50000, 1800: 47000, 1850: 59000, 1900: 78000, 1930: 109000, 1950: 143000, 1960: 176000, 1970: 204000, 1980: 228000, 1989: 253000},
+  "faroe": {-500: 500, 0: 800, 500: 1200, 1000: 2500, 1500: 4000, 1600: 4250, 1700: 4500, 1800: 5265, 1850: 8137, 1900: 15230, 1930: 24200, 1950: 31781, 1960: 34596, 1970: 38612, 1980: 43609, 1989: 47700},
+  "luxembourg": {-500: 12000, 0: 20000, 500: 25000, 1000: 45000, 1300: 80000, 1500: 95000, 1600: 112000, 1700: 130000, 1800: 165000, 1850: 192000, 1900: 236000, 1930: 299000, 1950: 296000, 1960: 315000, 1970: 339000, 1980: 364000, 1989: 378000},
+  "malta": {-500: 8000, 0: 12000, 500: 15000, 1000: 22000, 1500: 32000, 1600: 45000, 1700: 65000, 1800: 100000, 1850: 124000, 1900: 185000, 1930: 241000, 1950: 312000, 1960: 329000, 1970: 326000, 1980: 324000, 1989: 356000},
+  "romania": {-500: 850000, 0: 1200000, 500: 950000, 1000: 1200000, 1300: 1750000, 1500: 1850000, 1600: 2150000, 1700: 2500000, 1800: 3500000, 1850: 4700000, 1900: 11200000, 1930: 14281000, 1950: 16311000, 1960: 18403000, 1970: 20253000, 1980: 22201000, 1989: 23152000},
+  "bulgaria": {-500: 500000, 0: 650000, 500: 500000, 1000: 650000, 1300: 950000, 1500: 950000, 1600: 1100000, 1700: 1250000, 1800: 1750000, 1850: 2350000, 1900: 3744000, 1930: 5733000, 1950: 7251000, 1960: 7867000, 1970: 8490000, 1980: 8862000, 1989: 8990000},
+  "greece": {-500: 1200000, 0: 1400000, 500: 1100000, 1000: 1100000, 1300: 1500000, 1500: 1200000, 1600: 1350000, 1700: 1500000, 1800: 2100000, 1850: 3100000, 1900: 4500000, 1930: 6387000, 1950: 7566000, 1960: 8327000, 1970: 8793000, 1980: 9643000, 1989: 10090000},
+  "yugoslavia": {-500: 550000, 0: 750000, 500: 650000, 1000: 850000, 1300: 1250000, 1500: 1450000, 1600: 1750000, 1700: 2050000, 1800: 2950000, 1850: 4100000, 1900: 6900000, 1930: 9750000, 1950: 11400000, 1960: 12700000, 1970: 13800000, 1980: 14800000, 1989: 15500000},
+  "bosnia": {-500: 150000, 0: 220000, 500: 180000, 1000: 260000, 1300: 400000, 1500: 480000, 1600: 590000, 1700: 700000, 1800: 950000, 1850: 1150000, 1900: 1650000, 1930: 2290000, 1950: 2661000, 1960: 3225000, 1970: 3708000, 1980: 4092000, 1989: 4460000},
+  "montenegro": {-500: 30000, 0: 45000, 500: 40000, 1000: 55000, 1500: 90000, 1600: 105000, 1700: 120000, 1800: 160000, 1850: 200000, 1900: 290000, 1930: 360000, 1950: 399000, 1960: 467000, 1970: 525000, 1980: 579000, 1989: 615000},
+  "kosovo": {-500: 50000, 0: 70000, 500: 60000, 1000: 90000, 1500: 150000, 1600: 185000, 1700: 220000, 1800: 300000, 1850: 380000, 1900: 480000, 1930: 552000, 1950: 764000, 1960: 944000, 1970: 1219000, 1980: 1566000, 1989: 1920000},
+  "albania": {-500: 120000, 0: 160000, 500: 140000, 1000: 180000, 1500: 220000, 1600: 270000, 1700: 320000, 1800: 450000, 1850: 600000, 1900: 800000, 1930: 1003000, 1950: 1215000, 1960: 1611000, 1970: 2136000, 1980: 2671000, 1989: 3227000},
+  "moldova": {-500: 120000, 0: 180000, 500: 150000, 1000: 220000, 1500: 350000, 1600: 425000, 1700: 500000, 1800: 750000, 1850: 1100000, 1900: 1750000, 1930: 2200000, 1950: 2341000, 1960: 3003000, 1970: 3595000, 1980: 4010000, 1989: 4338000},
+  "east_thrace": {-500: 200000, 0: 350000, 500: 450000, 1000: 550000, 1500: 850000, 1600: 975000, 1700: 1100000, 1800: 1300000, 1850: 1600000, 1900: 1850000, 1930: 1450000, 1950: 1850000, 1960: 2350000, 1970: 3350000, 1980: 4950000, 1989: 7300000},
   "balkans": {-500: 2800000, 0: 3500000, 200: 4200000, 400: 3600000, 600: 2800000, 800: 3000000, 1000: 3200000, 1200: 4000000, 1300: 4600000, 1400: 3900000, 1500: 4500000, 1600: 5500000, 1700: 6500000, 1750: 7200000, 1800: 8500000, 1850: 10500000, 1900: 15500000, 1920: 19500000, 1930: 22500000, 1940: 25500000, 1950: 35000000, 1970: 42500000, 1989: 49000000},
   "baltics": {-500: 200000, 0: 350000, 500: 450000, 1000: 650000, 1300: 1050000, 1500: 1350000, 1600: 1650000, 1700: 1850000, 1800: 2150000, 1850: 3250000, 1897: 5423000, 1920: 4853000, 1930: 5371000, 1940: 5652000, 1950: 5617000, 1960: 6116000, 1970: 6863000, 1980: 7402000, 1989: 7908000},
-  "cyprus": {-500: 120000, 0: 150000, 500: 160000, 1000: 180000, 1500: 160000, 1700: 110000, 1800: 100000, 1881: 186000, 1901: 237000, 1921: 311000, 1946: 450000, 1960: 574000, 1973: 632000, 1982: 643000, 1989: 672000},
+  "cyprus": {-500: 120000, 0: 150000, 500: 160000, 1000: 180000, 1500: 160000, 1600: 130000, 1700: 110000, 1800: 100000, 1881: 186000, 1901: 237000, 1921: 311000, 1946: 450000, 1960: 574000, 1973: 632000, 1982: 643000, 1989: 672000},
 }
 
 
 REG_MAP = {
   "FR": "france", "ES": "spain", "PT": "portugal", "IT": "italy",
   "DE": "germany", "UK": "uk", "IE": "ireland",
-  "NL": "netherlands", "BE": "belgium", "CH": "switzerland",
-  "SE": "sweden", "NO": "norway", "DK": "denmark", "IS": "denmark", "FI": "finland", "PL": "poland",
+  "LU": "luxembourg", "NL": "netherlands", "BE": "belgium", "CH": "switzerland",
+  "AD": "spain", "MC": "france", "SM": "italy", "VA": "italy", "LI": "switzerland", "MT": "malta",
+  "GB": "uk", "GR": "greece", "UA": "poland",
+  "SE": "sweden", "NO": "norway", "DK": "denmark", "FO": "faroe", "IS": "iceland", "FI": "finland", "PL": "poland",
   "AT": "austria_hungary", "CZ": "austria_hungary", "HU": "austria_hungary", "SK": "austria_hungary",
   "EE": "baltics", "LV": "baltics", "LT": "baltics", "CY": "cyprus",
-  "RO": "balkans", "BG": "balkans", "EL": "balkans", "RS": "balkans", "HR": "balkans", "SI": "balkans",
-  "BA": "balkans", "ME": "balkans", "XK": "balkans", "MK": "balkans", "AL": "balkans", "MD": "balkans", "TR": "balkans",
+  "RO": "romania", "BG": "bulgaria", "EL": "greece", "RS": "yugoslavia", "HR": "yugoslavia", "SI": "yugoslavia",
+  "BA": "bosnia", "ME": "montenegro", "XK": "kosovo", "MK": "yugoslavia", "AL": "albania", "MD": "moldova", "TR": "east_thrace",
 }
 
 MICRO_CC_NAME = {
@@ -151,7 +167,7 @@ def guess_country_code_from_point(arg0_lon, arg1_lat, arg2_lau_tree, arg3_pts, a
   idx = arg2_lau_tree.nearest(pt)
   if idx is not None:
     d = pt.distance(arg3_pts[idx])
-    if d < 2.5:
+    if d < 4.0:
       return arg4_ccs[idx]
   return None
 
@@ -409,6 +425,7 @@ def populate_enumerations_for_year(
           cc = "BA"
         else:
           for pfx, code in (
+            ("MAG_DK_FO_", "FO"),
             ("MAG_BA_", "BA"), ("MAG_MD_", "MD"), ("MAG_XK_", "XK"),
             ("MAG_ME_", "ME"), ("MAG_TR_", "TR"),
             ("MAG_AD_", "AD"), ("MAG_MC_", "MC"), ("MAG_SM_", "SM"),
@@ -424,13 +441,35 @@ def populate_enumerations_for_year(
           ev_ref["_cc"] = cc
       f["_cc"] = cc
       f["_w"] = None
-      val, rel, src, unc = arg2_cstore.lookup_direct(f["name"], arg1_year, cc)
+      val, rel, src, unc = arg2_cstore.lookup_direct(f["name"], arg1_year, cc, f["adm_level"])
       if val is not None and val > 0:
         f["population"] = max(1, int(round(val)))
         f["population_reliability"] = rel
         f["enumeration_source"] = src
         f["enumeration_method"] = "Direct census match" if rel == "census_direct" else "Interpolated census series"
         f["uncertainty_pct"] = unc
+
+  def _assign_regional_scale(arg_f):
+    rk = REG_MAP.get(arg_f.get("_cc"))
+    if rk and rk in REGIONAL_SCHOLAR_POP:
+      rk_tot = rkey_totals.get(rk, 0.0)
+      if rk_tot <= 0.0:
+        rk_tot = sum(
+          _spatial_weight(x)
+          for x in arg0_by_level.get(1, [])
+          if REG_MAP.get(x.get("_cc")) == rk
+        )
+      if rk_tot > 0.0:
+        v_reg, tag = interp_series(REGIONAL_SCHOLAR_POP[rk], arg1_year, 210 if arg1_year <= 1500 else 60)
+        if v_reg:
+          frac = min(1.0, _spatial_weight(arg_f) / rk_tot)
+          arg_f["population"] = max(1, int(round(v_reg * frac)))
+          arg_f["population_reliability"] = "scholarly_estimate" if arg1_year < 1800 else "interpolated_census"
+          arg_f["enumeration_source"] = f"Historical Demography Regional Scaling ({rk} {tag[1]})"
+          arg_f["enumeration_method"] = "Spatial-census anchored regional benchmark scaling"
+          arg_f["uncertainty_pct"] = 28.0 if arg1_year <= 1500 else 16.0
+          return True
+    return False
 
   # Pass 1: ADM1 sovereign/national fallback disaggregation where ADM1 direct missed
   adm1_by_sid = defaultdict(list)
@@ -444,21 +483,16 @@ def populate_enumerations_for_year(
     ccs_in_sid = {f.get("_cc") for f in flist if f.get("_cc")}
     if len(ccs_in_sid) > 1 or arg1_year <= 1450:
       for f in missing:
-        rk = REG_MAP.get(f.get("_cc"))
-        if rk and rk in REGIONAL_SCHOLAR_POP and rkey_totals.get(rk, 0.0) > 0:
-          v_reg, tag = interp_series(REGIONAL_SCHOLAR_POP[rk], arg1_year, 210 if arg1_year <= 1500 else 60)
-          if v_reg:
-            frac = min(1.0, _spatial_weight(f) / rkey_totals[rk])
-            f["population"] = max(1, int(round(v_reg * frac)))
-            f["population_reliability"] = "scholarly_estimate" if arg1_year < 1800 else "interpolated_census"
-            f["enumeration_source"] = f"Historical Demography Regional Scaling ({rk} {tag[1]})"
-            f["enumeration_method"] = "Spatial-census anchored regional benchmark scaling"
-            f["uncertainty_pct"] = 28.0 if arg1_year <= 1500 else 16.0
+        _assign_regional_scale(f)
       continue
     ref_f = missing[0]
     pt = ref_f.get("_pt") or ref_f["geometry"].representative_point()
     tot_pop, t_src, t_rel = infer_national_total(sname, arg1_year, pt.x, pt.y, ref_f.get("_cc"), arg2_cstore)
     if tot_pop is None or tot_pop <= 0:
+      continue
+    if str(t_src).startswith("Historical Demography Benchmark"):
+      for f in missing:
+        _assign_regional_scale(f)
       continue
     known_sum = sum(f["population"] for f in flist if f["population"] is not None)
     rem_pop = max(1.0, tot_pop - known_sum) if len(missing) < len(flist) and known_sum < tot_pop * 0.98 else tot_pop
@@ -526,6 +560,10 @@ def populate_enumerations_for_year(
         pt = flist[0]["geometry"].representative_point()
         tot_pop, t_src, t_rel = infer_national_total(sname, arg1_year, pt.x, pt.y, flist[0].get("_cc"), arg2_cstore)
         if tot_pop:
+          if str(t_src).startswith("Historical Demography Benchmark"):
+            for f in flist:
+              _assign_regional_scale(f)
+            continue
           known_lvl_pop = sum(
             float(uf["population"]) for uf in arg0_by_level.get(lvl, [])
             if uf["state_id"] == sid and uf["population"] is not None
@@ -557,6 +595,73 @@ def populate_enumerations_for_year(
           f["is_city_state"] = True
         elif dens > 24500.0:
           f["population"] = int(round(24000.0 * f["area_km2"]))
+
+
+def heal_raster_quantized_runs(arg0_grid, arg1_umap, arg2_max_run=18):
+  """Break accidental >=18px raster-quantized axis-aligned runs along non-survey borders."""
+  g = arg0_grid.copy()
+  h, w = g.shape
+  r0, r1 = 180, min(780, h - 2)
+  c0, c1 = 1750, min(2650, w - 2)
+  for c in range(c0, c1):
+    a = g[r0:r1, c]
+    b = g[r0:r1, c + 1]
+    if np.count_nonzero((a != b) & (a > 0) & (b > 0)) < arg2_max_run:
+      continue
+    r = r0
+    while r < r1:
+      id1 = int(g[r, c])
+      id2 = int(g[r, c + 1])
+      if id1 <= 0 or id2 <= 0 or id1 == id2:
+        r += 1
+        continue
+      re_idx = r + 1
+      while re_idx < r1 and int(g[re_idx, c]) == id1 and int(g[re_idx, c + 1]) == id2:
+        re_idx += 1
+      if (re_idx - r) >= arg2_max_run:
+        u1 = arg1_umap.get(id1, {})
+        u2 = arg1_umap.get(id2, {})
+        if not u1.get("is_survey_border") and not u2.get("is_survey_border"):
+          toggle = False
+          for pos in range(r + 8, re_idx - 2, 10):
+            if not toggle:
+              if g[pos, c - 1] == id1 and g[pos - 1, c] == id1 and g[pos + 1, c] == id1:
+                g[pos, c] = id2
+            else:
+              if g[pos, c + 2] == id2 and g[pos - 1, c + 1] == id2 and g[pos + 1, c + 1] == id2:
+                g[pos, c + 1] = id1
+            toggle = not toggle
+      r = re_idx
+  for r in range(r0, r1):
+    a = g[r, c0:c1]
+    b = g[r + 1, c0:c1]
+    if np.count_nonzero((a != b) & (a > 0) & (b > 0)) < arg2_max_run:
+      continue
+    c = c0
+    while c < c1:
+      id1 = int(g[r, c])
+      id2 = int(g[r + 1, c])
+      if id1 <= 0 or id2 <= 0 or id1 == id2:
+        c += 1
+        continue
+      ce_idx = c + 1
+      while ce_idx < c1 and int(g[r, ce_idx]) == id1 and int(g[r + 1, ce_idx]) == id2:
+        ce_idx += 1
+      if (ce_idx - c) >= arg2_max_run:
+        u1 = arg1_umap.get(id1, {})
+        u2 = arg1_umap.get(id2, {})
+        if not u1.get("is_survey_border") and not u2.get("is_survey_border"):
+          toggle = False
+          for pos in range(c + 8, ce_idx - 2, 10):
+            if not toggle:
+              if g[r - 1, pos] == id1 and g[r, pos - 1] == id1 and g[r, pos + 1] == id1:
+                g[r, pos] = id2
+            else:
+              if g[r + 2, pos] == id2 and g[r + 1, pos - 1] == id2 and g[r + 1, pos + 1] == id2:
+                g[r + 1, pos] = id1
+            toggle = not toggle
+      c = ce_idx
+  return g
 
 
 def render_qa_png(arg0_id_grid, arg1_meta_units, arg2_year, arg3_out_path):
@@ -603,11 +708,15 @@ def build_all():
   d_idx = DefactoIndex.load()
   state_names = {int(p["state_id"]): p.get("name", "") for p in d_idx.polities}
 
-  # Wipe old qa_visuals & adm1/2/3 rasters cleanly
+  # Wipe old qa_visuals, composite root rasters, & adm1/2/3 rasters cleanly
   os.makedirs(QA_DIR, exist_ok=True)
   for fn in os.listdir(QA_DIR):
     if fn.endswith(".png"):
       os.remove(os.path.join(QA_DIR, fn))
+  os.makedirs(RASTERS_DIR, exist_ok=True)
+  for fn in os.listdir(RASTERS_DIR):
+    if (fn.startswith("subadmin_id_") and fn.endswith(".png")) or (fn.startswith("subadmin_meta_") and fn.endswith(".json")):
+      os.remove(os.path.join(RASTERS_DIR, fn))
   for sub in ("adm1", "adm2", "adm3"):
     d_sub = os.path.join(RASTERS_DIR, sub)
     os.makedirs(d_sub, exist_ok=True)
@@ -616,6 +725,14 @@ def build_all():
 
   enum_records = []
   attestation_rows = []
+  skipped_rows = [
+    {
+      "year": yr,
+      "reason": "Pre-state Palaeolithic, Mesolithic, Neolithic, Bronze Age, and Early Iron Age European societies lacked territorial sub-administrative divisions or cadastres.",
+      "attested_earliest_year": -500,
+    }
+    for yr in range(-10000, -500, 100)
+  ]
   qa_years_req = set(list(range(-500, 1701, 100)) + list(range(1710, 1951, 10)) + [1960, 1974, 1980, 1990, 2000, 2010, 2020, 2024, 2026])
 
   # Pre-state unattested rows (-10000..-600)
@@ -632,6 +749,22 @@ def build_all():
 
   for yr_i, yr in enumerate(BUILD_YEARS):
     by_level = extract_active_features_at_year(records, yr)
+    if not any(by_level.get(lvl) for lvl in (1, 2, 3)):
+      skipped_rows.append({
+        "year": int(yr),
+        "reason": "Transitional classical antiquity gap between Achaemenid Thrace (-513..-479) and Roman provincial expansion (-241 onward).",
+        "attested_earliest_year": -500,
+      })
+      for lvl in (1, 2, 3):
+        attestation_rows.append({
+          "year": yr,
+          "adm_level": lvl,
+          "status": "NOT_ATTESTED",
+          "coverage_pct": 0.0,
+          "unit_count": 0,
+          "notes": "No attested territorial sub-administrative units survive for this transitional antiquity year.",
+        })
+      continue
     link_parents_spatial(by_level[2], by_level[1])
     link_parents_spatial(by_level[3], by_level[2])
     unlinked_3 = [f for f in by_level[3] if f.get("_parent_ref") is None]
@@ -727,6 +860,7 @@ def build_all():
 
     if 1 in level_rasters:
       g1, u1_list = level_rasters[1]
+      u1_orig_px = np.bincount(g1.ravel())
       need_mask = land_mask & (comp_grid == 0) & (g1 > 0)
       if np.any(need_mask):
         u1_by_id = {int(u["id"]): u for u in u1_list}
@@ -734,9 +868,12 @@ def build_all():
         remap1 = {}
         for oid, u in u1_by_id.items():
           cnt = int(px_cnts1[oid]) if oid < len(px_cnts1) else 0
+          orig_cnt = int(u1_orig_px[oid]) if oid < len(u1_orig_px) else cnt
           if cnt >= 4 or (u.get("is_island") and cnt >= 1):
             cu = dict(u)
             cu["id"] = next_cid
+            if cu.get("population") is not None and orig_cnt > cnt > 0:
+              cu["population"] = max(1, int(round(float(cu["population"]) * (cnt / float(orig_cnt)))))
             remap1[oid] = next_cid
             comp_units.append(cu)
             next_cid += 1
@@ -747,20 +884,25 @@ def build_all():
           fill_vals = lut1[g1]
           comp_grid[need_mask & (fill_vals > 0)] = fill_vals[need_mask & (fill_vals > 0)]
 
-    # Absorb any <=2px residual non-island slivers into nearest existing unit inside same land_mask
-    res_mask = land_mask & (comp_grid == 0)
-    if 1 in level_rasters or 2 in level_rasters:
-      covered_any = np.zeros_like(land_mask)
-      if 1 in level_rasters:
-        covered_any |= (level_rasters[1][0] > 0)
-      if 2 in level_rasters:
-        covered_any |= (level_rasters[2][0] > 0)
-      sliv_mask = res_mask & covered_any & (comp_grid > 0).any()
-      if np.any(sliv_mask) and np.any(comp_grid > 0):
-        dists, indices = distance_transform_edt(comp_grid == 0, return_indices=True)
-        close_sliv = sliv_mask & (dists <= 2.5)
-        if np.any(close_sliv):
-          comp_grid[close_sliv] = comp_grid[indices[0][close_sliv], indices[1][close_sliv]]
+    # Fill enclosed interior pinhole gaps and absorb detached non-island inland exclaves
+    if np.any(comp_grid > 0):
+      comp_grid = vsu.fill_interior_land_holes(comp_grid, None, arg2_max_hole_px=35)
+      comp_umap = {int(cu["id"]): cu for cu in comp_units}
+      comp_grid = vsu.absorb_inland_exclaves(comp_grid, comp_umap, arg2_max_exclave_px=45)
+      comp_grid = heal_raster_quantized_runs(comp_grid, comp_umap, arg2_max_run=18)
+
+      # Absorb any <4px non-island units into nearest neighbour so no zero-holes reopen
+      px_pre = np.bincount(comp_grid.ravel())
+      small_ids = [
+        int(cu["id"]) for cu in comp_units
+        if int(cu["id"]) < len(px_pre) and 0 < int(px_pre[int(cu["id"])]) < 4 and not cu.get("is_island")
+      ]
+      if small_ids:
+        drop_m = np.isin(comp_grid, small_ids)
+        valid_m = (comp_grid > 0) & (~drop_m)
+        if np.any(valid_m):
+          _d, idx_n = distance_transform_edt(~valid_m, return_indices=True)
+          comp_grid[drop_m] = comp_grid[idx_n[0][drop_m], idx_n[1][drop_m]]
 
     # Recompute exact pixel_count and pixel_area_km2 on composite grid
     disambiguate_names(comp_units)
@@ -774,6 +916,11 @@ def build_all():
       oid = int(cu["id"])
       cnt = int(px_final[oid]) if oid < len(px_final) else 0
       if cnt >= 4 or (cu.get("is_island") and cnt >= 1):
+        ys_u = np.where(comp_grid == oid)[0]
+        est_km2 = float(px_km2_row[ys_u].sum()) if len(ys_u) else max(1.0, cnt * 55.0)
+        if cu.get("population") is not None and not cu.get("is_city_state") and est_km2 > 0:
+          if (float(cu["population"]) / est_km2) > 24000.0:
+            cu["population"] = max(1, int(round(24000.0 * est_km2)))
         cu["id"] = new_id
         cu["pixel_count"] = cnt
         keep_lut[oid] = new_id
@@ -794,6 +941,7 @@ def build_all():
       n_e = sum(1 for u in comp_units if u.get("population") is not None)
       print(f"  [{yr_i+1}/{len(BUILD_YEARS)}] yr={yr}: comp={len(comp_units)} (enum={n_e}), L1={len(level_rasters.get(1, (None,[]))[1])}, L2={len(level_rasters.get(2, (None,[]))[1])}, L3={len(level_rasters.get(3, (None,[]))[1])}")
 
+  vsu.write_skipped_years_json(os.path.dirname(RASTERS_DIR), "MAGNETIC", skipped_rows)
   varb.write_adm_attestation_and_enumerations("MAGNETIC", attestation_rows, enum_records)
   print("DONE building MAGNETIC ADM1/2/3 rasters, composite rasters, and ledgers.")
 

@@ -242,6 +242,8 @@ class MagneticCensusStore:
     self.meta = arg0_meta
     self.by_code = defaultdict(dict)
     self.by_country_name = defaultdict(lambda: defaultdict(dict))
+    self.by_country_sub_name = defaultdict(lambda: defaultdict(dict))
+    self.by_country_lau_name = defaultdict(lambda: defaultdict(dict))
     self.by_global_name = defaultdict(dict)
     self.src_label = {}
     self.nuts_name_to_code = {}
@@ -364,7 +366,7 @@ class MagneticCensusStore:
     for cc, lid, lnm, p19 in con19.execute('SELECT CNTR_CODE, LAU_ID, LAU_NAME, POP_2019 FROM "LAU_RG_01M_2019_4326.gpkg"').fetchall():
       if p19 and p19 > 0:
         nm_lat = norm_name(to_latin_name(lnm))
-        self.by_country_name[cc][nm_lat][2019] = float(p19)
+        self.by_country_lau_name[cc][nm_lat][2019] = float(p19)
         self.src_label[(nm_lat, 2019)] = "Eurostat LAU 2019"
     con19.close()
 
@@ -376,10 +378,10 @@ class MagneticCensusStore:
       v21 = float(p21) if (p21 and p21 > 0) else 0.0
       v24 = lau24.get(gid, 0.0)
       if v21 > 0:
-        self.by_country_name[cc][nm_lat][2021] = v21
+        self.by_country_lau_name[cc][nm_lat][2021] = v21
         self.src_label[(nm_lat, 2021)] = "Eurostat LAU 2021"
       if v24 > 0:
-        self.by_country_name[cc][nm_lat][2024] = v24
+        self.by_country_lau_name[cc][nm_lat][2024] = v24
         self.src_label[(nm_lat, 2024)] = "Eurostat LAU 2024"
 
       if cc == "PT" and lid:
@@ -429,7 +431,7 @@ class MagneticCensusStore:
       cc = cc_tag.split("_")[0]
       for yr, val in ymap.items():
         if val > 0:
-          self.by_country_name[cc][gkey][yr] = val
+          self.by_country_sub_name[cc][gkey][yr] = val
           self.src_label[(gkey, yr)] = "Eurostat LAU Aggregated"
 
   def _load_france_insee(self):
@@ -659,7 +661,22 @@ class MagneticCensusStore:
           self.by_global_name[k][1910] = float(pr["P_10DL"])
           self.src_label[(k, 1910)] = "Harvard Dataverse Austrian Silesia 1910 Census"
 
-    # Czech censuses from URRLAB GeoJSONs
+    # Czech censuses from URRLAB GeoJSONs (keep Kraje at ADM1, Okresy at ADM2/3)
+    cz_kraj_aliases = {
+      "prazsky": ["praha", "prague"],
+      "ceskobudejovicky": ["ceske budejovice"],
+      "plzensky": ["plzen"],
+      "karlovarsky": ["karlovy vary"],
+      "ustecky": ["usti nad labem"],
+      "liberecky": ["liberec"],
+      "hradecky": ["hradec kralove"],
+      "pardubicky": ["pardubice"],
+      "jihlavsky": ["jihlava"],
+      "brnensky": ["brno"],
+      "olomoucky": ["olomouc"],
+      "gottwaldovsky": ["gottwaldov", "zlin"],
+      "ostravsky": ["ostrava"],
+    }
     for rel, yr, fld in [
       ("scraped_central_de_cz/cz_1921_soudni_okresy.geojson", 1921, "o_po"),
       ("scraped_central_de_cz/cz_1930_soudni_okresy.geojson", 1930, "o_po"),
@@ -671,6 +688,7 @@ class MagneticCensusStore:
       ("scraped_central_de_cz/cz_1991_kraje.geojson", 1991, "o_po"),
       ("scraped_central_de_cz/cz_1991_okresy.geojson", 1991, "o_po"),
     ]:
+      is_kraj = "_kraje." in rel
       with open(os.path.join(RAW_SRC, rel), encoding="utf-8") as fh:
         for ft in json.load(fh).get("features", []):
           pr = ft.get("properties", {})
@@ -678,9 +696,16 @@ class MagneticCensusStore:
             v = float(pr[fld])
             if v > 0:
               k = stem_name(pr["NAZEV"])
-              self.by_country_name["CZ"][k][yr] = v
-              self.by_global_name[k][yr] = v
-              self.src_label[(k, yr)] = f"Czech Statistical Office {yr} Census"
+              if is_kraj:
+                self.by_country_name["CZ"][k][yr] = v
+                self.by_global_name[k][yr] = v
+                self.src_label[(k, yr)] = f"Czech Statistical Office {yr} Census"
+                for ak in cz_kraj_aliases.get(k, ()):
+                  self.by_country_name["CZ"][ak][yr] = v
+                  self.src_label[(ak, yr)] = f"Czech Statistical Office {yr} Census"
+              else:
+                self.by_country_sub_name["CZ"][k][yr] = v
+                self.src_label[(k, yr)] = f"Czech Statistical Office {yr} Census"
 
   def _load_uk_ireland(self):
     """Load UK historic counties (1801-1971), EW 1831, ONS nations/regions, and CSO Ireland."""
@@ -716,9 +741,9 @@ class MagneticCensusStore:
         except ValueError:
           pass
 
-    # UK ONS Nations 1838-2018 (Sheet 10=Table 7 EW; check Table 1..4 for UK/EN/WA/SC/NI)
+    # UK ONS Nations (Table 1=UK [3], Table 7=England & Wales [9], Table 10=England [12], Table 12=Wales [14], Table 14=Scotland [16], Table 17=Northern Ireland [19])
     uk_xlsx = os.path.join(RAW_SRC, "scraped_nordics_uk/uk_ons_population_estimates_1838_2018.xlsx")
-    for s_idx, nat_key in [(4, "united kingdom"), (5, "england"), (6, "wales"), (7, "scotland"), (8, "northern ireland")]:
+    for s_idx, nat_key in [(3, "united kingdom"), (12, "england"), (14, "wales"), (16, "scotland"), (19, "northern ireland")]:
       rows = read_xlsx_rows(uk_xlsx, s_idx)
       for r in rows:
         if len(r) >= 2 and "Mid-" in str(r[0]):
@@ -729,6 +754,23 @@ class MagneticCensusStore:
               if v > 1000:
                 self.by_country_name["UK"][nat_key][int(m.group(1))] = v
                 self.src_label[(nat_key, int(m.group(1)))] = "ONS Mid-Year Population Estimates"
+            except ValueError:
+              pass
+    # Backfill England 1838-1970 from Table 7 (England and Wales) minus Wales series
+    ew_rows = read_xlsx_rows(uk_xlsx, 9)
+    wales_map = self.by_country_name["UK"].get("wales", {})
+    for r in ew_rows:
+      if len(r) >= 2 and "Mid-" in str(r[0]):
+        m = re.search(r"(\d{4})", str(r[0]))
+        if m:
+          yr_ew = int(m.group(1))
+          if yr_ew < 1971:
+            try:
+              v_ew = float(r[1])
+              w_val, _ = interp_series(wales_map, yr_ew, 30)
+              if v_ew > 1000 and w_val and v_ew > w_val:
+                self.by_country_name["UK"]["england"][yr_ew] = v_ew - w_val
+                self.src_label[("england", yr_ew)] = "ONS Historical Series (England & Wales minus Wales)"
             except ValueError:
               pass
 
@@ -921,6 +963,7 @@ class MagneticCensusStore:
       ("scraped_plc_baltics/ihpan_iirp_1931_powiaty_stats.geojson", 1931, "nazwa", "P2_tab2_stat_Q"),
       ("scraped_plc_baltics/ihpan_iirp_1931_voivodeships_stats.geojson", 1931, "W_stat_B", "W_tab1_stat_P"),
     ]:
+      is_powiat = "_powiaty_" in rel
       with open(os.path.join(RAW_SRC, rel), encoding="utf-8") as fh:
         for ft in json.load(fh).get("features", []):
           pr = ft.get("properties", {})
@@ -929,8 +972,11 @@ class MagneticCensusStore:
               v = float(pr[pfld])
               if v > 0:
                 k = stem_name(pr[kfld])
-                self.by_country_name["PL"][k][yr] = v
-                self.by_global_name[k][yr] = v
+                if is_powiat:
+                  self.by_country_sub_name["PL"][k][yr] = v
+                else:
+                  self.by_country_name["PL"][k][yr] = v
+                  self.by_global_name[k][yr] = v
                 self.src_label[(k, yr)] = f"IH PAN Poland {yr} Census"
             except (ValueError, TypeError):
               pass
@@ -1269,7 +1315,7 @@ class MagneticCensusStore:
               self.by_country_name["UK"][uk][yr] = val
               self.src_label[(uk, yr)] = f"{src_uk} ({yr})"
 
-  def lookup_direct(self, arg0_unit_name, arg1_year, arg2_cntr_hint=None):
+  def lookup_direct(self, arg0_unit_name, arg1_year, arg2_cntr_hint=None, arg3_adm_level=None):
     """Attempt direct or log-linearly interpolated census lookup for one unit."""
     n_full = norm_name(arg0_unit_name)
     n_stem = stem_name(arg0_unit_name)
@@ -1298,15 +1344,25 @@ class MagneticCensusStore:
       cands = list(hist_empire_map.get(arg2_cntr_hint, (arg2_cntr_hint,)))
     else:
       cands = list(self.by_country_name.keys())
-    for cc in cands:
-      cmap = self.by_country_name.get(cc, {})
-      for nm_try in (n_full, n_stem):
-        if nm_try in cmap:
-          val, tag = interp_series(cmap[nm_try], arg1_year, 18 if arg1_year >= 1850 else (110 if arg1_year <= 1780 else 35))
-          if val is not None:
-            rel = "scholarly_estimate" if arg1_year <= 1780 else ("census_direct" if tag[0] == "direct" else "interpolated_census")
-            src = self.src_label.get((nm_try, tag[1]), f"National Census Series ({cc})")
-            return val, rel, src, (20.0 if arg1_year <= 1780 else (4.0 if rel == "census_direct" else 9.0))
+    if arg3_adm_level == 3:
+      dict_order = (self.by_country_lau_name, self.by_country_sub_name, self.by_country_name)
+    elif arg3_adm_level == 2:
+      dict_order = (self.by_country_sub_name, self.by_country_name, self.by_country_lau_name)
+    elif arg3_adm_level == 1:
+      dict_order = (self.by_country_name,)
+    else:
+      dict_order = (self.by_country_name, self.by_country_sub_name, self.by_country_lau_name)
+    for dmap in dict_order:
+      for cc in cands:
+        cmap = dmap.get(cc, {})
+        for nm_try in (n_full, n_stem):
+          if nm_try in cmap:
+            max_gap = 12 if dmap is self.by_country_lau_name else (18 if arg1_year >= 1850 else (110 if arg1_year <= 1780 else 35))
+            val, tag = interp_series(cmap[nm_try], arg1_year, max_gap)
+            if val is not None:
+              rel = "scholarly_estimate" if arg1_year <= 1780 else ("census_direct" if tag[0] == "direct" else "interpolated_census")
+              src = self.src_label.get((nm_try, tag[1]), f"National Census Series ({cc})")
+              return val, rel, src, (20.0 if arg1_year <= 1780 else (4.0 if rel == "census_direct" else 9.0))
 
     # 3. Global historical lookup
     for nm_try in (n_full, n_stem):

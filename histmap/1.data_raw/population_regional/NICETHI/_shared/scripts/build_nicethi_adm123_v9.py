@@ -208,51 +208,51 @@ NICETHI_ATTESTATION_ROWS = [
   },
   {
     "year_start": 1,
-    "year_end": 99,
-    "adm1": "partially_attested",
+    "year_end": 999,
+    "adm1": "unattested",
     "adm2": "unattested",
     "adm3": "unattested",
-    "reason": "Isolated early Aksumite/D'mt and Garamantian/Meroitic border zones only partially touch NICETHI before 100 CE without sub-administrative partitions.",
+    "reason": "Pre-1000 CE horizons lack contiguous NICETHI shard polygons; Stage A HYDE/KK10 kriged substrata are preserved unscaled.",
   },
   {
-    "year_start": 100,
+    "year_start": 1000,
     "year_end": 1799,
     "adm1": "attested",
     "adm2": "unattested",
     "adm3": "unattested",
-    "reason": "Aksum, Zagwe/Solomonic Abyssinian provinces, Medri Bahri, Ifat/Adal, Alodia, Sennar/Funj, Wagadu/Ghana, Takrur, Sosso, Diarra, Mali, Songhai, Kanem-Bornu, Hausa States, Jolof, Kaabu, Oyo, Benin, Kongo, Luba-Lunda, Rozwi, Maravi, Mutapa, Kilwa, and Swahili city-states attested at ADM1 via Africa Research Files plates and OpenHistoricalMap; contiguous ADM2/ADM3 cadastres unmapped.",
+    "reason": "Aksum, Zagwe/Solomonic Abyssinian provinces, Medri Bahri, Ifat/Adal, Wagadu/Ghana, Takrur, Sosso, Diarra, Mali, Songhai, Kanem-Bornu, Hausa States, Jolof, Kaabu, Oyo, Benin, Kongo, Luba-Lunda, Rozwi, Maravi, Mutapa, Kilwa, and Swahili city-states attested at ADM1 via Africa Research Files plates and OpenHistoricalMap; contiguous ADM2/ADM3 cadastres unmapped.",
   },
   {
     "year_start": 1800,
-    "year_end": 1884,
+    "year_end": 1895,
     "adm1": "attested",
     "adm2": "partially_attested",
     "adm3": "unattested",
-    "reason": "Pre-colonial 19th-century states attested at ADM1 (west_africa_1850, abyssinia_1860, abyssinia_1880, south_africa_1830, senegal_1880, madagascar_merina_1885) plus regional ADM2 tiers across Sokoto Emirates, Abyssinian provinces, Merina Imerina/Betsileo, and Cape Colony districts; ADM3 unmapped.",
+    "reason": "Pre-colonial 19th-century states attested at ADM1 plus genuine archival L2 provincial plates across Sokoto Emirates, West Africa (1850-1884), Abyssinia (1860-1880), and South Africa (1885-1894); ADM3 unmapped.",
   },
   {
-    "year_start": 1885,
-    "year_end": 1945,
-    "adm1": "attested",
-    "adm2": "attested",
-    "adm3": "unattested",
-    "reason": "Colonial partitions (AOF, AEF, Belgian Congo, British Nigeria/Gold Coast/East/Central/Southern Africa, German Kamerun/DOA/SWA, Portuguese Angola/Mozambique/Guinea, Italian Eritrea/Somalia/AOI, Ethiopia) attested at ADM1 plus aggregated multi-district cercles/divisions/provinces at ADM2 (zero modern 2025 borders pre-1945); rural cantons/ADM3 lack contiguous pre-1945 GIS.",
-  },
-  {
-    "year_start": 1946,
+    "year_start": 1896,
     "year_end": 1959,
     "adm1": "attested",
-    "adm2": "attested",
+    "adm2": "unattested",
     "adm3": "unattested",
-    "reason": "Late colonial territories, provinces, Belgian Congo/Angola/Mozambique/Rhodesia/British East Africa/AOF/AEF/South Africa units attested at ADM1 & ADM2 with colonial census tabulations and Mitchell A1/A3/A5 reconciliations; post-independence ADM3 tiers not yet instituted.",
+    "reason": "Colonial partitions and late-colonial provinces (AOF, AEF, Belgian Congo, British Nigeria/Gold Coast/East/Central/Southern Africa, German Kamerun/DOA/SWA, Portuguese Angola/Mozambique/Guinea, Italian Eritrea/Somalia/AOI, Ethiopia) attested at ADM1; colonial ADM2 lacking archival cadastres preserved unattested cleanly.",
   },
   {
     "year_start": 1960,
+    "year_end": 1994,
+    "adm1": "attested",
+    "adm2": "attested",
+    "adm3": "unattested",
+    "reason": "Post-independence Sub-Saharan Africa ADM1 and ADM2 attested across 49 countries; contemporary ADM3 datasets post-date 1994.",
+  },
+  {
+    "year_start": 1995,
     "year_end": 2026,
     "adm1": "attested",
     "adm2": "attested",
     "adm3": "partially_attested",
-    "reason": "Complete post-independence Sub-Saharan Africa ADM1 (~630 units) and ADM2 (~4,500+ districts/cercles/LGAs) across 49 countries paired with 28 attested post-independence ADM3 datasets (19,500+ communes, sous-préfectures, arrondissements, woredas, wards, sub-counties, chiefdoms, payams, umurenge, collines, comarcas/comunas, local municipalities) phased in strictly at national inception dates (1960-2011).",
+    "reason": "Full post-independence Sub-Saharan Africa ADM1 (~630 units) and ADM2 (~4,500+ units) across 49 countries paired with 28 contemporary census ADM3 datasets phased in cleanly from 1995 to 2013 (waterbodies stripped).",
   },
 ]
 
@@ -309,6 +309,12 @@ def _load_all_enumeration_tables():
         if not src_first:
           src_first = src
         lvl_tag = str(r.get("admin_level") or "ADM1").upper()
+        r_notes = str(r.get("notes") or "")
+        if lvl_tag == "ADM2" and re.search(r"status=(?:Federal Democratic Republic|United Republic|Republic|Kingdom|Commonwealth)\b", r_notes, re.I):
+          pol_sum_all[pol][cy] = (pop_f, src, "census_direct", "direct_primary_tabulation", "ADM0")
+          continue
+        if pol == "CMR" and lvl_tag == "ADM1" and "status=Department" in r_notes:
+          lvl_tag = "ADM2"
         n1 = _norm_key(unm)
         n2 = _strip_prefix_suffix(unm)
         is_l1_tag = lvl_tag in ("ADM1", "TERRITORY", "COLONY_AGG", "BANTUSTAN", "ADM1_MACRO", "ADM1_PRE2011", "ADM0_TERRITORY", "COLONY_ISLAND", "ISLAND", "ADM0_CENSUS", "KINGDOM_EST", "COMMUNE", "COLONY_REGION", "ADM1_AGG")
@@ -386,10 +392,24 @@ def _load_all_enumeration_tables():
     for ckey, row in a5.items():
       if not isinstance(row, dict):
         continue
+      if ckey == "zanzibar":
+        continue
       for rk, rv in row.items():
-        m = re.match(r"^population_estimates_(\d{4})$", rk)
+        if rk.startswith("zanzibar_"):
+          continue
+        m = re.match(r"^(?:population_estimates|tanganyika|of_congo)_(\d{4})$", rk)
         if m and rv is not None:
           cy = int(m.group(1))
+          if ckey == "guinea" and cy in (1910, 1921) and float(rv) > 4000.0:
+            continue
+          if ckey == "cameroon" and cy == 1949 and float(rv) < 1000.0:
+            continue
+          if ckey == "rwanda" and cy <= 1949:
+            continue
+          if ckey == "nigeria" and cy <= 1920:
+            continue
+          if ckey == "zimbabwe" and cy in (1931, 1933) and float(rv) < 500.0:
+            continue
           mitchell_series[ckey].setdefault(cy, (float(rv) * 1000.0, "Mitchell, International Historical Statistics: Africa, Asia & Oceania, Table A5", "scholarly_estimate", "official_historical_estimate", "ADM0"))
 
   # Add Africa Research Files extracted regional benchmarks (Zimbabwe 1600-1922, Ghana 1871-1960, Cape Khoikhoi)
@@ -539,17 +559,10 @@ def _lookup_unit_enum(arg0_name, arg1_uid, arg2_year, arg3_tables, arg4_country_
         if res:
           return res
 
-  # 2. Extract ISO from uid (`NI_ETH_A1_...`, `NI_BEN_3_...`, `AGO_1950_01`, `AOF_MLI_1950`)
-  parts = uid.split("_")
-  iso = None
-  if parts[0] == "NI" and len(parts) >= 2 and len(parts[1]) == 3 and parts[1].isalpha():
-    iso = parts[1].upper()
-  elif len(parts[0]) == 3 and parts[0].isalpha() and parts[0].upper() in ISO_COUNTRY_NAMES:
-    iso = parts[0].upper()
-  elif parts[0] == "AOF" and len(parts) >= 2:
-    iso = parts[1].upper()
-  elif parts[0] == "AEF" and len(parts) >= 2:
-    iso = parts[1].upper()
+  # 2. Extract ISO via modular resolver (`NI_C1900_*`, `NI_COL_*`, `NI_OHM_*`, `NI_<ISO>_*`)
+  import nicethi_adm_enum_reconcile as rec  # noqa: E402
+
+  iso = rec.resolve_uid_iso(uid, nm)
 
   n1 = _norm_key(nm)
   n2 = _strip_prefix_suffix(nm)
@@ -809,7 +822,6 @@ def main():
   land_mask = (dom_m & land_m) if (dom_m is not None and land_m is not None) else land_m
 
   tables = _load_all_enumeration_tables()
-  _enrich_composite_rasters(tables)
 
   entities = _load_shard_entities()
   all_hyde_years = [int(y) for y in vsu.get_canonical_hyde_years() if int(y) >= 100]
@@ -844,9 +856,9 @@ def main():
       feats = by_lvl[lvl]
       if not feats:
         continue
-      if lvl == 2 and yr < 1800:
+      if lvl == 2 and (yr < 1800 or (1896 <= yr < 1960)):
         continue
-      if lvl == 3 and yr < 1960:
+      if lvl == 3 and yr < 1995:
         continue
 
       _enrich_feature_populations(feats, yr, tables)
@@ -857,6 +869,22 @@ def main():
       os.makedirs(out_dir, exist_ok=True)
       png_path = os.path.join(out_dir, f"subadmin_adm{lvl}_id_{yr}.png")
       meta_path = os.path.join(out_dir, f"subadmin_adm{lvl}_meta_{yr}.json")
+
+      if sig not in grid_cache and os.environ.get("VISCOUNT_REUSE_LVL23") == "1" and lvl in (2, 3) and os.path.exists(png_path) and os.path.exists(meta_path):
+        try:
+          with open(meta_path, "r", encoding="utf-8") as mf_old:
+            meta_old = json.load(mf_old)
+          old_ids = {str(u.get("entity_uid") or u["code"]): int(u["id"]) for u in meta_old.get("units", [])}
+          feat_uids = {str(ft["entity_uid"]) for ft in feats}
+          if old_ids and set(old_ids.keys()) == feat_uids:
+            from PIL import Image
+            rgba = np.array(Image.open(png_path).convert("RGBA"))
+            fg = rgba[:, :, 3] > 0
+            ig = (rgba[:, :, 0].astype(np.int32) << 16) | (rgba[:, :, 1].astype(np.int32) << 8) | rgba[:, :, 2].astype(np.int32)
+            ig[~fg] = 0
+            grid_cache[sig] = (ig, old_ids)
+        except Exception:
+          pass
 
       if sig in grid_cache:
         cached_grid, cached_ids = grid_cache[sig]
@@ -878,7 +906,7 @@ def main():
         )
       else:
         meta_out = rbuilder.build_level_raster_from_features(
-          "NICETHI", yr, lvl, feats, land_mask
+          "NICETHI", yr, lvl, feats, land_mask, arg7_render_qa=False
         )
         if meta_out is not None:
           from PIL import Image
@@ -917,13 +945,16 @@ def main():
     if yr in (100, 1500, 1800, 1900, 1930, 1950, 1975, 2000, 2024, 2026):
       print(f"  [yr={yr}] L1={len(by_lvl[1])} L2={len(by_lvl[2])} L3={len(by_lvl[3])} elapsed={time.time()-t0_wall:.1f}s", flush=True)
 
-  att_path, enum_path = rbuilder.write_adm_attestation_and_enumerations(
-    "NICETHI", NICETHI_ATTESTATION_ROWS, all_enum_records
-  )
-  print(f"[build_nicethi_adm123_v9] Done in {time.time()-t0_wall:.1f}s: rasters L1={level_counts[1]} L2={level_counts[2]} L3={level_counts[3]}, enums={len(all_enum_records)}", flush=True)
-  print(f"  -> {att_path}", flush=True)
-  print(f"  -> {enum_path}", flush=True)
+  import nicethi_adm_enum_reconcile as rec  # noqa: E402
+
+  rec.run_reconcile()
+  print(f"[build_nicethi_adm123_v9] Done in {time.time()-t0_wall:.1f}s: rasters L1={level_counts[1]} L2={level_counts[2]} L3={level_counts[3]}", flush=True)
 
 
 if __name__ == "__main__":
-  main()
+  if "--re-enrich-only" in sys.argv:
+    import nicethi_adm_enum_reconcile as rec  # noqa: E402
+
+    rec.run_reconcile()
+  else:
+    main()

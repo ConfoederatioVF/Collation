@@ -44,31 +44,39 @@ NICETHI_ATTESTATION_ROWS = [
     "adm1": "attested",
     "adm2": "unattested",
     "adm3": "unattested",
-    "reason": "Wagadu/Ghana, Takrur, Sosso, Diarra, Mali, Songhai, Kanem-Bornu, Hausa States, Jolof, Kaabu, Oyo, Benin, Kongo, Luba-Lunda, Rozwi, Maravi, Mutapa, Kilwa, Swahili city-states, Aksum/Zagwe/Solomonic Abyssinian provinces, Medri Bahri, Ifat/Adal, and Sennar/Funj attested at ADM1 via Africa Research Files plates and OpenHistoricalMap; contiguous ADM2/ADM3 cadastres unmapped.",
+    "reason": "Wagadu/Ghana, Takrur, Sosso, Diarra, Mali, Songhai, Kanem-Bornu, Hausa States, Jolof, Kaabu, Oyo, Benin, Kongo, Luba-Lunda, Rozwi, Maravi, Mutapa, Kilwa, Swahili city-states, Aksum/Zagwe/Solomonic Abyssinian provinces, Medri Bahri, Ifat/Adal, and Gumuz/Funj marches attested at ADM1 via Africa Research Files plates and OpenHistoricalMap; contiguous ADM2/ADM3 cadastres unmapped.",
   },
   {
     "year_start": 1800,
-    "year_end": 1884,
+    "year_end": 1895,
     "adm1": "attested",
     "adm2": "partially_attested",
     "adm3": "unattested",
-    "reason": "Pre-Partition ADM1 polities (Sokoto Caliphate emirates, Toucouleur/Massina, Asante, Abeokuta/Ibadan, Abyssinia/Ethiopia, Zanzibar, Merina Madagascar, Cape/Natal/Boer Republics, Boer/colonial districts) attested at ADM1, with Sokoto/West Africa/Abyssinia emirate-district ADM2 partitions partially attested via ARF plates.",
+    "reason": "Pre-Partition ADM1 polities (Sokoto Caliphate emirates, Toucouleur/Massina, Asante, Abeokuta/Ibadan, Abyssinia/Ethiopia, Zanzibar, Merina Madagascar, Cape/Natal/Boer Republics) attested at ADM1, with genuine archival L2 provincial plates (Sokoto/West Africa 1850-1884, Abyssinia 1860-1880, South Africa 1885-1894) partially attested at ADM2 via local Africa Research Files plates.",
   },
   {
-    "year_start": 1885,
+    "year_start": 1896,
     "year_end": 1959,
     "adm1": "attested",
-    "adm2": "attested",
+    "adm2": "unattested",
     "adm3": "unattested",
-    "reason": "Colonial-era ADM1 colonies/provinces and ADM2 cercles, districts, concelhos, Native Authority divisions, and Abyssinian awrajas attested across AOF, AEF, Belgian Congo, British East/West/Central/Southern Africa, German/Italian territories, and Portuguese Angola/Mozambique/Guinea.",
+    "reason": "Colonial-era ADM1 territories, provinces, and regions (AOF, AEF, Belgian Congo, British East/West/Central/Southern Africa, German/Italian territories, Portuguese Angola/Mozambique/Guinea, Ethiopia) attested at ADM1 with colonial census tabulations; contiguous colonial ADM2 cadastres lacking archival plate polygons are preserved unattested cleanly rather than back-projecting or clustering modern grids.",
   },
   {
     "year_start": 1960,
+    "year_end": 1994,
+    "adm1": "attested",
+    "adm2": "attested",
+    "adm3": "unattested",
+    "reason": "Post-independence sovereign ADM1 provinces/regions/states and ADM2 districts/departements/counties/cercles attested across Sub-Saharan African polities via legislative lineages, geoBoundaries, GADM 4.1, and UN OCHA COD-AB; modern contemporary ADM3 datasets post-date 1994.",
+  },
+  {
+    "year_start": 1995,
     "year_end": 2026,
     "adm1": "attested",
     "adm2": "attested",
     "adm3": "partially_attested",
-    "reason": "Post-independence sovereign ADM1 provinces/regions/states and ADM2 districts/departements/counties/municipalities attested across all 49 Sub-Saharan African polities via legislative lineages, GADM 4.1, geoBoundaries, and UN OCHA COD-AB, with ADM3 communes/wards/sub-counties/woredas partially attested across 27+ countries.",
+    "reason": "Full post-independence ADM1 (~630 units) and ADM2 (~4,500+ units) across all 49 Sub-Saharan African polities paired with 28 contemporary census ADM3 datasets (woredas, communes, sous-prefectures, arrondissements, wards, sub-counties, chiefdoms, payams, collines, umurenge, postos, local municipalities) phased in cleanly from 1995 to 2013 with inland waterbodies excluded.",
   },
 ]
 
@@ -89,11 +97,13 @@ PREFIX_TO_ISO = {
   "UBG6780": "CAF", "UGA6813": "UGA", "UV19": "BFA", "UV47": "BFA", "WAD4821": "TCD",
   "WUK6796": "NGA", "ZMB6870": "ZMB", "ZMB6873": "ZMB", "ZWE6784": "ZWE",
   "ANG4591": "AGO", "BAR4901": "ZMB", "BRN3856": "TCD", "GEL5113": "SOM", "KAA4440": "GNB",
-  "KAZ5298": "COD", "MAH6652": "SDN", "MAR4161": "MWI", "MDB2871": "ERI", "MOR4785": "MLI",
+  "KAZ5298": "COD", "MAH6652": "SSD", "MAR4161": "MWI", "MDB2871": "ERI", "MOR4785": "MLI",
+  "MOZ4261_COL": "MOZ", "AGO4591_COL": "AGO", "AGO7373_COL": "AGO", "AGO7373": "AGO", "TGO6981": "TGO",
   "NRI2570": "NGA", "OMN2032": "TZA", "UUK4520": "NAM",
 }
 
 KW_TO_ISO = [
+  ("northern rhodesia", "ZMB"), ("southern rhodesia", "ZWE"), ("nyasaland", "MWI"),
   ("northern cameroons", "NGA"), ("southern cameroons", "CMR"), ("br_scam", "CMR"),
   ("thembuland", "ZAF"), ("transkei", "ZAF"), ("griqualand", "ZAF"), ("pondoland", "ZAF"),
   ("port st", "ZAF"), ("kaffraria", "ZAF"), ("cape province", "ZAF"), ("cape colony", "ZAF"),
@@ -120,6 +130,13 @@ KW_TO_ISO = [
   ("damagaram", "NER"), ("adar", "NER"), ("dinguiraye", "GIN"),
   ("wagadugu", "BFA"), ("yatenga", "BFA"), ("fada n'gurma", "BFA"),
   ("barotseland", "ZMB"), ("rift valley and masai", "KEN"),
+  ("it_som", "SOM"), ("somalia governorate", "SOM"),
+  ("ankole", "UGA"), ("nkore", "UGA"),
+  ("moyen-congo", "COG"), ("haut-oubangui", "CAF"),
+  ("kayes", "MLI"), ("bamako", "MLI"), ("segou", "MLI"), ("ségou", "MLI"),
+  ("timbuktu", "MLI"), ("first military", "MLI"),
+  ("second military", "BFA"), ("bobo-dioulasso", "BFA"),
+  ("third military", "NER"), ("zinder", "NER"),
 ]
 
 MITCHELL_KEYS = {
@@ -141,140 +158,86 @@ MITCHELL_KEYS = {
   "ZMB": ["zambia"], "ZWE": ["zimbabwe"],
 }
 
+VALID_ISOS = set(MITCHELL_KEYS.keys()) | {"ATF", "DJI", "ERI", "IOT", "MYT", "SSD", "SOL", "AOF", "AEF"}
+
 UNIT_ENUM_ALIASES = {
   "AGO": {
-    "cuando cubango": ["kuando kubango"],
-    "cuanza norte": ["kwanza norte"],
-    "cuanza sul": ["kwanza sul"],
+    "cuando cubango": ["kuando kubango"], "cuanza norte": ["kwanza norte"], "cuanza sul": ["kwanza sul"],
+    "quissama": ["quicama", "quiçama"],
   },
-  "BFA": {
-    "komonjdjari": ["komondjari"],
-    "oubritenga": ["oubritenga"],
-    "kadiogo": ["kadiogo"],
-  },
+  "BEN": {"atakora": ["atacora"], "kouffo": ["couffo"], "oueme": ["oueme"]},
+  "BFA": {"komonjdjari": ["komondjari"], "oubritenga": ["oubritenga"], "kadiogo": ["kadiogo"]},
   "CMR": {
     "east": ["est"], "far north": ["extreme nord"], "north": ["nord"],
-    "north west": ["nord ouest"], "south": ["sud"], "west": ["ouest"],
-    "centre cameroon": ["centre"], "littoral cameroon": ["littoral"],
+    "north west": ["nord ouest"], "south": ["sud"], "south west": ["sud ouest"],
+    "west": ["ouest"], "centre cameroon": ["centre"], "littoral cameroon": ["littoral"],
     "british southern cameroons": ["sud ouest", "nord ouest"],
   },
   "COD": {
-    "haut zaire": ["orientale", "haut congo"],
-    "shaba": ["katanga"],
-    "kivu": ["nord kivu", "sud kivu", "maniema"],
-    "bas congo": ["kongo central"],
+    "haut zaire": ["orientale", "haut congo"], "shaba": ["katanga"],
+    "kivu": ["nord kivu", "sud kivu", "maniema"], "bas congo": ["kongo central"],
     "bandundu": ["kwango", "kwilu", "mai ndombe"],
   },
   "ERI": {
     "northern red sea": ["semenawi keyih bahri", "northen red sea"],
     "northen red sea": ["northern red sea", "semenawi keyih bahri"],
-    "southern red sea": ["debubawi keyih bahri"],
-    "maekel": ["ma akel"],
+    "southern red sea": ["debubawi keyih bahri"], "maekel": ["ma akel"],
   },
   "ETH": {
-    "hareri": ["harari", "harar"],
-    "beneshangul gumu": ["benishangul gumuz", "benishangul gumz"],
+    "hareri": ["harari", "harar"], "beneshangul gumu": ["benishangul gumuz", "benishangul gumz"],
     "snnpr": ["southern nations nationalities and peoples", "southern nations"],
-    "begemder": ["gondar", "gonder"],
-    "gemu gofa": ["gamo gofa"],
-    "kaffa": ["kefa"],
-    "illubabor": ["ilubabor"],
-    "wollega": ["wellega"],
-    "wollo": ["welo"],
-    "shewa": ["shoa"],
-    "tigray": ["tigre"],
-    "awsa": ["afar"],
+    "begemder": ["gondar", "gonder"], "gemu gofa": ["gamo gofa"], "kaffa": ["kefa"],
+    "illubabor": ["ilubabor"], "wollega": ["wellega"], "wollo": ["welo"],
+    "shewa": ["shoa"], "tigray": ["tigre"], "awsa": ["afar"],
+    "teltele": ["teletele"], "mena": ["dolo mena"], "selamgo": ["selamago"],
+    "gnangatom": ["nyangatom"], "dugda dawa": ["dugida dawa"], "miyo": ["miyu"],
+    "welkait": ["welkayit"], "akaki kalit": ["akaki kaliti"], "kolfe keran": ["kolfe keraniyo"],
+    "nefas silk": ["nefas silk lafto"], "hawasa town": ["hawassa"], "dire dawa town": ["dire dawa"],
+    "oromia special zone": ["oromia"], "segen area peoples": ["segen peoples"],
+    "dirashe special woreda": ["derashe"], "dewa harewa": ["dawe harewa"],
   },
-  "GHA": {
-    "upper": ["upper east", "upper west"],
-    "brong ahafo": ["brong ahafo"],
-  },
-  "IOT": {
-    "chagos archipelago": ["british indian ocean"],
-  },
-  "MDG": {
-    "matsiatra ambony": ["haute matsiatra"],
-    "antsiranana": ["diego suarez"],
-    "mahajanga": ["majunga"],
-    "toamasina": ["tamatave"],
-    "toliana": ["toliara", "tulear"],
-  },
-  "MUS": {
-    "agalega": ["agalega islands"],
-  },
-  "MYT": {
-    "kani keli": ["kani keli"],
-  },
-  "NAM": {
-    "kavango": ["kavango east", "kavango west"],
-    "karas": ["karras"],
-    "caprivi": ["zambezi"],
-  },
+  "GHA": {"upper": ["upper east", "upper west"], "brong ahafo": ["brong ahafo"], "akyem mansa": ["akyemansa"]},
+  "IOT": {"chagos archipelago": ["british indian ocean"]},
+  "KEN": {"tharaka": ["tharaka nithi"], "elgeyo marakwet": ["elgeyo marakwet"]},
+  "MDG": {"matsiatra ambony": ["haute matsiatra"], "antsiranana": ["diego suarez"], "mahajanga": ["majunga"], "toamasina": ["tamatave"], "toliana": ["toliara", "tulear"]},
+  "MUS": {"agalega": ["agalega islands"]},
+  "MYT": {"kani keli": ["kani keli"]},
+  "NAM": {"kavango": ["kavango east", "kavango west"], "karas": ["karras"], "caprivi": ["zambezi"]},
   "NGA": {
-    "abuja federal capital": ["abuja capital", "federal capital", "abuja"],
-    "fct": ["abuja capital", "federal capital"],
-    "gongola": ["adamawa", "taraba"],
-    "bendel": ["edo", "delta"],
-    "benue plateau": ["benue", "plateau", "nasarawa"],
-    "east central": ["enugu", "anambra", "imo", "abia", "ebonyi"],
-    "north central": ["kaduna", "katsina"],
+    "abuja federal capital": ["abuja capital", "federal capital", "abuja"], "fct": ["abuja capital", "federal capital"],
+    "gongola": ["adamawa", "taraba"], "bendel": ["edo", "delta"], "benue plateau": ["benue", "plateau", "nasarawa"],
+    "east central": ["enugu", "anambra", "imo", "abia", "ebonyi"], "north central": ["kaduna", "katsina"],
     "north eastern": ["bauchi", "borno", "yobe", "gombe", "adamawa", "taraba"],
-    "north western": ["sokoto", "kebbi", "zamfara", "niger"],
-    "south eastern": ["cross river", "akwa ibom"],
-    "kwanar": ["kwara"],
+    "north western": ["sokoto", "kebbi", "zamfara", "niger"], "south eastern": ["cross river", "akwa ibom"], "kwanar": ["kwara"],
+    "emohua": ["emuoha"], "isiukwuato": ["isuikwuato"], "atigbo": ["atisbo"],
+    "zango kataf": ["zangon kataf"], "shagamu": ["sagamu"], "aiyedade": ["aiyedaade"],
+    "birni kudu": ["birnin kudu"], "wamako": ["wamakko"],
   },
-  "SLE": {
-    "western area": ["western"],
-    "western area urban": ["western urban", "freetown"],
-    "western area rural": ["western rural"],
-  },
-  "SOM": {
-    "lower juba": ["jubbada hoose"],
-    "middle juba": ["jubbada dhexe"],
-    "lower shebelle": ["shabeellaha hoose"],
-    "middle shebelle": ["shabeellaha dhexe"],
-  },
+  "RWA": {"city of kigali": ["kigali", "kigali city"], "eastern": ["est"], "northern": ["nord"], "southern": ["sud"], "western": ["ouest"]},
+  "SLE": {"western area": ["western"], "western area urban": ["western urban", "freetown"], "western area rural": ["western rural"]},
+  "SOM": {"lower juba": ["jubbada hoose"], "middle juba": ["jubbada dhexe"], "lower shebelle": ["shabeellaha hoose"], "middle shebelle": ["shabeellaha dhexe"]},
   "SYC": {
-    "bel ombre": ["belombre"],
-    "pointe la": ["pointe larue"],
-    "outer isla": ["outer islands"],
-    "la digue a": ["la digue and inner islands"],
-    "baie saint": ["baie sainte anne"],
-    "baie lazar": ["baie lazare"],
-    "anse royal": ["anse royale"],
-    "anse etoil": ["anse etoile"],
-    "anse aux p": ["anse aux pins"],
+    "bel ombre": ["belombre"], "pointe la": ["pointe larue"], "outer isla": ["outer islands"],
+    "la digue a": ["la digue and inner islands"], "baie saint": ["baie sainte anne"], "baie lazar": ["baie lazare"],
+    "anse royal": ["anse royale"], "anse etoil": ["anse etoile"], "anse aux p": ["anse aux pins"],
   },
   "TZA": {
-    "north pemba": ["kaskazini pemba"],
-    "south pemba": ["kusini pemba"],
-    "zanzibar urban west": ["mjini magharibi", "zanzibar urban west"],
-    "north unguja": ["kaskazini unguja"],
-    "south unguja": ["kusini unguja"],
+    "north pemba": ["kaskazini pemba"], "south pemba": ["kusini pemba"],
+    "zanzibar urban west": ["mjini magharibi", "zanzibar urban west"], "north unguja": ["kaskazini unguja"], "south unguja": ["kusini unguja"],
   },
   "ZAF": {
-    "northern transvaal": ["limpopo"],
-    "eastern transvaal": ["mpumalanga"],
-    "province of natal": ["natal"],
-    "natal": ["natal"],
-    "cape": ["cape", "cape of good hope"],
-    "orange free": ["orange free", "orange river"],
+    "northern transvaal": ["limpopo"], "eastern transvaal": ["mpumalanga"], "kwa zulu natal": ["kwazulu natal"],
+    "province of natal": ["natal"], "natal": ["natal"], "cape": ["cape", "cape of good hope"], "orange free": ["orange free", "orange river"],
   },
 }
 
 HISTORICAL_SYNTHETIC_MERGE_GROUPS = {
   "BEN": {
-    "atacora": ["atacora", "donga"],
-    "atlantique": ["atlantique", "littoral"],
-    "borgou": ["borgou", "alibori"],
-    "mono": ["mono", "couffo"],
-    "oueme": ["oueme", "plateau"],
-    "zou": ["zou", "collines"],
+    "atacora": ["atacora", "donga"], "atlantique": ["atlantique", "littoral"],
+    "borgou": ["borgou", "alibori"], "mono": ["mono", "couffo"],
+    "oueme": ["oueme", "plateau"], "zou": ["zou", "collines"],
   },
-  "CMR": {
-    "littoral and west cameroon": ["littoral", "ouest", "west"],
-    "coastal": ["littoral", "sud ouest"],
-  },
+  "CMR": {"littoral and west cameroon": ["littoral", "ouest", "west"], "coastal": ["littoral", "sud ouest"]},
   "ETH": {
     "shewa": ["north shewa", "east shewa", "west shewa", "southwest shewa", "addis ababa"],
     "harerghe": ["east harerghe", "west harerghe", "harari", "dire dawa"],
@@ -283,21 +246,12 @@ HISTORICAL_SYNTHETIC_MERGE_GROUPS = {
     "tigray": ["central tigray", "eastern tigray", "north western tigray", "southern tigray", "western tigray"],
   },
   "GHA": {
-    "upper": ["upper east", "upper west"],
-    "northern": ["northern", "savannah", "north east"],
-    "volta": ["volta", "oti"],
-    "western": ["western", "western north"],
-    "brong ahafo": ["bono", "bono east", "ahafo"],
+    "upper": ["upper east", "upper west"], "northern": ["northern", "savannah", "north east"],
+    "volta": ["volta", "oti"], "western": ["western", "western north"], "brong ahafo": ["bono", "bono east", "ahafo"],
   },
-  "KEN": {
-    "rift valley and masai": ["rift valley", "masai"],
-  },
-  "MLI": {
-    "gao": ["gao", "kidal", "menaka", "taoudenni"],
-  },
-  "NAM": {
-    "kavango": ["kavango east", "kavango west"],
-  },
+  "KEN": {"rift valley and masai": ["rift valley", "masai"]},
+  "MLI": {"gao": ["gao", "kidal", "menaka", "taoudenni"]},
+  "NAM": {"kavango": ["kavango east", "kavango west"]},
   "SDN": {
     "bahr el ghazal": ["northern bahr el ghazal", "western bahr el ghazal", "lakes", "warrap"],
     "equatoria": ["central equatoria", "eastern equatoria", "western equatoria"],
@@ -309,24 +263,31 @@ HISTORICAL_SYNTHETIC_MERGE_GROUPS = {
     "upper nile": ["jonglei", "unity", "upper nile"],
   },
   "SEN": {
-    "sine saloum": ["fatick", "kaolack", "kaffrine"],
-    "casamance": ["ziguinchor", "kolda", "sedhiou"],
-    "fleuve": ["saint louis", "matam"],
-    "senegal oriental": ["tambacounda", "kedougou"],
+    "sine saloum": ["fatick", "kaolack", "kaffrine"], "casamance": ["ziguinchor", "kolda", "sedhiou"],
+    "fleuve": ["saint louis", "matam"], "senegal oriental": ["tambacounda", "kedougou"],
   },
-  "ZMB": {
-    "barotse": ["western"],
-    "barotseland": ["western"],
+  "SLE": {
+    "north west": ["kambia", "karene", "port loko"],
+    "eastern": ["kailahun", "kenema", "kono"],
+    "southern": ["bo", "bonthe", "moyamba", "pujehun"],
+    "northern": ["bombali", "falaba", "koinadugu", "tonkolili"],
+    "western area": ["western area rural", "western area urban"],
+  },
+  "ZMB": {"barotse": ["western"], "barotseland": ["western"]},
+  "UGA": {
+    "central": ["buganda", "kampala"], "eastern": ["bugisu", "bukedi", "busoga", "sebei", "teso"],
+    "northern": ["acholi", "karamoja", "lango", "madi", "west nile"],
+    "western": ["ankole", "bunyoro", "kigezi", "rwenzori", "tooro"],
   },
 }
 
-ALLOW_L23_IN_L1_ISOS = {"BFA", "MYT", "SHN", "CPV", "STP", "SYC"}
+ALLOW_L23_IN_L1_ISOS = {"BFA", "KEN", "MYT", "SHN", "CPV", "STP", "SYC"}
 
 
 def _norm_key(arg0_text):
   """Normalises unit or territory names to lowercase ASCII tokens for matching."""
   s = unicodedata.normalize("NFKD", str(arg0_text or "")).encode("ascii", "ignore").decode("ascii")
-  s = s.lower().strip()
+  s = s.lower().strip().replace("'", "").replace("’", "")
   s = re.sub(r"\([^)]*\)", " ", s)
   s = re.sub(r"\b(province|provinces|region|regions|state|states|district|districts|territory|territories|colony|colonies|protectorate|department|departement|departments|municipality|municipalities|prefecture|prefectures|governorate|empire|kingdom|sultanate|republic|aof|aef|adm1|adm2|adm3|mandate|un trust|of|the|and|cercle|cercles)\b", " ", s)
   s = re.sub(r"[^a-z0-9]+", " ", s).strip()
@@ -337,7 +298,7 @@ def _strip_prefix_suffix(arg0_text):
   """Strips administrative prefixes and suffixes (Portuguese, French, English, local)."""
   s = _norm_key(arg0_text)
   s = re.sub(r"^(arrondissement d |arrondissement de |sous prefecture d |sous prefecture de |commune d |commune de |departement d |departement de |cidade da |cidade de |comuna de |distrito da |distrito de |distrito do |posto administrativo de |kata ya |kaominina |colline |umurenge wa |payam |traditional authority |residenza di )", "", s)
-  s = re.sub(r" (woreda|ward|clan|chiefdom|local municipality|sub county|town council|urban|rural)$", "", s)
+  s = re.sub(r" (woreda|ward|clan|chiefdom|local municipality|sub county|town council)$", "", s)
   return s.strip()
 
 
@@ -346,20 +307,18 @@ def resolve_uid_iso(arg0_uid, arg1_name=""):
   uid = str(arg0_uid or "")
   nm = str(arg1_name or "")
   parts = uid.split("_")
-  if parts[0] == "NI" and len(parts) >= 2 and len(parts[1]) == 3 and parts[1].isalpha() and parts[1] not in ("COL", "OHM"):
+  if parts[0] == "NI" and len(parts) >= 2 and parts[1].upper() in VALID_ISOS:
     return parts[1].upper()
-  if len(parts[0]) == 3 and parts[0].isalpha() and parts[0].upper() in MITCHELL_KEYS:
+  if len(parts[0]) == 3 and parts[0].upper() in VALID_ISOS:
     return parts[0].upper()
-  if len(parts[0]) == 3 and parts[0].isalpha() and parts[0].upper() in ("ATF", "DJI", "ERI", "IOT", "MYT", "SSD", "SOL", "AOF", "AEF"):
-    return parts[0].upper()
-  if parts[0] in ("AOF", "AEF") and len(parts) >= 2 and len(parts[1]) == 3:
+  if parts[0] in ("AOF", "AEF") and len(parts) >= 2 and parts[1].upper() in VALID_ISOS:
     return parts[1].upper()
-  if parts[0] == "NI" and len(parts) >= 3 and parts[2] in PREFIX_TO_ISO:
-    return PREFIX_TO_ISO[parts[2]]
   low = (nm + " " + uid).lower()
   for kw, iso in KW_TO_ISO:
     if kw in low:
       return iso
+  if parts[0] == "NI" and len(parts) >= 3 and parts[2] in PREFIX_TO_ISO:
+    return PREFIX_TO_ISO[parts[2]]
   if "SUD" in uid:
     return "SDN"
   return None
@@ -456,26 +415,61 @@ def load_all_enum_tables():
       if not str(yr_str).isdigit() or not isinstance(items, list):
         continue
       yr = int(yr_str)
-      adm1_sum = 0.0
+      adm1_sum_by_src = defaultdict(float)
+      seen_unit_src = set()
+      cp_nat_pop = None
+      cp_nat_src = None
       for rec in items:
         uname = rec.get("unit_name") or rec.get("unit") or ""
         pop = rec.get("population")
         if not uname or pop is None or float(pop) <= 0:
           continue
         src = rec.get("source") or f"Official census archive ({iso})"
+        notes = str(rec.get("notes") or "")
         alvl = str(rec.get("admin_level") or "ADM1").upper()
         n1 = _norm_key(uname)
         n2 = _strip_prefix_suffix(uname)
         nl = uname.lower().strip()
-        if alvl in ("ADM0", "ADM0_TERRITORY", "NATIONAL"):
+        # Skip wildly inflated Liberia 1947 pre-census estimate (2.66M vs 741k Mitchell)
+        if iso == "LBR" and yr == 1947 and "1947 estimates" in notes:
+          continue
+        # Detect national total rows tagged ADM2 in CityPopulation scrapes (e.g. 'Ethiopia Federal Democratic Republic')
+        if alvl == "ADM2" and re.search(r"status=(?:Federal Democratic Republic|United Republic|Republic|Kingdom|Commonwealth)\b", notes, re.I):
+          cp_nat_pop = float(pop)
+          cp_nat_src = src
           _add_series_point(pol_national[iso], yr, pop, src, "official_census", "census_adm0", "ADM0")
           continue
-        if alvl in ("ADM1", "ADM1_AGG"):
-          adm1_sum += float(pop)
+        if alvl in ("ADM0", "ADM0_TERRITORY", "NATIONAL", "COLONY_AGG", "KINGDOM_EST"):
+          _add_series_point(pol_national[iso], yr, pop, src, "official_census", "census_adm0", "ADM0")
+          if iso in ("IOT", "ATF", "SHN", "MYT"):
+            for cand in {nl, n1, n2, n1.replace(" ", "")}:
+              if cand:
+                _add_series_point(by_pol_l1[(iso, cand)], yr, pop, src, "official_census", "census_direct", alvl)
+          continue
+        # Route CMR 'status=Department' rows stored as ADM1 into ADM2 pool so they do not double-sum 10 Provinces
+        if iso == "CMR" and alvl == "ADM1" and "status=Department" in notes:
+          alvl = "ADM2"
+        if alvl in ("ADM1", "ADM1_AGG", "BANTUSTAN"):
+          if alvl == "ADM1":
+            st_tag = notes.split("status=")[-1].strip() if "status=" in notes else notes.strip()
+            sum_src = src
+            if (iso == "SLE" and yr in (1901, 1921)) or (iso == "NGA" and yr in (1911, 1921)):
+              sum_src = "__COLONY_PLUS_PROT__"
+              st_tag = "__COLONY_PLUS_PROT__"
+            if (sum_src, st_tag, nl) not in seen_unit_src:
+              seen_unit_src.add((sum_src, st_tag, nl))
+              if "CityPopulation" in src and st_tag in ("Region", "Chartered City", "City", "Province", "Capital District", "State", "Territory", "District"):
+                adm1_sum_by_src[(sum_src, "CP_TOP")] += float(pop)
+              else:
+                adm1_sum_by_src[(sum_src, st_tag)] += float(pop)
           dst = by_pol_l1
+          if alvl == "BANTUSTAN":
+            for cand in {nl, n1, n2, n1.replace(" ", "")}:
+              if cand:
+                _add_series_point(by_pol_l23[(iso, cand)], yr, pop, src, "official_census", "census_direct", alvl)
         else:
           dst = by_pol_l23
-        for cand in {nl, n1, n2}:
+        for cand in {nl, n1, n2, n1.replace(" ", "")}:
           if cand:
             _add_series_point(dst[(iso, cand)], yr, pop, src, "official_census", "census_direct", alvl)
         # Keep parenthetical alias if present e.g. 'Limpopo (Northern Transvaal)'
@@ -484,8 +478,16 @@ def load_all_enum_tables():
           p_norm = _norm_key(m_par.group(1))
           if p_norm:
             _add_series_point(dst[(iso, p_norm)], yr, pop, src, "official_census", "census_direct", alvl)
-      if adm1_sum > 0 and yr not in pol_national[iso]:
-        _add_series_point(pol_national[iso], yr, adm1_sum, f"Sum of enumerated ADM1 censuses ({iso})", "official_census", "adm1_census_sum", "ADM0")
+      if cp_nat_pop is not None:
+        _add_series_point(pol_national[iso], yr, cp_nat_pop, cp_nat_src or f"Official census ({iso})", "official_census", "census_adm0", "ADM0")
+      elif adm1_sum_by_src and yr not in pol_national[iso]:
+        cp_top = [v for (s, st), v in adm1_sum_by_src.items() if st == "CP_TOP"]
+        if cp_top:
+          best_sum = max(cp_top)
+        else:
+          stat_srcs = [v for (s, st), v in adm1_sum_by_src.items() if "statoids" in s.lower()]
+          best_sum = max(stat_srcs) if stat_srcs else max(adm1_sum_by_src.values())
+        _add_series_point(pol_national[iso], yr, best_sum, f"Sum of enumerated ADM1 censuses ({iso})", "official_census", "adm1_census_sum", "ADM0")
 
   # 1b. Merge Rural + Urban ADM2 units (e.g. ZWE Beitbridge Rural + Beitbridge Urban -> Beitbridge)
   rural_pairs = defaultdict(lambda: defaultdict(dict))
@@ -501,6 +503,84 @@ def load_all_enum_tables():
       tot = sum(v[0] for v in sides.values())
       s0 = next(iter(sides.values()))
       _add_series_point(by_pol_l23[(iso, base)], yr, tot, f"{s0[1]} (Rural+Urban merged)", s0[2], "rural_urban_merge", "ADM2")
+
+  # 1c. Populate ETH ADM3 orthographic variants & aggregate ETH ADM2 Zones bottom-up from constituent woredas
+  try:
+    import difflib
+    from shapely.geometry import shape as _shp
+    from shapely.strtree import STRtree as _STRtree
+    eth2_p = os.path.join(NICETHI_HGIS_DIR, "..", "_gis_cache", "scraped_hgis", "modern_admins", "geoboundaries", "ETH_ADM2.geojson")
+    eth3_p = os.path.join(NICETHI_HGIS_DIR, "..", "_gis_cache", "scraped_hgis", "modern_admins", "geoboundaries", "ETH_ADM3.geojson")
+    if os.path.exists(eth2_p) and os.path.exists(eth3_p):
+      e2_gj = json.load(open(eth2_p, "r", encoding="utf-8"))["features"]
+      e3_gj = json.load(open(eth3_p, "r", encoding="utf-8"))["features"]
+      cp_e_keys = sorted({k for (pi, k) in by_pol_l23.keys() if pi == "ETH" and k != "ethiopia"})
+      def _eth_canon(arg_s):
+        return re.sub(r"\b(sp woreda|special woreda|woreda|town|zuria|zuriya|city|ketema)\b", " ", _norm_key(arg_s)).strip()
+      cp_can_map = {_eth_canon(k): k for k in cp_e_keys if _eth_canon(k)}
+      woreda_alias = {}
+      for f3 in e3_gj:
+        wnm = str(f3["properties"].get("shapeName") or "")
+        n1 = _norm_key(wnm)
+        if not n1 or ("ETH", n1) in by_pol_l23:
+          continue
+        hit_k = None
+        for al_cand in UNIT_ENUM_ALIASES.get("ETH", {}).get(n1, []):
+          if ("ETH", al_cand) in by_pol_l23:
+            hit_k = al_cand
+            break
+        if not hit_k:
+          c1 = _eth_canon(wnm)
+          if c1 in cp_can_map:
+            hit_k = cp_can_map[c1]
+        if not hit_k:
+          m_dl = difflib.get_close_matches(n1, cp_e_keys, n=1, cutoff=0.84)
+          if m_dl:
+            hit_k = m_dl[0]
+        if hit_k:
+          woreda_alias[n1] = hit_k
+          for yr_w, tpl_w in by_pol_l23[("ETH", hit_k)].items():
+            _add_series_point(by_pol_l23[("ETH", n1)], yr_w, tpl_w[0], tpl_w[1], tpl_w[2], tpl_w[3], tpl_w[4])
+      # Aggregate 2007 and 2022 ETH ADM3 census values into ETH ADM2 zones
+      e2_geoms = [_shp(f["geometry"]) for f in e2_gj]
+      e2_names = [str(f["properties"].get("shapeName") or "") for f in e2_gj]
+      t2 = _STRtree(e2_geoms)
+      zone_sums = defaultdict(lambda: defaultdict(float))
+      seen_w_in_z = set()
+      for f3 in e3_gj:
+        wnm = str(f3["properties"].get("shapeName") or "")
+        n1 = _norm_key(wnm)
+        ser = by_pol_l23.get(("ETH", n1))
+        if not ser:
+          continue
+        g3 = _shp(f3["geometry"])
+        pt = g3.representative_point()
+        zname = None
+        for hi in t2.query(pt):
+          if e2_geoms[int(hi)].contains(pt):
+            zname = e2_names[int(hi)]
+            break
+        if not zname:
+          best_a = 0.0
+          for hi in t2.query(g3):
+            ia = g3.intersection(e2_geoms[int(hi)]).area
+            if ia > best_a:
+              best_a = ia
+              zname = e2_names[int(hi)]
+        if zname and (zname, n1) not in seen_w_in_z:
+          seen_w_in_z.add((zname, n1))
+          for cy_z in (2007, 2022):
+            if cy_z in ser:
+              zone_sums[zname][cy_z] += float(ser[cy_z][0])
+      for zname, ymap in zone_sums.items():
+        zn1 = _norm_key(zname)
+        if ("ETH", zn1) in by_pol_l23:
+          continue
+        for cy_z, zpop in ymap.items():
+          if zpop > 0:
+            _add_series_point(by_pol_l23[("ETH", zn1)], cy_z, zpop, "CityPopulation official census mirror (ETH; Zone woreda aggregate)", "official_census", "adm3_zone_aggregate", "ADM2")
+  except Exception as exc_eth:
+    print(f"[reconcile] WARN ETH zone aggregate skipped: {exc_eth}", flush=True)
 
   # 2. Populate AOF/AEF colony totals into respective ISOs
   aof_map = {
@@ -523,7 +603,7 @@ def load_all_enum_tables():
           if ksub.replace(" ", "") in nk.replace(" ", ""):
             _add_series_point(pol_national[dst_iso], yr, pop, rec.get("source") or f"{ptag} colonial census", "official_census", f"{ptag.lower()}_census", "ADM0")
 
-  # 3. Parse Mitchell A1 & A5
+  # 3. Parse Mitchell A1 & A5 (with anomaly guards & Tanganyika priority for TZA)
   mit_tables = []
   for fn in ("A1.json", "A5.json"):
     fp = os.path.join(MITCHELL_DIR, fn)
@@ -533,16 +613,30 @@ def load_all_enum_tables():
   for iso, keys in MITCHELL_KEYS.items():
     for tbl_name, inner in mit_tables:
       for ck in keys:
+        if iso == "TZA" and ck == "zanzibar":
+          continue
         row = inner.get(ck)
         if not isinstance(row, dict):
           continue
         for rk, rv in row.items():
           if rv is None:
             continue
-          m = re.match(r"^(?:population_estimates|census|estimate|pop|tanganyika|of_congo|zanzibar)_(\d{4})$", rk)
+          if iso == "TZA" and rk.startswith("zanzibar_"):
+            continue
+          m = re.match(r"^(?:population_estimates|census|estimate|pop|tanganyika|of_congo)_(\d{4})$", rk)
           if m:
             cy = int(m.group(1))
             val = float(rv) * 1000.0
+            if iso == "GIN" and cy in (1910, 1921) and float(rv) > 4000.0:
+              continue
+            if iso == "CMR" and cy == 1949 and float(rv) < 1000.0:
+              continue
+            if iso == "RWA" and cy <= 1949:
+              continue
+            if iso == "NGA" and cy <= 1920:
+              continue
+            if iso == "ZWE" and cy in (1931, 1933) and float(rv) < 500.0:
+              continue
             if val > 0:
               _add_series_point(pol_national[iso], cy, val, f"Mitchell, International Historical Statistics, Table {tbl_name}", "official_historical_estimate", "mitchell_table", "ADM0")
 
@@ -586,15 +680,15 @@ def load_all_enum_tables():
             val = v0 * (fj_by / fj_anchor)
             _add_series_point(ser, by, val, f"Frankema & Jerven (2014) Table 10 back-projection from {y0} census ({iso})", "scholarly_historical_backcast", "fj_table10_backcast", "ADM0")
 
-  # 6. Conditional parent merge series (e.g. BEN 6->12 depts, ZMB Barotse, SDN->SSD 3 provinces)
+  # 6. Conditional parent merge series (e.g. BEN 6->12 depts, ZMB Barotse, UGA 17->4 regions, SDN->SSD)
   for iso, groups in HISTORICAL_SYNTHETIC_MERGE_GROUPS.items():
     for parent_key, child_keys in groups.items():
-      if (iso, parent_key) in by_pol_l1:
-        continue
       child_yrs = set()
       for ck in child_keys:
         child_yrs.update(by_pol_l1.get((iso, ck), {}).keys())
       for cy in sorted(child_yrs):
+        if cy in by_pol_l1.get((iso, parent_key), {}):
+          continue
         vals = [by_pol_l1[(iso, ck)][cy][0] for ck in child_keys if cy in by_pol_l1.get((iso, ck), {})]
         if len(vals) == len(child_keys):
           _add_series_point(by_pol_l1[(iso, parent_key)], cy, sum(vals), f"Aggregated official census divisions ({iso})", "official_census", "conditional_parent_merge", "ADM1")
@@ -613,6 +707,13 @@ def _direct_lookup(arg0_unit, arg1_yr, arg2_lvl, arg3_tables):
   iso = resolve_uid_iso(uid, nm)
   if not iso:
     return None
+  # Federation of Rhodesia & Nyasaland (`NI_FRN_*`) are whole-territory units: resolve straight to national series
+  if arg2_lvl == 1 and str(uid).startswith("NI_FRN_"):
+    nat_ser = arg3_tables.get("pol_national", {}).get(iso, {})
+    res_frn = _interp_series(arg1_yr, nat_ser, 28)
+    if res_frn:
+      return res_frn
+    return None
   max_near = 28 if arg1_yr >= 1980 else (20 if arg1_yr >= 1880 else 15)
 
   # Pre-1850: strictly guard against leaking post-1850 modern data backward
@@ -626,7 +727,7 @@ def _direct_lookup(arg0_unit, arg1_yr, arg2_lvl, arg3_tables):
     nl = nm.lower().strip()
     n1 = _norm_key(nm)
     n2 = _strip_prefix_suffix(nm)
-    cands = [nl, n1, n2]
+    cands = [nl, n1, n2, n1.replace(" ", "")]
     for alias_list_key in (nl, n1, n2):
       for al in UNIT_ENUM_ALIASES.get(target_iso, {}).get(alias_list_key, []):
         cands.append(al)
@@ -732,8 +833,16 @@ def reconcile_year_metas(arg0_yr, arg1_metas, arg2_tables, arg3_dry_run=False):
         u["population_reliability"] = "unenumerated"
         u["enumeration_method"] = "unenumerated_boundaries_only"
 
-  # Pre-1885: keep strict historical integrity (no Mitchell/FJ backcast before 1885 except direct censuses)
+  # Pre-1885: keep strict historical integrity (no Mitchell/FJ backcast before 1885 except direct censuses & ZAF_CAPE)
   if arg0_yr < 1885:
+    cape_units = [u for u in l1_units if "CAPE1800" in (u.get("entity_uid") or "") or "CAPE5582" in (u.get("entity_uid") or "")]
+    if cape_units and (arg0_yr >= 1790):
+      c_nat = _interp_series(arg0_yr, pol_nat.get("ZAF_CAPE", {}), 35)
+      if c_nat:
+        c_px = sum(max(1, int(u.get("pixel_count", 1))) for u in cape_units)
+        for u in cape_units:
+          share = c_nat[0] * (max(1, int(u.get("pixel_count", 1))) / float(max(1, c_px)))
+          _apply_enum(u, share, c_nat[1], c_nat[2], c_nat[3], "cape_colony_census_disaggregation", 18.0)
     if arg0_yr >= 1800:
       # Still link parent->child for 1800..1884 where parent was directly enumerated
       _reconcile_child_level(arg0_yr, l2_units, l1_units, 2, 1, direct_flags[2])
@@ -774,24 +883,51 @@ def reconcile_year_metas(arg0_yr, arg1_metas, arg2_tables, arg3_dry_run=False):
         for u in unenum:
           _apply_enum(u, avg_dens * max(1, int(u.get("pixel_count", 1))), f"Regional density extrapolation ({iso})", "scholarly_estimate", arg0_yr, "iso_density_fallback", 28.0)
 
-  # 3. Parent -> Child mass-conserving reconciliation: ADM1 -> ADM2 -> ADM3
+  # 3. Parent -> Child mass-conserving reconciliation: ADM1 -> ADM2
   if l2_units and l1_units:
     _reconcile_child_level(arg0_yr, l2_units, l1_units, 2, 1, direct_flags[2])
+
+  # 3b. Fill any remaining unlinked L2 units BEFORE L2->L3 using own-level national remainder/density
+  _fill_unlinked_level(arg0_yr, l2_units, l1_units, pol_nat, 2)
+
+  # 4. Parent -> Child mass-conserving reconciliation: ADM2 -> ADM3 (all L2 parents now populated)
   if l3_units and l2_units:
     _reconcile_child_level(arg0_yr, l3_units, l2_units, 3, 2, direct_flags[3])
 
-  # 4. Catch any remaining unlinked child units via ISO national remainder / density
-  for lvl, units in [(2, l2_units), (3, l3_units)]:
-    for u in units:
-      if (u.get("population") or 0) <= 0:
-        iso = resolve_uid_iso(u.get("entity_uid") or u.get("code") or "", u.get("name") or "")
-        # Mean ISO density from parent level
-        same_iso = [p for p in (l1_units if lvl == 2 else l2_units) if (p.get("population") or 0) > 0 and resolve_uid_iso(p.get("entity_uid") or "", p.get("name") or "") == iso]
-        if not same_iso:
-          same_iso = [p for p in l1_units if (p.get("population") or 0) > 0 and resolve_uid_iso(p.get("entity_uid") or "", p.get("name") or "") == iso]
-        if same_iso:
-          dens = sum(p["population"] for p in same_iso) / float(sum(max(1, int(p.get("pixel_count", 1))) for p in same_iso))
-          _apply_enum(u, dens * max(1, int(u.get("pixel_count", 1))), f"Parent-ISO density disaggregation ({iso})", "scholarly_estimate", arg0_yr, "iso_pixel_disaggregation", 25.0)
+  # 4b. Fill any remaining unlinked L3 units using own-level ISO L2 totals/density
+  _fill_unlinked_level(arg0_yr, l3_units, l2_units if l2_units else l1_units, pol_nat, 3)
+
+
+def _fill_unlinked_level(arg0_yr, arg1_units, arg2_ref_units, arg3_pol_nat, arg4_lvl):
+  """Populates unlinked L2/L3 units via national/parent total divided by own-level ISO pixels."""
+  by_iso = defaultdict(list)
+  for u in arg1_units:
+    iso = resolve_uid_iso(u.get("entity_uid") or u.get("code") or "", u.get("name") or "")
+    if iso:
+      by_iso[iso].append(u)
+  for iso, units in by_iso.items():
+    unenum = [u for u in units if (u.get("population") or 0) <= 0]
+    if not unenum:
+      continue
+    tot_own_px = sum(max(1, int(u.get("pixel_count", 1))) for u in units)
+    un_px = sum(max(1, int(u.get("pixel_count", 1))) for u in unenum)
+    enum_sum = sum(float(u["population"]) for u in units if (u.get("population") or 0) > 0)
+    ref_sum = sum(float(p["population"]) for p in arg2_ref_units if (p.get("population") or 0) > 0 and resolve_uid_iso(p.get("entity_uid") or "", p.get("name") or "") == iso)
+    nat = _interp_series(arg0_yr, arg3_pol_nat.get(iso, {}), 35)
+    target = ref_sum if ref_sum > 0 else (nat[0] if nat else 0.0)
+    if target > 0 and tot_own_px > 0:
+      prop_share = target * (un_px / float(tot_own_px))
+      rem = target - enum_sum
+      if rem > 0.05 * prop_share:
+        share_tot = min(rem, 1.5 * prop_share)
+      else:
+        share_tot = prop_share
+      src_str = nat[1] if nat else f"Parent-ISO disaggregation ({iso})"
+      rel_str = nat[2] if nat else "scholarly_estimate"
+      eyr_int = nat[3] if nat else arg0_yr
+      for u in unenum:
+        share = share_tot * (max(1, int(u.get("pixel_count", 1))) / float(max(1, un_px)))
+        _apply_enum(u, share, src_str, rel_str, eyr_int, "iso_own_level_pixel_disaggregation", 24.0)
 
 
 def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4_plvl, arg5_direct_ids):
@@ -821,9 +957,15 @@ def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4
         spatial_map = _compute_spatial_parents(arg0_yr, arg3_clvl, arg4_plvl)
       pid = spatial_map.get(c["id"])
       if pid and pid in p_by_id:
-        p_match = p_by_id[pid]
-        c["parent_unit_name"] = p_match["name"]
-    elif pname_raw.lower() != str(p_match["name"]).strip().lower():
+        cand_p = p_by_id[pid]
+        cand_iso = resolve_uid_iso(cand_p.get("entity_uid") or cand_p.get("code") or "", cand_p.get("name") or "")
+        if not c_iso or not cand_iso or cand_iso == c_iso:
+          p_match = cand_p
+          c["parent_unit_name"] = p_match["name"]
+    if not p_match and pname_raw:
+      # Clear stale cross-border parent_unit_name pointing to another country's unit
+      c["parent_unit_name"] = None
+    elif p_match and pname_raw.lower() != str(p_match["name"]).strip().lower():
       # Canonicalize parent_unit_name so reconciliation checks match parent exact lowercase name
       c["parent_unit_name"] = p_match["name"]
 
@@ -856,14 +998,23 @@ def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4
       d_sum = sum(float(c["population"]) for c in direct_c)
       if d_sum > 0:
         factor = ppop / d_sum
-        for c in direct_c:
-          c["population"] = round(max(1.0, float(c["population"]) * factor), 2)
+        # Preserve attested direct censuses when sub-pixel urban children (< 1 px on 0.0833 deg grid) are omitted
+        if 0.55 <= factor <= 1.75:
+          for c in direct_c:
+            c["population"] = round(max(1.0, float(c["population"]) * factor), 2)
     else:
       d_sum = sum(float(c["population"]) for c in direct_c)
       px_un = sum(max(1, int(c.get("pixel_count", 1))) for c in unenum_c)
       px_all = sum(max(1, int(c.get("pixel_count", 1))) for c in clist)
+      px_dir = max(1, px_all - px_un)
       rem = ppop - d_sum
-      if rem > 0.05 * ppop * (px_un / float(max(1, px_all))):
+      est_un_dens = d_sum * (px_un / float(px_dir))
+      if rem > 2.5 * est_un_dens and (ppop / max(1.0, d_sum)) > 1.8:
+        # Missing urban micro-units hold the remainder; disaggregate unenum children by attested sister density
+        for c in unenum_c:
+          share = est_un_dens * (max(1, int(c.get("pixel_count", 1))) / float(max(1, px_un)))
+          _apply_enum(c, share, f"{p.get('enumeration_source', '')} (density share; sub-pixel urban excluded)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_density_disaggregation", 24.0)
+      elif rem > 0.05 * ppop * (px_un / float(max(1, px_all))):
         for c in unenum_c:
           share = rem * (max(1, int(c.get("pixel_count", 1))) / float(max(1, px_un)))
           _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent residual)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_residual_disaggregation", 24.0)
@@ -878,10 +1029,10 @@ def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4
           share = un_target * (max(1, int(c.get("pixel_count", 1))) / float(max(1, px_un)))
           _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent pixel share)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_pixel_disaggregation", 24.0)
 
-    # Exact final rounding-drift closure onto largest child so abs(sum - ppop) < 0.05
+    # Exact final rounding-drift closure onto largest child when conservation applies
     cur_sum = sum(float(c["population"]) for c in clist)
     drift = ppop - cur_sum
-    if abs(drift) > 0.01:
+    if abs(drift) > 0.01 and abs(drift) <= 0.05 * ppop:
       biggest = max(clist, key=lambda x: float(x["population"]))
       if biggest["population"] + drift > 1.0:
         biggest["population"] = round(biggest["population"] + drift, 2)
@@ -942,6 +1093,97 @@ def enrich_composite_metas(arg0_tables, arg1_dry_run=False):
   return updated_files, newly_enum
 
 
+def rebuild_root_composites_from_levels(arg0_years, arg1_dry_run=False):
+  """Rebuilds root `rasters/subadmin_id_<yr>.png` + `subadmin_meta_<yr>.json` with strict `adm3 > adm2 > adm1` hierarchy."""
+  if arg1_dry_run:
+    return 0
+  built = 0
+  prev_sig = None
+  prev_comp = None
+  prev_units = None
+  prev_srcs = None
+  for yr in sorted(arg0_years):
+    lvl_data = []
+    sig_parts = []
+    for lvl in (1, 2, 3):
+      p_png = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_id_{yr}.png")
+      p_meta = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_meta_{yr}.json")
+      if os.path.exists(p_png) and os.path.exists(p_meta):
+        mt = json.load(open(p_meta, "r", encoding="utf-8"))
+        u_map = {int(u["id"]): u for u in mt.get("units", [])}
+        lvl_data.append((lvl, p_png, u_map, mt.get("sources") or []))
+        sig_parts.append((lvl, tuple(sorted((uid_k, u_v.get("entity_uid"), u_v.get("pixel_count")) for uid_k, u_v in u_map.items()))))
+    if not lvl_data:
+      continue
+    comp_png = os.path.join(RASTERS_DIR, f"subadmin_id_{yr}.png")
+    comp_meta = os.path.join(RASTERS_DIR, f"subadmin_meta_{yr}.json")
+
+    # Fast grid overlay: adm3 > adm2 > adm1 using (lvl << 24) | orig_id
+    comp_raw = None
+    unit_lookup = {}
+    all_srcs = set()
+    for lvl, p_png, u_map, srcs in lvl_data:
+      all_srcs.update(srcs)
+      rgba = cv2.imread(p_png, cv2.IMREAD_UNCHANGED)
+      if rgba is None:
+        continue
+      # OpenCV loads BGRA
+      if rgba.ndim == 3 and rgba.shape[2] >= 4:
+        fg = rgba[:, :, 3] > 0
+        ids = (rgba[:, :, 2].astype(np.uint32) << 16) | (rgba[:, :, 1].astype(np.uint32) << 8) | rgba[:, :, 0].astype(np.uint32)
+      else:
+        ids = (rgba[:, :, 2].astype(np.uint32) << 16) | (rgba[:, :, 1].astype(np.uint32) << 8) | rgba[:, :, 0].astype(np.uint32)
+        fg = ids > 0
+      if comp_raw is None:
+        comp_raw = np.zeros(ids.shape, dtype=np.uint32)
+      m_use = fg & (ids > 0)
+      comp_raw[m_use] = (np.uint32(lvl) << np.uint32(24)) | ids[m_use]
+      for oid, uo in u_map.items():
+        unit_lookup[(lvl << 24) | oid] = uo
+
+    if comp_raw is None:
+      continue
+    uniq_vals, uniq_cnts = np.unique(comp_raw, return_counts=True)
+    new_grid = np.zeros(comp_raw.shape, dtype=np.int32)
+    units_out = []
+    # Map sorted non-zero composite keys to sequential IDs 1..N via vectorized LUT
+    lut = {}
+    nxt = 1
+    for kv, cnt in zip(uniq_vals, uniq_cnts):
+      kvi = int(kv)
+      if kvi == 0 or kvi not in unit_lookup:
+        continue
+      uo = dict(unit_lookup[kvi])
+      uo["id"] = nxt
+      uo["pixel_count"] = int(cnt)
+      uo.pop("geometry", None)
+      lut[kvi] = nxt
+      units_out.append(uo)
+      nxt += 1
+
+    sorted_k = np.empty(len(lut) + 1, dtype=np.uint32)
+    sorted_v = np.zeros(len(lut) + 1, dtype=np.int32)
+    sorted_k[0] = 0
+    for idx_k, (kv, nid) in enumerate(sorted(lut.items()), 1):
+      sorted_k[idx_k] = kv
+      sorted_v[idx_k] = nid
+    pos = np.searchsorted(sorted_k, comp_raw)
+    valid_m = (pos < len(sorted_k)) & (sorted_k[np.minimum(pos, len(sorted_k) - 1)] == comp_raw)
+    new_grid[valid_m] = sorted_v[pos[valid_m]]
+
+    rbuilder.write_enriched_subadmin_meta(
+      new_grid, units_out, comp_png, comp_meta, "NICETHI", yr, sorted(all_srcs)[:16]
+    )
+    comp_qa = os.path.join(NICETHI_HGIS_DIR, "qa_visuals", f"qa_nicethi_{yr}.png")
+    if os.path.exists(comp_qa):
+      try:
+        rbuilder.V.render_subadmin_qa_visual("NICETHI", yr, comp_png, comp_meta, comp_qa)
+      except Exception as exc_qa:
+        print(f"[nicethi_reconcile] WARN composite QA {yr}: {exc_qa}", flush=True)
+    built += 1
+  return built
+
+
 def run_reconcile(arg0_years=None, arg1_dry_run=False):
   """Runs full NICETHI ADM1/ADM2/ADM3 + composite re-enrichment and emits JSON/CSV deliverables."""
   tables = load_all_enum_tables()
@@ -973,18 +1215,19 @@ def run_reconcile(arg0_years=None, arg1_dry_run=False):
           all_enum_records.append({
             "year": yr,
             "adm_level": lvl,
-            "unit_id": u.get("entity_uid") or u.get("code") or "",
+            "entity_uid": u.get("entity_uid") or u.get("code") or "",
             "name": u.get("name") or "",
-            "parent_name": u.get("parent_unit_name"),
+            "parent_unit_name": u.get("parent_unit_name"),
             "population": float(u["population"]),
-            "source": u.get("enumeration_source") or u.get("source") or "",
-            "reliability": u.get("population_reliability") or "scholarly_estimate",
+            "enumeration_source": u.get("enumeration_source") or u.get("source") or "",
+            "population_reliability": u.get("population_reliability") or "scholarly_estimate",
             "enumeration_year": u.get("enumeration_year") or yr,
-            "method": u.get("enumeration_method") or "direct",
+            "enumeration_method": u.get("enumeration_method") or "direct",
+            "uncertainty_pct": u.get("uncertainty_pct", 15.0),
           })
 
-  comp_files, comp_added = enrich_composite_metas(tables, arg1_dry_run=arg1_dry_run)
-  print(f"[nicethi_reconcile] Processed {len(years)} years; composite updated={comp_files} (+{comp_added} units); total enum records={len(all_enum_records)}", flush=True)
+  comp_built = rebuild_root_composites_from_levels(years, arg1_dry_run=arg1_dry_run)
+  print(f"[nicethi_reconcile] Processed {len(years)} years; rebuilt root composites={comp_built}; total enum records={len(all_enum_records)}", flush=True)
   for yr in [y for y in (1800, 1850, 1900, 1930, 1950, 1975, 1989, 2000, 2024) if any((y, l) in stats for l in (1, 2, 3))]:
     row = {f"L{l}": f"{stats[(yr,l)][0]}/{stats[(yr,l)][1]} ({100.0*stats[(yr,l)][0]/max(1,stats[(yr,l)][1]):.1f}%)" for l in (1, 2, 3) if (yr, l) in stats}
     print(f"  yr={yr}: {row}", flush=True)
