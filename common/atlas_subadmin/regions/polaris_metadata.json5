@@ -27,7 +27,13 @@
     "ne_10m": "Natural Earth 10m Cultural Vectors (ADM1); Rosstat, Ukrstat, Belstat",
     "gb_rus_adm2": "geoBoundaries Russia ADM2; Federal State Statistics Service (Rosstat) Municipal Districts",
     "gb_blr_adm2": "geoBoundaries Belarus ADM2; National Statistical Committee of the Republic of Belarus (Belstat)",
-    "ukraine_raioni_2020": "Verkhovna Rada of Ukraine Resolution No. 807-IX (17 July 2020) Raion Amalgamation"
+    "ukraine_raioni_2020": "Verkhovna Rada of Ukraine Resolution No. 807-IX (17 July 2020) Raion Amalgamation",
+    "petrine_1727": "Polnoe Sobranie Zakonov Rossiiskoi Imperii (PSZ), Reforms of 1727-1728; Russian Empire Provincial Divisions (1727-1775)",
+    "civil_war_1920": "Central Statistical Administration (TsSU), Preliminary Results of the 1920 All-Russian Census; Civil War Governorate Boundaries",
+    "gb_ukr_adm2_pre2020": "geoBoundaries Ukraine ADM2 (Pre-2020 Reform); State Statistics Service of Ukraine (Ukrstat) Raions (1991-2020)",
+    "ukr_adm3_hromadas": "Verkhovna Rada of Ukraine & OCHA HDX COD-AB (v05); Amalgamated Territorial Communities (Hromadas) & Kontur Population",
+    "blr_adm3_selsoviets": "National Statistical Committee of Belarus (Belstat) & OpenStreetMap; Rural Councils (Selsoviets), City Districts & Kontur Population",
+    "rus_adm3_settlements": "Rosstat Municipal Formations Registry & OpenStreetMap; Urban and Rural Settlements (Poseleniya), City Districts & Kontur Population"
   },
 
   // Cross-region keys for divisions shared across VISCOUNT macro-region boundaries

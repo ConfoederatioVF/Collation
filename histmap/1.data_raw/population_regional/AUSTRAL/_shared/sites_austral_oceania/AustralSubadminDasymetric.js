@@ -50,7 +50,8 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       if (!mask_data) return { elapsed_seconds: 0, years_scaled: 0 };
 
       let root_dir = options.project_root || mask_data.project_root || path.resolve(__dirname, "../../../../../..");
-      let hgis_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin_hgis");
+      let proj_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/AUSTRAL");
+      let hgis_dir = path.join(proj_dir, "_shared/subadmin_hgis");
       let pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
       let raster_dir = path.join(hgis_dir, "rasters");
 
@@ -59,17 +60,13 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         return { elapsed_seconds: 0, years_scaled: 0 };
       }
 
-      let avail_snaps = [];
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+        global.ViscountSubadminScaler.clearCaches();
       let arrival_years = AustralTemporalAndWaterMask.buildArrivalYearGrid(mask_data, root_dir);
+      let disc = global.ViscountSubadminScaler ? global.ViscountSubadminScaler.A_discoverSubadminRasters(proj_dir) : null;
+      let avail_snaps = disc ? Array.from(disc.years_map.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; }) : [];
       let hollinger_cache = new Map();
-      let r_files = fs.readdirSync(raster_dir);
 
-      for (let i = 0; i < r_files.length; i++) {
-        let m = r_files[i].match(/^subadmin_id_(\d+)\.png$/);
-
-        if (m) avail_snaps.push(parseInt(m[1], 10));
-      }
-      avail_snaps.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
       if (avail_snaps.length === 0) return { elapsed_seconds: 0, years_scaled: 0 };
 
       let audit_years = {};
@@ -77,59 +74,10 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       let grid_w = mask_data.grid_width || 4320;
       let n_valid = mask_data.valid_cell_count;
       let p2v = mask_data.pixel_to_valid_idx;
-      let snap_cache = new Map();
       let valid_indices = mask_data.valid_indices;
       let worst_country_err = 0;
       let worst_unit_err = 0;
       let years_scaled = 0;
-
-      //Function body
-      let loadSnapshot = function (arg0_snap_yr) {
-        if (snap_cache.has(arg0_snap_yr)) return snap_cache.get(arg0_snap_yr);
-        let meta_p = path.join(raster_dir, `subadmin_meta_${arg0_snap_yr}.json`);
-        let png_p = path.join(raster_dir, `subadmin_id_${arg0_snap_yr}.png`);
-
-        if (!fs.existsSync(png_p) || !fs.existsSync(meta_p)) return null;
-        let meta = JSON.parse(fs.readFileSync(meta_p, "utf8"));
-        let png = PNG.sync.read(fs.readFileSync(png_p));
-        let is_rgb24 = (meta.encoding === "rgb24_big_endian" || meta.id_encoding === "rgb24_big_endian" || meta.schema_version === "3.0_attested_subadmin");
-        let u_list = Array.isArray(meta.units) ? meta.units : [];
-        let unit_id = new Int32Array(n_valid);
-        let unit_pixels = new Map();
-        let units_by_id = new Map();
-
-        for (let i = 0; i < u_list.length; i++)
-          units_by_id.set(Number(u_list[i].id), u_list[i]);
-
-        for (let v = 0; v < n_valid; v++) {
-          let p4 = valid_indices[v]*4;
-
-          if (png.data[p4 + 3] === 0) continue;
-          let uid = is_rgb24 ?
-            ((png.data[p4] << 16) | (png.data[p4 + 1] << 8) | png.data[p4 + 2]) :
-            ((png.data[p4] << 8) | png.data[p4 + 1]);
-
-          if (uid > 0 && units_by_id.has(uid)) {
-            unit_id[v] = uid;
-            let arr = unit_pixels.get(uid);
-
-            if (!arr) {
-              arr = [];
-              unit_pixels.set(uid, arr);
-            }
-            arr.push(v);
-          }
-        }
-        let obj = { meta: meta, unit_id: unit_id, unit_pixels: unit_pixels, units_by_id: units_by_id };
-
-        if (snap_cache.size >= 4) {
-          let first_k = snap_cache.keys().next().value;
-
-          snap_cache.delete(first_k);
-        }
-        snap_cache.set(arg0_snap_yr, obj);
-        return obj;
-      };
 
       //Precompute antimeridian-aware 4-connected valid neighbours
       let n_down = new Int32Array(n_valid).fill(-1);
@@ -203,9 +151,8 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         });
 
         let snap_yr = this.resolveSnapshotYear(yr, avail_snaps);
-        let snap = loadSnapshot(snap_yr);
 
-        if (!snap) {
+        if (snap_yr !== yr || !global.ViscountSubadminScaler) {
           for (let v = 0; v < n_valid; v++) {
             let p4 = valid_indices[v]*4;
 
@@ -227,42 +174,26 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
-        //1. Assemble exact target populations for every enumerated sub-administrative polygon
-        //   (skip Z1_FALLBACK/Z3_CSHAPES/Z4_OHM placeholder sliver polygons so they stay smooth at base_w)
-        let unit_active = [];
-        let unit_base_sum = new Map();
-        let unit_target = new Map();
-
-        snap.unit_pixels.forEach(function (arg0_pxs, arg1_uid) {
-          let u_meta = snap.units_by_id.get(arg1_uid);
-
-          if (!u_meta || !arg0_pxs || arg0_pxs.length === 0) return;
-          if (snap_yr !== yr) return;
-          if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
-          if (u_meta.population === null || u_meta.population === undefined) return;
-          let target_raw = Number(u_meta.population);
-
-          if (!Number.isFinite(target_raw) || target_raw <= 0) return;
-          let b_sum = 0;
-
-          for (let k = 0; k < arg0_pxs.length; k++)
-            b_sum += base_w[arg0_pxs[k]];
-
-          if (!(b_sum > 0)) {
-            for (let k = 0; k < arg0_pxs.length; k++) {
-              let pv = arg0_pxs[k];
-
+        //1. Assemble exact target populations across strict adm3 > adm2 > adm1 hierarchy
+        let hier = global.ViscountSubadminScaler.H_buildStrictDisjointUnitHierarchy(proj_dir, yr, valid_indices, base_w, {
+          require_positive_target: true,
+          seedZeroBase: function (arg0_free_v, arg1_u, arg2_bw) {
+            let seeded = 0;
+            for (let k = 0; k < arg0_free_v.length; k++) {
+              let pv = arg0_free_v[k];
               if (yr >= arrival_years[pv] && (!la_yr || la_yr[pv] > 0)) {
-                base_w[pv] = 1e-4;
-                b_sum += 1e-4;
+                arg2_bw[pv] = 1e-4;
+                seeded += 1e-4;
               }
             }
+            return seeded;
           }
-          if (!(b_sum > 0)) return;
-          unit_active.push(arg1_uid);
-          unit_base_sum.set(arg1_uid, b_sum);
-          unit_target.set(arg1_uid, target_raw);
         });
+        let unit_active = hier.unit_active;
+        let unit_base_sum = hier.unit_base_sum;
+        let unit_pixels_map = hier.unit_pixels;
+        let unit_target = hier.unit_target;
+        let units_by_id_map = hier.units_by_id;
 
         if (unit_active.length === 0) {
           for (let v = 0; v < n_valid; v++) {
@@ -281,7 +212,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let pxs = snap.unit_pixels.get(uid);
+          let pxs = unit_pixels_map.get(uid);
           let sc = unit_target.get(uid)/Math.max(1e-12, unit_base_sum.get(uid));
 
           for (let k = 0; k < pxs.length; k++) {
@@ -332,7 +263,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
           for (let i = 0; i < unit_active.length; i++) {
             let uid = unit_active[i];
-            let pxs = snap.unit_pixels.get(uid);
+            let pxs = unit_pixels_map.get(uid);
             let s_now = 0;
 
             for (let k = 0; k < pxs.length; k++) s_now += cur_pop[pxs[k]];
@@ -349,7 +280,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         //   coastal-sliver / GHSL ridge walls while leaving all fine fluvial/topographic texture intact)
         let cliff_passes = (yr >= 1975) ? 14 : 8;
 
-        this.regulariseExtremeCliffs(cur_pop, nbrs_bundle, unit_active, snap.unit_pixels, unit_target, 0, cliff_passes, 0.56);
+        this.regulariseExtremeCliffs(cur_pop, nbrs_bundle, unit_active, unit_pixels_map, unit_target, 0, cliff_passes, 0.56);
         AustralTemporalAndWaterMask.applyMaskToField(mask_data, cur_pop, yr, {
           arrival_years: arrival_years,
           hollinger_cache: hollinger_cache,
@@ -378,9 +309,9 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
+          let u_meta = units_by_id_map.get(uid);
           let cc = u_meta.country || "OC";
-          let pxs = snap.unit_pixels.get(uid);
+          let pxs = unit_pixels_map.get(uid);
           let targ = unit_target.get(uid);
           let act = 0;
 
@@ -410,6 +341,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         if (yr % 100 === 0 || yr === 1780 || yr === 1850 || yr === 1880 || yr === 1910 || yr === 1950 || yr === 1980 || yr === 2020) {
           audit_years[String(yr)] = {
             active_units: unit_active.length,
+            level_counts: hier.level_counts,
             max_country_rel_err: Number(max_c_err.toExponential(3)),
             max_unit_rel_err: Number(max_u_err.toExponential(3)),
             snapshot_year: snap_yr,
@@ -425,6 +357,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         generated_at_gmt0: new Date().toISOString(),
         mass_conservation_passed: (worst_unit_err <= 1e-4 && worst_country_err <= 1e-4),
         sample_years: audit_years,
+        scaling_order: "strict_adm3_gt_adm2_gt_adm1",
         worst_country_rel_err: Number(worst_country_err.toExponential(3)),
         worst_unit_rel_err: Number(worst_unit_err.toExponential(3)),
         years_scaled: years_scaled

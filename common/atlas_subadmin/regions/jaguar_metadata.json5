@@ -33,6 +33,8 @@
     "gb_tto": "geoBoundaries TTO; CSO Trinidad and Tobago",
     "gb_lesser": "geoBoundaries ADM1; Caribbean National Statistical Offices and Kuczynski (1953)",
     "gb_adm0": "geoBoundaries ADM0; INSEE, CBS Netherlands, US Census Bureau, UK Overseas Territories, and Statistics Denmark",
+    "gb_fr_dom": "geoBoundaries GLP/MTQ ADM3–ADM4; INSEE Populations de référence",
+    "oaxaca_30_distritos": "Constitución Política de Oaxaca (30 Distritos) & INEGI Archivo Histórico de Localidades",
   },
 
   "mex_state_names": {
@@ -865,5 +867,19 @@
     "JUSDCVTR": { "name": "Trinidad District", "endonym": "Partido de Trinidad" },
     "JUSDPRSG": { "name": "District of San Germán", "endonym": "Partido de San Germán" },
     "JUSDPRSJ": { "name": "District of San Juan", "endonym": "Partido de San Juan" },
+  },
+
+  "slv_2024_geo_aliases": {
+    "San Ingnacio": "San Ignacio",
+    "Ahuachpan": "Ahuachapán",
+    "Santa Tecla": "Santa Tecla",
+    "Chalatenago": "Chalatenango",
+    "San Antonia Los Ranchos": "San Antonio Los Ranchos",
+    "San Francsico Chinameca": "San Francisco Chinameca",
+    "Teujutepeque": "Tejutepeque",
+    "Guacoteci": "Guacotecti",
+    "Ciudad Ilobasco": "Ilobasco",
+    "San Emigdo": "San Emigdio",
+    "San Francisco": "San Francisco Gotera",
   },
 }

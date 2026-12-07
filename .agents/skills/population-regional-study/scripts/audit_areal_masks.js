@@ -2,6 +2,7 @@
 let fs = require("fs");
 let path = require("path");
 let sharp = require("sharp");
+let { viscount_adm123_qa_check } = require("./viscount_adm123_qa_check");
 let { viscount_audit_utils } = require("./viscount_audit_utils");
 
 //Initialise functions
@@ -631,6 +632,56 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
           }
         } catch (err) {
           errors.push(`[SUBADMIN_QA_DISTORTED] Failed reading QA visual ${qa_pngs[q]}: ${err.message}`);
+        }
+      }
+
+      //Validate split rasters/adm{1,2,3}/ and qa_visuals/adm{1,2,3}/ when present (non-breaking if absent)
+      let has_split_dirs = [1, 2, 3].some(function (arg0_l) {
+        return fs.existsSync(path.join(rdir, `adm${arg0_l}`));
+      });
+      if (has_split_dirs) {
+        let lvl_chk = viscount_adm123_qa_check.verifyPerLevelRastersAndQa(proj_key, sub_dir, { require_labelled_vector: false });
+        if (!lvl_chk.ok) {
+          for (let ei = 0; ei < lvl_chk.errors.length; ei++)
+            errors.push(`[SUBADMIN_LEVEL_QA] ${lvl_chk.errors[ei]}`);
+        }
+        for (let lvl = 1; lvl <= 3; lvl++) {
+          let r_lvl = path.join(rdir, `adm${lvl}`);
+          let q_lvl = path.join(qa_dir, `adm${lvl}`);
+          if (fs.existsSync(r_lvl)) {
+            let l_files = fs.readdirSync(r_lvl);
+            let l_re = new RegExp(`^subadmin_adm${lvl}_id_(-?\\d+)\\.png$`, "i");
+            for (let li = 0; li < l_files.length; li++) {
+              let lm = l_files[li].match(l_re);
+              if (!lm) continue;
+              let lyr = lm[1];
+              let mpath = path.join(r_lvl, `subadmin_adm${lvl}_meta_${lyr}.json`);
+              if (!fs.existsSync(mpath)) continue;
+              let lmeta = viscount_audit_utils.loadJsonOrJson5(mpath);
+              if (Number(lmeta.adm_level) !== lvl)
+                errors.push(`[SUBADMIN_LEVEL_META] ${mpath} has adm_level=${lmeta.adm_level} (expected ${lvl}).`);
+              if (lmeta.encoding !== "rgb24_big_endian")
+                errors.push(`[SUBADMIN_LEVEL_META] ${mpath} has invalid encoding="${lmeta.encoding}".`);
+              let lunits = Array.isArray(lmeta.units) ? lmeta.units : [];
+              if (lunits.length === 0)
+                errors.push(`[SUBADMIN_LEVEL_META] ${mpath} has 0 units.`);
+            }
+          }
+          if (fs.existsSync(q_lvl)) {
+            let ql_pngs = fs.readdirSync(q_lvl).filter(function (arg0_f) { return /\.png$/i.test(arg0_f); });
+            for (let qi = 0; qi < ql_pngs.length; qi++) {
+              let q_fn = ql_pngs[qi];
+              if (!/^qa_adm\d+_-?\d+\.png$/i.test(q_fn)) continue;
+              let q_full = path.join(q_lvl, q_fn);
+              try {
+                let qm = await sharp(q_full).metadata();
+                if (!qm || !qm.width || !qm.height || qm.width < 600 || qm.height < 300)
+                  errors.push(`[SUBADMIN_LEVEL_QA] Individual QA plot ${q_fn} (${qm?.width}x${qm?.height}) too small.`);
+              } catch (err) {
+                errors.push(`[SUBADMIN_LEVEL_QA] Failed reading individual QA plot ${q_fn}: ${err.message}`);
+              }
+            }
+          }
         }
       }
 

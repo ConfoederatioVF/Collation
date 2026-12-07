@@ -17,7 +17,13 @@
     ipums_ec: "IPUMS International & INEC Ecuador (1962 Census Cantons)",
     ipums_arg: "IPUMS International & INDEC Argentina (1970–2010 Census Boundaries)",
     geoboundaries: "Runfola, D. et al. (2020), geoBoundaries Global Database of Political Administrative Boundaries, PLoS ONE 15(4): e0231866",
-    flk_sgs: "geoBoundaries ADM0 Falkland Islands; IPUMS International & UK Overseas Territories Boundary Dataset (South Georgia)"
+    flk_sgs: "geoBoundaries ADM0 Falkland Islands; IPUMS International & UK Overseas Territories Boundary Dataset (South Georgia)",
+    inei_peru_adm3: "Instituto Nacional de Estadística e Informática (INEI Peru) & HDX OCHA Peru (2020), Límites Distritales (ADM3)",
+    inec_ecuador_adm3: "Instituto Nacional de Estadística y Censos (INEC Ecuador) & CONALI (2024), Parroquias del Ecuador (ADM3)",
+    ine_ven_adm3: "Instituto Nacional de Estadística (INE Venezuela) & HDX OCHA (2021), Parroquias de Venezuela (ADM3)",
+    ine_chl_adm3: "Biblioteca del Congreso Nacional (BCN) & INE Chile (2021), División Político Administrativa Comunal (ADM3)",
+    ine_bol_adm3: "Ministerio de Planificación del Desarrollo & INE Bolivia (2024), Municipios de Bolivia (Ley 1551 de Participación Popular)",
+    indec_arg_adm3: "INDEC Argentina (2022), Cartografía Censal por Fracciones y Radios — Censo Nacional de Población, Hogares y Viviendas 2022"
   },
 
   // Ephemeral military occupations & civil-war rebel entities suppressed to preserve legal/parent continuity

@@ -49,7 +49,8 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       if (!mask_data) return { elapsed_seconds: 0, years_scaled: 0 };
 
       let root_dir = options.project_root || mask_data.project_root || path.resolve(__dirname, "../../../../../..");
-      let hgis_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/JAGUAR/_shared/subadmin_hgis");
+      let proj_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/JAGUAR");
+      let hgis_dir = path.join(proj_dir, "_shared/subadmin_hgis");
       let raster_dir = path.join(hgis_dir, "rasters");
       let pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
 
@@ -58,15 +59,10 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         return { elapsed_seconds: 0, years_scaled: 0 };
       }
 
-      let avail_snaps = [];
-      let r_files = fs.readdirSync(raster_dir);
-
-      for (let i = 0; i < r_files.length; i++) {
-        let m = r_files[i].match(/^subadmin_id_(\d+)\.png$/);
-
-        if (m) avail_snaps.push(parseInt(m[1], 10));
-      }
-      avail_snaps.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+        global.ViscountSubadminScaler.clearCaches();
+      let disc = global.ViscountSubadminScaler ? global.ViscountSubadminScaler.A_discoverSubadminRasters(proj_dir) : null;
+      let avail_snaps = disc ? Array.from(disc.years_map.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; }) : [];
       if (avail_snaps.length === 0) return { elapsed_seconds: 0, years_scaled: 0 };
 
       let audit_years = {};
@@ -75,59 +71,10 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
       let n_valid = mask_data.valid_cell_count;
       let p2v = mask_data.pixel_to_valid_idx;
       let iso_valid = this.loadIsoValidGrid(root_dir, mask_data);
-      let snap_cache = new Map();
       let valid_indices = mask_data.valid_indices;
       let worst_country_err = 0;
       let worst_unit_err = 0;
       let years_scaled = 0;
-
-      //Function body
-      let loadSnapshot = function (arg0_snap_yr) {
-        if (snap_cache.has(arg0_snap_yr)) return snap_cache.get(arg0_snap_yr);
-        let meta_p = path.join(raster_dir, `subadmin_meta_${arg0_snap_yr}.json`);
-        let png_p = path.join(raster_dir, `subadmin_id_${arg0_snap_yr}.png`);
-
-        if (!fs.existsSync(png_p) || !fs.existsSync(meta_p)) return null;
-        let meta = JSON.parse(fs.readFileSync(meta_p, "utf8"));
-        let png = PNG.sync.read(fs.readFileSync(png_p));
-        let is_rgb24 = (meta.encoding === "rgb24_big_endian" || meta.id_encoding === "rgb24_big_endian" || meta.schema_version === "3.0_attested_subadmin");
-        let u_list = Array.isArray(meta.units) ? meta.units : [];
-        let unit_id = new Int32Array(n_valid);
-        let unit_pixels = new Map();
-        let units_by_id = new Map();
-
-        for (let i = 0; i < u_list.length; i++)
-          units_by_id.set(Number(u_list[i].id), u_list[i]);
-
-        for (let v = 0; v < n_valid; v++) {
-          let p4 = valid_indices[v]*4;
-
-          if (png.data[p4 + 3] === 0) continue;
-          let uid = is_rgb24 ?
-            ((png.data[p4] << 16) | (png.data[p4 + 1] << 8) | png.data[p4 + 2]) :
-            ((png.data[p4] << 8) | png.data[p4 + 1]);
-
-          if (uid > 0 && units_by_id.has(uid)) {
-            unit_id[v] = uid;
-            let arr = unit_pixels.get(uid);
-
-            if (!arr) {
-              arr = [];
-              unit_pixels.set(uid, arr);
-            }
-            arr.push(v);
-          }
-        }
-        let obj = { meta: meta, unit_id: unit_id, unit_pixels: unit_pixels, units_by_id: units_by_id };
-
-        if (snap_cache.size >= 3) {
-          let first_k = snap_cache.keys().next().value;
-
-          snap_cache.delete(first_k);
-        }
-        snap_cache.set(arg0_snap_yr, obj);
-        return obj;
-      };
 
       //Precompute 4-connected valid neighbours for 1-px pycnophylactic multiplier relaxation
       let n_down = new Int32Array(n_valid).fill(-1);
@@ -158,9 +105,6 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
         if (yr < 1500) continue;
         let snap_yr = this.resolveSnapshotYear(yr, avail_snaps);
-        let snap = loadSnapshot(snap_yr);
-
-        if (!snap) continue;
         let pop_path = path.join(pop_dir, pop_files[f]);
         let png = PNG.sync.read(fs.readFileSync(pop_path));
         let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
@@ -204,82 +148,51 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           }
         }
 
-        //1. Screen units for genuine direct census enumerations vs fallback/sliver/anomalous national totals
-        let dup_sig_counts = new Map();
-        let unit_active = [];
-        let unit_base_sum = new Map();
-        let unit_interp_val = new Map();
-        let unit_is_trusted_census = new Map();
-
-        snap.unit_pixels.forEach(function (arg0_pxs, arg1_uid) {
-          let u_meta = snap.units_by_id.get(arg1_uid);
-
-          if (!u_meta) return;
-          let b_sum = 0;
-
-          for (let k = 0; k < arg0_pxs.length; k++)
-            b_sum += base_w[arg0_pxs[k]];
-          if (!(b_sum > 0)) return;
-
-          unit_base_sum.set(arg1_uid, b_sum);
-          unit_active.push(arg1_uid);
-
-          if (snap_yr !== yr) return;
-          if (global.ViscountSubadminScaler && !global.ViscountSubadminScaler.isUnitPopulationScalable(u_meta)) return;
-          if (u_meta.population === null || u_meta.population === undefined) return;
-          let t_val = Number(u_meta.population);
-
-          if (!Number.isFinite(t_val) || t_val <= 0) return;
-          unit_interp_val.set(arg1_uid, t_val);
-
-          let sig = `${u_meta.country || String(u_meta.code || "X").split("_")[0]}|${Math.round(t_val)}`;
-
-          dup_sig_counts.set(sig, (dup_sig_counts.get(sig) || 0) + 1);
-        });
+        //1. Screen units across strict adm3 > adm2 > adm1 hierarchy for genuine direct census enumerations
+        let hier = global.ViscountSubadminScaler ?
+          global.ViscountSubadminScaler.H_buildStrictDisjointUnitHierarchy(proj_dir, snap_yr, valid_indices, base_w, {
+            filterUnit: function (arg0_um, arg1_fv, arg2_fsum, arg3_lvl, arg4_rtarg, arg5_snap) {
+              if (snap_yr !== yr) return false;
+              if (!(arg4_rtarg > 0)) return false;
+              if (!arg5_snap._dup_sig_counts) {
+                let dsc = new Map();
+                arg5_snap.unit_by_id.forEach(function (arg0_u) {
+                  if (!arg0_u || !global.ViscountSubadminScaler.isUnitPopulationScalable(arg0_u)) return;
+                  let pv = Number(arg0_u.population);
+                  if (!Number.isFinite(pv) || pv <= 0) return;
+                  let u_cc = arg0_u.country || String(arg0_u.code || "X").split("_")[0];
+                  let u_sig = `${u_cc}|${Math.round(pv)}`;
+                  dsc.set(u_sig, (dsc.get(u_sig) || 0) + 1);
+                });
+                arg5_snap._dup_sig_counts = dsc;
+              }
+              let cc = arg0_um.country || String(arg0_um.code || "JAG").split("_")[0];
+              let sig = `${cc}|${Math.round(Number(arg0_um.population))}`;
+              let is_dup_national = (arg4_rtarg > 250000 && (arg5_snap._dup_sig_counts.get(sig) || 0) >= 2);
+              let ratio = arg4_rtarg/Math.max(1.0, arg2_fsum);
+              let is_attested_subadmin = (arg0_um.pixel_count > 2) && (
+                arg0_um.is_island === true ||
+                arg0_um.historically_invariant_border === true ||
+                arg0_um.border_source === "primary_hgis" ||
+                (typeof arg0_um.source === "string" && arg0_um.source.trim().length > 0)
+              );
+              let is_extreme_outlier = is_attested_subadmin ?
+                (arg4_rtarg > 500000 && ratio < 0.01) :
+                (arg4_rtarg > 500000 && (ratio > 14.0 || ratio < 0.04));
+              let is_tiny_sliver = (arg0_um.pixel_count <= 2 && arg4_rtarg > 250000);
+              return !(is_dup_national || is_extreme_outlier || is_tiny_sliver);
+            },
+            require_target: false
+          }) : null;
+        let unit_active = hier ? hier.unit_active : [];
 
         if (unit_active.length === 0) continue;
 
-        for (let i = 0; i < unit_active.length; i++) {
-          let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
-          let b_sum = unit_base_sum.get(uid);
-          let t_val = unit_interp_val.get(uid);
-
-          if (!(t_val > 0)) continue;
-          let cc = u_meta.country || String(u_meta.code || "JAG").split("_")[0];
-          let sig = `${cc}|${Math.round(t_val)}`;
-          let is_dup_national = (t_val > 250000 && (dup_sig_counts.get(sig) || 0) >= 2);
-          let ratio = t_val/Math.max(1.0, b_sum);
-          let is_attested_subadmin = (u_meta.pixel_count > 2) && (
-            u_meta.is_island === true ||
-            u_meta.historically_invariant_border === true ||
-            u_meta.border_source === "primary_hgis" ||
-            (typeof u_meta.source === "string" && u_meta.source.trim().length > 0)
-          );
-          let is_extreme_outlier = is_attested_subadmin ?
-            (t_val > 500000 && ratio < 0.01) :
-            (t_val > 500000 && (ratio > 14.0 || ratio < 0.04));
-          let is_tiny_sliver = (u_meta.pixel_count <= 2 && t_val > 250000);
-
-          if (is_dup_national || is_extreme_outlier || is_tiny_sliver) continue;
-          unit_is_trusted_census.set(uid, true);
-        }
-
-        //Assign exact mass-conserving attested targets directly for every trusted scalable unit
-        let unit_target = new Map();
-
-        for (let i = 0; i < unit_active.length; i++) {
-          let uid = unit_active[i];
-          let b_sum = unit_base_sum.get(uid);
-
-          if (!unit_is_trusted_census.get(uid)) {
-            unit_target.set(uid, b_sum);
-            continue;
-          }
-          let t_raw = unit_interp_val.get(uid);
-
-          unit_target.set(uid, t_raw);
-        }
+        let unit_base_sum = hier.unit_base_sum;
+        let unit_is_trusted_census = hier.unit_trusted;
+        let unit_pixels_map = hier.unit_pixels;
+        let unit_target = hier.unit_target;
+        let units_by_id_map = hier.units_by_id;
 
         //2. Initialise pycnophylactic dasymetric density field inside every sub-administrative unit
         let cur_pop = Float32Array.from(base_w);
@@ -287,7 +200,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let pxs = snap.unit_pixels.get(uid);
+          let pxs = unit_pixels_map.get(uid);
           let sc = unit_target.get(uid)/Math.max(1e-9, unit_base_sum.get(uid));
 
           for (let k = 0; k < pxs.length; k++) {
@@ -340,7 +253,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           //Exact pycnophylactic mass re-normalisation inside EVERY sub-administrative polygon
           for (let i = 0; i < unit_active.length; i++) {
             let uid = unit_active[i];
-            let pxs = snap.unit_pixels.get(uid);
+            let pxs = unit_pixels_map.get(uid);
             let s_now = 0;
 
             for (let k = 0; k < pxs.length; k++) s_now += cur_pop[pxs[k]];
@@ -362,9 +275,9 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
         for (let i = 0; i < unit_active.length; i++) {
           let uid = unit_active[i];
-          let u_meta = snap.units_by_id.get(uid);
+          let u_meta = units_by_id_map.get(uid);
           let cc = u_meta.country || String(u_meta.code || "JAG").split("_")[0];
-          let pxs = snap.unit_pixels.get(uid);
+          let pxs = unit_pixels_map.get(uid);
           let targ = unit_target.get(uid);
           let act = 0;
 
@@ -401,6 +314,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
           audit_years[String(yr)] = {
             active_units: unit_active.length,
             direct_census_units_applied: unit_is_trusted_census.size,
+            level_counts: hier.level_counts,
             max_country_rel_err: Number(max_c_err.toExponential(3)),
             max_unit_rel_err: Number(max_u_err.toExponential(3)),
             snapshot_year: snap_yr,
@@ -416,6 +330,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
         generated_at_gmt0: new Date().toISOString(),
         mass_conservation_passed: (worst_unit_err < 1e-4 && worst_country_err < 1e-4),
         sample_years: audit_years,
+        scaling_order: "strict_adm3_gt_adm2_gt_adm1",
         worst_country_rel_err: Number(worst_country_err.toExponential(3)),
         worst_unit_rel_err: Number(worst_unit_err.toExponential(3)),
         years_scaled: years_scaled

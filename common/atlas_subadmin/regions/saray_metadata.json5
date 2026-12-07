@@ -70,20 +70,27 @@
     mughal: "Habib (1982), An Atlas of the Mughal Empire; Abu'l-Fazl, Ain-i-Akbari",
     safavid: "Floor (2008), Titles and Emoluments in Safavid Iran; Bregel (2003), An Historical Atlas of Central Asia",
     durrani: "Gommans (1995), The Rise of the Indo-Afghan Empire, 1710-1780; Gregorian (1969), The Emergence of Modern Afghanistan",
-    steppe: "Golden (1992), An Introduction to the History of the Turkic Peoples; Bregel (2003), An Historical Atlas of Central Asia",
+    seshat: "Seshat Global History Databank (Cliopatria); Bregel (2003), An Historical Atlas of Central Asia; Golden (1992)",
+    steppe: "Seshat Global History Databank (Cliopatria); Golden (1992), An Introduction to the History of the Turkic Peoples; Bregel (2003), An Historical Atlas of Central Asia",
     kazakh_juz: "Bregel (2003), An Historical Atlas of Central Asia; Olcott (1995), The Kazakhs",
     kokand: "Bregel (2003), An Historical Atlas of Central Asia; Beisembiev (2003), The Life of Alimqul",
     bukhara: "Bregel (2003), An Historical Atlas of Central Asia; Becker (1968), Russia's Protectorates in Central Asia: Bukhara and Khiva, 1865-1924",
     khiva: "Bregel (2003), An Historical Atlas of Central Asia; Becker (1968), Russia's Protectorates in Central Asia: Bukhara and Khiva, 1865-1924",
     afg_1863: "Lee (1996), The 'Ancient Supremacy': Bukhara, Afghanistan and the Battle for Balkh; Gregorian (1969), The Emergence of Modern Afghanistan",
     imperiia_1897: "Harvard Imperiia Project (2018), Russian Empire 1897 Census Geographic Database; Pierce (1960), Russian Central Asia, 1867-1917",
+    imperiia_1897_uezds: "Wikimedia Commons Subdivisions of the Russian Empire in 1897 (uyezd level); Imperiia 1897 Census",
     soviet_ohm: "OpenHistoricalMap (2025); Bregel (2003), An Historical Atlas of Central Asia; Sulimov (1936), Administrativno-territorial'noe delenie SSSR",
+    soviet_raions: "OpenHistoricalMap (2025); USSR Administrative-Territorial Division & GADM v4.1 / geoBoundaries",
     kaz_modern: "GADM v4.1 (2022); OpenHistoricalMap (2025); Bureau of National Statistics of the Republic of Kazakhstan",
     uzb_modern: "geoBoundaries (2023); State Committee of the Republic of Uzbekistan on Statistics",
     tkm_modern: "geoBoundaries (2023); State Committee of Turkmenistan on Statistics",
     kgz_modern: "geoBoundaries (2023); National Statistical Committee of the Kyrgyz Republic",
     tjk_modern: "geoBoundaries (2023); Agency on Statistics under the President of the Republic of Tajikistan",
-    afg_modern: "geoBoundaries (2023); OCHA Afghanistan Common Operational Dataset (COD-AB/COD-PS); Gregorian (1969), The Emergence of Modern Afghanistan"
+    afg_modern: "geoBoundaries (2023); OCHA Afghanistan Common Operational Dataset (COD-AB/COD-PS); Gregorian (1969), The Emergence of Modern Afghanistan",
+    kgz_adm3: "OCHA HDX COD-AB Kyrgyzstan ADM3 (National Statistical Committee of the Kyrgyz Republic)",
+    kaz_adm3: "OpenStreetMap Admin Level 8 (Rural Okrugs / Ауылдық округтер, Kazakhstan)",
+    uzb_adm3: "OpenStreetMap Admin Level 8 (Qishloq Fuqarolar Yigini / Mahallas, Uzbekistan)",
+    tjk_adm3: "OpenStreetMap Admin Level 8 (Jamoats / Ҷамоатҳо, Tajikistan)"
   },
 
   achaemenid_satrapies: {
@@ -236,28 +243,27 @@
   },
 
   kazakh_juzes: {
-    "Senior Jüz (Uly Jüz)": { name: "Senior Jüz (Uly Jüz)", endonym: "Ұлы жүз", start: [1520, 1, 1], end: [1867, 7, 23], adm1_members: ["Almaty Region", "Jambyl Region", "South Kazakhstan Region"] },
-    "Middle Jüz (Orta Jüz)": { name: "Middle Jüz (Orta Jüz)", endonym: "Орта жүз", start: [1520, 1, 1], end: [1854, 5, 19], adm1_members: ["Kostanay Region", "North Kazakhstan Region", "Akmola Region", "Pavlodar Region", "Karaganda Region", "East Kazakhstan Region"] },
-    "Junior Jüz (Kishi Jüz)": { name: "Junior Jüz (Kishi Jüz)", endonym: "Кіші жүз", start: [1520, 1, 1], end: [1859, 1, 1], adm1_members: ["West Kazakhstan Region", "Atyrau Region", "Mangystau Region", "Aktobe Region", "Kyzylorda Region"] },
-    "Bukey Horde (Inner Horde)": { name: "Bukey Horde (Inner Horde)", endonym: "Бөкей ордасы", start: [1801, 3, 11], end: [1876, 1, 1], adm1_members: [] }
+    "Senior Jüz (Uly Jüz)": { name: "Senior Jüz (Uly Jüz)", endonym: "Ұлы жүз", start: [1520, 1, 1], end: [1867, 7, 23] },
+    "Middle Jüz (Orta Jüz)": { name: "Middle Jüz (Orta Jüz)", endonym: "Орта жүз", start: [1520, 1, 1], end: [1854, 5, 19] },
+    "Junior Jüz (Kishi Jüz)": { name: "Junior Jüz (Kishi Jüz)", endonym: "Кіші жүз", start: [1520, 1, 1], end: [1859, 1, 1] },
+    "Bukey Horde (Inner Horde)": { name: "Bukey Horde (Inner Horde)", endonym: "Бөкей ордасы", start: [1801, 3, 11], end: [1876, 1, 1] }
   },
 
   turkmen_yurts: [
-    { key: "yomud_balkan", name: "Yomud Turkmen Steppe (Balkan-Etrek)", endonym: "یموت ترکمن صحراسی", members: ["Balkan"], start: [1512, 1, 1], end: [1881, 5, 6], allow_sids: [4332, 4281, 5286, 5578, 6618, 5230], excl_merv: false },
-    { key: "teke_ahal", name: "Akhal-Teke Oasis (Kopet Dag)", endonym: "آخال تکه", members: ["Ahal", "Ahai"], start: [1512, 1, 1], end: [1881, 5, 6], allow_sids: [4281, 5286, 5578, 4332, 5325, 5230], excl_merv: false },
-    { key: "karakum_pre1748", name: "Karakum Turkmen Yurt", endonym: "قره‌قوم ترکمنلری", members: ["Mary", "Lebap", "Dasoguz"], start: [1512, 1, 1], end: [1748, 1, 1], allow_sids: [4281, 5286, 4332, 4235], excl_merv: true },
-    { key: "merv_karakum", name: "Merv and Karakum Turkmen Yurt", endonym: "مرو و قره‌قوم", members: ["Mary", "Lebap", "Dasoguz"], start: [1748, 1, 1], end: [1881, 5, 6], allow_sids: [5578, 4332, 5525, 5325, 6618, 6585, 5230], excl_merv: false }
+    { key: "yomud_balkan", name: "Yomud Turkmen Steppe (Balkan-Etrek)", endonym: "یموت ترکمن صحراسی", start: [1512, 1, 1], end: [1874, 3, 9], allow_sids: [4332, 4281, 5286, 5578, 6618, 5230] },
+    { key: "teke_ahal", name: "Akhal-Teke Oasis (Kopet Dag)", endonym: "آخال تکه", start: [1512, 1, 1], end: [1881, 5, 6], allow_sids: [4281, 5286, 5578, 4332, 5325, 5230] },
+    { key: "karakum_pre1748", name: "Karakum Turkmen Yurt", endonym: "قره‌قوم ترکمنلری", start: [1512, 1, 1], end: [1748, 1, 1], allow_sids: [4281, 5286, 4332, 4235] },
+    { key: "merv_karakum", name: "Merv and Karakum Turkmen Yurt", endonym: "مرو و قره‌قوم", start: [1748, 1, 1], end: [1884, 1, 1], allow_sids: [5578, 4332, 5525, 5325, 6618, 6585, 5230] }
   ],
 
   tianshan_kyrgyz_eras: [
-    { key: "tianshan_qarakhanid", name: "Tian Shan Qarakhanid Domain (Balasaghun-Issyk-Kul)", endonym: "بلاساغون و ایسیق‌کول", members: ["Chuy Region", "Issyk-Kul Region", "Naryn Region", "Talas Region"], start: [940, 1, 1], end: [1220, 1, 1], allow_sids: [2104, 2564, 2813, 2891, 3054] },
-    { key: "tianshan_chagatai", name: "Tian Shan and Issyk-Kul Ulus (Chagatai-Moghul)", endonym: "ایسیق‌کول و چغتای", members: ["Chuy Region", "Issyk-Kul Region", "Naryn Region", "Talas Region"], start: [1220, 1, 1], end: [1520, 1, 1], allow_sids: [3447, 3740, 3452, 3803] },
-    { key: "tianshan_burut", name: "Kara-Kyrgyz Tian Shan Confederacy (Alatoo)", endonym: "آلاتاو قرغیزلاری", members: ["Chuy Region", "Issyk-Kul Region", "Naryn Region", "Talas Region", "Jalal-Abad Region"], start: [1520, 1, 1], end: [1867, 7, 23], allow_sids: [4125, 4176, 4235, 4814, 4824, 5181, 5216, 5230] }
+    { key: "tianshan_qarakhanid", name: "Tian Shan Qarakhanid Domain (Balasaghun-Issyk-Kul)", endonym: "بلاساغون و ایسیق‌کول", start: [940, 1, 1], end: [1220, 1, 1], allow_sids: [2104, 2564, 2813, 2891, 3054] },
+    { key: "tianshan_chagatai", name: "Tian Shan and Issyk-Kul Ulus (Chagatai-Moghul)", endonym: "ایسیق‌کول و چغتای", start: [1220, 1, 1], end: [1520, 1, 1], allow_sids: [3447, 3740, 3452, 3803] },
+    { key: "tianshan_burut", name: "Kara-Kyrgyz Tian Shan Confederacy (Alatoo)", endonym: "آلاتاو قرغیزلاری", start: [1520, 1, 1], end: [1867, 7, 23], allow_sids: [4125, 4176, 4235, 4814, 4824, 5181, 5216, 5230] }
   ],
 
   kyzylkum_steppe_zones: [
-    { key: "kyzylkum_nurata", name: "Kyzylkum and Nurata Steppe (Bukhara)", endonym: "قزل‌قوم و نورآتا", members: ["Navoiy Region"], start: [1507, 1, 1], end: [1868, 5, 20], allow_sids: [4020, 4235, 5525, 4332, 4125] },
-    { key: "mirzachol_tashkent", name: "Mirzachol and Syr-Darya Steppe", endonym: "میرزاچول و سیر دریا", members: ["Jizzakh Region", "Sirdaryo Region", "Tashkent Region"], start: [1507, 1, 1], end: [1809, 1, 1], allow_sids: [4020, 4235, 5525, 4125, 4814, 5181] }
+    { key: "kyzylkum_nurata", name: "Kyzylkum and Nurata Steppe (Bukhara)", endonym: "قزل‌قوم و نورآتا", start: [1507, 1, 1], end: [1868, 5, 20], allow_sids: [4020, 4235, 5525, 4332, 4125, 5181] }
   ],
 
   steppe_eras: [
@@ -267,7 +273,6 @@
       end: [1055, 1, 1],
       name: "Oghuz Yabgu Steppe (Aral-Caspian)",
       endonym: "اوغوز یابغو ایلی",
-      members: ["West Kazakhstan Region", "Atyrau Region", "Mangystau Region", "Aktobe Region", "Kyzylorda Region"],
       allow_sids: [2031, 2024, 2104, 2397, 2370]
     },
     {
@@ -276,7 +281,6 @@
       end: [1055, 1, 1],
       name: "Kimek-Kipchak Steppe (Irtysh-Saryarka)",
       endonym: "قپچاق دشتی",
-      members: ["Kostanay Region", "North Kazakhstan Region", "Akmola Region", "Pavlodar Region", "Karaganda Region", "East Kazakhstan Region"],
       allow_sids: [2024, 2031, 2104, 2370]
     },
     {
@@ -285,7 +289,6 @@
       end: [1055, 1, 1],
       name: "Qarluq-Qarakhanid Jetisu Frontier",
       endonym: "جتی‌سو و طراز",
-      members: ["Almaty Region", "Jambyl Region", "South Kazakhstan Region"],
       allow_sids: [2104, 2024, 2031, 2370]
     },
     {
@@ -294,7 +297,6 @@
       end: [1220, 1, 1],
       name: "Western Desht-i Qipchaq (Jem-Ural Wing)",
       endonym: "دشت قپچاق غربی",
-      members: ["West Kazakhstan Region", "Atyrau Region", "Mangystau Region", "Aktobe Region"],
       allow_sids: [2432, 2891, 2031]
     },
     {
@@ -303,7 +305,6 @@
       end: [1220, 1, 1],
       name: "Eastern Desht-i Qipchaq (Turgay-Irtysh Wing)",
       endonym: "دشت قپچاق شرقی",
-      members: ["Kostanay Region", "North Kazakhstan Region", "Akmola Region", "Pavlodar Region", "Karaganda Region", "Kyzylorda Region"],
       allow_sids: [2432, 2891, 2813, 3054]
     },
     {
@@ -312,8 +313,7 @@
       end: [1220, 1, 1],
       name: "Balasaghun and Ili Frontier (Jetisu)",
       endonym: "بلاساغون و ایلی",
-      members: ["Almaty Region", "Jambyl Region", "East Kazakhstan Region", "South Kazakhstan Region"],
-      allow_sids: [2564, 2813, 2104, 3054, 2432]
+      allow_sids: [2564, 2813, 2104, 3054, 2432, 2686]
     },
     {
       key: "steppe_13c_west",
@@ -321,7 +321,6 @@
       end: [1395, 1, 1],
       name: "Ural-Emba Ulus (Golden Horde Western Wing)",
       endonym: "اولوس جوجی غربی",
-      members: ["West Kazakhstan Region", "Atyrau Region", "Mangystau Region"],
       allow_sids: [3452, 2891]
     },
     {
@@ -330,7 +329,6 @@
       end: [1395, 1, 1],
       name: "White Horde (Ak Orda)",
       endonym: "آق اوردا",
-      members: ["Aktobe Region", "Kostanay Region", "North Kazakhstan Region", "Akmola Region", "Pavlodar Region", "Karaganda Region", "Kyzylorda Region", "East Kazakhstan Region"],
       allow_sids: [3452, 3447]
     },
     {
@@ -339,7 +337,6 @@
       end: [1395, 1, 1],
       name: "Chagatai Jetisu Ulus",
       endonym: "اولوس چغتای",
-      members: ["Almaty Region", "Jambyl Region", "South Kazakhstan Region"],
       allow_sids: [3447, 3740, 3452]
     },
     {
@@ -348,7 +345,6 @@
       end: [1520, 1, 1],
       name: "Nogai Horde (Manghit Yurt)",
       endonym: "منغیت یورتی",
-      members: ["West Kazakhstan Region", "Atyrau Region", "Mangystau Region", "Aktobe Region"],
       allow_sids: [4077, 3452, 4020, 4125]
     },
     {
@@ -357,7 +353,6 @@
       end: [1520, 1, 1],
       name: "Dasht-i Qipchaq (Uzbek-Kazakh Steppe)",
       endonym: "دشت قپچاق",
-      members: ["Kostanay Region", "North Kazakhstan Region", "Akmola Region", "Pavlodar Region", "Karaganda Region", "Kyzylorda Region", "East Kazakhstan Region"],
       allow_sids: [4020, 4125, 3452, 3971]
     },
     {
@@ -366,7 +361,6 @@
       end: [1520, 1, 1],
       name: "Moghulistan (Jetisu Frontier)",
       endonym: "مغولستان",
-      members: ["Almaty Region", "Jambyl Region", "South Kazakhstan Region"],
       allow_sids: [3740, 4125, 3803, 4020]
     }
   ],
@@ -514,34 +508,34 @@
   },
 
   kaz_oblast_names: {
-    "Қызылорда облысы": ["Kyzylorda Region", "Кзыл-Ординская область", "Қызылорда облысы"],
-    "Кызылординская область": ["Kyzylorda Region", "Кзыл-Ординская область", "Қызылорда облысы"],
-    "Ақтөбе облысы": ["Aktobe Region", "Актюбинская область", "Ақтөбе облысы"],
-    "Актюбинская область": ["Aktobe Region", "Актюбинская область", "Ақтөбе облысы"],
-    "Маңғыстау облысы": ["Mangystau Region", "Мангышлакская область", "Маңғыстау облысы"],
-    "Атырау облысы": ["Atyrau Region", "Гурьевская область", "Атырау облысы"],
-    "Гурьевская область": ["Guryev Region", "Гурьевская область", "Гурьев облысы"],
-    "Батыс Қазақстан облысы": ["West Kazakhstan Region", "Западно-Казахстанская область", "Батыс Қазақстан облысы"],
-    "Уральская область": ["Ural Region", "Уральская область", "Батыс Қазақстан облысы"],
-    "Шымкент қаласы": ["Shymkent City", "Город Чимкент", "Шымкент қаласы"],
-    "Алматы қаласы": ["Almaty City", "Город Алма-Ата", "Алматы қаласы"],
-    "Ұлытау облысы": ["Ulytau Region", "Джезказганская область", "Ұлытау облысы"],
-    "Қарағанды облысы": ["Karaganda Region", "Карагандинская область", "Қарағанды облысы"],
-    "Астана қаласы": ["Astana City", "Город Целиноград", "Астана қаласы"],
-    "Ақмола облысы": ["Akmola Region", "Акмолинская область", "Ақмола облысы"],
-    "Қостанай облысы": ["Kostanay Region", "Кустанайская область", "Қостанай облысы"],
-    "Костанайская область": ["Kostanay Region", "Кустанайская область", "Қостанай облысы"],
-    "Солтүстік Қазақстан облысы": ["North Kazakhstan Region", "Северо-Казахстанская область", "Солтүстік Қазақстан облысы"],
-    "Павлодар облысы": ["Pavlodar Region", "Павлодарская область", "Павлодар облысы"],
-    "Шығыс Қазақстан облысы": ["East Kazakhstan Region", "Восточно-Казахстанская область", "Шығыс Қазақстан облысы"],
-    "Абай облысы": ["Abay Region", "Семипалатинская область", "Абай облысы"],
-    "Семей облысы": ["Semey (Semipalatinsk) Region", "Семипалатинская область", "Семей облысы"],
-    "Жетісу облысы": ["Jetisu Region", "Талды-Курганская область", "Жетісу облысы"],
-    "Алматы облысы": ["Almaty Region", "Алма-Атинская область", "Алматы облысы"],
-    "Жамбыл облысы": ["Jambyl Region", "Джамбулская область", "Жамбыл облысы"],
-    "Оңтүстік Қазақстан облысы": ["South Kazakhstan Region", "Южно-Казахстанская область", "Оңтүстік Қазақстан облысы"],
-    "Чимкентская область": ["Chimkent Region", "Чимкентская область", "Шымкент облысы"],
-    "Түркістан облысы": ["Turkistan Region", "Туркестанская область", "Түркістан облысы"]
+    "Қызылорда облысы": ["Kyzylorda Region", "Кзыл-Ординская область", "Қызылорда облысы", "Kzyl-Orda Oblast"],
+    "Кызылординская область": ["Kyzylorda Region", "Кзыл-Ординская область", "Қызылорда облысы", "Kzyl-Orda Oblast"],
+    "Ақтөбе облысы": ["Aktobe Region", "Актюбинская область", "Ақтөбе облысы", "Aktyubinsk Oblast"],
+    "Актюбинская область": ["Aktobe Region", "Актюбинская область", "Ақтөбе облысы", "Aktyubinsk Oblast"],
+    "Маңғыстау облысы": ["Mangystau Region", "Мангышлакская область", "Маңғыстау облысы", "Mangyshlak Oblast"],
+    "Атырау облысы": ["Atyrau Region", "Гурьевская область", "Атырау облысы", "Guryev Oblast"],
+    "Гурьевская область": ["Guryev Region", "Гурьевская область", "Гурьев облысы", "Guryev Oblast"],
+    "Батыс Қазақстан облысы": ["West Kazakhstan Region", "Уральская область", "Батыс Қазақстан облысы", "Uralsk Oblast"],
+    "Уральская область": ["West Kazakhstan Region", "Западно-Казахстанская область", "Батыс Қазақстан облысы", "West Kazakhstan Oblast"],
+    "Шымкент қаласы": ["Shymkent City", "Город Чимкент", "Шымкент қаласы", "Chimkent City"],
+    "Алматы қаласы": ["Almaty City", "Город Алма-Ата", "Алматы қаласы", "Alma-Ata City"],
+    "Ұлытау облысы": ["Ulytau Region", "Джезказганская область", "Ұлытау облысы", "Dzhezkazgan Oblast"],
+    "Қарағанды облысы": ["Karaganda Region", "Карагандинская область", "Қарағанды облысы", "Karaganda Oblast"],
+    "Астана қаласы": ["Astana City", "Город Целиноград", "Астана қаласы", "Tselinograd City"],
+    "Ақмола облысы": ["Akmola Region", "Акмолинская область", "Ақмола облысы", "Tselinograd Oblast"],
+    "Қостанай облысы": ["Kostanay Region", "Кустанайская область", "Қостанай облысы", "Kustanay Oblast"],
+    "Костанайская область": ["Kostanay Region", "Кустанайская область", "Қостанай облысы", "Kustanay Oblast"],
+    "Солтүстік Қазақстан облысы": ["North Kazakhstan Region", "Северо-Казахстанская область", "Солтүстік Қазақстан облысы", "North Kazakhstan Oblast"],
+    "Павлодар облысы": ["Pavlodar Region", "Павлодарская область", "Павлодар облысы", "Pavlodar Oblast"],
+    "Шығыс Қазақстан облысы": ["East Kazakhstan Region", "Восточно-Казахстанская область", "Шығыс Қазақстан облысы", "East Kazakhstan Oblast"],
+    "Абай облысы": ["Abay Region", "Семипалатинская область", "Абай облысы", "Semipalatinsk Oblast"],
+    "Семей облысы": ["Semey (Semipalatinsk) Region", "Семипалатинская область", "Семей облысы", "Semipalatinsk Oblast"],
+    "Жетісу облысы": ["Jetisu Region", "Талды-Курганская область", "Жетісу облысы", "Taldy-Kurgan Oblast"],
+    "Алматы облысы": ["Almaty Region", "Алма-Атинская область", "Алматы облысы", "Alma-Ata Oblast"],
+    "Жамбыл облысы": ["Jambyl Region", "Джамбулская область", "Жамбыл облысы", "Dzhambul Oblast"],
+    "Оңтүстік Қазақстан облысы": ["South Kazakhstan Region", "Южно-Казахстанская область", "Оңтүстік Қазақстан облысы", "South Kazakhstan Oblast"],
+    "Чимкентская область": ["South Kazakhstan Region", "Чимкентская область", "Шымкент облысы", "Chimkent Oblast"],
+    "Түркістан облысы": ["Turkistan Region", "Туркестанская область", "Түркістан облысы", "Chimkent Oblast"]
   },
 
   modern_adm1: {
@@ -828,26 +822,6 @@
     "Zhambyl::Talasskiy": { en: "Talas District", endonym: "Талас ауданы" },
     "Zhambyl::Zhambylskiy": { en: "Zhambyl District (Zhambyl)", endonym: "Жамбыл ауданы" },
     "Zhambyl::Zhualynskiy": { en: "Zhualy District", endonym: "Жуалы ауданы" }
-  },
-
-  karakum_pre_1512: {
-    key: "karakum_900_1512",
-    name: "Karakum Steppe (Oghuz-Seljuk-Khwarazm Desert)",
-    endonym: "قره‌قوم صحراسی",
-    start: [900, 1, 1],
-    end: [1512, 1, 1],
-    members: ["Balkan", "Ahai", "Mary", "Lebap", "Dasoguz"],
-    allow_sids: [2031, 2370, 2550, 2891, 3447, 3452, 3456, 3803, 4020]
-  },
-
-  kyzylkum_pre_1507: {
-    key: "kyzylkum_900_1507",
-    name: "Kyzylkum and Mirzachol Steppe (Oghuz-Qarakhanid-Chagatai)",
-    endonym: "قیزیل‌قوم صحراسی",
-    start: [900, 1, 1],
-    end: [1507, 1, 1],
-    members: ["Navoiy Region", "Jizzakh Region", "Sirdaryo Region", "Bukhara Region"],
-    allow_sids: [2031, 2370, 2550, 2891, 3447, 3452, 3456, 3803, 4020]
   },
 
   // 100% curated Uzbekistan ADM2 map (193 entries; Karakalpakstan uses official Karakalpak Latin, rest Uzbek Latin)

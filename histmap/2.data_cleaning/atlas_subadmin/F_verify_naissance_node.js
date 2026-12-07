@@ -140,7 +140,7 @@ if (
     let targets = process.argv.slice(2).filter((arg0_v) => Boolean(arg0_v && String(arg0_v).trim()));
     if (targets.length === 0) {
       let saves_dir = path.join(svea_root, "saves");
-      targets = fs.readdirSync(saves_dir)
+      let uni_targets = fs.readdirSync(saves_dir)
         .filter((arg0_fn) => /^atlas_subadmin\d+\.naissance$/i.test(arg0_fn))
         .sort((arg0_a, arg1_b) => {
           let na = parseInt(arg0_a.replace(/\D+/g, ""), 10) || 0;
@@ -148,6 +148,11 @@ if (
           return na - nb;
         })
         .map((arg0_fn) => path.join(saves_dir, arg0_fn));
+      let adm3_targets = fs.readdirSync(saves_dir)
+        .filter((arg0_fn) => /^adm[3-9]_[a-z0-9_]+\.naissance$/i.test(arg0_fn))
+        .sort()
+        .map((arg0_fn) => path.join(saves_dir, arg0_fn));
+      targets = uni_targets.concat(adm3_targets);
       if (targets.length === 0) {
         targets = [path.join(saves_dir, "atlas_subadmin.naissance")];
       }

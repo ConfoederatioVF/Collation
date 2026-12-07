@@ -540,12 +540,14 @@ def load_cao_fu_series():
   cao = json.load(open(p, encoding="utf-8"))
   fu_series = defaultdict(dict)
 
-  def _store(prov_raw, name_raw, key_raw, yrs, nums, min_len):
+  def _store(prov_raw, name_raw, key_raw, yrs, nums, min_len, app_tag):
     if len(nums) < min_len:
       return
     p_norm = re.sub(r"[^a-z]", "", str(prov_raw or "").lower())
-    if p_norm in ("beiping", "jingshibei"):
+    if p_norm == "beiping":
       p_norm = "zhili"
+    raw_s = str(name_raw or key_raw or "").translate(ACCENT_MAP).lower()
+    k_exact = re.sub(r"[^a-z]", "", raw_s)
     k_base = norm_key(name_raw or key_raw)
     if not k_base:
       return
@@ -560,26 +562,62 @@ def load_cao_fu_series():
       keys_to_add = ["zhangde"]
     if k_base.endswith("zhou") and len(k_base) > 4:
       keys_to_add.append(k_base[:-4])
-    for kk in keys_to_add:
-      for y, val in zip(yrs[-min(len(yrs), len(nums)):], nums[-min(len(yrs), len(nums)):]):
-        if y <= 1910 and val > 0:
-          v_p = round(float(val) * 1000.0, 2)
+    n_take = min(len(yrs), len(nums))
+    for y, val in zip(yrs[-n_take:], nums[-n_take:]):
+      if y <= 1910 and val > 0:
+        v_p = round(float(val) * 1000.0, 2)
+        if p_norm and k_exact:
+          fu_series[f"{app_tag}|{p_norm}|exact|{k_exact}"][y] = v_p
+          fu_series[f"{p_norm}|exact|{k_exact}"][y] = v_p
+        for kk in keys_to_add:
           if p_norm:
+            fu_series[f"{app_tag}|{p_norm}|{kk}"][y] = v_p
             fu_series[f"{p_norm}|{kk}"][y] = v_p
           if kk not in fu_series or y not in fu_series[kk] or y >= 1680:
             fu_series[kk][y] = v_p
 
   yrs6 = [1393, 1580, 1630, 1650, 1680, 1776, 1820, 1953]
   for _, v in (cao.get("appendix_6_fu_pop_1393_1953") or {}).items():
-    _store(v.get("province"), v.get("name"), v.get("key"), yrs6, v.get("nums") or [], 6)
+    _store(v.get("province"), v.get("name"), v.get("key"), yrs6, v.get("nums") or [], 6, "m6")
 
   yrs7 = [1680, 1776, 1820, 1851, 1880, 1910, 1953]
   for _, v in (cao.get("appendix_7_fu_pop_1680_1953") or {}).items():
     if v.get("name") == "Fu Area":
       continue
-    _store(v.get("province"), v.get("name"), v.get("key"), yrs7, v.get("nums") or [], 5)
+    _store(v.get("province"), v.get("name"), v.get("key"), yrs7, v.get("nums") or [], 5, "q7")
 
   return fu_series
+
+
+def load_han_prov_sums():
+  """Loads Western/Eastern Han provincial population totals by Chinese Zhou name."""
+  out = {"han_2": defaultdict(float), "han_140": defaultdict(float)}
+  for fn, bucket in (("v1_whan_2ce.json", "han_2"), ("v1_ehan_140ce.json", "han_140")):
+    p = os.path.join(ZGRKS_DIR, fn)
+    if not os.path.exists(p):
+      continue
+    recs = json.load(open(p, encoding="utf-8")).get("records", [])
+    for r in recs:
+      pr = str(r.get("parent_region") or "").strip()
+      pop = r.get("population")
+      if pr and pr != "全国" and pop is not None and float(pop) > 0:
+        out[bucket][to_simplified_zh(pr)] += float(pop)
+  return out
+
+
+def load_ming_prov_cao_sums():
+  """Loads Ming Dynasty provincial population series from Cao Shuji Appendix 6."""
+  p = os.path.join(CENSUS_DIR, "shuji_cao_complete_parsed.json")
+  cao = json.load(open(p, encoding="utf-8")).get("appendix_6_fu_pop_1393_1953") or {}
+  yrs = [1393, 1580, 1630, 1650]
+  by_prov = defaultdict(lambda: defaultdict(float))
+  for _, v in cao.items():
+    p_norm = re.sub(r"[^a-z]", "", str(v.get("province") or "").lower())
+    nums = v.get("nums") or []
+    for y, val in zip(yrs, nums[:4]):
+      if float(val) > 0:
+        by_prov[p_norm][y] += float(val) * 1000.0
+  return by_prov
 
 
 def load_mongolia_nso_aimags():

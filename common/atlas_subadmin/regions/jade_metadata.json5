@@ -16,6 +16,12 @@
     "gb_twn": "Taiwan Ministry of the Interior & DGBAS Censuses; geoBoundaries",
     "twn_colonial": "Governor-General of Taiwan Colonial Censuses; geoBoundaries",
     "gb_mng": "Mongolia National Statistics Office (1212.mn); geoBoundaries",
+    "gb_mng_adm2": "Mongolia National Statistics Office (1212.mn); geoBoundaries (ADM2)",
+    "gb_twn_adm2": "Taiwan Ministry of the Interior & DGBAS Censuses; geoBoundaries (ADM2)",
+    "hartwell_cnty": "Harvard University Hartwell China Historical GIS v5 (Counties)",
+    "chgis_1911_cnty": "Harvard University & Fudan University CHGIS v6 (1911 Counties)",
+    "prc_1990_cnty": "China 1990 Population Census County GIS (Harvard Hartwell v5)",
+    "prc_leiii_cnty": "China 2010-2020 Census County GIS (LEIII v1); NBS",
     "hk_csd": "OpenHistoricalMap; Hong Kong Census and Statistics Department",
     "mo_dsec": "Macao Statistics and Census Service (DSEC); geoBoundaries"
   },
@@ -781,6 +787,24 @@
     "Wuzhou Lu|務州路": ["Wuzhou Lu", "婺州路"],
     "Zhangwu Xian|養息牧場": ["Yangxi Muchang", "養息牧場"],
     "Fenfen Ting|紛芬廳": ["Suifen Ting", "綏芬廳"]
+  },
+
+  // Explicit Latin names for LEIII 2010-2020 counties unmatched or non-ASCII in geoBoundaries
+  "leiii_county_name_fixes": {
+    "150603": "Kangbashi District",
+    "211102": "Shuangtaizi District",
+    "211103": "Xinglongtai District",
+    "320505": "Huqiu District",
+    "330305": "Dongtou District",
+    "330604": "Shangyu District",
+    "371325": "Fei County",
+    "420204": "Xialu District",
+    "440115": "Nansha District",
+    "440307": "Longgang District",
+    "440404": "Jinwan District",
+    "440512": "Haojiang District",
+    "460301": "Xisha District",
+    "460302": "Nansha District (Sansha)"
   },
 
   // Traditional Chinese suffixes mapped from Hartwell H_ADMIN_TY

@@ -34,6 +34,31 @@
       }
     ]
   },
+  "viscount-adm123-stop-hook": {
+    "enabled": true,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/viscount_adm123_stop_hook.js",
+        "timeout": 15
+      }
+    ]
+  },
+  "viscount-adm123-perm-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/viscount_adm123_perm_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
   "viscount37-perm-guard": {
     "enabled": true,
     "PreToolUse": [

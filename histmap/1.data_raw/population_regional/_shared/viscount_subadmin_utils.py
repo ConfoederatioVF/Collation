@@ -861,8 +861,11 @@ def render_subadmin_qa_visual(arg0_region, arg1_year, arg2_png_path, arg3_meta_p
     fig_h = p_h + 1.0
     fig, axes = plt.subplots(1, 2, figsize=(fig_w, fig_h), dpi=140)
 
+  lvl_raw = meta.get("adm_level")
+  lvl_tag = f" ADM{int(lvl_raw)}" if lvl_raw is not None and str(lvl_raw).isdigit() else ""
+
   axes[0].imshow(panel0, interpolation="nearest", aspect=px_aspect)
-  axes[0].set_title(f"{arg0_region} {arg1_year}: {len(units)} units (enum={enum_count}, null={null_count})", fontsize=10)
+  axes[0].set_title(f"{arg0_region}{lvl_tag} {arg1_year}: {len(units)} units (enum={enum_count}, null={null_count})", fontsize=10)
   axes[0].axis("off")
 
   if has_pop:
@@ -873,7 +876,7 @@ def render_subadmin_qa_visual(arg0_region, arg1_year, arg2_png_path, arg3_meta_p
     sm.set_array([])
     fig.colorbar(sm, ax=axes[1], fraction=0.038, pad=0.03)
   else:
-    axes[0].set_title(f"{arg0_region} {arg1_year}: {len(units)} units (unenumerated boundaries, pop=0)", fontsize=10)
+    axes[0].set_title(f"{arg0_region}{lvl_tag} {arg1_year}: {len(units)} units (unenumerated boundaries, pop=0)", fontsize=10)
 
   #Draw up to 2 compact micro-island insets in the emptiest corner(s) of the main panel
   if outlier_boxes:
@@ -920,8 +923,8 @@ def render_subadmin_qa_visual(arg0_region, arg1_year, arg2_png_path, arg3_meta_p
       break
 
   src_lbl = ", ".join(meta.get("sources", []))[:95]
-  fig.suptitle(f"{arg0_region} | {arg1_year} | Sources: {src_lbl}", fontsize=9.5)
-  plt.tight_layout(rect=[0.0, 0.0, 1.0, 0.96])
+  fig.suptitle(f"{arg0_region}{lvl_tag} | {arg1_year} | Sources: {src_lbl}", fontsize=9.5)
+  fig.subplots_adjust(top=0.90)
   os.makedirs(os.path.dirname(arg4_out_png), exist_ok=True)
   fig.savefig(arg4_out_png, bbox_inches="tight", pad_inches=0.12)
   plt.close(fig)

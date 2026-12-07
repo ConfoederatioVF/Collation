@@ -61,7 +61,16 @@
     "africa_ne_1250": "Northeastern Africa Mamluk and Nubian Kingdoms Archive (1250-1517 CE)",
     "morocco_hist": "Moroccan Historical Provinces and Makhzen-Protectorate Lineage",
     "arabia_hist": "Mediaeval Arabian Peninsula and Gulf Provincial Lineage",
-    "sudan_pre2011": "Sudan Federal States and Southern Provinces Lineage (1899-2011)"
+    "sudan_pre2011": "Sudan Federal States and Southern Provinces Lineage (1899-2011)",
+    "notitia_dignitatum": "AWMC Notitia Dignitatum Roman Dioceses & Provinces (c. 400 CE)",
+    "imperiia_gruz": "Harvard Imperiia Project Transcaucasia Gruzinskaia Guberniya & Khanates (1820s)",
+    "geoboundaries_adm3": "geoBoundaries Global Administrative Zones (ADM3)",
+    "egypt_1996_zenodo": "CAPMAS / CEDEJ Egypt Shiyakha, Qism & Governorate Cartography (1996 Census)",
+    "arabia_yemen_1900": "Ottoman Yemen Sanjaks & Arabian Peninsula Sub-Provincial Lineage (1872-1926)",
+    "tunisia_beylik": "Husainid Beylik of Tunis & Regency Caidat Provincial Lineage (1705-1956)",
+    "turkey_republic_hist": "Republic of Turkey Early Vilayet & Il Provincial Lineage (1923-1945)",
+    "iraq_kingdom_hist": "Kingdom of Iraq Liwa & Mutasarrifate Provincial Lineage (1920-1945)",
+    "iran_pahlavi_hist": "Pahlavi Iran Ten Ostans Provincial Reform Lineage (1937-1945)"
   },
 
   // Cross-region keys for historical divisions straddling HANDBOOK macro-region borders
@@ -881,6 +890,44 @@
       "Caspiane": "Κασπιανή",
       "Kingdom of Greater Armenia & Sophene": "Μεγάλη Ἀρμενία καὶ Σωφηνή",
       "Ptolemaic Cyprus": "Κύπρος"
+    },
+    "notitia_dioceses": {
+      "Diocese of Thracia": "Διοίκησις Θρᾴκης",
+      "Diocese of Asiana": "Διοίκησις Ἀσιανῆς",
+      "Diocese of Pontica": "Διοίκησις Ποντικῆς",
+      "Diocese of Oriens": "Διοίκησις Ἀνατολῆς",
+      "Diocese of Aegyptus": "Διοίκησις Αἰγύπτου",
+      "Diocese of Africa": "Dioecesis Africae",
+      "Diocese of Macedonia": "Διοίκησις Μακεδονίας",
+      "Diocese of Dacia": "Dioecesis Daciae"
+    },
+    "mandate_syr_states": {
+      "State of Syria": "دولة سوريا",
+      "Greater Lebanon": "دولة لبنان الكبير",
+      "State of the Alawites": "دولة العلويين",
+      "State of Jabal al-Druze": "دولة جبل الدروز",
+      "Sanjak of Alexandretta": "لواء إسكندرون"
+    },
+    "egypt_mudiriyas": {
+      "Cairo Governorate": "محافظة القاهرة",
+      "Alexandria Governorate": "محافظة الإسكندرية",
+      "Port Said and Suez Governorates": "محافظات القنال والسويس",
+      "Damietta Governorate": "محافظة دمياط",
+      "Beheira Mudiriya": "مديرية البحيرة",
+      "Gharbiya Mudiriya": "مديرية الغربية",
+      "Daqahliya Mudiriya": "مديرية الدقهلية",
+      "Sharqiya Mudiriya": "مديرية الشرقية",
+      "Menufiya Mudiriya": "مديرية المنوفية",
+      "Qalyubiya Mudiriya": "مديرية القليوبية",
+      "Giza Mudiriya": "مديرية الجيزة",
+      "Beni Suef Mudiriya": "مديرية بني سويف",
+      "Fayum Mudiriya": "مديرية الفيوم",
+      "Minya Mudiriya": "مديرية المنيا",
+      "Asyut Mudiriya": "مديرية أسيوط",
+      "Girga (Sohag) Mudiriya": "مديرية جرجا",
+      "Qena Mudiriya": "مديرية قنا",
+      "Aswan Mudiriya": "مديرية أسوان",
+      "Sinai and Frontier Deserts": "محافظات الحدود وسيناء"
     }
   },
   "modern_adm2_endonyms": {

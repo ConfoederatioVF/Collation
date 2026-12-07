@@ -16,7 +16,7 @@
   // Authoritative scholarly source citations (no banned patterns or internal filenames)
   "sources": {
     "aus_colonial_early": "Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001); New South Wales Government Gazette & Letters Patent",
-    "aus_colonial_districts": "Australian Bureau of Statistics (ABS), ASGS 2021 Statistical Area Level 4 (SA4); State Records NSW & Colonial Blue Books",
+    "aus_colonial_districts": "Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001); State Records NSW, Colonial Blue Books & Letters Patent (1788-1901)",
     "aus_1836_1859_plates": "Georeferenced Historical Australian Colonial Plates (1836, 1859); Australian Bureau of Statistics (ABS)",
     "aus_colonial_1836": "South Australia Act 1834 & Letters Patent (19 Feb 1836); Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001)",
     "aus_colonial_1859": "Queensland Letters Patent (6 Jun 1859); Australian Bureau of Statistics (ABS), Historical Population (Cat. No. 3105.0.65.001)",
@@ -46,6 +46,23 @@
     "idn_nng_afd": "Kantoor voor Bevolkingszaken Hollandia (1955); Badan Pusat Statistik (BPS) Indonesia Regency Boundaries",
     "idn_papua_adm1": "Badan Pusat Statistik (BPS) Indonesia, Sensus Penduduk (1971-2020) & Provinsi Papua (2022); geoBoundaries IDN",
     "idn_papua_adm2": "Badan Pusat Statistik (BPS) Indonesia, Kabupaten/Kota Papua 6 Provinsi (2022)",
+    "idn_papua_hist_regencies": "Republic of Indonesia Law No. 12/1969 (Irian Barat/Irian Jaya 9 Regencies); Badan Pusat Statistik (BPS) Papua",
+    "idn_papua_adm3": "GADM 4.1 IDN Level-3 Distrik & Ministry of Home Affairs (Kemendagri Dukcapil) Papua Distrik Registry (2024)",
+
+    "aus_cadastral_counties": "NSW Spatial Services Counties (MapServer/11); DataSA South Australia Counties & Hundreds (DPTI); TheLIST Tasmania Land Districts; WA SLIP Land Districts (LGATE-229); NT Rangelands Pastoral Districts; ABS ASGC 2011 Statistical Divisions",
+    "aus_historical_lga": "Australian Bureau of Statistics (ABS), Historical Population 2021 (Cat. No. 3105.0.65.001, HPDC3 Tables 6-14); ABS ASGC 2001/2016/2021 LGAs & Annual ERP (2001-2025)",
+    "aus_asgs_sa2": "Australian Bureau of Statistics (ABS), ASGS Edition 3 (2021) Statistical Areas Level 2 & Annual ERP ASGS/ASGS2021 (1991-2024)",
+    "nzl_historical_counties": "Statistics New Zealand Historical County & Borough Censuses (1874-1996); Stats NZ Ward Aggregations",
+    "nzl_adm3_wards": "Stats NZ / geoBoundaries NZL ADM3 Territorial Authority Wards & Auckland Local Boards",
+    "nzl_statsnz_sa2": "Statistics New Zealand, 2023 Census Statistical Areas Level 2 (2013, 2018, 2023 Censuses)",
+    "png_adm3": "National Statistical Office of Papua New Guinea (NSO), 2011 Census Ward & LLG Gazetteer; UN OCHA HDX COD-AB PNG ADM3 (LLGs)",
+    "fji_adm3": "Fiji Bureau of Statistics (FBoS), 2017 Census Localities; geoBoundaries FJI ADM3 (Tikina)",
+    "slb_adm3": "Solomon Islands National Statistics Office (SINSO); geoBoundaries SLB ADM3 (Wards)",
+    "pyf_adm2": "Direction des Affaires Foncieres (Te Fenua) & ISPF French Polynesia Census 2017 (48 Communes)",
+    "pyf_adm3": "Direction des Affaires Foncieres (Te Fenua) & ISPF French Polynesia Census 2017 (116 Communes Associees)",
+    "plw_adm2": "Republic of Palau Office of Planning & Statistics; geoBoundaries PLW ADM2 (Hamlets)",
+    "kir_adm2": "Kiribati National Statistics Office (KNSO); geoBoundaries KIR ADM2 (Island Councils)",
+    "tuv_adm2": "Tuvalu Central Statistics Division; geoBoundaries TUV ADM2 (Villages)",
 
     "fji_precolonial": "Derrick, R. A. (1946), A History of Fiji; Kirch, Patrick V. (2017), On the Road of the Winds; Fiji Bureau of Statistics (FBoS)",
     "fji_colonial": "Derrick, R. A. (1946), A History of Fiji; Fiji Bureau of Statistics (FBoS), Colonial Censuses",
@@ -461,5 +478,32 @@
     { "uid": "VUT_PRE_CENTRAL2", "name": "Central No. 2 District (Malakula-Ambae-Pentecost)", "provs": ["Malampa", "Penama"] },
     { "uid": "VUT_PRE_CENTRAL1", "name": "Central No. 1 District (Efate and Shepherds)", "provs": ["Shefa"] },
     { "uid": "VUT_PRE_SOUTH", "name": "Southern District (Tafea)", "provs": ["Tafea"] }
+  ],
+
+  // 1969-2002 Historical 9 Regencies of Irian Barat / Irian Jaya dissolved from 42 Kabupaten/Kota
+  "idn_papua_hist_regencies": {
+    "Jayapura": ["Jayapura", "Kota Jayapura", "Keerom", "Sarmi", "Mamberamo Raya"],
+    "Biak Numfor": ["Biak Numfor", "Supiori"],
+    "Yapen Waropen": ["Kepulauan Yapen", "Waropen"],
+    "Manokwari": ["Manokwari", "Manokwari Selatan", "Pegunungan Arfak", "Teluk Bintuni", "Teluk Wondama"],
+    "Sorong": ["Sorong", "Kota Sorong", "Raja Ampat", "Sorong Selatan", "Maybrat", "Tambrauw"],
+    "Fakfak": ["Fak Fak", "Kaimana"],
+    "Paniai": ["Paniai", "Deiyai", "Dogiyai", "Intan Jaya", "Nabire", "Mimika", "Puncak", "Puncak Jaya"],
+    "Jayawijaya": ["Jayawijaya", "Lanny Jaya", "Tolikara", "Mamberamo Tengah", "Yalimo", "Nduga", "Yahukimo", "Pegunungan Bintang"],
+    "Merauke": ["Merauke", "Boven Digoel", "Mappi", "Asmat"]
+  },
+
+  // Pre-1946 Queensland Pastoral/Statistical Regions (ASGC2011 SD codes)
+  "qld_historical_sd_groups": [
+    { "uid": "QLD_HIST_MORETON", "name": "Moreton District", "sds": ["305", "307", "309", "312"] },
+    { "uid": "QLD_HIST_WIDE_BAY", "name": "Wide Bay-Burnett District", "sds": ["315"] },
+    { "uid": "QLD_HIST_DARLING", "name": "Darling Downs District", "sds": ["320"] },
+    { "uid": "QLD_HIST_SW", "name": "Maranoa and Warrego District", "sds": ["325"] },
+    { "uid": "QLD_HIST_FITZROY", "name": "Port Curtis and Leichhardt District", "sds": ["330"] },
+    { "uid": "QLD_HIST_CW", "name": "Mitchell and Gregory District", "sds": ["335"] },
+    { "uid": "QLD_HIST_MACKAY", "name": "Mackay District", "sds": ["340"] },
+    { "uid": "QLD_HIST_NORTHERN", "name": "Kennedy District", "sds": ["345"] },
+    { "uid": "QLD_HIST_FAR_NORTH", "name": "Cook District", "sds": ["350"] },
+    { "uid": "QLD_HIST_NORTH_WEST", "name": "Burke District", "sds": ["355"] }
   ]
 }
