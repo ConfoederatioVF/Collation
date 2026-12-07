@@ -40,6 +40,137 @@ import subadmin_common as sc
 import uf_time
 import viscount_subadmin_utils as vsu
 import viscount_adm123_raster_builder as varb
+from scipy import ndimage as _ndi
+
+
+_orig_repair_polygon_geometry = vsu.repair_polygon_geometry
+
+
+def _fast_repair_polygon_geometry(arg0_geom):
+  """Fast-path valid Polygon/MultiPolygon before invoking GEOS repair."""
+  if arg0_geom is not None and not arg0_geom.is_empty and arg0_geom.geom_type in ("Polygon", "MultiPolygon") and arg0_geom.is_valid:
+    return arg0_geom
+  return _orig_repair_polygon_geometry(arg0_geom)
+
+
+def _fast_absorb_inland_exclaves(arg0_id_grid, arg1_uid_to_unit=None, arg2_max_exclave_px=35, arg3_land_ratio=0.70):
+  """Exact `find_objects`-indexed equivalent of `vsu.absorb_inland_exclaves`."""
+  fg = arg0_id_grid > 0
+  if not np.any(fg):
+    return arg0_id_grid
+  ys, xs = np.where(fg)
+  r0 = max(0, int(ys.min()) - 1)
+  r1 = min(vsu.GRID_H, int(ys.max()) + 2)
+  c0 = max(0, int(xs.min()) - 1)
+  c1 = min(vsu.GRID_W, int(xs.max()) + 2)
+  sub = arg0_id_grid[r0:r1, c0:c1]
+  sh, sw = sub.shape
+  uid_meta = arg1_uid_to_unit if isinstance(arg1_uid_to_unit, dict) else {}
+  slices_all = _ndi.find_objects(sub)
+  for uid_idx, sl_u in enumerate(slices_all):
+    if sl_u is None:
+      continue
+    uid = uid_idx + 1
+    u = uid_meta.get(int(uid), {})
+    if u.get("is_attested_exclave") or u.get("is_island"):
+      continue
+    br0 = max(0, sl_u[0].start - 1)
+    br1 = min(sh, sl_u[0].stop + 1)
+    bc0 = max(0, sl_u[1].start - 1)
+    bc1 = min(sw, sl_u[1].stop + 1)
+    win = sub[br0:br1, bc0:bc1]
+    lbl, n_comp = _ndi.label(win == uid)
+    if n_comp <= 1:
+      continue
+    sizes = np.bincount(lbl.ravel())
+    main_cid = int(np.argmax(sizes[1:])) + 1
+    c_slices = _ndi.find_objects(lbl)
+    for cid in range(1, n_comp + 1):
+      if cid == main_cid:
+        continue
+      csz = int(sizes[cid])
+      if csz > int(arg2_max_exclave_px):
+        continue
+      sl = c_slices[cid - 1]
+      if sl is None:
+        continue
+      sr0, sr1 = max(0, sl[0].start - 1), min(win.shape[0], sl[0].stop + 1)
+      sc0, sc1 = max(0, sl[1].start - 1), min(win.shape[1], sl[1].stop + 1)
+      win_lbl = lbl[sr0:sr1, sc0:sc1]
+      win_ids = win[sr0:sr1, sc0:sc1]
+      cm = win_lbl == cid
+      pts = np.argwhere(cm)
+      nbr_counts = {}
+      nbr_zero = 0
+      nbr_other = 0
+      for py, px in pts:
+        for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+          ny, nx = py + dy, px + dx
+          if 0 <= ny < win_ids.shape[0] and 0 <= nx < win_ids.shape[1]:
+            if cm[ny, nx]:
+              continue
+            nid = int(win_ids[ny, nx])
+            if nid == 0:
+              nbr_zero += 1
+            elif nid != int(uid):
+              nbr_other += 1
+              nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+      tot_b = nbr_other + nbr_zero
+      if tot_b > 0 and (nbr_other / float(tot_b)) >= float(arg3_land_ratio) and nbr_counts:
+        best_nbr = max(nbr_counts, key=nbr_counts.get)
+        win[lbl == cid] = best_nbr
+  return arg0_id_grid
+
+
+def _fast_rasterise_geometries_vectorised(
+  arg0_units,
+  arg1_land_mask=None,
+  arg2_min_non_island_px=4,
+  arg3_max_hole_px=80,
+  arg4_survey_lines=None,
+):
+  """Exact `find_objects`-indexed equivalent of `vsu.rasterise_geometries_vectorised`."""
+  id_grid = _orig_rasterise_geometries_vectorised(
+    arg0_units,
+    arg1_land_mask=arg1_land_mask,
+    arg2_min_non_island_px=1,
+    arg3_max_hole_px=arg3_max_hole_px,
+    arg4_survey_lines=arg4_survey_lines,
+  )
+  if arg2_min_non_island_px > 1:
+    uid_to_unit = {int(u.get("id") or 0): u for u in arg0_units if u.get("id")}
+    unique_ids, counts = np.unique(id_grid, return_counts=True)
+    slivers = [int(uid) for uid, cnt in zip(unique_ids, counts) if uid > 0 and cnt < arg2_min_non_island_px]
+    if slivers:
+      objs = _ndi.find_objects(id_grid)
+      for uid in slivers:
+        u = uid_to_unit.get(uid, {})
+        if u.get("is_island") or u.get("is_city_state"):
+          continue
+        if uid - 1 >= len(objs) or objs[uid - 1] is None:
+          continue
+        sl = objs[uid - 1]
+        r_off, c_off = sl[0].start, sl[1].start
+        sub = id_grid[sl]
+        pts = np.argwhere(sub == uid)
+        nbr_counts = {}
+        for py, px in pts:
+          gy, gx = r_off + py, c_off + px
+          for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+            ny, nx = gy + dy, (gx + dx) % vsu.GRID_W
+            if 0 <= ny < vsu.GRID_H:
+              nid = int(id_grid[ny, nx])
+              if nid > 0 and nid != uid:
+                nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+        if nbr_counts:
+          sub[sub == uid] = max(nbr_counts, key=nbr_counts.get)
+  return id_grid
+
+
+_orig_rasterise_geometries_vectorised = vsu.rasterise_geometries_vectorised
+vsu.repair_polygon_geometry = _fast_repair_polygon_geometry
+vsu.absorb_inland_exclaves = _fast_absorb_inland_exclaves
+vsu.rasterise_geometries_vectorised = _fast_rasterise_geometries_vectorised
 from build_magnetic_subadmin_hgis import build_domain_bases, build_year_domain
 from magnetic_adm23_layers import to_latin_name
 from magnetic_census_loader import (
@@ -290,15 +421,14 @@ def extract_active_features_at_year(arg0_records, arg1_year):
     active_ev = None
     last_ev_geom = None
     for ev in tl:
+      if ev["ts"] > ts:
+        break
       if "_shape" in ev:
         last_ev_geom = ev
-      if ev["ts"] <= ts:
-        if "_shape" not in ev and ev.get("geom") is None:
-          active_ev = None
-        else:
-          active_ev = ev
+      if "_shape" not in ev and ev.get("geom") is None:
+        active_ev = None
       else:
-        break
+        active_ev = ev
     if active_ev is None or last_ev_geom is None:
       continue
     g = last_ev_geom["_shape"]
@@ -323,30 +453,45 @@ def extract_active_features_at_year(arg0_records, arg1_year):
       "parent_unit_name": "",
       "population": None,
       "population_reliability": "unenumerated",
-      "enumeration_source": "",
+      "enumeration_source": "Unenumerated historical boundaries",
       "enumeration_year": int(arg1_year),
-      "enumeration_method": "",
-      "uncertainty_pct": 100.0,
+      "enumeration_method": "unenumerated_boundaries_only",
+      "uncertainty_pct": None,
     })
   return by_level
+
+
+_PARENT_LINK_CACHE = {}
 
 
 def link_parents_spatial(arg0_children, arg1_parents):
   """Assign `parent_unit_name` to child features via prepared STRtree containment."""
   if not arg0_children or not arg1_parents:
     return
+  ckey = (
+    tuple(id(c.get("_ev_ref")) for c in arg0_children),
+    tuple(id(p.get("_ev_ref")) for p in arg1_parents),
+  )
+  cached_idx = _PARENT_LINK_CACHE.get(ckey)
+  if cached_idx is not None:
+    for ch, pidx in zip(arg0_children, cached_idx):
+      if pidx is not None:
+        ch["parent_unit_name"] = arg1_parents[pidx]["name"]
+        ch["_parent_ref"] = arg1_parents[pidx]
+    return
   p_geoms = [p["geometry"] for p in arg1_parents]
   p_preps = [prep(g) for g in p_geoms]
   tree = STRtree(p_geoms)
+  idx_out = []
   for ch in arg0_children:
     pt = ch.get("_pt") or ch["geometry"].representative_point()
     cands = tree.query(pt)
-    chosen = None
+    chosen_idx = None
     for ci in cands:
       if p_preps[ci].contains(pt):
-        chosen = arg1_parents[ci]
+        chosen_idx = int(ci)
         break
-    if chosen is None:
+    if chosen_idx is None:
       cands2 = tree.query(ch["geometry"])
       best_a = 0.0
       for ci in cands2:
@@ -356,10 +501,15 @@ def link_parents_spatial(arg0_children, arg1_parents):
           ia = 0.0
         if ia > best_a:
           best_a = ia
-          chosen = arg1_parents[ci]
-    if chosen is not None:
+          chosen_idx = int(ci)
+    idx_out.append(chosen_idx)
+    if chosen_idx is not None:
+      chosen = arg1_parents[chosen_idx]
       ch["parent_unit_name"] = chosen["name"]
       ch["_parent_ref"] = chosen
+  if len(_PARENT_LINK_CACHE) >= 24:
+    _PARENT_LINK_CACHE.clear()
+  _PARENT_LINK_CACHE[ckey] = idx_out
 
 
 def disambiguate_names(arg0_feats):
@@ -421,13 +571,15 @@ def populate_enumerations_for_year(
         cc = None
         if uid.startswith("MAG_LAU_") and len(uid) >= 10:
           cc = uid[8:10]
+        elif (uid.startswith("MAG_N3_") or uid.startswith("MAG_N2_")) and len(uid) >= 9:
+          cc = uid[7:9]
         elif uid.startswith("MAG_YU91_BIH"):
           cc = "BA"
         else:
           for pfx, code in (
             ("MAG_DK_FO_", "FO"),
             ("MAG_BA_", "BA"), ("MAG_MD_", "MD"), ("MAG_XK_", "XK"),
-            ("MAG_ME_", "ME"), ("MAG_TR_", "TR"),
+            ("MAG_ME_", "ME"), ("MAG_TR_", "TR"), ("MAG_UK_", "UK"),
             ("MAG_AD_", "AD"), ("MAG_MC_", "MC"), ("MAG_SM_", "SM"),
             ("MAG_VA_", "VA"), ("MAG_LI_", "LI"), ("MAG_CY_", "CY"),
           ):
@@ -441,7 +593,9 @@ def populate_enumerations_for_year(
           ev_ref["_cc"] = cc
       f["_cc"] = cc
       f["_w"] = None
-      val, rel, src, unc = arg2_cstore.lookup_direct(f["name"], arg1_year, cc, f["adm_level"])
+      val, rel, src, unc = arg2_cstore.lookup_direct(
+        f["name"], arg1_year, cc, f["adm_level"], f.get("entity_uid", "")
+      )
       if val is not None and val > 0:
         f["population"] = max(1, int(round(val)))
         f["population_reliability"] = rel
@@ -449,141 +603,59 @@ def populate_enumerations_for_year(
         f["enumeration_method"] = "Direct census match" if rel == "census_direct" else "Interpolated census series"
         f["uncertainty_pct"] = unc
 
-  def _assign_regional_scale(arg_f):
-    rk = REG_MAP.get(arg_f.get("_cc"))
-    if rk and rk in REGIONAL_SCHOLAR_POP:
-      rk_tot = rkey_totals.get(rk, 0.0)
-      if rk_tot <= 0.0:
-        rk_tot = sum(
-          _spatial_weight(x)
-          for x in arg0_by_level.get(1, [])
-          if REG_MAP.get(x.get("_cc")) == rk
-        )
-      if rk_tot > 0.0:
-        v_reg, tag = interp_series(REGIONAL_SCHOLAR_POP[rk], arg1_year, 210 if arg1_year <= 1500 else 60)
-        if v_reg:
-          frac = min(1.0, _spatial_weight(arg_f) / rk_tot)
-          arg_f["population"] = max(1, int(round(v_reg * frac)))
-          arg_f["population_reliability"] = "scholarly_estimate" if arg1_year < 1800 else "interpolated_census"
-          arg_f["enumeration_source"] = f"Historical Demography Regional Scaling ({rk} {tag[1]})"
-          arg_f["enumeration_method"] = "Spatial-census anchored regional benchmark scaling"
-          arg_f["uncertainty_pct"] = 28.0 if arg1_year <= 1500 else 16.0
-          return True
-    return False
-
-  # Pass 1: ADM1 sovereign/national fallback disaggregation where ADM1 direct missed
-  adm1_by_sid = defaultdict(list)
-  for f in arg0_by_level.get(1, []):
-    adm1_by_sid[f["state_id"]].append(f)
-  for sid, flist in adm1_by_sid.items():
-    missing = [f for f in flist if f["population"] is None]
-    if not missing:
-      continue
-    sname = arg4_state_names.get(sid, "")
-    ccs_in_sid = {f.get("_cc") for f in flist if f.get("_cc")}
-    if len(ccs_in_sid) > 1 or arg1_year <= 1450:
-      for f in missing:
-        _assign_regional_scale(f)
-      continue
-    ref_f = missing[0]
-    pt = ref_f.get("_pt") or ref_f["geometry"].representative_point()
-    tot_pop, t_src, t_rel = infer_national_total(sname, arg1_year, pt.x, pt.y, ref_f.get("_cc"), arg2_cstore)
-    if tot_pop is None or tot_pop <= 0:
-      continue
-    if str(t_src).startswith("Historical Demography Benchmark"):
-      for f in missing:
-        _assign_regional_scale(f)
-      continue
-    known_sum = sum(f["population"] for f in flist if f["population"] is not None)
-    rem_pop = max(1.0, tot_pop - known_sum) if len(missing) < len(flist) and known_sum < tot_pop * 0.98 else tot_pop
-    weights = [_spatial_weight(f) for f in missing]
-    w_tot = sum(weights) or 1.0
-    for f, w in zip(missing, weights):
-      f["population"] = max(1, int(round(rem_pop * (w / w_tot))))
-      f["population_reliability"] = t_rel
-      f["enumeration_source"] = t_src
-      f["enumeration_method"] = "Spatial-census anchored disaggregation from national benchmark"
-      f["uncertainty_pct"] = 14.0 if arg1_year >= 1850 else 28.0
-
-  # Pass 2 & Pass 3: Hierarchical parent-child disaggregation (ADM2 <- ADM1, ADM3 <- ADM2/ADM1)
-  for lvl in (2, 3):
+  # Pass 2: Mass-conserving reconciliation ONLY when ALL children already carry direct Eurostat LAU enumerations
+  for lvl in (3,):
     children_by_parent = defaultdict(list)
     parent_by_obj_id = {}
-    unparented = []
     for f in arg0_by_level.get(lvl, []):
       pref = f.get("_parent_ref")
       if pref is not None and pref.get("population") is not None:
         pid_key = id(pref)
         parent_by_obj_id[pid_key] = pref
         children_by_parent[pid_key].append(f)
-      else:
-        unparented.append(f)
 
     for pid_key, flist in children_by_parent.items():
       p_pop = float(parent_by_obj_id[pid_key]["population"])
       p_src = parent_by_obj_id[pid_key]["enumeration_source"]
-      p_rel = parent_by_obj_id[pid_key]["population_reliability"]
       missing = [f for f in flist if f["population"] is None]
-      if not missing:
-        # Scale all children only if they're pure single-year LAU snapshots far from year
-        if arg1_year >= 1990 and lvl == 3 and all(f["enumeration_source"] == "Eurostat LAU 2021" for f in flist):
-          cur_s = sum(f["population"] for f in flist)
-          if cur_s > 0:
-            ratio = p_pop / float(cur_s)
-            for f in flist:
-              f["population"] = max(1, int(round(f["population"] * ratio)))
-              f["population_reliability"] = "interpolated_census" if arg1_year != 2021 else "census_direct"
-              f["enumeration_source"] = f"Eurostat LAU 2021 scaled to {p_src}"
-              f["enumeration_method"] = "Parent-child mass-reconciled census scaling"
-              f["uncertainty_pct"] = 6.0 if arg1_year != 2021 else 3.0
-        continue
+      if not missing and arg1_year >= 1990 and all(f["enumeration_source"] == "Eurostat LAU 2021" for f in flist):
+        cur_s = sum(f["population"] for f in flist)
+        if cur_s > 0:
+          ratio = p_pop / float(cur_s)
+          for f in flist:
+            f["population"] = max(1, int(round(f["population"] * ratio)))
+            f["population_reliability"] = "interpolated_census" if arg1_year != 2021 else "census_direct"
+            f["enumeration_source"] = f"Eurostat LAU 2021 scaled to {p_src}"
+            f["enumeration_method"] = "Parent-child mass-reconciled census scaling"
+            f["uncertainty_pct"] = 6.0 if arg1_year != 2021 else 3.0
 
-      known_sum = sum(f["population"] for f in flist if f["population"] is not None)
-      rem_pop = max(float(len(missing)), p_pop - known_sum) if known_sum < p_pop * 0.96 else p_pop * (len(missing) / float(len(flist)))
-      weights = [_spatial_weight(f) for f in missing]
-      w_tot = sum(weights) or 1.0
-      for f, w in zip(missing, weights):
-        f["population"] = max(1, int(round(rem_pop * (w / w_tot))))
-        f["population_reliability"] = "interpolated_census" if (arg1_year >= 1850 and p_rel != "scholarly_estimate") else "scholarly_estimate"
-        f["enumeration_source"] = p_src or f"Reconciled from ADM{lvl-1} parent"
-        f["enumeration_method"] = "Spatial-census weighted disaggregation from parent census"
-        f["uncertainty_pct"] = 15.0 if arg1_year >= 1850 else 30.0
-
-    # Any unparented ADM2/ADM3 grouped by state_id
-    if unparented:
-      by_sid = defaultdict(list)
-      for f in unparented:
-        if f["population"] is None:
-          by_sid[f["state_id"]].append(f)
-      for sid, flist in by_sid.items():
-        sname = arg4_state_names.get(sid, "")
-        pt = flist[0]["geometry"].representative_point()
-        tot_pop, t_src, t_rel = infer_national_total(sname, arg1_year, pt.x, pt.y, flist[0].get("_cc"), arg2_cstore)
-        if tot_pop:
-          if str(t_src).startswith("Historical Demography Benchmark"):
-            for f in flist:
-              _assign_regional_scale(f)
-            continue
-          known_lvl_pop = sum(
-            float(uf["population"]) for uf in arg0_by_level.get(lvl, [])
-            if uf["state_id"] == sid and uf["population"] is not None
-          )
-          if known_lvl_pop <= 0.0:
-            rem_pop = tot_pop
-          elif known_lvl_pop < tot_pop * 0.98:
-            rem_pop = max(float(len(flist)), tot_pop - known_lvl_pop)
-          else:
-            all_w = sum(_spatial_weight(uf) for uf in arg0_by_level.get(lvl, []) if uf["state_id"] == sid) or 1.0
-            unp_w = sum(_spatial_weight(uf) for uf in flist)
-            rem_pop = max(float(len(flist)), tot_pop * min(1.0, unp_w / all_w))
-          weights = [_spatial_weight(f) for f in flist]
-          w_tot = sum(weights) or 1.0
-          for f, w in zip(flist, weights):
-            f["population"] = max(1, int(round(rem_pop * (w / w_tot))))
-            f["population_reliability"] = t_rel
-            f["enumeration_source"] = t_src
-            f["enumeration_method"] = "Spatial-census anchored national disaggregation"
-            f["uncertainty_pct"] = 18.0 if arg1_year >= 1850 else 30.0
+  # Pass 2B: Bottom-up exact census aggregation from official sub-units (e.g. Weimar RBs, FI seutukunnat, CZ okresy, EE maakonnad)
+  if arg1_year >= 1880:
+    for parent_lvl, child_lvl in ((2, 3), (1, 2), (1, 3)):
+      p_children = defaultdict(list)
+      p_objs = {}
+      for ch in arg0_by_level.get(child_lvl, []):
+        pref = ch.get("_parent_ref")
+        if pref is not None and int(pref.get("adm_level") or 0) == parent_lvl:
+          pk = id(pref)
+          p_objs[pk] = pref
+          p_children[pk].append(ch)
+      for pk, chs in p_children.items():
+        pr = p_objs[pk]
+        if pr.get("population") is not None or not chs:
+          continue
+        pop_chs = [c for c in chs if c.get("population") is not None]
+        if len(pop_chs) >= max(1, int(math.ceil(0.90 * len(chs)))):
+          area_ch = sum(float(c.get("area_km2") or 0.0) for c in pop_chs)
+          if area_ch >= 0.70 * max(1.0, float(pr.get("area_km2") or 0.0)):
+            tot_ch = sum(float(c["population"]) for c in pop_chs)
+            if tot_ch > 0:
+              is_dir = all(c.get("population_reliability") == "census_direct" for c in pop_chs)
+              pr["population"] = max(1, int(round(tot_ch)))
+              pr["population_reliability"] = "census_direct" if is_dir else "interpolated_census"
+              pr["enumeration_source"] = f"Bottom-up census sum ({pop_chs[0].get('enumeration_source', 'Official municipal census')})"
+              pr["enumeration_method"] = "Bottom-up exact census aggregation from official sub-units"
+              pr["uncertainty_pct"] = 4.0 if is_dir else 8.0
 
   # Guard city-state high density flags & prevent duplicate placeholder values
   for lvl in (1, 2, 3):
@@ -696,7 +768,7 @@ def render_qa_png(arg0_id_grid, arg1_meta_units, arg2_year, arg3_out_path):
   plt.close(fig)
 
 
-def build_all():
+def build_all(arg0_resume_from=None):
   """Execute full MAGNETIC ADM1/2/3 raster, ledger, and QA pipeline."""
   meta = sc.load_json5(os.path.join(SVEA_ROOT, "common", "atlas_subadmin", "regions", "magnetic_metadata.json5"))
   records = load_shard_records()
@@ -708,20 +780,43 @@ def build_all():
   d_idx = DefactoIndex.load()
   state_names = {int(p["state_id"]): p.get("name", "") for p in d_idx.polities}
 
-  # Wipe old qa_visuals, composite root rasters, & adm1/2/3 rasters cleanly
+  # Wipe old qa_visuals, composite root rasters, & adm1/2/3 rasters cleanly (or only yr >= resume_from)
   os.makedirs(QA_DIR, exist_ok=True)
-  for fn in os.listdir(QA_DIR):
-    if fn.endswith(".png"):
-      os.remove(os.path.join(QA_DIR, fn))
   os.makedirs(RASTERS_DIR, exist_ok=True)
-  for fn in os.listdir(RASTERS_DIR):
-    if (fn.startswith("subadmin_id_") and fn.endswith(".png")) or (fn.startswith("subadmin_meta_") and fn.endswith(".json")):
-      os.remove(os.path.join(RASTERS_DIR, fn))
   for sub in ("adm1", "adm2", "adm3"):
-    d_sub = os.path.join(RASTERS_DIR, sub)
-    os.makedirs(d_sub, exist_ok=True)
-    for fn in os.listdir(d_sub):
-      os.remove(os.path.join(d_sub, fn))
+    os.makedirs(os.path.join(RASTERS_DIR, sub), exist_ok=True)
+  if arg0_resume_from is None:
+    for fn in os.listdir(QA_DIR):
+      if fn.endswith(".png"):
+        os.remove(os.path.join(QA_DIR, fn))
+    for fn in os.listdir(RASTERS_DIR):
+      if (fn.startswith("subadmin_id_") and fn.endswith(".png")) or (fn.startswith("subadmin_meta_") and fn.endswith(".json")):
+        os.remove(os.path.join(RASTERS_DIR, fn))
+    for sub in ("adm1", "adm2", "adm3"):
+      d_sub = os.path.join(RASTERS_DIR, sub)
+      for fn in os.listdir(d_sub):
+        os.remove(os.path.join(d_sub, fn))
+  else:
+    for fn in os.listdir(RASTERS_DIR):
+      for pfx, ext in (("subadmin_id_", ".png"), ("subadmin_meta_", ".json")):
+        if fn.startswith(pfx) and fn.endswith(ext):
+          try:
+            fyr = int(fn[len(pfx):-len(ext)])
+            if fyr >= arg0_resume_from:
+              os.remove(os.path.join(RASTERS_DIR, fn))
+          except ValueError:
+            pass
+    for sub, lvl in (("adm1", 1), ("adm2", 2), ("adm3", 3)):
+      d_sub = os.path.join(RASTERS_DIR, sub)
+      for fn in os.listdir(d_sub):
+        for pfx, ext in ((f"subadmin_adm{lvl}_id_", ".png"), (f"subadmin_adm{lvl}_meta_", ".json")):
+          if fn.startswith(pfx) and fn.endswith(ext):
+            try:
+              fyr = int(fn[len(pfx):-len(ext)])
+              if fyr >= arg0_resume_from:
+                os.remove(os.path.join(d_sub, fn))
+            except ValueError:
+              pass
 
   enum_records = []
   attestation_rows = []
@@ -734,6 +829,9 @@ def build_all():
     for yr in range(-10000, -500, 100)
   ]
   qa_years_req = set(list(range(-500, 1701, 100)) + list(range(1710, 1951, 10)) + [1960, 1974, 1980, 1990, 2000, 2010, 2020, 2024, 2026])
+  last_lvl_cache = {}
+  last_comp_cache = None
+  dom_post91_cache = None
 
   # Pre-state unattested rows (-10000..-600)
   for yr in range(-10000, -500, 100):
@@ -748,6 +846,70 @@ def build_all():
       })
 
   for yr_i, yr in enumerate(BUILD_YEARS):
+    if arg0_resume_from is not None and yr < arg0_resume_from:
+      comp_meta_p = os.path.join(RASTERS_DIR, f"subadmin_meta_{yr}.json")
+      if not os.path.isfile(comp_meta_p):
+        skipped_rows.append({
+          "year": int(yr),
+          "reason": "Transitional classical antiquity gap between Achaemenid Thrace (-513..-479) and Roman provincial expansion (-241 onward).",
+          "attested_earliest_year": -500,
+        })
+        for lvl in (1, 2, 3):
+          attestation_rows.append({
+            "year": yr,
+            "adm_level": lvl,
+            "status": "NOT_ATTESTED",
+            "coverage_pct": 0.0,
+            "unit_count": 0,
+            "notes": "No attested territorial sub-administrative units survive for this transitional antiquity year.",
+          })
+        continue
+      dom_mask, adj_mask = build_year_domain(yr, bases)
+      land_px = max(1.0, float((dom_mask & (~adj_mask)).sum()))
+      for lvl in (1, 2, 3):
+        lvl_meta_p = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_meta_{yr}.json")
+        if os.path.isfile(lvl_meta_p):
+          with open(lvl_meta_p, encoding="utf-8") as fh:
+            units_meta = json.load(fh).get("units", [])
+        else:
+          units_meta = []
+        if units_meta:
+          px_sum = sum(int(u.get("pixel_count") or 0) for u in units_meta)
+          cov_pct = round(100.0 * float(px_sum) / land_px, 2)
+          attestation_rows.append({
+            "year": yr,
+            "adm_level": lvl,
+            "status": "ATTESTED_COVERED",
+            "coverage_pct": cov_pct,
+            "unit_count": len(units_meta),
+            "notes": f"Attested European ADM{lvl} polygons from primary HGIS/official GIS sources.",
+          })
+          for u in units_meta:
+            u_pop = u.get("population")
+            enum_records.append({
+              "year": yr,
+              "adm_level": lvl,
+              "entity_uid": u.get("entity_uid", ""),
+              "name": u["name"],
+              "population": int(u_pop) if u_pop is not None else None,
+              "parent_unit_name": u.get("parent_unit_name", ""),
+              "population_reliability": u.get("population_reliability") or "unenumerated",
+              "enumeration_source": u.get("enumeration_source") or ("Unenumerated historical boundaries" if u_pop is None else ""),
+              "enumeration_method": u.get("enumeration_method") or ("unenumerated_boundaries_only" if u_pop is None else ""),
+              "uncertainty_pct": u.get("uncertainty_pct"),
+            })
+        else:
+          reason = "ADM2 divisions unattested in classical antiquity / early medieval Europe." if lvl == 2 else "ADM3 local municipal/district cadastres unattested prior to early modern / modern fiscal registers."
+          attestation_rows.append({
+            "year": yr,
+            "adm_level": lvl,
+            "status": "NOT_ATTESTED",
+            "coverage_pct": 0.0,
+            "unit_count": 0,
+            "notes": reason,
+          })
+      continue
+
     by_level = extract_active_features_at_year(records, yr)
     if not any(by_level.get(lvl) for lvl in (1, 2, 3)):
       skipped_rows.append({
@@ -772,8 +934,14 @@ def build_all():
       link_parents_spatial(unlinked_3, by_level[1])
     populate_enumerations_for_year(by_level, yr, cstore, lau_anchor, state_names)
 
-    dom_mask, adj_mask = build_year_domain(yr, bases)
-    land_mask = dom_mask & (~adj_mask)
+    if yr >= 1991:
+      if dom_post91_cache is None:
+        dm91, am91 = build_year_domain(yr, bases)
+        dom_post91_cache = (dm91, am91, dm91 & (~am91))
+      dom_mask, adj_mask, land_mask = dom_post91_cache
+    else:
+      dom_mask, adj_mask = build_year_domain(yr, bases)
+      land_mask = dom_mask & (~adj_mask)
 
     # Emit ADM1, ADM2, ADM3 separate rasters & record attestations
     for lvl in (1, 2, 3):
@@ -785,17 +953,74 @@ def build_all():
 
     from PIL import Image
     level_rasters = {}
+    level_hit_sigs = {}
     for lvl in (1, 2, 3):
       feats = by_level.get(lvl, [])
-      lvl_meta = varb.build_level_raster_from_features(
-        "MAGNETIC", yr, lvl, feats, land_mask,
-        arg7_render_qa=True, arg8_all_years=BUILD_YEARS,
-      ) if feats else None
-      units_meta = lvl_meta.get("units", []) if lvl_meta else []
-      if units_meta:
-        lvl_png = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_id_{yr}.png")
-        arr = np.asarray(Image.open(lvl_png).convert("RGB"), dtype=np.int32)
-        id_grid = (arr[:, :, 0] << 16) | (arr[:, :, 1] << 8) | arr[:, :, 2]
+      if not feats:
+        level_hit_sigs[lvl] = None
+        continue
+      geom_sig = tuple((id(f.get("_ev_ref")), str(f.get("entity_uid") or ""), bool(f.get("is_island"))) for f in feats)
+      cached = last_lvl_cache.get(lvl)
+      lvl_png = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_id_{yr}.png")
+      lvl_meta_p = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_meta_{yr}.json")
+      if (
+        cached is not None
+        and cached["geom_sig"] == geom_sig
+        and np.array_equal(land_mask, cached["land_mask"])
+      ):
+        id_grid = cached["id_grid"]
+        feat_by_code = {str(f.get("code") or f.get("entity_uid") or f"MAGNETIC_L{lvl}_{yr}_{idx + 1}"): f for idx, f in enumerate(feats)}
+        feat_by_uid = {f.get("entity_uid"): f for f in feats}
+        units_in = []
+        srcs_in = set()
+        for tu in cached["units_tmpl"]:
+          f_cur = feat_by_uid.get(tu.get("entity_uid")) or feat_by_code.get(tu.get("code"))
+          u_cur = dict(tu)
+          if f_cur is not None:
+            u_cur["geometry"] = f_cur.get("geometry")
+            u_cur["name"] = str(f_cur.get("name") or u_cur["name"])
+            u_cur["parent_unit_name"] = f_cur.get("parent_unit_name")
+            u_cur["population"] = f_cur.get("population")
+            u_cur["population_reliability"] = f_cur.get("population_reliability")
+            u_cur["enumeration_source"] = f_cur.get("enumeration_source") or f_cur.get("source")
+            u_cur["enumeration_year"] = yr
+            u_cur["enumeration_method"] = f_cur.get("enumeration_method")
+            u_cur["uncertainty_pct"] = f_cur.get("uncertainty_pct")
+            u_cur["source"] = str(f_cur.get("source") or u_cur.get("source") or "attested_hgis")
+            u_cur["source_year"] = yr
+            u_cur["is_city_state"] = bool(f_cur.get("is_city_state", False))
+          srcs_in.add(u_cur["source"])
+          units_in.append(u_cur)
+        lvl_meta = varb.write_enriched_subadmin_meta(
+          id_grid, units_in, lvl_png, lvl_meta_p, "MAGNETIC", yr, sorted(srcs_in),
+          arg8_extra={"adm_level": lvl},
+        )
+        if varb.should_render_level_qa_year(yr, BUILD_YEARS):
+          qa_out_l = os.path.join(QA_DIR, f"adm{lvl}", f"qa_adm{lvl}_{yr}.png")
+          vsu.render_subadmin_qa_visual("MAGNETIC", yr, lvl_png, lvl_meta_p, qa_out_l)
+        units_meta = lvl_meta.get("units", []) if lvl_meta else []
+        level_hit_sigs[lvl] = (geom_sig, cached["land_id"])
+      else:
+        lvl_meta = varb.build_level_raster_from_features(
+          "MAGNETIC", yr, lvl, feats, land_mask,
+          arg7_render_qa=True, arg8_all_years=BUILD_YEARS,
+        )
+        units_meta = lvl_meta.get("units", []) if lvl_meta else []
+        if units_meta:
+          arr = np.asarray(Image.open(lvl_png).convert("RGB"), dtype=np.int32)
+          id_grid = (arr[:, :, 0] << 16) | (arr[:, :, 1] << 8) | arr[:, :, 2]
+          last_lvl_cache[lvl] = {
+            "geom_sig": geom_sig,
+            "land_mask": land_mask.copy(),
+            "land_id": yr,
+            "id_grid": id_grid,
+            "units_tmpl": [dict(u) for u in units_meta],
+          }
+          level_hit_sigs[lvl] = (geom_sig, yr)
+        else:
+          id_grid = None
+          level_hit_sigs[lvl] = None
+      if units_meta and id_grid is not None:
         level_rasters[lvl] = (id_grid, units_meta)
         n_u = len(units_meta)
         status = "ATTESTED_COVERED"
@@ -809,19 +1034,19 @@ def build_all():
           "notes": f"Attested European ADM{lvl} polygons from primary HGIS/official GIS sources.",
         })
         for u in units_meta:
-          if u.get("population") is not None:
-            enum_records.append({
-              "year": yr,
-              "adm_level": lvl,
-              "entity_uid": u.get("entity_uid", ""),
-              "name": u["name"],
-              "population": int(u["population"]),
-              "parent_unit_name": u.get("parent_unit_name", ""),
-              "population_reliability": u.get("population_reliability", "unenumerated"),
-              "enumeration_source": u.get("enumeration_source", ""),
-              "enumeration_method": u.get("enumeration_method", ""),
-              "uncertainty_pct": u.get("uncertainty_pct", 10.0),
-            })
+          u_pop = u.get("population")
+          enum_records.append({
+            "year": yr,
+            "adm_level": lvl,
+            "entity_uid": u.get("entity_uid", ""),
+            "name": u["name"],
+            "population": int(u_pop) if u_pop is not None else None,
+            "parent_unit_name": u.get("parent_unit_name", ""),
+            "population_reliability": u.get("population_reliability") or "unenumerated",
+            "enumeration_source": u.get("enumeration_source") or ("Unenumerated historical boundaries" if u_pop is None else ""),
+            "enumeration_method": u.get("enumeration_method") or ("unenumerated_boundaries_only" if u_pop is None else ""),
+            "uncertainty_pct": u.get("uncertainty_pct"),
+          })
       else:
         reason = "ADM2 divisions unattested in classical antiquity / early medieval Europe." if lvl == 2 else "ADM3 local municipal/district cadastres unattested prior to early modern / modern fiscal registers."
         attestation_rows.append({
@@ -833,101 +1058,138 @@ def build_all():
           "notes": reason,
         })
 
-    # Build clean composite raster (`subadmin_id_<yr>.png`) from ADM2 + ADM1 backfill (>=4px safe)
+    # Build clean composite raster (`subadmin_id_<yr>.png`) from ADM2 + ADM1 backfill (>=4px safe), with cache reuse
     from scipy.ndimage import distance_transform_edt
-    comp_grid = np.zeros((vsu.GRID_H, vsu.GRID_W), dtype=np.int32)
-    comp_units = []
-    next_cid = 1
-
-    if 2 in level_rasters:
-      g2, u2_list = level_rasters[2]
-      u2_by_id = {int(u["id"]): u for u in u2_list}
-      px_cnts2 = np.bincount(g2.ravel())
-      remap2 = {}
-      for oid, u in u2_by_id.items():
-        cnt = int(px_cnts2[oid]) if oid < len(px_cnts2) else 0
-        if cnt >= 4 or (u.get("is_island") and cnt >= 1):
-          cu = dict(u)
-          cu["id"] = next_cid
-          remap2[oid] = next_cid
-          comp_units.append(cu)
-          next_cid += 1
-      if remap2:
-        lut2 = np.zeros(int(g2.max()) + 1, dtype=np.int32)
-        for oid, nid in remap2.items():
-          lut2[oid] = nid
-        comp_grid = lut2[g2]
-
-    if 1 in level_rasters:
-      g1, u1_list = level_rasters[1]
-      u1_orig_px = np.bincount(g1.ravel())
-      need_mask = land_mask & (comp_grid == 0) & (g1 > 0)
-      if np.any(need_mask):
-        u1_by_id = {int(u["id"]): u for u in u1_list}
-        px_cnts1 = np.bincount(g1[need_mask].ravel())
-        remap1 = {}
-        for oid, u in u1_by_id.items():
-          cnt = int(px_cnts1[oid]) if oid < len(px_cnts1) else 0
-          orig_cnt = int(u1_orig_px[oid]) if oid < len(u1_orig_px) else cnt
-          if cnt >= 4 or (u.get("is_island") and cnt >= 1):
-            cu = dict(u)
-            cu["id"] = next_cid
-            if cu.get("population") is not None and orig_cnt > cnt > 0:
-              cu["population"] = max(1, int(round(float(cu["population"]) * (cnt / float(orig_cnt)))))
-            remap1[oid] = next_cid
-            comp_units.append(cu)
-            next_cid += 1
-        if remap1:
-          lut1 = np.zeros(int(g1.max()) + 1, dtype=np.int32)
-          for oid, nid in remap1.items():
-            lut1[oid] = nid
-          fill_vals = lut1[g1]
-          comp_grid[need_mask & (fill_vals > 0)] = fill_vals[need_mask & (fill_vals > 0)]
-
-    # Fill enclosed interior pinhole gaps and absorb detached non-island inland exclaves
-    if np.any(comp_grid > 0):
-      comp_grid = vsu.fill_interior_land_holes(comp_grid, None, arg2_max_hole_px=35)
-      comp_umap = {int(cu["id"]): cu for cu in comp_units}
-      comp_grid = vsu.absorb_inland_exclaves(comp_grid, comp_umap, arg2_max_exclave_px=45)
-      comp_grid = heal_raster_quantized_runs(comp_grid, comp_umap, arg2_max_run=18)
-
-      # Absorb any <4px non-island units into nearest neighbour so no zero-holes reopen
-      px_pre = np.bincount(comp_grid.ravel())
-      small_ids = [
-        int(cu["id"]) for cu in comp_units
-        if int(cu["id"]) < len(px_pre) and 0 < int(px_pre[int(cu["id"])]) < 4 and not cu.get("is_island")
-      ]
-      if small_ids:
-        drop_m = np.isin(comp_grid, small_ids)
-        valid_m = (comp_grid > 0) & (~drop_m)
-        if np.any(valid_m):
-          _d, idx_n = distance_transform_edt(~valid_m, return_indices=True)
-          comp_grid[drop_m] = comp_grid[idx_n[0][drop_m], idx_n[1][drop_m]]
-
-    # Recompute exact pixel_count and pixel_area_km2 on composite grid
-    disambiguate_names(comp_units)
-    px_final = np.bincount(comp_grid.ravel())
-    kept_comp = []
-    keep_lut = np.zeros(next_cid, dtype=np.int32)
-    new_id = 1
-    lat_c = 90.0 - (np.arange(vsu.GRID_H) + 0.5) * (180.0 / vsu.GRID_H)
-    px_km2_row = 85.48 * np.cos(np.radians(lat_c))
-    for cu in comp_units:
-      oid = int(cu["id"])
-      cnt = int(px_final[oid]) if oid < len(px_final) else 0
-      if cnt >= 4 or (cu.get("is_island") and cnt >= 1):
-        ys_u = np.where(comp_grid == oid)[0]
-        est_km2 = float(px_km2_row[ys_u].sum()) if len(ys_u) else max(1.0, cnt * 55.0)
+    comp_sig = (level_hit_sigs.get(1), level_hit_sigs.get(2))
+    if (
+      last_comp_cache is not None
+      and last_comp_cache["comp_sig"] == comp_sig
+      and np.array_equal(land_mask, last_comp_cache["land_mask"])
+    ):
+      comp_grid = last_comp_cache["comp_grid"]
+      u1_by_uid = {u.get("entity_uid"): u for u in level_rasters.get(1, (None, []))[1] if u.get("entity_uid")}
+      u2_by_uid = {u.get("entity_uid"): u for u in level_rasters.get(2, (None, []))[1] if u.get("entity_uid")}
+      comp_units = []
+      for tmpl in last_comp_cache["comp_units"]:
+        cu = dict(tmpl)
+        src_map = u2_by_uid if int(cu.get("adm_level") or 1) == 2 else u1_by_uid
+        cur_u = src_map.get(cu.get("entity_uid"))
+        if cur_u is not None:
+          for ck in ("name", "parent_unit_name", "population", "population_reliability", "enumeration_source", "enumeration_method", "uncertainty_pct", "is_city_state"):
+            cu[ck] = cur_u.get(ck)
+          if int(cu.get("adm_level") or 1) == 1 and cu.get("population") is not None and cu.get("_l1_frac", 1.0) < 0.9999:
+            cu["population"] = max(1, int(round(float(cu["population"]) * float(cu["_l1_frac"]))))
+          cu["enumeration_year"] = yr
+        comp_units.append(cu)
+      for cu in comp_units:
+        est_km2 = float(cu.get("_est_km2") or 1.0)
         if cu.get("population") is not None and not cu.get("is_city_state") and est_km2 > 0:
           if (float(cu["population"]) / est_km2) > 24000.0:
             cu["population"] = max(1, int(round(24000.0 * est_km2)))
-        cu["id"] = new_id
-        cu["pixel_count"] = cnt
-        keep_lut[oid] = new_id
-        kept_comp.append(cu)
-        new_id += 1
-    comp_grid = keep_lut[comp_grid]
-    comp_units = kept_comp
+      disambiguate_names(comp_units)
+    else:
+      comp_grid = np.zeros((vsu.GRID_H, vsu.GRID_W), dtype=np.int32)
+      comp_units = []
+      next_cid = 1
+
+      if 2 in level_rasters:
+        g2, u2_list = level_rasters[2]
+        u2_by_id = {int(u["id"]): u for u in u2_list}
+        px_cnts2 = np.bincount(g2.ravel())
+        remap2 = {}
+        for oid, u in u2_by_id.items():
+          cnt = int(px_cnts2[oid]) if oid < len(px_cnts2) else 0
+          if cnt >= 4 or (u.get("is_island") and cnt >= 1):
+            cu = dict(u)
+            cu["id"] = next_cid
+            remap2[oid] = next_cid
+            comp_units.append(cu)
+            next_cid += 1
+        if remap2:
+          lut2 = np.zeros(int(g2.max()) + 1, dtype=np.int32)
+          for oid, nid in remap2.items():
+            lut2[oid] = nid
+          comp_grid = lut2[g2]
+
+      if 1 in level_rasters:
+        g1, u1_list = level_rasters[1]
+        u1_orig_px = np.bincount(g1.ravel())
+        need_mask = land_mask & (comp_grid == 0) & (g1 > 0)
+        if np.any(need_mask):
+          u1_by_id = {int(u["id"]): u for u in u1_list}
+          px_cnts1 = np.bincount(g1[need_mask].ravel())
+          remap1 = {}
+          for oid, u in u1_by_id.items():
+            cnt = int(px_cnts1[oid]) if oid < len(px_cnts1) else 0
+            orig_cnt = int(u1_orig_px[oid]) if oid < len(u1_orig_px) else cnt
+            if cnt >= 4 or (u.get("is_island") and cnt >= 1):
+              cu = dict(u)
+              cu["id"] = next_cid
+              cu["_l1_frac"] = (cnt / float(orig_cnt)) if orig_cnt > cnt > 0 else 1.0
+              if cu.get("population") is not None and orig_cnt > cnt > 0:
+                cu["population"] = max(1, int(round(float(cu["population"]) * (cnt / float(orig_cnt)))))
+              remap1[oid] = next_cid
+              comp_units.append(cu)
+              next_cid += 1
+          if remap1:
+            lut1 = np.zeros(int(g1.max()) + 1, dtype=np.int32)
+            for oid, nid in remap1.items():
+              lut1[oid] = nid
+            fill_vals = lut1[g1]
+            comp_grid[need_mask & (fill_vals > 0)] = fill_vals[need_mask & (fill_vals > 0)]
+
+      # Fill enclosed interior pinhole gaps and absorb detached non-island inland exclaves
+      if np.any(comp_grid > 0):
+        comp_grid = vsu.fill_interior_land_holes(comp_grid, None, arg2_max_hole_px=35)
+        comp_umap = {int(cu["id"]): cu for cu in comp_units}
+        comp_grid = vsu.absorb_inland_exclaves(comp_grid, comp_umap, arg2_max_exclave_px=45)
+        comp_grid = heal_raster_quantized_runs(comp_grid, comp_umap, arg2_max_run=18)
+
+        # Absorb any <4px non-island units into nearest neighbour so no zero-holes reopen
+        px_pre = np.bincount(comp_grid.ravel())
+        small_ids = [
+          int(cu["id"]) for cu in comp_units
+          if int(cu["id"]) < len(px_pre) and 0 < int(px_pre[int(cu["id"])]) < 4 and not cu.get("is_island")
+        ]
+        if small_ids:
+          drop_m = np.isin(comp_grid, small_ids)
+          valid_m = (comp_grid > 0) & (~drop_m)
+          if np.any(valid_m):
+            _d, idx_n = distance_transform_edt(~valid_m, return_indices=True)
+            comp_grid[drop_m] = comp_grid[idx_n[0][drop_m], idx_n[1][drop_m]]
+
+      # Recompute exact pixel_count and pixel_area_km2 on composite grid
+      disambiguate_names(comp_units)
+      px_final = np.bincount(comp_grid.ravel())
+      kept_comp = []
+      keep_lut = np.zeros(next_cid, dtype=np.int32)
+      new_id = 1
+      lat_c = 90.0 - (np.arange(vsu.GRID_H) + 0.5) * (180.0 / vsu.GRID_H)
+      px_km2_row = 85.48 * np.cos(np.radians(lat_c))
+      fg_ys, fg_xs = np.where(comp_grid > 0)
+      est_km2_arr = np.bincount(comp_grid[fg_ys, fg_xs], weights=px_km2_row[fg_ys], minlength=next_cid) if len(fg_ys) else np.zeros(next_cid, dtype=np.float64)
+      for cu in comp_units:
+        oid = int(cu["id"])
+        cnt = int(px_final[oid]) if oid < len(px_final) else 0
+        if cnt >= 4 or (cu.get("is_island") and cnt >= 1):
+          est_km2 = float(est_km2_arr[oid]) if oid < len(est_km2_arr) and est_km2_arr[oid] > 0.0 else max(1.0, cnt * 55.0)
+          cu["_est_km2"] = est_km2
+          if cu.get("population") is not None and not cu.get("is_city_state") and est_km2 > 0:
+            if (float(cu["population"]) / est_km2) > 24000.0:
+              cu["population"] = max(1, int(round(24000.0 * est_km2)))
+          cu["id"] = new_id
+          cu["pixel_count"] = cnt
+          keep_lut[oid] = new_id
+          kept_comp.append(cu)
+          new_id += 1
+      comp_grid = keep_lut[comp_grid]
+      comp_units = kept_comp
+      last_comp_cache = {
+        "comp_sig": comp_sig,
+        "land_mask": land_mask.copy(),
+        "comp_grid": comp_grid,
+        "comp_units": [dict(u) for u in comp_units],
+      }
 
     png_p = os.path.join(RASTERS_DIR, f"subadmin_id_{yr}.png")
     meta_p = os.path.join(RASTERS_DIR, f"subadmin_meta_{yr}.json")
@@ -947,4 +1209,8 @@ def build_all():
 
 
 if __name__ == "__main__":
-  build_all()
+  import argparse
+  ap = argparse.ArgumentParser()
+  ap.add_argument("--resume-from", type=int, default=None)
+  args = ap.parse_args()
+  build_all(arg0_resume_from=args.resume_from)

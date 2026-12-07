@@ -25,9 +25,61 @@ import viscount_adm123_raster_builder as rbuilder  # noqa: E402
 
 NICETHI_HGIS_DIR = os.path.join(REPO_ROOT, "histmap", "1.data_raw", "population_regional", "NICETHI", "_shared", "subadmin_hgis")
 ENUM_JSON = os.path.join(NICETHI_HGIS_DIR, "enumerations", "nicethi_subadmin_enumerations.json")
+SHARD_JSONL = os.path.join(REPO_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin", "shards", "NICETHI.jsonl")
+UID_AREA_CACHE = os.path.join(NICETHI_HGIS_DIR, "enumerations", "nicethi_uid_area_km2.json")
 ARF_EVIDENCE_JSON = os.path.join(REPO_ROOT, "histmap", "1.data_raw", "population_regional", "NICETHI", "_shared", "settlement_sources", "africa_research_files_extracted_evidence.json")
 MITCHELL_DIR = r"F:\Preserves\br-mitchell\output\json\africa_asia_oceania"
 RASTERS_DIR = os.path.join(NICETHI_HGIS_DIR, "rasters")
+
+SURVEY_BORDER_UIDS = {"NI_NAM_2B_0020_KARAS", "NI_NAM_2B_0102_GROOTFONTEIN"}
+STRAIGHT_PARALLEL_NAMES = {
+  "Great Namaqualand",
+  "Southern Police Zone (Namaqualand and Keetmanshoop)",
+  "Northern Communal Reserves (Ovambo, Kavango, Caprivi)",
+  "Distrito do Bié e Moxico",
+  "Katanga (CSK)",
+  "Ghanzi Crown Lands",
+  "Ghanzi",
+  "Northern Territories of the Gold Coast",
+  "Eastern and Saharan Niger (Agadez, Diffa and Bilma)",
+  "Bilma",
+  "Iférouane",
+  "Tesker",
+  "Timia",
+  "Fada",
+  "Am-Djarass",
+  "Kivu",
+  "Katanga",
+  "Olukonda",
+  "Tsumkwe",
+  "Endola",
+  "Northern Frontier District (Kenya)",
+  "Upper and Lower Juba (Oltre Giuba)",
+  "Governatorato della Somalia",
+  "Northern Region",
+  "Upper Nile (Southern Sudan)",
+  "Equatoria (Southern Sudan)",
+  "Tibesti Est",
+  "Borkou Yala",
+  "Arlit",
+  "Ingall",
+  "Tin-Essako",
+  "Ménaka",
+  "Upper Senegal and Niger",
+  "Niger Military Territory",
+  "Mopti, Timbuktu and Hodh Command",
+  "French Sudan (Interior)",
+  "First Military Territory (Timbuktu and Hodh)",
+  "Third Military Territory (Zinder and Say)",
+  "Kanem, Batha and Chari-Baguirmi",
+  "Ouaddaï, Wadi Fira and Salamat",
+  "Uele",
+  "Amboland and Caprivi",
+  "Damaraland (Windhuk)",
+  "Ovimbundu Highlands",
+}
+ISLAND_NAME_RE = re.compile(r"\b(?:pemba|unguja|zanzibar|mafia|annob[oó]n|bioko|fernando po|santa isabel|pr[ií]ncipe|s[aã]o tom[eé]|bijag[oó]s|bolama|bubaque|gor[eé]e|bazaruto|inhaca|nosy be|sainte marie|moh[eé]li|anjouan|grande comore|ngazidja|mayotte|rodrigues|agal[eé]ga|ukerewe|idjwi|rusinga|lamu|pate|ilha de mo[cç]ambique)\b", re.I)
+ISLAND_ISOS = {"CPV", "STP", "COM", "MYT", "MUS", "SYC", "REU", "SHN"}
 
 NICETHI_ATTESTATION_ROWS = [
   {
@@ -87,7 +139,7 @@ PREFIX_TO_ISO = {
   "CFS6688": "COD", "CIV6290": "CIV", "CMR6670": "CMR", "CMR6972": "CMR", "COG6289": "COG",
   "CPV4107": "CPV", "DJI6297": "DJI", "ERI6654": "ERI", "ETH3505": "ETH", "GAB6768": "GAB",
   "GEA6683": "TZA", "GHA4804": "GHA", "GIN6799": "GIN", "GIN7411": "GIN", "GMB4953": "GMB",
-  "GNB4145": "GNB", "GNQ5494": "GNQ", "GNQ7177": "GNQ", "GSWA6661": "NAM", "GWA6824": "NER",
+  "GNB4145": "GNB", "GNQ5494": "GNQ", "GNQ7177": "GNQ", "GNQ7498": "GNQ", "GSWA6661": "NAM", "GWA6824": "NER",
   "KEN6819": "KEN", "KEN7108": "KEN", "KUTI6834": "CAF", "LAG6529": "NGA", "LBR6331": "LBR",
   "LSO6308": "LSO", "MAT4413": "AGO", "MBA5085": "AGO", "MDG5472": "MDG", "MLI6792": "MLI",
   "MOZ4261": "MOZ", "MWI6800": "MWI", "NAM7085": "NAM", "NER7147": "NER", "NGA6795": "NGA",
@@ -124,7 +176,7 @@ KW_TO_ISO = [
   ("gwandu", "NGA"), ("katsina", "NGA"), ("misau", "NGA"), ("oyo", "NGA"),
   ("ibadan", "NGA"), ("ilorin", "NGA"), ("old calabar", "NGA"), ("borno", "NGA"),
   ("italian ethiopia", "ETH"), ("waalo", "SEN"), ("baol", "SEN"), ("futa tooro", "SEN"),
-  ("gajaaga", "SEN"), ("saloum", "SEN"), ("casamance", "SEN"),
+  ("gajaaga", "SEN"), ("saloum", "SEN"), ("casamance", "SEN"), ("fuladu", "SEN"),
   ("imerina", "MDG"), ("sakalava", "MDG"), ("boina", "MDG"), ("madagascar", "MDG"),
   ("pemba", "TZA"), ("unguja", "TZA"), ("zanzibar", "TZA"),
   ("damagaram", "NER"), ("adar", "NER"), ("dinguiraye", "GIN"),
@@ -223,10 +275,12 @@ UNIT_ENUM_ALIASES = {
   },
   "TZA": {
     "north pemba": ["kaskazini pemba"], "south pemba": ["kusini pemba"],
+    "pemba": ["north pemba", "south pemba"], "pemba island": ["north pemba", "south pemba"],
     "zanzibar urban west": ["mjini magharibi", "zanzibar urban west"], "north unguja": ["kaskazini unguja"], "south unguja": ["kusini unguja"],
   },
   "ZAF": {
     "northern transvaal": ["limpopo"], "eastern transvaal": ["mpumalanga"], "kwa zulu natal": ["kwazulu natal"],
+    "pwv": ["gauteng"], "pwv pretoria witwatersrand vereeniging": ["gauteng"],
     "province of natal": ["natal"], "natal": ["natal"], "cape": ["cape", "cape of good hope"], "orange free": ["orange free", "orange river"],
   },
 }
@@ -263,6 +317,7 @@ HISTORICAL_SYNTHETIC_MERGE_GROUPS = {
     "upper nile": ["jonglei", "unity", "upper nile"],
   },
   "SEN": {
+    "dakar": ["cap vert", "cap-vert", "dakar region"],
     "sine saloum": ["fatick", "kaolack", "kaffrine"], "casamance": ["ziguinchor", "kolda", "sedhiou"],
     "fleuve": ["saint louis", "matam"], "senegal oriental": ["tambacounda", "kedougou"],
   },
@@ -693,10 +748,54 @@ def load_all_enum_tables():
         if len(vals) == len(child_keys):
           _add_series_point(by_pol_l1[(iso, parent_key)], cy, sum(vals), f"Aggregated official census divisions ({iso})", "official_census", "conditional_parent_merge", "ADM1")
 
+  iso_ref_px = defaultdict(int)
+  ref_p = os.path.join(RASTERS_DIR, "adm1", "subadmin_adm1_meta_2000.json")
+  if os.path.exists(ref_p):
+    with open(ref_p, "r", encoding="utf-8") as ref_fh:
+      for u in json.load(ref_fh).get("units", []):
+        iso_r = resolve_uid_iso(u.get("entity_uid") or u.get("code") or "", u.get("name") or "")
+        if iso_r:
+          iso_ref_px[iso_r] += max(1, int(u.get("pixel_count", 1)))
+
+  uid_area_km2 = {}
+  if os.path.exists(SHARD_JSONL):
+    rebuild_cache = (not os.path.exists(UID_AREA_CACHE)) or (os.path.getmtime(UID_AREA_CACHE) < os.path.getmtime(SHARD_JSONL))
+    if not rebuild_cache:
+      try:
+        uid_area_km2 = json.load(open(UID_AREA_CACHE, "r", encoding="utf-8"))
+      except Exception:
+        rebuild_cache = True
+    if rebuild_cache:
+      from shapely.geometry import shape as _shp_area
+      with open(SHARD_JSONL, "r", encoding="utf-8") as sh_fh:
+        for line in sh_fh:
+          rec = json.loads(line)
+          uid_s = str(rec.get("entity_uid") or "")
+          best_a = 0.0
+          for kf in rec.get("timeline", []):
+            gm = kf.get("geom")
+            if isinstance(gm, dict):
+              try:
+                g = _shp_area(gm)
+                if not g.is_empty:
+                  cy = g.representative_point().y
+                  a_km2 = float(g.area) * max(0.2, math.cos(math.radians(cy))) * 12365.0
+                  if a_km2 > best_a:
+                    best_a = a_km2
+              except Exception:
+                pass
+          if uid_s and best_a > 0.0:
+            uid_area_km2[uid_s] = round(best_a, 4)
+      os.makedirs(os.path.dirname(UID_AREA_CACHE), exist_ok=True)
+      with open(UID_AREA_CACHE, "w", encoding="utf-8") as out_afh:
+        json.dump(uid_area_km2, out_afh)
+
   return {
     "by_pol_l1": by_pol_l1,
     "by_pol_l23": by_pol_l23,
     "pol_national": pol_national,
+    "iso_ref_px": dict(iso_ref_px),
+    "uid_area_km2": uid_area_km2,
   }
 
 
@@ -743,10 +842,10 @@ def _direct_lookup(arg0_unit, arg1_yr, arg2_lvl, arg3_tables):
           res = _interp_series(arg1_yr, filtered, max_near)
           if res:
             return res
-      # Truncated prefix fallback (e.g. SYC 10-char GIS names)
-      if len(nl) >= 8:
+      # Truncated prefix fallback (SYC 10-char GIS names or unnumbered long administrative names only)
+      if (target_iso == "SYC" and len(nl) >= 8) or (len(nl) >= 12 and not re.search(r"\d", nl)):
         for (p_i, p_k), ser in pool.items():
-          if p_i == target_iso and p_k.startswith(nl[:8]):
+          if p_i == target_iso and p_k.startswith(nl[:8] if target_iso == "SYC" else nl):
             filtered = {k: v for k, v in ser.items() if (arg1_yr >= 1850 or k <= 1855)}
             res = _interp_series(arg1_yr, filtered, max_near)
             if res:
@@ -864,9 +963,15 @@ def reconcile_year_metas(arg0_yr, arg1_metas, arg2_tables, arg3_dry_run=False):
       enum_sum = sum(float(u["population"]) for u in units if (u.get("population") or 0) > 0)
       rem = max(0.0, nat_pop - enum_sum)
       px_sum = sum(max(1, int(u.get("pixel_count", 1))) for u in unenum)
+      tot_px_all = sum(max(1, int(u.get("pixel_count", 1))) for u in units)
+      ref_px = (arg2_tables.get("iso_ref_px") or {}).get(iso, 0)
+      partial_cov = ref_px > 0 and tot_px_all < 0.75 * float(ref_px)
       if rem > 0 and px_sum > 0:
         for u in unenum:
-          share = rem * (max(1, int(u.get("pixel_count", 1))) / float(px_sum))
+          u_px = max(1, int(u.get("pixel_count", 1)))
+          share = rem * (u_px / float(px_sum))
+          if partial_cov:
+            share = min(share, nat_pop * (u_px / float(ref_px)))
           _apply_enum(u, share, f"{nat_src} (pixel-weighted remainder)", nat_rel, nat_eyr, "national_residual_pixel_disaggregation", 22.0)
       else:
         # Enumerated units already exceed nat_pop: allocate via mean country pixel density, then normalize or preserve direct
@@ -884,22 +989,33 @@ def reconcile_year_metas(arg0_yr, arg1_metas, arg2_tables, arg3_dry_run=False):
           _apply_enum(u, avg_dens * max(1, int(u.get("pixel_count", 1))), f"Regional density extrapolation ({iso})", "scholarly_estimate", arg0_yr, "iso_density_fallback", 28.0)
 
   # 3. Parent -> Child mass-conserving reconciliation: ADM1 -> ADM2
+  area_map = arg2_tables.get("uid_area_km2") or {}
   if l2_units and l1_units:
-    _reconcile_child_level(arg0_yr, l2_units, l1_units, 2, 1, direct_flags[2])
+    _reconcile_child_level(arg0_yr, l2_units, l1_units, 2, 1, direct_flags[2], arg6_area_map=area_map)
 
   # 3b. Fill any remaining unlinked L2 units BEFORE L2->L3 using own-level national remainder/density
-  _fill_unlinked_level(arg0_yr, l2_units, l1_units, pol_nat, 2)
+  _fill_unlinked_level(arg0_yr, l2_units, l1_units, pol_nat, 2, arg5_area_map=area_map)
 
   # 4. Parent -> Child mass-conserving reconciliation: ADM2 -> ADM3 (all L2 parents now populated)
   if l3_units and l2_units:
-    _reconcile_child_level(arg0_yr, l3_units, l2_units, 3, 2, direct_flags[3])
+    _reconcile_child_level(arg0_yr, l3_units, l2_units, 3, 2, direct_flags[3], arg6_area_map=area_map)
 
   # 4b. Fill any remaining unlinked L3 units using own-level ISO L2 totals/density
-  _fill_unlinked_level(arg0_yr, l3_units, l2_units if l2_units else l1_units, pol_nat, 3)
+  _fill_unlinked_level(arg0_yr, l3_units, l2_units if l2_units else l1_units, pol_nat, 3, arg5_area_map=area_map)
 
 
-def _fill_unlinked_level(arg0_yr, arg1_units, arg2_ref_units, arg3_pol_nat, arg4_lvl):
-  """Populates unlinked L2/L3 units via national/parent total divided by own-level ISO pixels."""
+def _unit_weight(arg0_u, arg1_area_map=None):
+  """Returns polygon geodesic area_km2 when available, falling back to pixel_count."""
+  if arg1_area_map:
+    uid = arg0_u.get("entity_uid") or arg0_u.get("code") or ""
+    a_val = arg1_area_map.get(uid)
+    if a_val and float(a_val) > 0.01:
+      return float(a_val)
+  return float(max(1, int(arg0_u.get("pixel_count", 1))))
+
+
+def _fill_unlinked_level(arg0_yr, arg1_units, arg2_ref_units, arg3_pol_nat, arg4_lvl, arg5_area_map=None):
+  """Populates unlinked L2/L3 units via national/parent total divided by own-level ISO area/pixels."""
   by_iso = defaultdict(list)
   for u in arg1_units:
     iso = resolve_uid_iso(u.get("entity_uid") or u.get("code") or "", u.get("name") or "")
@@ -909,14 +1025,14 @@ def _fill_unlinked_level(arg0_yr, arg1_units, arg2_ref_units, arg3_pol_nat, arg4
     unenum = [u for u in units if (u.get("population") or 0) <= 0]
     if not unenum:
       continue
-    tot_own_px = sum(max(1, int(u.get("pixel_count", 1))) for u in units)
-    un_px = sum(max(1, int(u.get("pixel_count", 1))) for u in unenum)
+    tot_own_w = sum(_unit_weight(u, arg5_area_map) for u in units)
+    un_w = sum(_unit_weight(u, arg5_area_map) for u in unenum)
     enum_sum = sum(float(u["population"]) for u in units if (u.get("population") or 0) > 0)
     ref_sum = sum(float(p["population"]) for p in arg2_ref_units if (p.get("population") or 0) > 0 and resolve_uid_iso(p.get("entity_uid") or "", p.get("name") or "") == iso)
     nat = _interp_series(arg0_yr, arg3_pol_nat.get(iso, {}), 35)
     target = ref_sum if ref_sum > 0 else (nat[0] if nat else 0.0)
-    if target > 0 and tot_own_px > 0:
-      prop_share = target * (un_px / float(tot_own_px))
+    if target > 0 and tot_own_w > 0:
+      prop_share = target * (un_w / float(tot_own_w))
       rem = target - enum_sum
       if rem > 0.05 * prop_share:
         share_tot = min(rem, 1.5 * prop_share)
@@ -926,11 +1042,11 @@ def _fill_unlinked_level(arg0_yr, arg1_units, arg2_ref_units, arg3_pol_nat, arg4
       rel_str = nat[2] if nat else "scholarly_estimate"
       eyr_int = nat[3] if nat else arg0_yr
       for u in unenum:
-        share = share_tot * (max(1, int(u.get("pixel_count", 1))) / float(max(1, un_px)))
+        share = share_tot * (_unit_weight(u, arg5_area_map) / float(max(1e-6, un_w)))
         _apply_enum(u, share, src_str, rel_str, eyr_int, "iso_own_level_pixel_disaggregation", 24.0)
 
 
-def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4_plvl, arg5_direct_ids):
+def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4_plvl, arg5_direct_ids, arg6_area_map=None):
   """Links children to parents (name then spatial raster overlap) and guarantees sum(children) == parent.pop."""
   p_by_iso_name = {}
   p_by_iso_norm = {}
@@ -990,10 +1106,16 @@ def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4
     unenum_c = [c for c in clist if (c.get("population") or 0) <= 0]
 
     if not direct_c:
-      tot_px = sum(max(1, int(c.get("pixel_count", 1))) for c in clist)
+      p_px = max(1, int(p.get("pixel_count", 1)))
+      tot_w = sum(_unit_weight(c, arg6_area_map) for c in clist)
+      eff_ppop = ppop
+      if len(clist) == 1:
+        c_px = max(1, int(clist[0].get("pixel_count", 1)))
+        if c_px < 0.65 * p_px:
+          eff_ppop = ppop * (c_px / float(p_px))
       for c in clist:
-        share = ppop * (max(1, int(c.get("pixel_count", 1))) / float(tot_px))
-        _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent ADM{arg4_plvl} pixel share)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_pixel_disaggregation", 22.0)
+        share = eff_ppop * (_unit_weight(c, arg6_area_map) / float(max(1e-6, tot_w)))
+        _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent ADM{arg4_plvl} area share)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_area_disaggregation", 22.0)
     elif not unenum_c:
       d_sum = sum(float(c["population"]) for c in direct_c)
       if d_sum > 0:
@@ -1004,30 +1126,30 @@ def _reconcile_child_level(arg0_yr, arg1_children, arg2_parents, arg3_clvl, arg4
             c["population"] = round(max(1.0, float(c["population"]) * factor), 2)
     else:
       d_sum = sum(float(c["population"]) for c in direct_c)
-      px_un = sum(max(1, int(c.get("pixel_count", 1))) for c in unenum_c)
-      px_all = sum(max(1, int(c.get("pixel_count", 1))) for c in clist)
-      px_dir = max(1, px_all - px_un)
+      w_un = sum(_unit_weight(c, arg6_area_map) for c in unenum_c)
+      w_all = sum(_unit_weight(c, arg6_area_map) for c in clist)
+      w_dir = max(1e-6, w_all - w_un)
       rem = ppop - d_sum
-      est_un_dens = d_sum * (px_un / float(px_dir))
+      est_un_dens = d_sum * (w_un / float(w_dir))
       if rem > 2.5 * est_un_dens and (ppop / max(1.0, d_sum)) > 1.8:
         # Missing urban micro-units hold the remainder; disaggregate unenum children by attested sister density
         for c in unenum_c:
-          share = est_un_dens * (max(1, int(c.get("pixel_count", 1))) / float(max(1, px_un)))
+          share = est_un_dens * (_unit_weight(c, arg6_area_map) / float(max(1e-6, w_un)))
           _apply_enum(c, share, f"{p.get('enumeration_source', '')} (density share; sub-pixel urban excluded)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_density_disaggregation", 24.0)
-      elif rem > 0.05 * ppop * (px_un / float(max(1, px_all))):
+      elif rem > 0.05 * ppop * (w_un / float(max(1e-6, w_all))):
         for c in unenum_c:
-          share = rem * (max(1, int(c.get("pixel_count", 1))) / float(max(1, px_un)))
+          share = rem * (_unit_weight(c, arg6_area_map) / float(max(1e-6, w_un)))
           _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent residual)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_residual_disaggregation", 24.0)
       else:
-        # Allocate by pixels proportionally for unenum children while keeping mass exact
-        un_target = ppop * (px_un / float(max(1, px_all)))
+        # Allocate by area proportionally for unenum children while keeping mass exact
+        un_target = ppop * (w_un / float(max(1e-6, w_all)))
         dir_target = max(1.0, ppop - un_target)
         scale_d = dir_target / max(1.0, d_sum)
         for c in direct_c:
           c["population"] = round(max(1.0, float(c["population"]) * scale_d), 2)
         for c in unenum_c:
-          share = un_target * (max(1, int(c.get("pixel_count", 1))) / float(max(1, px_un)))
-          _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent pixel share)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_pixel_disaggregation", 24.0)
+          share = un_target * (_unit_weight(c, arg6_area_map) / float(max(1e-6, w_un)))
+          _apply_enum(c, share, f"{p.get('enumeration_source', '')} (parent area share)", p.get("population_reliability", "interpolated_census"), p.get("enumeration_year", arg0_yr), f"parent_adm{arg4_plvl}_area_disaggregation", 24.0)
 
     # Exact final rounding-drift closure onto largest child when conservation applies
     cur_sum = sum(float(c["population"]) for c in clist)
@@ -1098,13 +1220,9 @@ def rebuild_root_composites_from_levels(arg0_years, arg1_dry_run=False):
   if arg1_dry_run:
     return 0
   built = 0
-  prev_sig = None
-  prev_comp = None
-  prev_units = None
-  prev_srcs = None
+  land_mask = rbuilder.V.load_project_macro_domain_mask(REPO_ROOT, "NICETHI")
   for yr in sorted(arg0_years):
     lvl_data = []
-    sig_parts = []
     for lvl in (1, 2, 3):
       p_png = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_id_{yr}.png")
       p_meta = os.path.join(RASTERS_DIR, f"adm{lvl}", f"subadmin_adm{lvl}_meta_{yr}.json")
@@ -1112,7 +1230,6 @@ def rebuild_root_composites_from_levels(arg0_years, arg1_dry_run=False):
         mt = json.load(open(p_meta, "r", encoding="utf-8"))
         u_map = {int(u["id"]): u for u in mt.get("units", [])}
         lvl_data.append((lvl, p_png, u_map, mt.get("sources") or []))
-        sig_parts.append((lvl, tuple(sorted((uid_k, u_v.get("entity_uid"), u_v.get("pixel_count")) for uid_k, u_v in u_map.items()))))
     if not lvl_data:
       continue
     comp_png = os.path.join(RASTERS_DIR, f"subadmin_id_{yr}.png")
@@ -1127,7 +1244,6 @@ def rebuild_root_composites_from_levels(arg0_years, arg1_dry_run=False):
       rgba = cv2.imread(p_png, cv2.IMREAD_UNCHANGED)
       if rgba is None:
         continue
-      # OpenCV loads BGRA
       if rgba.ndim == 3 and rgba.shape[2] >= 4:
         fg = rgba[:, :, 3] > 0
         ids = (rgba[:, :, 2].astype(np.uint32) << 16) | (rgba[:, :, 1].astype(np.uint32) << 8) | rgba[:, :, 0].astype(np.uint32)
@@ -1143,22 +1259,36 @@ def rebuild_root_composites_from_levels(arg0_years, arg1_dry_run=False):
 
     if comp_raw is None:
       continue
-    uniq_vals, uniq_cnts = np.unique(comp_raw, return_counts=True)
+
+    uniq_vals = np.unique(comp_raw)
     new_grid = np.zeros(comp_raw.shape, dtype=np.int32)
-    units_out = []
-    # Map sorted non-zero composite keys to sequential IDs 1..N via vectorized LUT
     lut = {}
+    id_to_u = {}
+    orig_meta_by_id = {}
     nxt = 1
-    for kv, cnt in zip(uniq_vals, uniq_cnts):
+    for kv in uniq_vals:
       kvi = int(kv)
       if kvi == 0 or kvi not in unit_lookup:
         continue
-      uo = dict(unit_lookup[kvi])
-      uo["id"] = nxt
-      uo["pixel_count"] = int(cnt)
+      src_uo = unit_lookup[kvi]
+      uo = dict(src_uo)
+      uid_str = str(uo.get("entity_uid") or uo.get("code") or "")
+      unm_str = str(uo.get("name") or "")
+      uiso = resolve_uid_iso(uid_str, unm_str)
+      if (uid_str in SURVEY_BORDER_UIDS) or (uiso == "NAM" and unm_str in ("Karas", "Grootfontein")):
+        uo["is_survey_border"] = True
+      if unm_str in STRAIGHT_PARALLEL_NAMES:
+        uo["historically_invariant_border"] = True
+      if (uiso in ISLAND_ISOS) or bool(ISLAND_NAME_RE.search(unm_str)):
+        uo["is_island"] = True
+      if uiso == "SEN" and unm_str.strip().lower() == "dakar":
+        uo["is_city_state"] = True
       uo.pop("geometry", None)
+      orig_px = max(1, int(src_uo.get("pixel_count", 1)))
+      orig_pop = src_uo.get("population")
+      orig_meta_by_id[nxt] = (orig_px, orig_pop)
       lut[kvi] = nxt
-      units_out.append(uo)
+      id_to_u[nxt] = uo
       nxt += 1
 
     sorted_k = np.empty(len(lut) + 1, dtype=np.uint32)
@@ -1171,8 +1301,177 @@ def rebuild_root_composites_from_levels(arg0_years, arg1_dry_run=False):
     valid_m = (pos < len(sorted_k)) & (sorted_k[np.minimum(pos, len(sorted_k) - 1)] == comp_raw)
     new_grid[valid_m] = sorted_v[pos[valid_m]]
 
+    # 0. Unify duplicate normalized unit names (e.g. exposed L1 fringe matching its own L2 core)
+    name_groups = defaultdict(list)
+    for nid, uo in id_to_u.items():
+      nnm = re.sub(r"\s+", " ", re.sub(r"^the\s+", "", str(uo.get("name") or "").strip().lower())).strip()
+      if nnm:
+        name_groups[nnm].append((int(uo.get("adm_level", 1)), int(orig_meta_by_id[nid][0]), nid))
+    for nnm, items in name_groups.items():
+      if len(items) > 1:
+        items.sort(reverse=True)
+        keep_nid = items[0][2]
+        for _, _, drop_nid in items[1:]:
+          new_grid[new_grid == drop_nid] = keep_nid
+
+    # 1. Repair 1-row interior horizontal scanline gaps & 4-enclosed 1-px pinholes
+    gap_rows = (new_grid[1:-1, :] == 0) & (new_grid[:-2, :] > 0) & (new_grid[2:, :] > 0)
+    if land_mask is not None:
+      gap_rows &= land_mask[1:-1, :]
+    if np.any(gap_rows):
+      ys_g, xs_g = np.where(gap_rows)
+      new_grid[ys_g + 1, xs_g] = new_grid[ys_g, xs_g]
+
+    pin_1px = (
+      (new_grid[1:-1, 1:-1] == 0)
+      & (new_grid[:-2, 1:-1] > 0)
+      & (new_grid[2:, 1:-1] > 0)
+      & (new_grid[1:-1, :-2] > 0)
+      & (new_grid[1:-1, 2:] > 0)
+    )
+    if np.any(pin_1px):
+      py_p, px_p = np.where(pin_1px)
+      new_grid[py_p + 1, px_p + 1] = new_grid[py_p, px_p + 1]
+
+    # 2. Fill enclosed interior pinholes (<= 80 px) inside land_mask (preserves lakes)
+    rbuilder.V.fill_interior_land_holes(new_grid, land_mask, arg2_max_hole_px=80)
+
+    # 3+4. Converge non-island/non-city-state < 4 px slivers AND detached inland exclaves cleanly
+    from scipy import ndimage as _ndi
+    gh, gw = new_grid.shape
+    for _outer in range(5):
+      outer_changed = False
+      for _pass in range(4):
+        u_ids, u_cnts = np.unique(new_grid, return_counts=True)
+        small_pairs = sorted(
+          [(int(cnt), int(uid)) for uid, cnt in zip(u_ids, u_cnts) if uid > 0 and cnt < 4]
+        )
+        if not small_pairs:
+          break
+        slices = _ndi.find_objects(new_grid)
+        changed_sliv = False
+        for cnt, uid in small_pairs:
+          uo = id_to_u.get(uid, {})
+          if uo.get("is_island") or uo.get("is_city_state"):
+            continue
+          if uid - 1 >= len(slices) or slices[uid - 1] is None:
+            continue
+          sr, sc = slices[uid - 1]
+          r0 = max(0, sr.start - 1)
+          r1 = min(gh, sr.stop + 1)
+          c0 = max(0, sc.start - 1)
+          c1 = min(gw, sc.stop + 1)
+          win = new_grid[r0:r1, c0:c1]
+          pts = np.argwhere(win == uid)
+          if len(pts) == 0:
+            continue
+          nbr_counts = {}
+          wh, ww = win.shape
+          for py, px in pts:
+            for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+              ny, nx = py + dy, px + dx
+              if 0 <= ny < wh and 0 <= nx < ww:
+                nid = int(win[ny, nx])
+                if nid > 0 and nid != uid:
+                  nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+          if nbr_counts:
+            best_nbr = max(nbr_counts, key=nbr_counts.get)
+            win[win == uid] = best_nbr
+            changed_sliv = True
+            outer_changed = True
+          else:
+            orig_px, _ = orig_meta_by_id.get(uid, (len(pts), None))
+            if orig_px >= 10:
+              win[win == uid] = 0
+              changed_sliv = True
+              outer_changed = True
+            elif len(pts) < 4:
+              uo["is_island"] = True
+        if not changed_sliv:
+          break
+
+      for _ex_pass in range(3):
+        ex_slices = _ndi.find_objects(new_grid)
+        changed_ex = False
+        for uid in range(1, len(ex_slices) + 1):
+          sl = ex_slices[uid - 1]
+          if sl is None:
+            continue
+          uo = id_to_u.get(uid, {})
+          if uo.get("is_attested_exclave") or uo.get("is_island"):
+            continue
+          sr, sc = sl
+          r0, r1 = max(0, sr.start - 1), min(gh, sr.stop + 1)
+          c0, c1 = max(0, sc.start - 1), min(gw, sc.stop + 1)
+          win = new_grid[r0:r1, c0:c1]
+          lbl, n_comp = _ndi.label(win == uid)
+          if n_comp <= 1:
+            continue
+          sizes = np.bincount(lbl.ravel())
+          main_cid = int(np.argmax(sizes[1:])) + 1
+          wh, ww = win.shape
+          for cid in range(1, n_comp + 1):
+            if cid == main_cid or int(sizes[cid]) > 35:
+              continue
+            pts = np.argwhere(lbl == cid)
+            nbr_counts = {}
+            nbr_zero = 0
+            nbr_other = 0
+            for py, px in pts:
+              for dy, dx in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                ny, nx = py + dy, px + dx
+                if 0 <= ny < wh and 0 <= nx < ww:
+                  nid = int(win[ny, nx])
+                  if nid == uid:
+                    continue
+                  if nid == 0:
+                    nbr_zero += 1
+                  else:
+                    nbr_other += 1
+                    nbr_counts[nid] = nbr_counts.get(nid, 0) + 1
+            tot_b = nbr_other + nbr_zero
+            if tot_b > 0 and (nbr_other / float(tot_b)) >= 0.70 and nbr_counts:
+              best_nbr = max(nbr_counts, key=nbr_counts.get)
+              win[lbl == cid] = best_nbr
+              changed_ex = True
+              outer_changed = True
+        if not changed_ex:
+          break
+      if not outer_changed:
+        break
+
+    # 5. Re-pack final IDs 1..M & scale partially-covered residual parent populations proportionally
+    fin_vals, fin_cnts = np.unique(new_grid, return_counts=True)
+    repacked_grid = np.zeros(new_grid.shape, dtype=np.int32)
+    fin_lut = {}
+    units_out = []
+    fnxt = 1
+    for old_id, cnt in zip(fin_vals, fin_cnts):
+      oid = int(old_id)
+      if oid <= 0 or oid not in id_to_u:
+        continue
+      uo = dict(id_to_u[oid])
+      orig_px, orig_pop = orig_meta_by_id.get(oid, (int(cnt), uo.get("population")))
+      if orig_pop is not None and float(orig_pop) > 0 and int(cnt) < int(0.85 * orig_px):
+        uo["population"] = round(max(1.0, float(orig_pop) * (float(cnt) / float(max(1, orig_px)))), 2)
+      uo["id"] = fnxt
+      uo["pixel_count"] = int(cnt)
+      fin_lut[oid] = fnxt
+      units_out.append(uo)
+      fnxt += 1
+
+    f_sorted_k = np.empty(len(fin_lut) + 1, dtype=np.int32)
+    f_sorted_v = np.zeros(len(fin_lut) + 1, dtype=np.int32)
+    f_sorted_k[0] = 0
+    for idx_k, (oid, nid) in enumerate(sorted(fin_lut.items()), 1):
+      f_sorted_k[idx_k] = oid
+      f_sorted_v[idx_k] = nid
+    fpos = np.searchsorted(f_sorted_k, new_grid)
+    fvalid = (fpos < len(f_sorted_k)) & (f_sorted_k[np.minimum(fpos, len(f_sorted_k) - 1)] == new_grid)
+    repacked_grid[fvalid] = f_sorted_v[fpos[fvalid]]
+
     rbuilder.write_enriched_subadmin_meta(
-      new_grid, units_out, comp_png, comp_meta, "NICETHI", yr, sorted(all_srcs)[:16]
+      repacked_grid, units_out, comp_png, comp_meta, "NICETHI", yr, sorted(all_srcs)[:16]
     )
     comp_qa = os.path.join(NICETHI_HGIS_DIR, "qa_visuals", f"qa_nicethi_{yr}.png")
     if os.path.exists(comp_qa):

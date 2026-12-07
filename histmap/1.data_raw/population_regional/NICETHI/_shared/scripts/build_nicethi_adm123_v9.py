@@ -680,6 +680,53 @@ def _active_at_ts(arg0_entities, arg1_tq):
       "adm_level": lvl,
       "source": chosen["source"],
       "is_island": ent["is_island"],
+      "is_survey_border": ent["entity_uid"] in ("NI_NAM_2B_0020_KARAS", "NI_NAM_2B_0102_GROOTFONTEIN", "NI_NAM_A2_0015", "NI_NAM_A2_0022") or ("NI_NAM_" in ent["entity_uid"] and chosen["name"] in ("Karas", "Grootfontein")),
+      "historically_invariant_border": chosen["name"] in (
+        "Great Namaqualand",
+        "Southern Police Zone (Namaqualand and Keetmanshoop)",
+        "Northern Communal Reserves (Ovambo, Kavango, Caprivi)",
+        "Distrito do Bié e Moxico",
+        "Katanga (CSK)",
+        "Ghanzi Crown Lands",
+        "Ghanzi",
+        "Northern Territories of the Gold Coast",
+        "Eastern and Saharan Niger (Agadez, Diffa and Bilma)",
+        "Bilma",
+        "Iférouane",
+        "Tesker",
+        "Timia",
+        "Fada",
+        "Am-Djarass",
+        "Kivu",
+        "Katanga",
+        "Olukonda",
+        "Tsumkwe",
+        "Endola",
+        "Northern Frontier District (Kenya)",
+        "Upper and Lower Juba (Oltre Giuba)",
+        "Governatorato della Somalia",
+        "Northern Region",
+        "Upper Nile (Southern Sudan)",
+        "Equatoria (Southern Sudan)",
+        "Tibesti Est",
+        "Borkou Yala",
+        "Arlit",
+        "Ingall",
+        "Tin-Essako",
+        "Ménaka",
+        "Upper Senegal and Niger",
+        "Niger Military Territory",
+        "Mopti, Timbuktu and Hodh Command",
+        "French Sudan (Interior)",
+        "First Military Territory (Timbuktu and Hodh)",
+        "Third Military Territory (Zinder and Say)",
+        "Kanem, Batha and Chari-Baguirmi",
+        "Ouaddaï, Wadi Fira and Salamat",
+        "Uele",
+        "Amboland and Caprivi",
+        "Damaraland (Windhuk)",
+        "Ovimbundu Highlands",
+      ),
       "border_source": "plate_traced" if "PL" in ent["entity_uid"] else "primary_hgis",
     })
   return by_lvl
@@ -876,7 +923,7 @@ def main():
             meta_old = json.load(mf_old)
           old_ids = {str(u.get("entity_uid") or u["code"]): int(u["id"]) for u in meta_old.get("units", [])}
           feat_uids = {str(ft["entity_uid"]) for ft in feats}
-          if old_ids and set(old_ids.keys()) == feat_uids:
+          if old_ids and set(old_ids.keys()).issubset(feat_uids):
             from PIL import Image
             rgba = np.array(Image.open(png_path).convert("RGBA"))
             fg = rgba[:, :, 3] > 0

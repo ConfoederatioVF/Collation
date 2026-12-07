@@ -89,15 +89,16 @@ SUFFIX_WORDS = (
   "wojewodztwo", "laani", "maakunta", "fylke", "amt", "herred", "sogn", "parish",
   "hundred", "harad", "tingslag", "lan", "kommun", "kunta", "obshtina", "bashki",
   "zupanija", "okrug", "qarku", "megye", "varmegye", "jaras", "kotar", "urban",
-  "subdelegation", "generalite", "principality", "duchy", "kingdom", "republic",
-  "free", "autonomous", "greater", "of", "de", "di", "du", "des", "del", "della",
+  "subdelegation", "generalite", "principality", "duchy", "grand", "kingdom", "republic",
+  "margraviate", "landgraviate", "electorate", "imperial", "archduchy", "crownland",
+  "apskritis", "free", "autonomous", "greater", "of", "de", "di", "du", "des", "del", "della",
 )
 
 
 @lru_cache(maxsize=65536)
 def norm_name(arg0_text):
   """Normalise a European place name to lowercase ASCII without accents."""
-  txt = unicodedata.normalize("NFKD", str(arg0_text or ""))
+  txt = unicodedata.normalize("NFKD", str(arg0_text or "").replace("\x8d", "").replace("\x8f", "a"))
   txt = "".join(ch for ch in txt if not unicodedata.combining(ch))
   txt = txt.lower().replace("ß", "ss").replace("æ", "ae").replace("ø", "o").replace("ł", "l").replace("đ", "d")
   txt = re.sub(r"\([^)]*\)", " ", txt)
@@ -248,6 +249,7 @@ class MagneticCensusStore:
     self.src_label = {}
     self.nuts_name_to_code = {}
     self.nuts_cc_name_to_code = {}
+    self.nuts_cc_lvl_name_to_code = {}
     self.code_to_cntr = {}
 
     self._load_eurostat()
@@ -282,10 +284,13 @@ class MagneticCensusStore:
           nm = str(pr.get("NUTS_NAME") or pr.get("na") or "")
           if nid and nm:
             cc_n = nid[:2]
+            nlvl = {2: 0, 3: 1, 4: 2, 5: 3}.get(len(nid), 3)
             nf_n = norm_name(nm)
             ns_n = stem_name(nm)
             self.nuts_cc_name_to_code[(cc_n, nf_n)] = nid
             self.nuts_cc_name_to_code.setdefault((cc_n, ns_n), nid)
+            self.nuts_cc_lvl_name_to_code[(cc_n, nlvl, nf_n)] = nid
+            self.nuts_cc_lvl_name_to_code.setdefault((cc_n, nlvl, ns_n), nid)
             self.nuts_name_to_code[nf_n] = nid
             self.nuts_name_to_code.setdefault(ns_n, nid)
             self.code_to_cntr[nid] = cc_n
@@ -298,19 +303,98 @@ class MagneticCensusStore:
       "north_macedonia_regions", "albania_qarku", "slovenia_regions", "kosovo_districts",
       "uk_nuts1_regions", "se_counties_en", "norway_nuts3_clean", "fi_maakunta_en",
       "lv_regions_en", "be_provinces_en", "nl_provinces_en", "ch_cantons_en",
+      "cz_sk_nuts3_english",
     ):
       mp = self.meta.get(mkey, {})
       for k, v in mp.items():
         if isinstance(v, dict) and "name" in v:
-          en_n = norm_name(v["name"])
-          k_n = norm_name(k)
-          if len(k) <= 5 and k[:2].isupper():
-            self.nuts_name_to_code[en_n] = k
-            self.nuts_name_to_code[stem_name(v["name"])] = k
-          elif k_n in self.nuts_name_to_code:
-            nid = self.nuts_name_to_code[k_n]
-            self.nuts_name_to_code[en_n] = nid
-            self.nuts_name_to_code[stem_name(v["name"])] = nid
+          en_raw = v["name"]
+        elif isinstance(v, str):
+          en_raw = v
+        else:
+          continue
+        en_n = norm_name(en_raw)
+        en_s = stem_name(en_raw)
+        k_n = norm_name(k)
+        if len(k) <= 5 and k[:2].isupper():
+          nid = k
+        elif k_n in self.nuts_name_to_code:
+          nid = self.nuts_name_to_code[k_n]
+        else:
+          nid = None
+        if nid:
+          cc_n = nid[:2]
+          nlvl = {2: 0, 3: 1, 4: 2, 5: 3}.get(len(nid), 3)
+          for nm_alias in ({en_n, en_s} - {""}):
+            self.nuts_name_to_code[nm_alias] = nid
+            self.nuts_cc_name_to_code[(cc_n, nm_alias)] = nid
+            self.nuts_cc_lvl_name_to_code[(cc_n, nlvl, nm_alias)] = nid
+
+    extra_nuts_aliases = [
+      ("FI", "FI1B1", "Uusimaa"), ("FI", "FI1B1", "Itä-Uusimaa"),
+      ("FI", "FI200", "Åland"), ("FI", "FI200", "Åland Islands"), ("FI", "FI200", "Ahvenanmaa"),
+      ("HU", "HU11", "Budapest"), ("HU", "HU12", "Pest"),
+      ("HU", "HU21", "Central Transdanubia"), ("HU", "HU22", "Western Transdanubia"),
+      ("HU", "HU23", "Southern Transdanubia"), ("HU", "HU31", "Northern Hungary"),
+      ("HU", "HU32", "Northern Great Plain"), ("HU", "HU33", "Southern Great Plain"),
+      ("BG", "BG31", "Northwestern Bulgaria"), ("BG", "BG32", "North Central Bulgaria"),
+      ("BG", "BG33", "Northeastern Bulgaria"), ("BG", "BG34", "Southeastern Bulgaria"),
+      ("BG", "BG41", "Southwestern Bulgaria"), ("BG", "BG42", "South Central Bulgaria"),
+      ("DE", "region hannover", "Hanover Region"),
+      ("AT", "wien", "Vienna"), ("AT", "niederosterreich", "Lower Austria"),
+      ("AT", "oberosterreich", "Upper Austria"), ("AT", "westliche obersteiermark", "Western Upper Styria"),
+      ("AT", "ostliche obersteiermark", "Eastern Upper Styria"), ("AT", "west und sudsteiermark", "West and South Styria"),
+      ("AT", "oststeiermark", "East Styria"), ("AT", "unterkarnten", "Lower Carinthia"),
+      ("AT", "oberkarnten", "Upper Carinthia"), ("AT", "osttirol", "East Tyrol"),
+      ("AT", "nordburgenland", "North Burgenland"), ("AT", "mittelburgenland", "Central Burgenland"),
+      ("AT", "sudburgenland", "South Burgenland"), ("AT", "wiener umland nordteil", "Vienna Surroundings North"),
+      ("AT", "wiener umland sudteil", "Vienna Surroundings South"), ("AT", "salzburg und umgebung", "Salzburg and Surroundings"),
+      ("AT", "AT13", "Vienna"), ("AT", "AT130", "Vienna"),
+      ("BE", "BE2", "Flemish Region"), ("BE", "BE3", "Walloon Region"),
+      ("DK", "DK01", "Capital Region of Denmark"), ("DK", "DK03", "Region of Southern Denmark"),
+      ("DK", "DK04", "Central Denmark Region"), ("DK", "DK05", "North Denmark Region"), ("DK", "DK02", "Region Zealand"),
+      ("PT", "PT30", "Madeira"),
+      ("ES", "ES61", "Andalusia"), ("ES", "ES53", "Balearic Islands"), ("ES", "ES70", "Canary Islands"),
+      ("ES", "ES41", "Castile and León"), ("ES", "ES51", "Catalonia"), ("ES", "ES30", "Community of Madrid"),
+      ("ES", "ES22", "Navarre"), ("ES", "ES21", "Basque Country"), ("ES", "ES52", "Valencian Community"),
+      ("ES", "ES211", "Álava"), ("ES", "ES521", "Alicante"), ("ES", "ES522", "Castellón"),
+      ("ES", "ES220", "Navarre"), ("ES", "ES213", "Biscay"), ("ES", "ES70_LP", "Las Palmas"),
+      ("EL", "EL632", "Achaea"), ("EL", "EL631", "Aetolia-Acarnania"), ("EL", "EL651", "Argolis and Arcadia"),
+      ("EL", "EL541", "Arta and Preveza"), ("EL", "EL641", "Boeotia"), ("EL", "EL303", "Central Athens"),
+      ("EL", "EL622", "Corfu"), ("EL", "EL652", "Corinthia"), ("EL", "EL422", "Cyclades"),
+      ("EL", "EL421", "Dodecanese"), ("EL", "EL305", "East Attica"), ("EL", "EL633", "Elis"),
+      ("EL", "EL642", "Euboea"), ("EL", "EL531", "Grevena and Kozani"), ("EL", "EL431", "Heraklion"),
+      ("EL", "EL412", "Ikaria and Samos"), ("EL", "EL623", "Ithaca and Cephalonia"), ("EL", "EL611", "Karditsa and Trikala"),
+      ("EL", "EL653", "Laconia and Messenia"), ("EL", "EL612", "Larissa"), ("EL", "EL411", "Lesbos and Lemnos"),
+      ("EL", "EL613", "Magnesia and Sporades"), ("EL", "EL301", "North Athens"), ("EL", "EL645", "Phocis"),
+      ("EL", "EL644", "Phthiotis"), ("EL", "EL307", "Piraeus and Islands"), ("EL", "EL433", "Rethymno"),
+      ("EL", "EL513", "Rhodope"), ("EL", "EL304", "South Athens"), ("EL", "EL515", "Thasos and Kavala"),
+      ("EL", "EL302", "West Athens"), ("EL", "EL306", "West Attica"),
+      ("BE", "BE1", "Brussels-Capital Region"), ("BE", "BE10", "Brussels-Capital Region"), ("BE", "BE100", "Brussels-Capital Region"),
+      ("BE", "BE21", "Antwerp"), ("BE", "BE22", "Limburg"), ("BE", "BE23", "East Flanders"),
+      ("BE", "BE24", "Flemish Brabant"), ("BE", "BE25", "West Flanders"),
+      ("BE", "BE31", "Walloon Brabant"), ("BE", "BE32", "Hainaut"), ("BE", "BE33", "Liège"),
+      ("BE", "BE34", "Luxembourg"), ("BE", "BE35", "Namur"),
+      ("AT", "AT12", "Lower Austria"), ("AT", "AT21", "Carinthia"), ("AT", "AT22", "Styria"),
+      ("AT", "AT31", "Upper Austria"), ("AT", "AT33", "Tyrol"),
+      ("FI", "FI1B1", "Uusimaa"), ("FI", "FI1B1", "Helsinki-Uusimaa"),
+      ("FI", "FI1C1", "Southwest Finland"), ("FI", "FI196", "Satakunta"),
+      ("FI", "FI1C2", "Kanta-Häme"), ("FI", "FI1C2", "Tavastia Proper"),
+      ("FI", "FI197", "Pirkanmaa"), ("FI", "FI1C3", "Päijät-Häme"), ("FI", "FI1C3", "Päijänne Tavastia"),
+      ("FI", "FI1C4", "Kymenlaakso"), ("FI", "FI1C5", "South Karelia"), ("FI", "FI1D1", "South Savo"),
+      ("FI", "FI1D2", "North Savo"), ("FI", "FI1D3", "North Karelia"), ("FI", "FI193", "Central Finland"),
+      ("FI", "FI194", "South Ostrobothnia"), ("FI", "FI195", "Ostrobothnia"),
+      ("FI", "FI1D5", "Central Ostrobothnia"), ("FI", "FI1D9", "North Ostrobothnia"),
+      ("FI", "FI1D8", "Kainuu"), ("FI", "FI1D7", "Lapland"), ("FI", "FI200", "Åland"),
+    ]
+    for cc_a, key_or_nid, en_a in extra_nuts_aliases:
+      nid_a = key_or_nid if (len(key_or_nid) <= 5 and key_or_nid[:2].isupper()) else self.nuts_cc_name_to_code.get((cc_a, key_or_nid))
+      if nid_a:
+        nlvl_a = {2: 0, 3: 1, 4: 2, 5: 3}.get(len(nid_a), 3)
+        for nm_a in ({norm_name(en_a), stem_name(en_a)} - {""}):
+          self.nuts_name_to_code[nm_a] = nid_a
+          self.nuts_cc_name_to_code[(cc_a, nm_a)] = nid_a
+          self.nuts_cc_lvl_name_to_code[(cc_a, nlvl_a, nm_a)] = nid_a
 
     with open(os.path.join(RAW_SRC, "eurostat_demo_r_pjanaggr3.csv"), encoding="utf-8") as fh:
       rdr = csv.DictReader(fh)
@@ -342,6 +426,12 @@ class MagneticCensusStore:
           if yr in cc_ser and cc_ser[yr] > 0:
             ser[yr] = ser[y_min] * (cc_ser[yr] / cc_ser[y_min])
             self.src_label[(geo, yr)] = f"Eurostat DEMO_R_PJANAGGR3 ({y_min} subnational share)"
+
+    # Synthesise Las Palmas NUTS-3 island aggregate (Fuerteventura ES704 + Gran Canaria ES705 + Lanzarote ES708)
+    for yr_lp in sorted(set(self.by_code.get("ES705", {}))):
+      if yr_lp in self.by_code.get("ES704", {}) and yr_lp in self.by_code.get("ES708", {}):
+        self.by_code["ES70_LP"][yr_lp] = self.by_code["ES704"][yr_lp] + self.by_code["ES705"][yr_lp] + self.by_code["ES708"][yr_lp]
+        self.src_label[("ES70_LP", yr_lp)] = "Eurostat DEMO_R_PJANAGGR3 (Island Sum)"
 
   def _load_lau_censuses(self):
     """Load LAU 2019, 2021, 2024 municipal populations & aggregated ADM2/ADM3."""
@@ -525,6 +615,7 @@ class MagneticCensusStore:
       ("eu_hist_germany_1914.geojson", 1910, "REG_NAME"),
     ]:
       staat_sum = defaultdict(float)
+      target_dict = self.by_country_sub_name["DE"] if kfld == "REG_NAME" else self.by_country_name["DE"]
       with open(os.path.join(RAW_SRC, rel), encoding="utf-8", errors="replace") as fh:
         for ft in json.load(fh).get("features", []):
           pr = ft.get("properties", {})
@@ -532,9 +623,15 @@ class MagneticCensusStore:
           pop = pr.get("INFO_01")
           if nm and pop and float(pop) > 0:
             n_k = stem_name(nm)
-            self.by_country_name["DE"][n_k][yr] = float(pop)
-            self.by_global_name[n_k][yr] = float(pop)
-            self.src_label[(n_k, yr)] = "HGIS Germany (IEG Mainz)"
+            if kfld == "PROV_NAME" and n_k == "sachsen":
+              for pk_sax in ("province of saxony", "prussian saxony", "provinz sachsen"):
+                target_dict[pk_sax][yr] = float(pop)
+                self.src_label[(pk_sax, yr)] = "HGIS Germany (IEG Mainz)"
+            else:
+              target_dict[n_k][yr] = float(pop)
+              if kfld != "REG_NAME":
+                self.by_global_name[n_k][yr] = float(pop)
+              self.src_label[(n_k, yr)] = "HGIS Germany (IEG Mainz)"
           st_nm = _unmoj(pr.get("STAAT_NAME", ""))
           if st_nm and pop and float(pop) > 0 and kfld == "REG_NAME":
             staat_sum[stem_name(st_nm)] += float(pop)
@@ -544,9 +641,112 @@ class MagneticCensusStore:
           self.by_global_name[s_k][yr] = s_val
           self.src_label[(s_k, yr)] = f"HGIS Germany State Census Sum ({yr})"
 
-    # Weimar 1926-1938 Kreise
+    # Register English<->German state, Prussian province, and Regierungsbezirk aliases cleanly
+    de_state_aliases = [
+      ("bayern", ("bavaria", "kingdom of bavaria")),
+      ("preussen", ("prussia", "kingdom of prussia")),
+      ("wurttemberg", ("wurttemberg", "kingdom of wurttemberg")),
+      ("baden", ("baden", "grand duchy of baden")),
+      ("hessen darmstadt", ("hesse", "hesse darmstadt", "grand duchy of hesse")),
+      ("hessen", ("hesse",)),
+      ("sachsen", ("saxony", "kingdom of saxony")),
+      ("elsass lothringen", ("alsace lorraine", "imperial territory of alsace lorraine", "reichsland elsass lothringen")),
+      ("schlesien", ("silesia", "prussian silesia", "province of silesia")),
+      ("ostpreussen", ("east prussia", "province of east prussia")),
+      ("westpreussen", ("west prussia", "province of west prussia")),
+      ("pommern", ("pomerania", "province of pomerania")),
+      ("westfalen", ("westphalia", "province of westphalia")),
+      ("rheinprovinz", ("rhine province", "rhineland")),
+      ("hannover", ("hanover", "kingdom of hanover", "province of hanover")),
+      ("schleswig holstein", ("schleswig holstein", "province of schleswig holstein")),
+      ("brandenburg", ("brandenburg", "province of brandenburg")),
+      ("posen", ("posen", "province of posen", "grand duchy of posen")),
+      ("hessen nassau", ("hesse nassau", "province of hesse nassau")),
+      ("hohenzollern", ("hohenzollern", "province of hohenzollern")),
+      ("hohenzollernsche lande", ("hohenzollern", "province of hohenzollern")),
+      ("nordrhein westfalen", ("north rhine westphalia",)),
+      ("niedersachsen", ("lower saxony",)),
+      ("rheinland pfalz", ("rhineland palatinate",)),
+      ("baden wurttemberg", ("baden wurttemberg",)),
+      ("thuringen", ("thuringia",)),
+      ("mecklenburg vorpommern", ("mecklenburg western pomerania", "mecklenburg vorpommern")),
+      ("braunschweig", ("brunswick", "duchy of brunswick")),
+      ("mecklenburg schwerin", ("grand duchy of mecklenburg schwerin",)),
+      ("mecklenburg strelitz", ("grand duchy of mecklenburg strelitz",)),
+      ("oldenburg", ("grand duchy of oldenburg",)),
+      ("anhalt", ("duchy of anhalt",)),
+      ("sachsen coburg und gotha", ("saxe coburg and gotha", "sachsen coburg gotha")),
+      ("sachsen weimar eisenach", ("saxe weimar eisenach",)),
+      ("sachsen meiningen", ("saxe meiningen",)),
+      ("sachsen altenburg", ("saxe altenburg",)),
+      ("hamburg", ("free and hanseatic city of hamburg",)),
+      ("bremen", ("free hanseatic city of bremen",)),
+      ("lubeck", ("free and hanseatic city of lubeck",)),
+    ]
+    for src_k, dst_ks in de_state_aliases:
+      ymap_d = self.by_country_name["DE"].get(src_k) or self.by_country_sub_name["DE"].get(src_k)
+      if ymap_d:
+        for dk in dst_ks:
+          for yr, val in ymap_d.items():
+            self.by_country_name["DE"][dk].setdefault(yr, val)
+            self.src_label.setdefault((dk, yr), self.src_label.get((src_k, yr), "HGIS Germany (IEG Mainz)"))
+
+    de_sub_aliases = [
+      ("oberbayern", ("upper bavaria",)), ("niederbayern", ("lower bavaria",)),
+      ("pfalz", ("palatinate", "bavarian palatinate")), ("oberpfalz und regensburg", ("upper palatinate",)),
+      ("oberfranken", ("upper franconia",)), ("mittelfranken", ("middle franconia",)),
+      ("unterfranken und aschaffenburg", ("lower franconia",)), ("schwaben und neuburg", ("swabia", "swabia and neuburg")),
+      ("oberelsass", ("upper alsace",)), ("unterelsass", ("lower alsace",)), ("lothringen", ("lorraine",)),
+      ("konigsberg", ("koenigsberg",)), ("danzig", ("danzig",)), ("marienwerder", ("marienwerder",)),
+      ("frankfurt oder", ("frankfurt oder", "frankfurt",)), ("kassel", ("cassel",)),
+      ("koln", ("cologne",)), ("dusseldorf", ("dusseldorf",)), ("munster", ("munster",)),
+      ("neckarkreis", ("neckar circle",)), ("schwarzwaldkreis", ("black forest circle",)),
+      ("jagstkreis", ("jagst circle",)), ("donaukreis", ("danube circle",)),
+      ("oberhessen h darmstadt", ("upper hesse",)), ("oberhessen", ("upper hesse",)),
+      ("rheinhessen", ("rhenish hesse",)),
+      ("hannover", ("hanover landdrostei",)), ("hildesheim", ("hildesheim landdrostei",)),
+      ("luneburg", ("luneburg landdrostei",)), ("stade", ("stade landdrostei",)),
+      ("osnabruck", ("osnabruck landdrostei",)), ("aurich", ("aurich landdrostei",)),
+    ]
+    for src_k, dst_ks in de_sub_aliases:
+      ymap_s = self.by_country_sub_name["DE"].get(src_k)
+      if ymap_s:
+        for dk in dst_ks:
+          for yr, val in ymap_s.items():
+            self.by_country_sub_name["DE"][dk].setdefault(yr, val)
+            self.src_label.setdefault((dk, yr), self.src_label.get((src_k, yr), "HGIS Germany (IEG Mainz)"))
+
+    # Weimar 1925 & 1933 Volkszählung Länder populations (Statistisches Jahrbuch für das Deutsche Reich)
+    weimar_lander = {
+      ("prussia", "preussen"): {1925: 38175989.0, 1933: 39934011.0},
+      ("bavaria", "bayern"): {1925: 7379594.0, 1933: 7681584.0},
+      ("saxony", "sachsen"): {1925: 4992320.0, 1933: 5196652.0},
+      ("wurttemberg",): {1925: 2580235.0, 1933: 2696324.0},
+      ("baden",): {1925: 2312462.0, 1933: 2412951.0},
+      ("hesse darmstadt", "hesse", "hessen", "hessen darmstadt"): {1925: 1347279.0, 1933: 1429048.0},
+      ("oldenburg",): {1925: 545172.0, 1933: 573853.0},
+      ("thuringia", "thuringen"): {1925: 1609300.0, 1933: 1659510.0},
+      ("hamburg",): {1925: 1152523.0, 1933: 1218447.0},
+      ("mecklenburg schwerin",): {1925: 674045.0},
+      ("brunswick", "braunschweig"): {1925: 501875.0, 1933: 512989.0},
+      ("anhalt",): {1925: 351045.0, 1933: 364415.0},
+      ("bremen",): {1925: 338846.0, 1933: 371558.0},
+      ("lippe",): {1925: 163648.0, 1933: 175538.0},
+      ("lubeck",): {1925: 127971.0, 1933: 136413.0},
+      ("mecklenburg strelitz",): {1925: 110269.0},
+      ("schaumburg lippe",): {1925: 48046.0, 1933: 49955.0},
+    }
+    for l_keys, ymap_w in weimar_lander.items():
+      for lk in l_keys:
+        for yr_w, val_w in ymap_w.items():
+          self.by_country_name["DE"][lk][yr_w] = val_w
+          self.src_label[(lk, yr_w)] = f"Statistisches Reichsamt Volkszählung ({yr_w})"
+
+    # Weimar 1926-1938 Kreise (level 2 only; keep bare city/kreis stems in lau_name so Regierungsbezirke are never poisoned)
     with open(os.path.join(RAW_SRC, "scraped_central_de_cz/de_weimar_1926_1938_tax_revenues.tsv"), encoding="utf-8", errors="replace") as fh:
       for row in csv.DictReader(fh, delimiter="\t"):
+        if str(row.get("level", "")).strip() != "2":
+          continue
         dnm = row.get("district", "")
         yr_s = row.get("year", "")
         pop_s = row.get("population", "")
@@ -554,9 +754,16 @@ class MagneticCensusStore:
           try:
             v = float(pop_s)
             if v > 0:
-              k = stem_name(dnm)
-              self.by_country_name["DE"][k][int(yr_s)] = v
-              self.src_label[(k, int(yr_s))] = "Statistisches Reichsamt (1926-1938)"
+              yr_k = int(yr_s)
+              k_full = norm_name(dnm)
+              k_stem = stem_name(dnm)
+              src_w = "Statistisches Reichsamt (1926-1938)"
+              for kk in ({k_full, k_stem} - {""}):
+                self.by_country_lau_name["DE"][kk][yr_k] = v
+                self.src_label[(kk, yr_k)] = src_w
+              for pk in {f"kreis {k_stem}", f"landkreis {k_stem}", f"stadtkreis {k_stem}"}:
+                self.by_country_sub_name["DE"][pk][yr_k] = v
+                self.src_label[(pk, yr_k)] = src_w
           except ValueError:
             pass
 
@@ -575,7 +782,7 @@ class MagneticCensusStore:
               yr = int(yr_s)
               if cty:
                 k = stem_name(cty)
-                self.by_country_name["DE"][k][yr] = v
+                self.by_country_sub_name["DE"][k][yr] = v
                 self.src_label[(k, yr)] = "GDR Statistical Yearbook County Panel (1969-1989)"
               if st:
                 bez_sum[stem_name(st)][yr] += v
@@ -583,7 +790,8 @@ class MagneticCensusStore:
             pass
     for bnm, ymap in bez_sum.items():
       for yr, val in ymap.items():
-        self.by_country_name["DE"][bnm][yr] = val
+        self.by_country_sub_name["DE"][bnm][yr] = val
+        self.by_country_name["DE"][bnm].setdefault(yr, val)
         self.src_label[(bnm, yr)] = "GDR Statistical Yearbook Bezirk Sum (1969-1989)"
 
   def _load_austria_hungary_cz(self):
@@ -724,20 +932,47 @@ class MagneticCensusStore:
           self.by_country_name["UK"][k][1831] = float(pr["pop1831"])
           self.src_label[(k, 1831)] = "1831 Census of Great Britain"
 
-    # England & Wales ONS Regions 1971-2018 (Table 1-4 -> Table 1 has Standard Statistical Regions)
+    # England & Wales ONS Regions (Table 1 SSR 1971-1990 for consistent boundaries; Table 3 GOR 1981-1990 for 1980s NUTS1)
     ew_xlsx = os.path.join(RAW_SRC, "scraped_nordics_uk/england_wales_ons_regional_population_1971_2018.xlsx")
-    ew_rows = read_xlsx_rows(ew_xlsx, 3)  # Table 1
+    ssr_keep = {"east midlands": ("east midlands",), "west midlands": ("west midlands",), "south west": ("south west england",), "wales": ("wales",)}
     cur_yr = None
-    for r in ew_rows:
+    for r in read_xlsx_rows(ew_xlsx, 3):  # Table 1 SSR
       if r and re.fullmatch(r"(19\d\d|20\d\d)", str(r[0]).strip()):
         cur_yr = int(str(r[0]).strip())
       elif cur_yr and len(r) >= 3 and r[1] and r[2]:
         try:
           v = float(r[2])
           if v > 1000:
-            k = stem_name(r[1])
-            self.by_country_name["UK"][k][cur_yr] = v
-            self.src_label[(k, cur_yr)] = "ONS Regional Population Estimates (1971-2018)"
+            rk = norm_name(r[1])
+            for tk in ssr_keep.get(rk, (rk,)):
+              self.by_country_name["UK"][tk][cur_yr] = v
+              self.src_label[(tk, cur_yr)] = "ONS Regional Population Estimates (1971-2018)"
+        except ValueError:
+          pass
+    gor_map = {
+      "north east": ("north east england", "north east"),
+      "north west": ("north west england", "north west"),
+      "yorkshire and the humber": ("yorkshire and the humber",),
+      "east midlands": ("east midlands",),
+      "west midlands": ("west midlands",),
+      "east": ("east of england",),
+      "london": ("london",),
+      "south east": ("south east england",),
+      "south west": ("south west england",),
+      "wales": ("wales",),
+    }
+    cur_yr = None
+    for r in read_xlsx_rows(ew_xlsx, 5):  # Table 3 GOR (1981-1990)
+      if r and re.fullmatch(r"(19\d\d|20\d\d)", str(r[0]).strip()):
+        cur_yr = int(str(r[0]).strip())
+      elif cur_yr and len(r) >= 3 and r[1] and r[2]:
+        try:
+          v = float(r[2])
+          if v > 1000:
+            rk = norm_name(r[1])
+            for tk in gor_map.get(rk, (rk,)):
+              self.by_country_name["UK"][tk][cur_yr] = v
+              self.src_label[(tk, cur_yr)] = "ONS GOR Population Estimates (1981-1990)"
         except ValueError:
           pass
 
@@ -809,13 +1044,56 @@ class MagneticCensusStore:
             self.by_country_name["SE"][nm][yr] = float(r[ci])
             self.src_label[(nm, yr)] = "Statistics Sweden (SCB 1968-2024)"
 
-    # Norway SSB 1951-2026 & HistStat 1801-2001
-    with open(os.path.join(RAW_SRC, "scraped_nordics_uk/norway_ssb_06913_county_population_1951_2026.csv"), encoding="utf-8-sig", errors="replace") as fh:
+    # Norway SSB 1951-2026 (latin-1) & HistStat 3.2 (1801-2001, values in thousands)
+    no_hist_yrs = [1801, 1845, 1875, 1900, 1930, 1970, 2001]
+    no_hist_aliases = {
+      "ostfold": ("ostfold", "smaalenene", "smaalenenes"),
+      "hedmark": ("hedmark", "hedemarken"),
+      "oppland": ("oppland", "kristians", "christians"),
+      "buskerud": ("buskerud",),
+      "vestfold": ("vestfold", "jarlsberg and larvik", "jarlsberg og larvik"),
+      "telemark": ("telemark", "bratsberg"),
+      "aust agder": ("aust agder", "nedenes"),
+      "vest agder": ("vest agder", "lister and mandal", "lister og mandal"),
+      "rogaland": ("rogaland", "stavanger"),
+      "sogn og fjordane": ("sogn og fjordane", "north bergenhus", "nordre bergenhus"),
+      "more og romsdal": ("more og romsdal", "romsdal"),
+      "sor trondelag": ("sor trondelag", "south trondhjem", "sondre trondhjem"),
+      "nord trondelag": ("nord trondelag", "north trondhjem", "nordre trondhjem"),
+      "nordland": ("nordland",),
+      "troms romsa": ("troms", "tromso"),
+      "finnmark finnmarku": ("finnmark", "finmarken"),
+    }
+    no_hist_p = os.path.join(RAW_SRC, "scraped_nordics_uk/norway_ssb_histstat_3_2_county_population_1801_2001.csv")
+    if os.path.isfile(no_hist_p):
+      with open(no_hist_p, encoding="utf-8-sig", errors="replace") as fh:
+        for r in csv.reader(fh):
+          if not r or len(r) < 8:
+            continue
+          rk_n = norm_name(r[0])
+          if rk_n in ("county", "total", ""):
+            continue
+          keys_n = no_hist_aliases.get(rk_n, (stem_name(r[0]),))
+          for idx_y, yr_n in enumerate(no_hist_yrs, start=1):
+            s_val = str(r[idx_y] or "").replace(" ", "").replace(",", ".")
+            try:
+              v_n = float(s_val) * 1000.0
+            except ValueError:
+              continue
+            if v_n > 0:
+              for kn in keys_n:
+                self.by_country_name["NO"][kn][yr_n] = v_n
+                self.src_label[(kn, yr_n)] = f"Statistics Norway HistStat 3.2 ({yr_n})"
+    with open(os.path.join(RAW_SRC, "scraped_nordics_uk/norway_ssb_06913_county_population_1951_2026.csv"), encoding="latin-1", errors="replace") as fh:
       for r in csv.reader(fh):
         if len(r) >= 4 and r[1].isdigit() and r[3].isdigit():
+          v_ssb = float(r[3])
+          if v_ssb <= 0:
+            continue
           nm = stem_name(re.sub(r"^\d+\s+", "", r[0]))
-          self.by_country_name["NO"][nm][int(r[1])] = float(r[3])
-          self.src_label[(nm, int(r[1]))] = "Statistics Norway (SSB 06913)"
+          if nm:
+            self.by_country_name["NO"][nm][int(r[1])] = v_ssb
+            self.src_label[(nm, int(r[1]))] = "Statistics Norway (SSB 06913)"
 
     # Denmark Amter 1787-1921 & Parishes 1787-1901 & StatBank 1971-2002
     with open(os.path.join(RAW_SRC, "scraped_nordics_uk/denmark_historic_amter_census_1787_1921_digdag.csv"), encoding="utf-8") as fh:
@@ -837,6 +1115,7 @@ class MagneticCensusStore:
         for ci, yr in yr_cols:
           if ci < len(r) and r[ci].isdigit():
             self.by_country_name["FI"][k][yr] = float(r[ci])
+            self.by_country_lau_name["FI"][k][yr] = float(r[ci])
             self.src_label[(k, yr)] = "Statistics Finland (StatFin 11re)"
 
     with open(os.path.join(RAW_SRC, "scraped_nordics_uk/finland_statfin_11rb_national_1750_2025.csv"), encoding="utf-8-sig", errors="replace") as fh:
@@ -858,6 +1137,7 @@ class MagneticCensusStore:
         for ci, yr in yr_cols:
           if ci < len(r) and r[ci].isdigit():
             self.by_country_name["IS"][k][yr] = float(r[ci])
+            self.by_country_lau_name["IS"][k][yr] = float(r[ci])
             self.src_label[(k, yr)] = "Statistics Iceland (Hagstofa)"
 
   def _load_italy_iberia_benelux(self):
@@ -877,10 +1157,25 @@ class MagneticCensusStore:
               pass
       for p, tot in prov_sums.items():
         if tot > 0:
-          k = stem_name(p)
+          p_sp = re.sub(r"([a-z])([A-Z])", r"\1 \2", p)
+          k = stem_name(p_sp)
           self.by_country_name["IT"][k][yr] = tot
           self.src_label[(k, yr)] = f"ISTAT DEMOPAST Census {yr}"
-          reg = ITALY_PROV_TO_REGION.get(p)
+          if k == "terra lavoro":
+            self.by_country_name["IT"]["terra del lavoro"][yr] = tot
+            self.src_label[("terra del lavoro", yr)] = f"ISTAT DEMOPAST Census {yr}"
+          it_aliases = {
+            "reggio emilia": "reggio nell emilia",
+            "pesaro urbino": "pesaro e urbino",
+            "massa carrara": "massa e carrara",
+            "bari": "bari delle puglie",
+            "reggio calabria": "reggio di calabria",
+          }
+          if k in it_aliases:
+            ak_it = it_aliases[k]
+            self.by_country_name["IT"][ak_it][yr] = tot
+            self.src_label[(ak_it, yr)] = f"ISTAT DEMOPAST Census {yr}"
+          reg = ITALY_PROV_TO_REGION.get(p) or ITALY_PROV_TO_REGION.get(p_sp)
           if reg:
             reg_sums[stem_name(reg)] += tot
       for reg_k, rtot in reg_sums.items():
@@ -922,6 +1217,7 @@ class MagneticCensusStore:
       for yr, val in ymap.items():
         if val > 0:
           self.by_country_name["NL"][nm][yr] = val
+          self.by_country_lau_name["NL"][nm][yr] = val
           self.src_label[(nm, yr)] = "NLGIS HDNG Municipal Census"
 
     # Belgium UCLouvain 1832-2025
@@ -929,11 +1225,13 @@ class MagneticCensusStore:
     for r in be_rows[2:]:
       if len(r) >= 4 and str(r[0]).isdigit():
         yr = int(r[0])
-        for ci, rk in [(1, "flanders"), (2, "wallonia"), (3, "brussels")]:
+        for ci, rk_list in [(1, ("flanders", "flemish")), (2, ("wallonia", "walloon")), (3, ("brussels",))]:
           if ci < len(r) and r[ci]:
             try:
-              self.by_country_name["BE"][rk][yr] = float(r[ci])
-              self.src_label[(rk, yr)] = "UCLouvain Regional Population Series (1832-2025)"
+              v_be = float(r[ci])
+              for rk in rk_list:
+                self.by_country_name["BE"][rk][yr] = v_be
+                self.src_label[(rk, yr)] = "UCLouvain Regional Population Series (1832-2025)"
             except ValueError:
               pass
 
@@ -981,6 +1279,23 @@ class MagneticCensusStore:
             except (ValueError, TypeError):
               pass
 
+    pl_voi_aliases = {
+      "bialostockie": ("bialystok",), "kieleckie": ("kielce",), "krakowskie": ("krakow",),
+      "lubelskie": ("lublin",), "lwowskie": ("lwow", "lviv"), "m st warszawa": ("warsaw city", "warsaw"),
+      "nowogrodzkie": ("nowogrodek",), "poleskie": ("polesie",), "pomorskie": ("pomerania", "pomeranian"),
+      "poznanskie": ("poznan",), "stanislawowskie": ("stanislawow",), "tarnopolskie": ("tarnopol",),
+      "warszawskie": ("warsaw",), "wilenskie": ("wilno", "vilnius"), "wolynskie": ("volhynia",),
+      "lodzkie": ("lodz",), "slaskie": ("silesia", "silesian"),
+    }
+    for src_p, dst_ps in pl_voi_aliases.items():
+      ymap_p = self.by_country_name["PL"].get(src_p)
+      if ymap_p:
+        for dp in dst_ps:
+          for yr_p, val_p in ymap_p.items():
+            self.by_country_name["PL"][dp].setdefault(yr_p, val_p)
+            self.by_global_name[dp].setdefault(yr_p, val_p)
+            self.src_label.setdefault((dp, yr_p), self.src_label.get((src_p, yr_p), f"IH PAN Poland {yr_p} Census"))
+
     # Romania 1930 Judete & Plasi
     with open(os.path.join(RAW_SRC, "scraped_balkans_ottoman/dalsuk_ottoman_romania__data_ro_1930.tsv"), encoding="utf-8") as fh:
       for row in csv.DictReader(fh, delimiter="\t"):
@@ -993,21 +1308,44 @@ class MagneticCensusStore:
         pr = ft.get("properties", {})
         if pr.get("Nume") and pr.get("Pop_1930"):
           k = stem_name(pr["Nume"])
-          self.by_country_name["RO"][k][1930] = float(pr["Pop_1930"])
+          self.by_country_sub_name["RO"][k][1930] = float(pr["Pop_1930"])
           self.src_label[(k, 1930)] = "ROHGIS Plasi 1930 Census"
 
-    # Yugoslavia 1921 & Bosnia 1991
-    with open(os.path.join(RAW_SRC, "scraped_balkans_ottoman/yugoslavia_1921_census_districts_demography_dataverse.tsv"), encoding="utf-8") as fh:
+    # Yugoslavia 1921 (aggregated provinces + district table) & Bosnia 1991
+    yu21_reg_sums = defaultdict(float)
+    with open(os.path.join(RAW_SRC, "scraped_balkans_ottoman/yugoslavia_1921_census_districts_demography_dataverse.tsv"), encoding="utf-8-sig", errors="replace") as fh:
       for row in csv.DictReader(fh, delimiter="\t"):
-        if row.get("county") and row.get("total_population"):
+        if str(row.get("year") or "").strip() not in ("", "1920", "1921"):
+          continue
+        if row.get("total_population"):
           try:
             v = float(row["total_population"])
             if v > 0:
-              k = stem_name(row["county"])
-              self.by_country_name["YU"][k][1921] = v
-              self.src_label[(k, 1921)] = "Kingdom of SCS 1921 Census"
+              reg_y = str(row.get("country") or "").strip()
+              if reg_y:
+                yu21_reg_sums[reg_y] += v
+              if row.get("county"):
+                k = stem_name(row["county"])
+                self.by_country_sub_name["YU"][k][1921] = v
+                self.src_label[(k, 1921)] = "Kingdom of SCS 1921 Census"
           except ValueError:
             pass
+    yu21_prov_map = {
+      ("slovenia", "dravska slovenija"): yu21_reg_sums.get("Slovenia", 0.0),
+      ("croatia slavonia and dalmatia", "hrvatska slavonija i dalmacija"): yu21_reg_sums.get("Croatia", 0.0) + yu21_reg_sums.get("Dalmacija", 0.0),
+      ("bosnia and herzegovina", "bosna i hercegovina"): yu21_reg_sums.get("Bosnia", 0.0) + yu21_reg_sums.get("Bosnia_cro", 0.0),
+      ("montenegro", "crna gora"): yu21_reg_sums.get("Crna Gora", 0.0),
+      ("southern serbia vardar", "southern serbia", "juzna srbija makedonija"): yu21_reg_sums.get("Macedonia", 0.0) + yu21_reg_sums.get("Južna Srbija_b", 0.0),
+      ("northern serbia", "severna srbija"): yu21_reg_sums.get("Serbia", 0.0),
+      ("banat backa and baranja",): yu21_reg_sums.get("Vojvodina", 0.0),
+      ("old serbia kosovo metohija", "old serbia", "stara srbija kosovo"): yu21_reg_sums.get("Kosovo", 0.0),
+    }
+    for y_keys, y_val in yu21_prov_map.items():
+      if y_val > 0:
+        for yk in y_keys:
+          self.by_country_name["YU"][yk][1921] = y_val
+          self.by_global_name[yk].setdefault(1921, y_val)
+          self.src_label[(yk, 1921)] = "Kingdom of SCS 1921 Census (Dataverse District Sum)"
     with open(os.path.join(RAW_SRC, "scraped_balkans_ottoman/dataverse_bosnia_1991_municipalities__municipalities_wgs84.geojson"), encoding="utf-8") as fh:
       for ft in json.load(fh).get("features", []):
         pr = ft.get("properties", {})
@@ -1052,6 +1390,10 @@ class MagneticCensusStore:
               self.by_country_name["LV"][k][yr] = float(r[ci])
               self.src_label[(k, yr)] = "CSB Latvia"
 
+    for xk_code, xk_pop in XK_DISTRICTS_2024.items():
+      self.by_code[xk_code][2024] = float(xk_pop)
+      self.src_label[(xk_code, 2024)] = "ASK Kosovo 2024 Census"
+
   def _load_roman_and_early(self):
     """Load Roman, medieval, early-modern, and HGIS benchmark census tables."""
     for pnm, ymap in ROMAN_PROVINCE_POP.items():
@@ -1063,6 +1405,32 @@ class MagneticCensusStore:
             self.by_global_name[nm_key].setdefault(int(yr), float(val))
             self.src_label.setdefault((nm_key, int(yr)), "Scheidel 2007 / Frier 2000 (Roman Provincial Estimates)")
 
+    for src_r, dst_rs in (
+      ("lugdunensis", ("gallia lugdunensis",)),
+      ("belgica", ("gallia belgica",)),
+      ("aquitania", ("gallia aquitania",)),
+      ("narbonensis", ("gallia narbonensis",)),
+      ("tarraconensis", ("hispania tarraconensis",)),
+      ("baetica", ("hispania baetica",)),
+      ("alpes graiae et poeninae", ("alpes graiae and poeninae",)),
+      ("creta et cyrene", ("creta", "crete and cyrenaica")),
+      ("sardinia et corsica", ("sardinia and corsica",)),
+    ):
+      ymap_r = ROMAN_PROVINCE_POP.get(src_r)
+      if isinstance(ymap_r, dict):
+        for dr in dst_rs:
+          for yr_r, val_r in ymap_r.items():
+            self.by_global_name[dr].setdefault(int(yr_r), float(val_r))
+            self.src_label.setdefault((dr, int(yr_r)), "Scheidel 2007 / Frier 2000 (Roman Provincial Estimates)")
+
+    it_roman_keys = ("i", "ii", "iii", "iv", "v", "vi", "vii", "viii", "ix", "x", "xi")
+    for yr_r in (0, 100, 200, 300, 400):
+      it_sum = sum(float(ROMAN_PROVINCE_POP.get(rk, {}).get(yr_r, 0) or 0) for rk in it_roman_keys)
+      if it_sum > 0:
+        for ik in ("italia", "italy"):
+          self.by_global_name[ik].setdefault(yr_r, it_sum)
+          self.src_label.setdefault((ik, yr_r), "Scheidel 2007 / Frier 2000 (Roman Provincial Estimates)")
+
     for shire, val in DOMESDAY_1086_SHIRES.items():
       for nm_key in {norm_name(shire.replace("_", " ")), stem_name(shire.replace("_", " "))}:
         if not nm_key:
@@ -1072,6 +1440,7 @@ class MagneticCensusStore:
 
     global_tables = (
       (HRE_CIRCLES_POP, "HRE Reichskreise Historical Demography"),
+      (HABSBURG_CROWNLAND_POP, "Habsburg Cisleithania & Transleithania Censuses"),
       (HABSBURG_CROWNLANDS_POP, "Habsburg Cisleithania & Transleithania Censuses"),
       (POLITY_HIST_POP, "Historical National Demography (McEvedy-Jones / Maddison / Mitchell)"),
     )
@@ -1084,6 +1453,47 @@ class MagneticCensusStore:
             for yr, val in ymap.items():
               self.by_global_name[nm_key].setdefault(int(yr), float(val))
               self.src_label.setdefault((nm_key, int(yr)), src)
+
+    early_aliases = [
+      ("osterreichischer kreis", "austrian circle"),
+      ("bayerischer kreis", "bavarian circle"),
+      ("schwabischer kreis", "swabian circle"),
+      ("frankischer kreis", "franconian circle"),
+      ("kurrheinischer kreis", "electoral rhenish circle"),
+      ("oberrheinischer kreis", "upper rhenish circle"),
+      ("niederrheinisch westfalischer kreis", "lower rhenish westphalian circle"),
+      ("niedersachsischer kreis", "lower saxon circle"),
+      ("obersachsischer kreis", "upper saxon circle"),
+      ("burgundischer kreis", "burgundian circle"),
+      ("unter der enns", "lower austria"),
+      ("ob der enns", "upper austria"),
+      ("steiermark", "styria"),
+      ("karnten", "carinthia"),
+      ("krain", "carniola"),
+      ("kustenland", "austrian littoral"),
+      ("gorz", "gorizia and gradisca"),
+      ("istrien", "istria"),
+      ("triest", "trieste"),
+      ("tirol mit", "tyrol"),
+      ("bohmen", "bohemia"),
+      ("mahren", "moravia"),
+      ("schlesien", "austrian silesia"),
+      ("galizien", "galicia and lodomeria"),
+      ("bukowina", "bukovina"),
+      ("dalmatien", "dalmatia"),
+      ("croatia slavonia", "croatia and slavonia"),
+      ("kroatien und slawon", "croatia and slavonia"),
+      ("ungarn", "hungary"),
+      ("siebenburgen", "transylvania"),
+      ("lombardei", "lombardy"),
+      ("venetien", "venetia"),
+    ]
+    for src_k, en_k in early_aliases:
+      ymap_e = self.by_global_name.get(src_k)
+      if ymap_e:
+        for yr, val in ymap_e.items():
+          self.by_global_name[en_k].setdefault(yr, val)
+          self.src_label.setdefault((en_k, yr), self.src_label.get((src_k, yr), "Historical Census / Scholarly Synthesis"))
 
     country_tables = (
       ("SE", SWEDEN_LAN_POP, "SCB / Tabellverket Historical County Series"),
@@ -1099,16 +1509,43 @@ class MagneticCensusStore:
     for cc, tbl, src in country_tables:
       for nm, ymap in tbl.items():
         if isinstance(ymap, dict):
-          for nm_key in {norm_name(nm), stem_name(nm)}:
+          keys_c = {norm_name(nm), stem_name(nm)}
+          if cc == "SE":
+            keys_c |= {k[:-1] for k in list(keys_c) if len(k) > 4 and k.endswith("s")}
+          elif cc == "NL":
+            keys_c |= {k.replace("noord ", "north ").replace("zuid ", "south ") for k in list(keys_c)}
+          elif cc == "CH":
+            ch_en = {"graubunden": "grisons", "luzern": "lucerne", "geneve": "geneva"}
+            keys_c |= {ch_en[k] for k in list(keys_c) if k in ch_en}
+          for nm_key in keys_c:
             if not nm_key:
               continue
             for yr, val in ymap.items():
               self.by_country_name[cc][nm_key].setdefault(int(yr), float(val))
               self.src_label.setdefault((nm_key, int(yr)), src)
 
+    # Re-register postwar German Länder English aliases (after DE_POSTWAR_LANDER_POP load!)
+    for src_k, dst_k in (
+      ("bayern", "bavaria"), ("nordrhein westfalen", "north rhine westphalia"),
+      ("niedersachsen", "lower saxony"), ("rheinland pfalz", "rhineland palatinate"),
+      ("hessen", "hesse"), ("thuringen", "thuringia"), ("sachsen", "saxony"),
+      ("sachsen anhalt", "saxony anhalt"), ("mecklenburg vorpommern", "mecklenburg western pomerania"),
+    ):
+      ymap_pw = self.by_country_name["DE"].get(src_k)
+      if ymap_pw:
+        for yr, val in ymap_pw.items():
+          self.by_country_name["DE"][dst_k].setdefault(yr, val)
+          self.src_label.setdefault((dst_k, yr), self.src_label.get((src_k, yr), "Statistisches Bundesamt / GDR Bundesländer Series"))
+
     for nm, ymap in BALKAN_MODERN_TOTALS.items():
       if isinstance(ymap, dict):
-        for nm_key in {norm_name(nm), stem_name(nm)}:
+        keys_b = {norm_name(nm), stem_name(nm)}
+        for k_b in list(keys_b):
+          if k_b in ("serbia", "montenegro", "bosnia and herzegovina"):
+            keys_b.add(f"sr {k_b}")
+          elif k_b == "kosovo":
+            keys_b.add("sap kosovo")
+        for nm_key in keys_b:
           for yr, val in ymap.items():
             self.by_global_name[nm_key].setdefault(int(yr), float(val))
             self.src_label.setdefault((nm_key, int(yr)), "National Statistical Offices (Balkans / Moldova)")
@@ -1154,25 +1591,26 @@ class MagneticCensusStore:
           if not k_norm:
             continue
           if tp in ("2", "2.0"):
-            k_keys = (f"{k_norm} stadtkreis", f"stadtkreis {k_norm}", f"kreisfreie stadt {k_norm}", f"{k_norm} urban district", f"{k_norm} city")
+            k_keys = (f"{k_norm} stadtkreis", f"stadtkreis {k_norm}", f"kreisfreie stadt {k_norm}", f"{k_norm} urban district")
           elif tp in ("1", "1.0"):
             k_keys = (f"{k_norm} landkreis", f"landkreis {k_norm}", f"kreis {k_norm}")
           else:
-            k_keys = (k_norm, f"kreis {k_norm}", f"{k_norm} district")
+            k_keys = (f"kreis {k_norm}", f"{k_norm} kreis", f"{k_norm} landkreis")
           src_kr = f"Galloway Prussia Database ({yr} Census)"
-          for kk in k_keys:
-            for cc_kr in ("DE", "PL"):
-              self.by_country_name[cc_kr][kk].setdefault(yr, pop)
+          for cc_kr in ("DE", "PL"):
+            self.by_country_lau_name[cc_kr][k_norm].setdefault(yr, pop)
+            self.src_label.setdefault((k_norm, yr), src_kr)
+            for kk in k_keys:
+              self.by_country_sub_name[cc_kr][kk].setdefault(yr, pop)
               self.src_label.setdefault((kk, yr), src_kr)
-            self.by_global_name[kk].setdefault(yr, pop)
       for rb in set(rb_acc) | set(rb_tot):
         tot = rb_tot.get(rb) or rb_acc.get(rb, 0.0)
         tok = GALLOWAY_RB_TOKENS.get(rb)
         if tok and tot > 0:
           tn = norm_name(tok)
-          for rk in {f"regierungsbezirk {tn}", f"{tn} regierungsbezirk", f"{tn} government region"}:
+          for rk in {f"regierungsbezirk {tn}", f"{tn} regierungsbezirk", f"{tn} government region", f"{tn} region"}:
+            self.by_country_sub_name["DE"][rk].setdefault(yr, tot)
             self.by_country_name["DE"][rk].setdefault(yr, tot)
-            self.by_global_name[rk].setdefault(yr, tot)
             self.src_label.setdefault((rk, yr), f"Galloway Prussia Database ({yr} Census)")
 
     # 2. French SGF Départements (1801-1925, backfilling pre-1876 INSEE gap)
@@ -1247,18 +1685,45 @@ class MagneticCensusStore:
               continue
             kn = ncache.get(raw_s)
             if kn is None:
-              kn = norm_name(raw_s)
+              s_dec = raw_s
+              if any(ch in s_dec for ch in ("Ã", "Â")):
+                try:
+                  s_dec = s_dec.encode("latin-1").decode("utf-8")
+                except Exception:
+                  pass
+              kn = norm_name(s_dec)
               ncache[raw_s] = kn
             if kn and kn != "na":
               tgt_d[kn][yr] += val
-      for nm_d, fmt_list in ((es_prov, ("{k}", "provincia de {k}")), (es_pj, ("{k}", "partido judicial de {k}")), (es_mun, ("{k}",))):
+      es_prov_aliases = {
+        "balears": ("balearic islands", "illes balears"),
+        "palmas": ("las palmas",),
+        "coruna": ("a coruna", "la coruna"),
+        "rioja": ("la rioja",),
+        "logrono": ("la rioja",),
+        "navarra": ("navarre",),
+        "bizkaia": ("biscay", "vizcaya"),
+        "araba alava": ("alava",),
+        "alicante alacant": ("alicante", "alacant"),
+        "castellon castello": ("castellon", "castello"),
+        "valencia valencia": ("valencia",),
+      }
+      for nm_d, fmt_list, dst_dict in (
+        (es_prov, ("{k}", "provincia de {k}"), self.by_country_name["ES"]),
+        (es_prov, ("{k}", "provincia de {k}"), self.by_country_sub_name["ES"]),
+        (es_pj, ("partido judicial de {k}",), self.by_country_sub_name["ES"]),
+        (es_pj, ("{k}",), self.by_country_lau_name["ES"]),
+        (es_mun, ("{k}",), self.by_country_lau_name["ES"]),
+      ):
         for k_es, ymap in nm_d.items():
+          keys_out = [k_es] + (list(es_prov_aliases.get(k_es, ())) if nm_d is es_prov else [])
           for yr, tot in ymap.items():
             src_es = f"INE Spain Historical Censuses ({yr})"
-            for pat in fmt_list:
-              ek = pat.format(k=k_es)
-              self.by_country_name["ES"][ek].setdefault(yr, tot)
-              self.src_label.setdefault((ek, yr), src_es)
+            for kv in keys_out:
+              for pat in fmt_list:
+                ek = pat.format(k=kv)
+                dst_dict[ek].setdefault(yr, tot)
+                self.src_label.setdefault((ek, yr), src_es)
 
     # 4. Denmark StatBank BEF1 Amter (1971-2002) & England/Wales 1831-1841 Counties
     dk_bef = os.path.join(RAW_SRC, "scraped_nordics_uk/denmark_statbank_bef1_amter_1971_2002.csv")
@@ -1313,18 +1778,40 @@ class MagneticCensusStore:
               continue
             for uk in ({norm_name(nm_u), stem_name(nm_u)} - {""}):
               self.by_country_name["UK"][uk][yr] = val
+              if "counties_ua" in rel_uk:
+                self.by_country_lau_name["UK"][uk][yr] = val
               self.src_label[(uk, yr)] = f"{src_uk} ({yr})"
 
-  def lookup_direct(self, arg0_unit_name, arg1_year, arg2_cntr_hint=None, arg3_adm_level=None):
+  def lookup_direct(self, arg0_unit_name, arg1_year, arg2_cntr_hint=None, arg3_adm_level=None, arg4_uid=""):
     """Attempt direct or log-linearly interpolated census lookup for one unit."""
     n_full = norm_name(arg0_unit_name)
     n_stem = stem_name(arg0_unit_name)
 
-    # 1. Eurostat NUTS code match (country-scoped first to prevent BE/LU/NL/AT/IT collisions)
-    if arg1_year >= 1988:
+    uid_s = str(arg4_uid or "")
+    is_lau_unit = uid_s.startswith((
+      "MAG_LAU_", "MAG_UK_LAD", "MAG_AT_GEM", "MAG_CH_GEM", "MAG_SK_OBC", "MAG_PL_GMI",
+      "MAG_PT_CONC", "MAG_EL_DIM", "MAG_NO_KOM", "MAG_FI_KUN", "MAG_LU_COM", "MAG_NL_MUN",
+    ))
+
+    # 1. Eurostat NUTS code match (country- and level-scoped to prevent NUTS2/NUTS3 & BE/LU/NL collisions)
+    if arg1_year >= 1988 and not is_lau_unit:
+      if arg3_adm_level == 3:
+        nlvl_order = (3,)
+      elif arg3_adm_level == 2:
+        nlvl_order = (2, 3)
+      elif arg3_adm_level == 1:
+        small_adm1_ccs = {"AL", "AT", "BG", "CH", "CY", "CZ", "DK", "EE", "FI", "HR", "HU", "IE", "IS", "LI", "LT", "LU", "LV", "ME", "MK", "MT", "NO", "PT", "RO", "RS", "SI", "SK", "XK"}
+        nlvl_order = (1, 2, 3) if arg2_cntr_hint in small_adm1_ccs else (1, 2)
+      else:
+        nlvl_order = (1, 2, 3)
       for nm_try in (n_full, n_stem):
-        nid = self.nuts_cc_name_to_code.get((arg2_cntr_hint, nm_try)) if arg2_cntr_hint else None
-        if not nid and not arg2_cntr_hint:
+        nid = None
+        if arg2_cntr_hint:
+          for nlvl in nlvl_order:
+            nid = self.nuts_cc_lvl_name_to_code.get((arg2_cntr_hint, nlvl, nm_try))
+            if nid:
+              break
+        else:
           nid = self.nuts_name_to_code.get(nm_try)
         if nid and nid in self.by_code:
           val, tag = interp_series(self.by_code[nid], arg1_year, 12)
@@ -1344,33 +1831,55 @@ class MagneticCensusStore:
       cands = list(hist_empire_map.get(arg2_cntr_hint, (arg2_cntr_hint,)))
     else:
       cands = list(self.by_country_name.keys())
-    if arg3_adm_level == 3:
+    n_full_l = str(n_full or "").lower()
+    is_non_lau_l3 = bool(uid_s) and not is_lau_unit
+    is_sub_hierarchy = is_non_lau_l3 or any(kw in n_full_l for kw in (
+      "arrondissement", "concelho", "comarca", "bezirk", "okres", "powiat",
+      "kreis", "canton", "jaras", "járás", "srez", "plasa", "kotar",
+    ))
+    if uid_s.startswith(("MAG_PT_CONC", "MAG_EL_DIM")):
+      dict_order = (self.by_country_sub_name, self.by_country_lau_name)
+    elif uid_s.startswith("MAG_NL_MUN"):
+      dict_order = (self.by_country_lau_name, self.by_country_name)
+    elif uid_s.startswith(("MAG_DE30_KR", "MAG_ES_PJ")):
+      dict_order = (self.by_country_lau_name, self.by_country_sub_name)
+    elif is_lau_unit:
+      dict_order = (self.by_country_lau_name, self.by_country_sub_name)
+    elif arg3_adm_level == 3 and not is_sub_hierarchy:
       dict_order = (self.by_country_lau_name, self.by_country_sub_name, self.by_country_name)
     elif arg3_adm_level == 2:
-      dict_order = (self.by_country_sub_name, self.by_country_name, self.by_country_lau_name)
+      dict_order = (self.by_country_sub_name, self.by_country_name)
+    elif arg3_adm_level == 3:
+      dict_order = (self.by_country_sub_name, self.by_country_lau_name, self.by_country_name)
     elif arg3_adm_level == 1:
       dict_order = (self.by_country_name,)
     else:
       dict_order = (self.by_country_name, self.by_country_sub_name, self.by_country_lau_name)
     for dmap in dict_order:
-      for cc in cands:
-        cmap = dmap.get(cc, {})
-        for nm_try in (n_full, n_stem):
+      for idx_nm, nm_try in enumerate((n_full, n_stem)):
+        if not nm_try:
+          continue
+        if idx_nm == 1 and nm_try == n_stem and is_sub_hierarchy and dmap is self.by_country_lau_name:
+          continue
+        for cc in cands:
+          cmap = dmap.get(cc, {})
           if nm_try in cmap:
-            max_gap = 12 if dmap is self.by_country_lau_name else (18 if arg1_year >= 1850 else (110 if arg1_year <= 1780 else 35))
+            max_gap = 6 if dmap is self.by_country_lau_name else (18 if arg1_year >= 1850 else (110 if arg1_year <= 1780 else 35))
             val, tag = interp_series(cmap[nm_try], arg1_year, max_gap)
             if val is not None:
               rel = "scholarly_estimate" if arg1_year <= 1780 else ("census_direct" if tag[0] == "direct" else "interpolated_census")
               src = self.src_label.get((nm_try, tag[1]), f"National Census Series ({cc})")
               return val, rel, src, (20.0 if arg1_year <= 1780 else (4.0 if rel == "census_direct" else 9.0))
 
-    # 3. Global historical lookup
-    for nm_try in (n_full, n_stem):
-      if nm_try in self.by_global_name:
-        val, tag = interp_series(self.by_global_name[nm_try], arg1_year, 110 if arg1_year <= 1780 else 35)
-        if val is not None:
-          rel = "scholarly_estimate" if arg1_year <= 1780 else ("census_direct" if tag[0] == "direct" else "interpolated_census")
-          src = self.src_label.get((nm_try, tag[1]), "Historical Census / Scholarly Synthesis")
-          return val, rel, src, (25.0 if arg1_year <= 1780 else 10.0)
+    # 3. Global historical lookup (never apply to modern LAU municipal units)
+    if not is_lau_unit:
+      g_gap = 18 if arg1_year >= 1850 else (110 if arg1_year <= 1780 else 35)
+      for nm_try in (n_full, n_stem):
+        if nm_try in self.by_global_name:
+          val, tag = interp_series(self.by_global_name[nm_try], arg1_year, g_gap)
+          if val is not None:
+            rel = "scholarly_estimate" if arg1_year <= 1780 else ("census_direct" if tag[0] == "direct" else "interpolated_census")
+            src = self.src_label.get((nm_try, tag[1]), "Historical Census / Scholarly Synthesis")
+            return val, rel, src, (25.0 if arg1_year <= 1780 else 10.0)
 
     return None, "unenumerated", "", 100.0

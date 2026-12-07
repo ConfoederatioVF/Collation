@@ -239,6 +239,9 @@ def nearest_key(d, yr):
 
 def build_domain_bases():
   """Loads static macro-region domain bases, Greenland exclusion, Svalbard mask, and POLARIS 1950 corridor."""
+  from PIL import ImageDraw as _Draw
+  from scipy import ndimage as _ndi
+
   mag = vsu.load_project_macro_domain_mask(SVEA_ROOT, "MAGNETIC")
   cen = vsu.load_project_macro_domain_mask(SVEA_ROOT, "CENTAUR")
   if mag is None:
@@ -251,25 +254,44 @@ def build_domain_bases():
 
   lon_c = -180.0 + (np.arange(GRID_W) + 0.5) * (360.0 / GRID_W)
   lat_c = 90.0 - (np.arange(GRID_H) + 0.5) * (180.0 / GRID_H)
+  ne_land = np.zeros_like(mag_clean, dtype=bool)
 
   if os.path.exists(NE_ADM0_GJ):
     from shapely import contains_xy
     gj = json.load(open(NE_ADM0_GJ, encoding="utf-8"))
+    img_land = Image.new("L", (GRID_W, GRID_H), 0)
+    dr_land = _Draw.Draw(img_land)
+    sx, sy = GRID_W / 360.0, GRID_H / 180.0
     for feat in gj.get("features", []):
+      g = safe_geom(shape(feat["geometry"]))
+      if g is None:
+        continue
+      for p_poly in (g.geoms if hasattr(g, "geoms") else [g]):
+        if p_poly.geom_type != "Polygon":
+          continue
+        b = p_poly.bounds
+        if b[2] < -35.0 or b[0] > 45.0 or b[3] < 25.0:
+          continue
+        pts = [(int(round((x + 180.0) * sx)), int(round((90.0 - y) * sy))) for x, y in p_poly.exterior.coords]
+        if len(pts) >= 3:
+          dr_land.polygon(pts, fill=1)
+        for hole in p_poly.interiors:
+          hpts = [(int(round((x + 180.0) * sx)), int(round((90.0 - y) * sy))) for x, y in hole.coords]
+          if len(hpts) >= 3:
+            dr_land.polygon(hpts, fill=0)
       adm = str((feat.get("properties") or {}).get("ADMIN") or "").strip().lower()
       if adm == "greenland":
-        g = safe_geom(shape(feat["geometry"]))
-        if g is not None:
-          g_buf = g.buffer(0.35)
-          minx, miny, maxx, maxy = g_buf.bounds
-          c0 = max(0, int((minx + 180.0) * GRID_W / 360.0) - 1)
-          c1 = min(GRID_W, int((maxx + 180.0) * GRID_W / 360.0) + 2)
-          r0 = max(0, int((90.0 - maxy) * GRID_H / 180.0) - 1)
-          r1 = min(GRID_H, int((90.0 - miny) * GRID_H / 180.0) + 2)
-          gx, gy = np.meshgrid(lon_c[c0:c1], lat_c[r0:r1])
-          gr_mask = contains_xy(g_buf, gx, gy)
-          mag_clean[r0:r1, c0:c1] &= (~gr_mask)
-          cen_adj[r0:r1, c0:c1] |= gr_mask
+        g_buf = g.buffer(0.35)
+        minx, miny, maxx, maxy = g_buf.bounds
+        c0 = max(0, int((minx + 180.0) * GRID_W / 360.0) - 1)
+        c1 = min(GRID_W, int((maxx + 180.0) * GRID_W / 360.0) + 2)
+        r0 = max(0, int((90.0 - maxy) * GRID_H / 180.0) - 1)
+        r1 = min(GRID_H, int((90.0 - miny) * GRID_H / 180.0) + 2)
+        gx, gy = np.meshgrid(lon_c[c0:c1], lat_c[r0:r1])
+        gr_mask = contains_xy(g_buf, gx, gy)
+        mag_clean[r0:r1, c0:c1] &= (~gr_mask)
+        cen_adj[r0:r1, c0:c1] |= gr_mask
+    ne_land = np.array(img_land, dtype=bool)
 
   pol_base = np.zeros_like(mag_clean, dtype=bool)
   pol_p = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/POLARIS/1.entire_country/8.post_soviet_space/post_soviet_space_areal_mask.png")
@@ -294,6 +316,13 @@ def build_domain_bases():
     a50 = np.asarray(Image.open(p50).convert("RGBA"), dtype=np.uint8)
     pfg_1950 = (a50[:, :, 3] > 0) & (a50[:, :, :3].sum(axis=2) > 0)
 
+  seam_raw = (mag_clean | ((pol_base | pfg_1950) & seam_box_clean)) & (~hb_base)
+  ext_part = seam_raw & (~mag_clean)
+  st3 = np.ones((3, 3), dtype=bool)
+  seam_bridge = _ndi.binary_dilation(mag_clean, st3) & _ndi.binary_dilation(ext_part, st3) & ne_land & (~hb_base)
+  seam_corridor = seam_raw | seam_bridge | (_ndi.binary_fill_holes(seam_raw | seam_bridge) & ne_land & (~hb_base))
+  mag_clean = mag_clean | (_ndi.binary_fill_holes(mag_clean) & ne_land & (~hb_base) & (~pol_base))
+
   svalbard_box = (lat_c[:, None] >= 74.0) & (lon_c[None, :] >= 8.0) & (lon_c[None, :] <= 36.0)
   return {
     "mag_clean": mag_clean,
@@ -301,13 +330,54 @@ def build_domain_bases():
     "pol_base": pol_base,
     "hb_base": hb_base,
     "pol_rasters_dir": pol_rasters_dir,
-    "seam_corridor": (mag_clean | (pfg_1950 & seam_box_clean)) & (~hb_base),
+    "seam_corridor": seam_corridor,
     "svalbard_box": svalbard_box,
   }
 
 
+_USSR_EURO_CACHE = {}
+
+
+def get_ussr_europe_mask(arg0_yr):
+  """Rasterize European SSR extent (state_id=7150) for 1945-1990 so POLARIS SSRs exit MAGNETIC domain cleanly."""
+  yr_k = 1950 if arg0_yr < 1955 else (1960 if arg0_yr < 1975 else 1980)
+  if yr_k in _USSR_EURO_CACHE:
+    return _USSR_EURO_CACHE[yr_k]
+  import sys as _sys
+  from PIL import ImageDraw as _Draw
+  _sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin"))
+  import uf_time as _ut
+  from A_build_defacto_index import DefactoIndex as _DI
+  from shapely.geometry import box as _box
+  idx = _DI.load()
+  tv = _ut.date_to_ts(yr_k, 6, 1)
+  hits = idx.query_active_candidates(_box(18.0, 44.0, 42.0, 72.0), tv, 0.0)
+  img_m = Image.new("L", (vsu.GRID_W, vsu.GRID_H), 0)
+  dr = _Draw.Draw(img_m)
+  lon_0, lon_1, lat_1, lat_0 = -180.0, 180.0, 90.0, -90.0
+  sx, sy = vsu.GRID_W / (lon_1 - lon_0), vsu.GRID_H / (lat_1 - lat_0)
+  def _p_xy(ring):
+    return [(int(round((x - lon_0) * sx)), int(round((lat_1 - y) * sy))) for x, y in ring.coords]
+  for iv, poly in hits:
+    if int(iv.get("state_id") or 0) != 7150 or poly is None or poly.is_empty:
+      continue
+    for g in getattr(poly, "geoms", [poly]):
+      if g.geom_type != "Polygon":
+        continue
+      pts = _p_xy(g.exterior)
+      if len(pts) >= 3:
+        dr.polygon(pts, fill=1)
+      for hole in g.interiors:
+        hpts = _p_xy(hole)
+        if len(hpts) >= 3:
+          dr.polygon(hpts, fill=0)
+  arr = np.array(img_m, dtype=bool)
+  _USSR_EURO_CACHE[yr_k] = arr
+  return arr
+
+
 def build_year_domain(reg_yr, bases):
-  """Returns `(domain_mask, adjacent_region_mask)` for `reg_yr` with dynamic `1700-1945` POLARIS-MAGNETIC seam."""
+  """Returns `(domain_mask, adjacent_region_mask)` for `reg_yr` with dynamic `1700-1990` POLARIS-MAGNETIC seam."""
   mag_clean = bases["mag_clean"]
   cen_adj = bases["cen_adj"]
   pol_base = bases["pol_base"]
@@ -322,6 +392,17 @@ def build_year_domain(reg_yr, bases):
       pol_fg = pol_base
     dom = bases["seam_corridor"] & (~pol_fg)
     adj = (cen_adj | pol_fg | hb_base) & (~dom)
+  elif 1945 <= reg_yr < 1991:
+    pol_p = os.path.join(bases["pol_rasters_dir"], f"subadmin_id_{reg_yr}.png")
+    if os.path.exists(pol_p):
+      parr = np.asarray(Image.open(pol_p).convert("RGBA"), dtype=np.uint8)
+      pol_fg = (parr[:, :, 3] > 0) & (parr[:, :, :3].sum(axis=2) > 0)
+    else:
+      pol_fg = pol_base
+    ussr_m = get_ussr_europe_mask(reg_yr)
+    pol_all = pol_base | pol_fg | ussr_m
+    dom = mag_clean & (~pol_all)
+    adj = (cen_adj | pol_all | hb_base) & (~dom)
   else:
     dom = mag_clean & (~pol_base)
     adj = (cen_adj | pol_base | hb_base) & (~dom)

@@ -1,4 +1,4 @@
-//Verifies `saves/atlas_subadmin<adm_level>.naissance` using SVEA's native NDJSON + History parsers and Dataview's keyframe resolver contract.
+//Verifies `saves/atlas_adm<adm_level>.naissance` and `saves/atlas_adm3_<macroregion>.naissance` using SVEA's native NDJSON + History parsers and Dataview's keyframe resolver contract.
 
 if (
   typeof window === "undefined" &&
@@ -31,7 +31,7 @@ if (
      */
     async function verifyNaissance (arg0_file_path) {
       //Convert from parameters
-      let file_path = path.resolve(arg0_file_path || path.join(svea_root, "saves/atlas_subadmin.naissance"));
+      let file_path = path.resolve(arg0_file_path || path.join(svea_root, "saves/atlas_adm1.naissance"));
 
       //Guard clauses
       if (!fs.existsSync(file_path)) {
@@ -141,7 +141,7 @@ if (
     if (targets.length === 0) {
       let saves_dir = path.join(svea_root, "saves");
       let uni_targets = fs.readdirSync(saves_dir)
-        .filter((arg0_fn) => /^atlas_subadmin\d+\.naissance$/i.test(arg0_fn))
+        .filter((arg0_fn) => /^atlas_adm\d+\.naissance$/i.test(arg0_fn))
         .sort((arg0_a, arg1_b) => {
           let na = parseInt(arg0_a.replace(/\D+/g, ""), 10) || 0;
           let nb = parseInt(arg1_b.replace(/\D+/g, ""), 10) || 0;
@@ -149,12 +149,12 @@ if (
         })
         .map((arg0_fn) => path.join(saves_dir, arg0_fn));
       let adm3_targets = fs.readdirSync(saves_dir)
-        .filter((arg0_fn) => /^adm[3-9]_[a-z0-9_]+\.naissance$/i.test(arg0_fn))
+        .filter((arg0_fn) => /^atlas_adm[3-9]_[a-z0-9_]+\.naissance$/i.test(arg0_fn))
         .sort()
         .map((arg0_fn) => path.join(saves_dir, arg0_fn));
       targets = uni_targets.concat(adm3_targets);
       if (targets.length === 0) {
-        targets = [path.join(saves_dir, "atlas_subadmin.naissance")];
+        targets = [path.join(saves_dir, "atlas_adm1.naissance")];
       }
     }
 
