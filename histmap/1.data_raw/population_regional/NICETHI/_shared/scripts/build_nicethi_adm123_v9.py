@@ -1,6 +1,6 @@
 """Protocol 9.0 multi-level ADM1/ADM2/ADM3 raster & enumeration builder for NICETHI.
 
-Reads the rebuilt `histmap/2.data_cleaning/atlas_subadmin/shards/NICETHI.jsonl`,
+Reads the rebuilt `histmap/2.data_cleaning/subadmin_Atlas/shards/NICETHI.jsonl`,
 matches multi-source colonial and postcolonial census series across 63 polities
 (`nicethi_subadmin_enumerations.json`, Mitchell A1/A3/A5, and local Africa Research
 Files tables), builds `rasters/adm1/`, `rasters/adm2/`, and `rasters/adm3/` across
@@ -28,12 +28,12 @@ SVEA_ROOT = os.path.abspath(os.path.join(NICETHI_ROOT, "..", "..", "..", ".."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
 SUBADMIN_DIR = os.path.join(NICETHI_ROOT, "_shared", "subadmin_hgis")
 RASTER_DIR = os.path.join(SUBADMIN_DIR, "rasters")
-SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin", "shards", "NICETHI.jsonl")
+SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "shards", "NICETHI.jsonl")
 ENUM_JSON = os.path.join(SUBADMIN_DIR, "enumerations", "nicethi_subadmin_enumerations.json")
 ARF_EVIDENCE_JSON = os.path.join(NICETHI_ROOT, "_shared", "settlement_sources", "africa_research_files_extracted_evidence.json")
 MITCHELL_DIR = r"F:\Preserves\br-mitchell\output\json\africa_asia_oceania"
 
-for _p in (SHARED_DIR, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")):
+for _p in (SHARED_DIR, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")):
   if _p not in sys.path:
     sys.path.insert(0, _p)
 

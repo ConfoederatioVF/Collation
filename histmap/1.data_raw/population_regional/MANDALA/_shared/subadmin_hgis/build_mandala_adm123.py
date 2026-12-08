@@ -31,7 +31,7 @@ MANDALA_DIR = os.path.abspath(os.path.join(THIS_DIR, "..", ".."))
 POP_REG_DIR = os.path.abspath(os.path.join(MANDALA_DIR, ".."))
 SHARED_ROOT = os.path.join(POP_REG_DIR, "_shared")
 SVEA_ROOT = os.path.abspath(os.path.join(POP_REG_DIR, "..", "..", ".."))
-ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 SHARD_PATH = os.path.join(ATLAS_DIR, "shards", "MANDALA.jsonl")
 
 SHARED_DIR = os.path.join(MANDALA_DIR, "_shared")

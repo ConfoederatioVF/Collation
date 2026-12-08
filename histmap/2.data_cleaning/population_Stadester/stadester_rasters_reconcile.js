@@ -7,6 +7,10 @@
     try { require(path.join(__dirname, "StadesterPartitionIO.js")); } catch (e) {}
   if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) && typeof require !== "undefined" && fs.existsSync(path.join(__dirname, "stadester_sub5k_reconcile.js")))
     try { require(path.join(__dirname, "stadester_sub5k_reconcile.js")); } catch (e) {}
+  if (!global.population_Stadester_native && typeof require !== "undefined" && fs.existsSync(path.join(__dirname, "stadester_native.js")))
+    try { require(path.join(__dirname, "stadester_native.js")); } catch (e) {}
+  if ((!global.GeoPNG || !GeoPNG.tasks || !GeoPNG.tasks.stadester_base_raster) && typeof require !== "undefined" && fs.existsSync(path.join(__dirname, "tasks_stadester.js")))
+    try { require(path.join(__dirname, "tasks_stadester.js")); } catch (e) {}
   if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
     try {
       let vs_p = path.resolve(__dirname, "../../3.data_transform/population_Substrata.viscount/ViscountSubadminScaler.js");
@@ -1139,9 +1143,11 @@
       let pop_raw = await GeoPNG.loadRawRGBAAsync(pop_file_path);
       let land_raw = global._cached_landarea_raw_rgba;
       if (pop_raw && pop_raw.data && land_raw && land_raw.data && pop_raw.data.byteLength === land_raw.data.byteLength) {
-        let dens_rgba = await GeoPNG.gpu.binaryOpRGBA(pop_raw.data, land_raw.data, "density_stadester", {
+        let dens_rgba = await GeoPNG.gpu.binaryOpRGBA(pop_raw.data, land_raw.data, "div_threshold", {
           format_1: "float32",
-          format_2: "int32"
+          format_2: "int32",
+          min_a: 0.01,
+          min_b: 0
         });
         if (dens_rgba) {
           await GeoPNG.saveRawRGBAAsync({
@@ -1259,8 +1265,10 @@
           format_2: "int32",
           input_path_1: pop_file_path,
           input_path_2: landarea_file,
-          op: "density_stadester",
-          operation: "density_stadester",
+          min_a: 0.01,
+          min_b: 0,
+          op: "div_threshold",
+          operation: "div_threshold",
           output_path: output_file_path
         };
       }),
@@ -2373,7 +2381,7 @@
         ((cfg_mod && cfg_mod.min_urban_raster_population !== undefined) ? Number(cfg_mod.min_urban_raster_population) : 5000);
 
       //Fast zero-alloc native C++20 direct BE-RGBA path (~7 ms vs ~120 ms JS Float64Array)
-      if (!options.substrata_raster && !options.urban_raster && options.use_gpu !== false && GeoPNG.native && GeoPNG.native.isAvailable() && typeof GeoPNG.loadRawRGBAAsync === "function") {
+      if (!options.substrata_raster && !options.urban_raster && options.use_gpu !== false && global.population_Stadester_native && population_Stadester_native.isAvailable() && typeof GeoPNG.loadRawRGBAAsync === "function") {
         let resolved_urb_path = (base_file_path && fs.existsSync(base_file_path)) ? base_file_path : urban_file_path;
         let [sub_raw, urb_raw] = await Promise.all([
           fs.existsSync(substrata_file_path) ? GeoPNG.loadRawRGBAAsync(substrata_file_path) : Promise.resolve(null),
@@ -2383,7 +2391,7 @@
           global._cached_stadester_zero_rgba = Buffer.alloc(total_pixels*4, 0);
         let substrata_rgba = (sub_raw && sub_raw.data) ? sub_raw.data : global._cached_stadester_zero_rgba;
         let urban_rgba = (urb_raw && urb_raw.data) ? urb_raw.data : global._cached_stadester_zero_rgba;
-        let ghsl_res = GeoPNG.native.reconcileGHSLModernRGBA(substrata_rgba, urban_rgba);
+        let ghsl_res = population_Stadester_native.reconcileGHSLModernRGBA(substrata_rgba, urban_rgba);
 
         if (ghsl_res) {
           if (typeof population_Stadester_rasters.demoteSubThresholdUrbanRGBA === "function")

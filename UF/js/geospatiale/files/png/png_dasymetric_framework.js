@@ -88,8 +88,9 @@
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Declare local instance variables
+		let anchor_format = options.anchor_format || "int32";
 		let anchor_raster = (typeof options.anchor_raster === "string") ?
-			GeoPNG.loadNumberRasterImage(options.anchor_raster, { format: "int32" }) : options.anchor_raster;
+			GeoPNG.loadNumberRasterImage(options.anchor_raster, { format: anchor_format }) : options.anchor_raster;
 		let cohort_keys = options.cohort_keys || [];
 		let geocode_obj = options.geocode_obj;
 		let geocode_raster = (typeof options.geocode_raster === "string") ?

@@ -35,6 +35,10 @@
         require(path.join(cur_dir, "stadester_rasters_reconcile.js"));
       if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) && fs.existsSync(path.join(cur_dir, "stadester_sub5k_reconcile.js")))
         require(path.join(cur_dir, "stadester_sub5k_reconcile.js"));
+      if (!global.population_Stadester_native && fs.existsSync(path.join(cur_dir, "stadester_native.js")))
+        require(path.join(cur_dir, "stadester_native.js"));
+      if ((!global.GeoPNG || !GeoPNG.tasks || !GeoPNG.tasks.stadester_base_raster) && fs.existsSync(path.join(cur_dir, "tasks_stadester.js")))
+        require(path.join(cur_dir, "tasks_stadester.js"));
     } catch (e) {
       console.warn(`[population_Stadester] Failed to load companion modules:`, e);
     }

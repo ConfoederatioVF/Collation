@@ -14,15 +14,15 @@ global.wealth_income_WID = class {
 		empirical_domains: {
 			discretionary_income: [1810, 2025],
 			disposable_income: [1810, 2025],
-			net_income: [1820, 2024],
+			net_income: [1820, 2025],
 			net_wealth: [1800, 2025]
 		},
 		file_prefix: "WID_data_",
 		file_suffix: ".csv",
 		variables: ["disposable_income", "net_income", "discretionary_income", "net_wealth"],
 		
-		//Priority suffixes: Equal-split adults (j996) is the gold standard, followed by individual adults (j992)
-		priority_suffixes: ["j996", "i996", "j992", "i992", "j999", "i999"],
+		//Priority suffixes: Equal-split adults (996j) / individuals (992j/992i)
+		priority_suffixes: ["996j", "996i", "992j", "992i", "999j", "999i"],
 		
 		//Income
 		net_income: ["aptinc"],
@@ -33,7 +33,7 @@ global.wealth_income_WID = class {
 		net_wealth: ["ahweal"],
 		
 		//Currency Conversion (Market Exchange Rate: Local Currency per EUR)
-		exchange_rate: ["xlceuxi", "alceuxi"]
+		exchange_rate: ["xlceux", "xlceuxi", "alceux", "alceuxi"]
 	};
 	
 	static async getWIDObject (arg0_key) {
@@ -133,14 +133,18 @@ global.wealth_income_WID = class {
 		return return_obj;
 	}
 	
-	static async A_cacheWIDObjects () {
+	static async A_cacheWIDObjects (arg0_options) {
+		let call_options = (arg0_options) ? arg0_options : {};
+		let overwrite = (call_options.overwrite !== undefined) ? call_options.overwrite : true;
 		let options = this.options;
+		let target_vars = (call_options.variables) ? call_options.variables : options.variables;
 		
 		if (!fs.existsSync(this.input_json)) fs.mkdirSync(this.input_json, { recursive: true });
 		
-		for (let i = 0; i < options.variables.length; i++) {
-			let var_name = options.variables[i];
+		for (let i = 0; i < target_vars.length; i++) {
+			let var_name = target_vars[i];
 			let output_file_path = `${this.input_json}${var_name}.json`;
+			if (!overwrite && fs.existsSync(output_file_path)) continue;
 			
 			console.log(`Processing ${var_name}...`);
 			let variable_obj = await this.getWIDObject(var_name);
@@ -162,6 +166,7 @@ global.wealth_income_WID = class {
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Initialise options
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		if (!options.variables) options.variables = this.options.variables;
 		
 		//Declare local instance variables
@@ -252,6 +257,7 @@ global.wealth_income_WID = class {
 			let file_path = `${this.input_json}${var_name}.json`;
 			let output_reconciled_path = `${this.reconciled_json}${var_name}.json`;
 			if (!fs.existsSync(file_path)) continue;
+			if (!overwrite && fs.existsSync(output_reconciled_path)) continue;
 			
 			console.log(`Reconciling regional fallbacks for ${var_name}...`);
 			let var_data = JSON.parse(fs.readFileSync(file_path, "utf8"));

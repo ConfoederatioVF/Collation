@@ -16,6 +16,34 @@ if (!global.NDJSON)
 	 */
 	global.NDJSON = {};
 
+NDJSON.config = {
+	cache_dir: "saves/.cache",
+	legacy_temp_dir: "saves/.temp",
+	metadata_key: "metadata",
+	source_path_key: "ndjson_file_path"
+};
+
+/**
+ * Configures NDJSON storage paths and metadata keys for the embedding application.
+ * @alias NDJSON.configure
+ *
+ * @param {Object} [arg0_options]
+ *  @param {string} [arg0_options.cache_dir]
+ *  @param {string} [arg0_options.legacy_temp_dir]
+ *  @param {string} [arg0_options.metadata_key]
+ *  @param {string} [arg0_options.source_path_key]
+ *
+ * @returns {Object}
+ */
+NDJSON.configure = function (arg0_options) {
+	let options = (arg0_options) ? arg0_options : {};
+	if (options.cache_dir) NDJSON.config.cache_dir = options.cache_dir;
+	if (options.legacy_temp_dir) NDJSON.config.legacy_temp_dir = options.legacy_temp_dir;
+	if (options.metadata_key) NDJSON.config.metadata_key = options.metadata_key;
+	if (options.source_path_key) NDJSON.config.source_path_key = options.source_path_key;
+	return NDJSON.config;
+};
+
 require("./ndjson_io.js");
 	
 //Initialise utils
@@ -26,7 +54,8 @@ require("./ndjson_io.js");
 	 * @returns {string}
 	 */
 	NDJSON.getFilePath = function () {
-		let raw_path = global.ve?.naissance_file_path || global.ve?.ndjson_file_path;
+		let source_key = NDJSON.config.source_path_key || "ndjson_file_path";
+		let raw_path = global.ve?.[source_key] || global.ve?.ndjson_file_path;
 		if (!raw_path || typeof raw_path !== "string") return "";
 		return path.resolve(raw_path.replace(/\.ndjson$/, ""));
 	};
@@ -41,7 +70,8 @@ require("./ndjson_io.js");
 	NDJSON.getCacheDirectory = function (arg0_file_path) {
 		let file_path = (arg0_file_path) ? arg0_file_path : NDJSON.getFilePath();
 		let base_name = (file_path) ? path.basename(file_path, path.extname(file_path)) : "current";
-		return path.resolve(process.cwd(), "saves/.cache", base_name);
+		let cache_dir = NDJSON.config.cache_dir || "saves/.cache";
+		return path.resolve(process.cwd(), cache_dir, base_name);
 	};
 	NDJSON.getTempDirectory = NDJSON.getCacheDirectory;
 	
@@ -427,7 +457,7 @@ require("./ndjson_io.js");
 						maxOldGenerationSizeMb: 8192,
 						maxYoungGenerationSizeMb: 512
 					},
-					workerData: { worker_id: worker_id }
+					workerData: { ndjson_config: { ...NDJSON.config }, worker_id: worker_id }
 				});
 				worker.on("message", (response) => {
 					let callback = global.ve.ndjson_pending_tasks.get(response.task_id);
@@ -543,7 +573,9 @@ require("./ndjson_io.js");
 		
 		//Declare local instance variables
 		let folder_path = NDJSON.getCacheDirectory(file_path);
-		let legacy_temp = path.resolve(process.cwd(), "saves/.temp", path.basename(file_path, path.extname(file_path)));
+		let legacy_dir = NDJSON.config.legacy_temp_dir || "saves/.temp";
+		let legacy_temp = path.resolve(process.cwd(), legacy_dir, path.basename(file_path, path.extname(file_path)));
+		let source_key = NDJSON.config.source_path_key || "ndjson_file_path";
 		
 		//Fast path: Undo/Redo timeline replay of the already-loaded session baseline
 		if (
@@ -554,7 +586,7 @@ require("./ndjson_io.js");
 			global.ve?.ndjson_worker_pool?.length > 0
 		) {
 			if (!global.ve) global.ve = {};
-			global.ve.naissance_file_path = file_path;
+			global.ve[source_key] = file_path;
 			global.ve.ndjson_file_path = path.join(folder_path, "partition_0.ndjson");
 			await NDJSON.restoreBaseline(file_path);
 			return global.ve.ndjson_file_path;
@@ -606,7 +638,7 @@ require("./ndjson_io.js");
 				pool = NDJSON.getWorkerPool(cached_partitions.length);
 			}
 			if (!global.ve) global.ve = {};
-			global.ve.naissance_file_path = file_path;
+			global.ve[source_key] = file_path;
 			global.ve.ndjson_file_path = path.join(folder_path, "partition_0.ndjson");
 			
 			let pool_indices = pool.map((_, i) => i);
@@ -629,13 +661,14 @@ require("./ndjson_io.js");
 		}
 		
 		if (!global.ve) global.ve = {};
-		global.ve.naissance_file_path = file_path;
+		global.ve[source_key] = file_path;
 		global.ve.ndjson_file_path = path.join(folder_path, "partition_0.ndjson");
 		
 		await NDJSON.partitionSavefileToCache({
 			file_path: file_path,
 			folder_path: folder_path,
 			get_worker_id: NDJSON.getWorkerID,
+			metadata_key: NDJSON.config.metadata_key,
 			pool_length: pool.length
 		});
 		
@@ -782,7 +815,8 @@ require("./ndjson_io.js");
 	 */
 	NDJSON.save = async function (arg0_target_path) {
 		//Convert from parameters
-		let file_path = path.resolve(global.ve?.naissance_file_path || global.ve?.ndjson_file_path?.replace(/\.ndjson$/, ""));
+		let source_key = NDJSON.config.source_path_key || "ndjson_file_path";
+		let file_path = path.resolve(global.ve?.[source_key] || global.ve?.ndjson_file_path?.replace(/\.ndjson$/, ""));
 		let target_path = (arg0_target_path) ? path.resolve(arg0_target_path) : file_path;
 		
 		//Declare local instance variables
@@ -802,6 +836,7 @@ require("./ndjson_io.js");
 		//2. Stream shards and atomically swap target file inside worker 0 (zero Electron main-thread blocking)
 		let saved_path = await NDJSON.task(0, {
 			folder_path: folder_path,
+			metadata_key: NDJSON.config.metadata_key,
 			pool_length: pool.length,
 			target_folder_path: target_folder_path,
 			target_path: target_path,
@@ -816,7 +851,7 @@ require("./ndjson_io.js");
 			});
 			NDJSON.active_loaded_file = path.resolve(saved_path);
 			if (!global.ve) global.ve = {};
-			global.ve.naissance_file_path = path.resolve(saved_path);
+			global.ve[source_key] = path.resolve(saved_path);
 			global.ve.ndjson_file_path = path.join(target_folder_path, "partition_0.ndjson");
 		}
 		

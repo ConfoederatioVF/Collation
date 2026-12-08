@@ -2,61 +2,63 @@
 	if (!global.GeoPNG) global.GeoPNG = {};
 	
   /**
-   * Builds a binary Uint8Array mask of HYDE urban pixels by buffering modern built-up areas (uopp > threshold)
-   * and optionally unioning historical HYDE urban population pixels (urbc > 0).
-   * @alias GeoPNG.getModernUrbanMask
+   * Builds a binary Uint8Array mask by buffering pixels exceeding a threshold in a reference raster
+   * and optionally unioning pixels (> 0) from a secondary mask raster.
+   * @alias GeoPNG.createBufferedThresholdMask
    *
-   * @param {Object|string} arg0_uopp_raster - Loaded GeoPNG number raster or path to uopp_2023AD.png.
+   * @param {Object|string} arg0_base_raster - Loaded GeoPNG number raster or file path.
    * @param {Object} [arg1_options]
-   *  @param {number} [arg1_options.buffer_radius=1] - Moore neighbourhood dilation radius around uopp > threshold pixels.
+   *  @param {number} [arg1_options.buffer_radius=1] - Moore neighbourhood dilation radius around value > threshold pixels.
    *  @param {number} [arg1_options.height=2160] - Raster height.
-   *  @param {number} [arg1_options.threshold=10.0] - Minimum built-up area (km^2) to classify as modern urban core.
-   *  @param {Object|string} [arg1_options.urbc_raster] - Optional historical urbc_<yr>.png raster or path to union (urbc > 0).
+   *  @param {number} [arg1_options.threshold=10.0] - Minimum pixel value to seed mask core.
+   *  @param {Object|string} [arg1_options.union_raster] - Optional secondary raster or path to union (value > 0).
+   *  @param {Object|string} [arg1_options.urbc_raster] - Legacy alias for union_raster.
    *  @param {number} [arg1_options.width=4320] - Raster width.
    *
    * @returns {Uint8Array}
    */
-  GeoPNG.getModernUrbanMask = function (arg0_uopp_raster, arg1_options) {
+  GeoPNG.createBufferedThresholdMask = function (arg0_base_raster, arg1_options) {
     //Convert from parameters
-    let uopp_input = arg0_uopp_raster;
+    let base_input = arg0_base_raster;
     let options = (arg1_options) ? arg1_options : {};
 
     //Initialise options
-    if (!GeoPNG._modern_urban_mask_cache) GeoPNG._modern_urban_mask_cache = new Map();
+    if (!GeoPNG._threshold_mask_cache) GeoPNG._threshold_mask_cache = new Map();
 
     //Declare local instance variables
     let base_mask = null;
+    let base_raster = null;
     let buffer_radius = (options.buffer_radius !== undefined) ? parseInt(options.buffer_radius) : 1;
-    let cache_key = (typeof uopp_input === "string") ? `${uopp_input}_${options.threshold ?? 10.0}_${buffer_radius}` : null;
+    let cache_key = (typeof base_input === "string") ? `${base_input}_${options.threshold ?? 10.0}_${buffer_radius}` : null;
     let height = (options.height !== undefined) ? options.height : 2160;
+    let mask_out = null;
     let threshold = (options.threshold !== undefined) ? options.threshold : 10.0;
     let total_pixels = height*4320;
-    let uopp_raster = null;
-    let urban_mask = null;
-    let urbc_raster = null;
+    let union_input = options.union_raster || options.urbc_raster;
+    let union_raster = null;
     let width = (options.width !== undefined) ? options.width : 4320;
 
     total_pixels = width*height;
 
-    //1. Retrieve or compute cached base modern uopp buffered mask
-    if (cache_key && GeoPNG._modern_urban_mask_cache.has(cache_key)) {
-      base_mask = GeoPNG._modern_urban_mask_cache.get(cache_key);
+    //1. Retrieve or compute cached base buffered mask
+    if (cache_key && GeoPNG._threshold_mask_cache.has(cache_key)) {
+      base_mask = GeoPNG._threshold_mask_cache.get(cache_key);
     } else {
       base_mask = new Uint8Array(total_pixels);
-      if (uopp_input) {
-        uopp_raster = (typeof uopp_input === "string") ?
-          ((fs.existsSync(uopp_input)) ? GeoPNG.loadNumberRasterImage(uopp_input, { format: "float32" }) : null) : uopp_input;
+      if (base_input) {
+        base_raster = (typeof base_input === "string") ?
+          ((fs.existsSync(base_input)) ? GeoPNG.loadNumberRasterImage(base_input, { format: "float32" }) : null) : base_input;
       }
 
-      if (uopp_raster && uopp_raster.data) {
-        height = uopp_raster.height;
-        width = uopp_raster.width;
+      if (base_raster && base_raster.data) {
+        height = base_raster.height;
+        width = base_raster.width;
         total_pixels = width*height;
         if (base_mask.length !== total_pixels) base_mask = new Uint8Array(total_pixels);
 
         for (let i = 0; i < height; i++)
           for (let x = 0; x < width; x++)
-            if (uopp_raster.data[i*width + x] > threshold)
+            if (base_raster.data[i*width + x] > threshold)
               for (let y = -buffer_radius; y <= buffer_radius; y++) {
                 let ny = i + y;
                 if (ny >= 0 && ny < height)
@@ -65,26 +67,34 @@
               }
       }
 
-      if (cache_key) GeoPNG._modern_urban_mask_cache.set(cache_key, base_mask);
+      if (cache_key) GeoPNG._threshold_mask_cache.set(cache_key, base_mask);
     }
 
-    //2. Optionally union historical HYDE urbc > 0 pixels on a fresh copy
-    if (options.urbc_raster) {
-      urbc_raster = (typeof options.urbc_raster === "string") ?
-        ((fs.existsSync(options.urbc_raster)) ? GeoPNG.loadNumberRasterImage(options.urbc_raster, { format: "float32" }) : null) : options.urbc_raster;
+    //2. Optionally union secondary > 0 pixels on a fresh copy
+    if (union_input) {
+      union_raster = (typeof union_input === "string") ?
+        ((fs.existsSync(union_input)) ? GeoPNG.loadNumberRasterImage(union_input, { format: "float32" }) : null) : union_input;
     }
 
-    if (urbc_raster && urbc_raster.data) {
-      urban_mask = new Uint8Array(base_mask);
-      let limit = Math.min(urban_mask.length, urbc_raster.data.length);
+    if (union_raster && union_raster.data) {
+      mask_out = new Uint8Array(base_mask);
+      let limit = Math.min(mask_out.length, union_raster.data.length);
       for (let i = 0; i < limit; i++)
-        if (urbc_raster.data[i] > 0) urban_mask[i] = 1;
+        if (union_raster.data[i] > 0) mask_out[i] = 1;
     } else {
-      urban_mask = base_mask;
+      mask_out = base_mask;
     }
 
     //Return statement
-    return urban_mask;
+    return mask_out;
+  };
+
+  /**
+   * Backward-compatible alias for GeoPNG.createBufferedThresholdMask.
+   * @alias GeoPNG.getModernUrbanMask
+   */
+  GeoPNG.getModernUrbanMask = function (arg0_uopp_raster, arg1_options) {
+    return GeoPNG.createBufferedThresholdMask(arg0_uopp_raster, arg1_options);
   };
 
 
@@ -162,31 +172,32 @@
 
 
   /**
-   * Inpaints masked urban pixels via inverse-distance weighted boundary interpolation over unmasked habitable land neighbours,
-   * preserving uninhabited zero-population territories without leaking fallback values.
-   * @alias GeoPNG.inpaintUrbanMask
+   * Inpaints masked pixels via inverse-distance weighted boundary interpolation over unmasked valid neighbours,
+   * preserving zero/uninhabited pixels without leaking fallback values.
+   * @alias GeoPNG.inpaintMaskedPixels
    *
    * @param {Float32Array|Float64Array} arg0_raster_data - Mutable global raster buffer to inpaint.
-   * @param {Uint8Array} arg1_urban_mask - Binary mask of urban pixels (1 = masked, 0 = unmasked).
+   * @param {Uint8Array} arg1_mask - Binary mask of pixels to inpaint (1 = masked, 0 = unmasked).
    * @param {Object} [arg2_options]
-   *  @param {Float32Array|Float64Array} [arg2_options.fallback_data] - Fallback raster data (e.g. KK10LUH2) when wide neighbourhood is fully masked.
+   *  @param {Float32Array|Float64Array} [arg2_options.fallback_data] - Fallback raster data when wide neighbourhood is fully masked.
    *  @param {number} [arg2_options.height=2160] - Raster height.
-   *  @param {Float32Array|Float64Array|Int32Array} [arg2_options.land_area] - Habitable land area buffer (> 0 for land).
+   *  @param {Float32Array|Float64Array|Int32Array} [arg2_options.land_area] - Legacy alias for valid_mask.
    *  @param {number} [arg2_options.radius=3] - Primary IDW search radius in pixels.
+   *  @param {Float32Array|Float64Array|Int32Array} [arg2_options.valid_mask] - Optional validity buffer (> 0 for valid domain).
    *  @param {number} [arg2_options.width=4320] - Raster width.
    *
    * @returns {Float32Array|Float64Array}
    */
-  GeoPNG.inpaintUrbanMask = function (arg0_raster_data, arg1_urban_mask, arg2_options) {
+  GeoPNG.inpaintMaskedPixels = function (arg0_raster_data, arg1_mask, arg2_options) {
     //Convert from parameters
     let raster_data = arg0_raster_data;
-    let urban_mask = arg1_urban_mask;
+    let mask = arg1_mask;
     let options = (arg2_options) ? arg2_options : {};
 
     //Declare local instance variables
     let fallback_data = options.fallback_data;
     let height = (options.height !== undefined) ? options.height : 2160;
-    let land_area = options.land_area;
+    let valid_mask = options.valid_mask || options.land_area;
     let masked_indices = [];
     let radius = (options.radius !== undefined) ? options.radius : 3;
     let temp_data = null;
@@ -195,13 +206,13 @@
     let width = (options.width !== undefined) ? options.width : 4320;
 
     //Guard clauses
-    if (!raster_data || !urban_mask) return raster_data;
+    if (!raster_data || !mask) return raster_data;
 
     total_pixels = Math.min(raster_data.length, width*height);
 
-    //Identify all masked pixels on habitable land
+    //Identify all masked pixels inside valid domain
     for (let i = 0; i < total_pixels; i++)
-      if (urban_mask[i] === 1 && (!land_area || land_area[i] > 0)) masked_indices.push(i);
+      if (mask[i] === 1 && (!valid_mask || valid_mask[i] > 0)) masked_indices.push(i);
     if (masked_indices.length === 0) return raster_data;
 
     for (let i = -radius; i <= radius; i++)
@@ -224,7 +235,7 @@
         let ny = py + entry.ry;
         if (ny >= 0 && ny < height) {
           let n_idx = ny*width + ((px + entry.rx + width) % width);
-          if (urban_mask[n_idx] === 0 && (!land_area || land_area[n_idx] > 0)) {
+          if (mask[n_idx] === 0 && (!valid_mask || valid_mask[n_idx] > 0)) {
             num += entry.w*raster_data[n_idx];
             den += entry.w;
           }
@@ -244,7 +255,7 @@
             for (let z = -wide_r; z <= wide_r; z++) {
               let nx = (px + z + width) % width;
               let n_idx = ny*width + nx;
-              if (urban_mask[n_idx] === 0 && (!land_area || land_area[n_idx] > 0)) {
+              if (mask[n_idx] === 0 && (!valid_mask || valid_mask[n_idx] > 0)) {
                 let w = 1.0/Math.max(1, z*z + y*y);
                 wide_num += w*raster_data[n_idx];
                 wide_den += w;
@@ -255,7 +266,7 @@
         if (wide_den > 0) {
           temp_data[p] = wide_num/wide_den;
         } else {
-          //Preserve zero on uninhabited islands; only fall back to KK10LUH2 when underlying pixel was inhabited
+          //Preserve zero on unpopulated pixels; only fall back when underlying pixel was positive
           temp_data[p] = (raster_data[p] > 0 && fallback_data && fallback_data[p] > 0) ? fallback_data[p] : raster_data[p];
         }
       }
@@ -266,6 +277,14 @@
 
     //Return statement
     return raster_data;
+  };
+
+  /**
+   * Backward-compatible alias for GeoPNG.inpaintMaskedPixels.
+   * @alias GeoPNG.inpaintUrbanMask
+   */
+  GeoPNG.inpaintUrbanMask = function (arg0_raster_data, arg1_urban_mask, arg2_options) {
+    return GeoPNG.inpaintMaskedPixels(arg0_raster_data, arg1_urban_mask, arg2_options);
   };
 	
 	/**

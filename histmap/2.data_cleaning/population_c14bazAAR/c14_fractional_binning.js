@@ -401,7 +401,7 @@
     let outlier_mask_obj = null;
 
     //Guard clauses
-    if (!rasters_array || rasters_array.length === 0 || typeof GeoPNG === "undefined" || typeof GeoPNG.inpaintUrbanMask !== "function")
+    if (!rasters_array || rasters_array.length === 0 || typeof GeoPNG === "undefined" || typeof GeoPNG.inpaintMaskedPixels !== "function")
       return 0;
 
 
@@ -411,9 +411,9 @@
     for (let i = 0; i < rasters_array.length; i++) {
       let local_raster = rasters_array[i];
       if (local_raster && local_raster.data)
-        GeoPNG.inpaintUrbanMask(local_raster.data, outlier_mask_obj.mask_array, {
-          land_area: land_area,
-          radius: inpaint_radius
+        GeoPNG.inpaintMaskedPixels(local_raster.data, outlier_mask_obj.mask_array, {
+          radius: inpaint_radius,
+          valid_mask: land_area
         });
     }
 

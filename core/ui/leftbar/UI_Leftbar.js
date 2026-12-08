@@ -12,6 +12,7 @@ global.UI_Leftbar = class extends ve.Class {
 					file_explorer: veFileExplorer(path.join(process.cwd(), "saves"), { 
 						name: " ",
 						navigation_only: true,
+						load_as_path: () => global.main?.settings?.load_savefile_as === "file",
 						
 						manual_load_function: (arg0_file) => {
 							DALS.Timeline.parseAction("load_savefile", [{ load_savefile: arg0_file }]);

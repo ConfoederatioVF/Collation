@@ -30,14 +30,14 @@ SHARED_DIR = os.path.join(REGIONAL_DIR, "_shared")
 SVEA_ROOT = os.path.abspath(os.path.join(REGIONAL_DIR, "..", "..", ".."))
 
 sys.path.insert(0, SHARED_DIR)
-sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin"))
+sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas"))
 
 import uf_time
 import viscount_adm123_raster_builder as vrb
 vrb.SVEA_ROOT = SVEA_ROOT
 import viscount_subadmin_utils as V
 
-SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin", "shards", "QUIPU.jsonl")
+SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "shards", "QUIPU.jsonl")
 RAW_DIR = os.path.join(SUBADMIN_DIR, "raw_sources")
 NSO_DIR = os.path.join(QUIPU_DIR, "_shared", "settlement_sources", "raw")
 RASTERS_DIR = os.path.join(SUBADMIN_DIR, "rasters")

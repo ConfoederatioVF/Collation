@@ -315,9 +315,11 @@ global.age_sex_HMD = class {
 			//GUARD CLAUSE: HMD is strictly for historical backcalculation prior to the UNWPP era.
 			if (year_num >= 1950) continue;
 			
-			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
-			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
-				pop_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
+			let pop_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
+			if (!fs.existsSync(pop_path) && typeof population_Stadester !== "undefined")
+				pop_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 			
 			if (!fs.existsSync(pop_path)) continue;
 			

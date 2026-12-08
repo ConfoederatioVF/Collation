@@ -1,3 +1,10 @@
+if (typeof require !== "undefined") {
+	try {
+		if (!global.GeoPNG || !GeoPNG.tasks || !GeoPNG.tasks.clamp_professions)
+			require(require("path").join(__dirname, "tasks_professions.js"));
+	} catch (e) {}
+}
+
 global.professions = class {
 	static cf = `${h3}/professions/`;
 	static covariates_obj = () => {
@@ -22,7 +29,7 @@ global.professions = class {
 	static sexes = ["m", "f"];
 	static categories = ["agriculture", "manufacturing", "services", "informal_labour", "not_in_work"];
 	static olivetti_categories = ["agriculture", "manufacturing", "services", "informal_labour"];
-	static working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60"];
+	static working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80"];
 	
 	/**
 	 * Prepares the target absolute populations for the MNL. Calculates `not_in_work` as the structural
@@ -33,7 +40,7 @@ global.professions = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		if (!fs.existsSync(this.standardised_targets_folder)) fs.mkdirSync(this.standardised_targets_folder, { recursive: true });
-		let max_target_yr = 2025;
+		let max_target_yr = 2026;
 		if (typeof professions_Olivetti !== "undefined" && fs.existsSync(professions_Olivetti.output_rasters)) {
 			let ol_files = fs.readdirSync(professions_Olivetti.output_rasters);
 			for (let f_i = 0; f_i < ol_files.length; f_i++) {
@@ -662,9 +669,9 @@ global.professions = class {
 				return true;
 			};
 			if (check_all(local_year)) return local_year;
-			if (local_year > 2025 && check_all(2025)) return 2025;
-			if (local_year > 2025) {
-				for (let yr = 2024; yr >= 1890; yr--)
+			if (local_year > 2026 && check_all(2026)) return 2026;
+			if (local_year > 2026) {
+				for (let yr = 2025; yr >= 1890; yr--)
 					if (check_all(yr)) return yr;
 			}
 			return null;

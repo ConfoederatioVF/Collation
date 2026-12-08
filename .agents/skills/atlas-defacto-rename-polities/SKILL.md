@@ -9,7 +9,7 @@ IMPORTANT. It is possible for this skill to have already been called. In such ca
 ## Step 1. Chunk out names for atlas_defacto.naissance.
 
 1. Find atlas_defacto.naissance. This is structured as time-aware GeoJSON, with timestamps and geometry diffs. Note that only deltas are tracked, so it is important for you to avoid accidentally packing redundant changes.
-2. Chunk out polity names to a temporary directory, `/temp_jobs/polity_names_<#>.txt`. Each chunk should contain 1024 polities at most, as a `<polity ID>: string` map.
+2. Chunk out polity names to a temporary directory, `/tests/atlas_defacto_jobs/polity_names_<#>.txt`. Each chunk should contain 1024 polities at most, as a `<polity ID>: string` map. Delete `/tests/atlas_defacto_jobs/` once Step 3 completes and verifies.
 
 ## Step 2. Edit Polity Names.
 

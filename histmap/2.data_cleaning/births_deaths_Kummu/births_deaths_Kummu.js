@@ -18,24 +18,29 @@ global.births_deaths_Kummu = class {
 	 */
 	static async A_convertToPNGs (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 2000, max: 2019 }, options) : this.years;
-		if (target_years.length === 0) {
-			console.log("[births_deaths_Kummu] Step A: No overlapping years in [2000, 2019]; skipping.");
+		let pending_years = overwrite ? target_years : target_years.filter((y) =>
+			!fs.existsSync(`${this.intermediate_births_folder}births_${y}.png`) ||
+			!fs.existsSync(`${this.intermediate_deaths_folder}deaths_${y}.png`)
+		);
+		if (pending_years.length === 0) {
+			console.log("[births_deaths_Kummu] Step A: No overlapping/pending years in [2000, 2019]; skipping.");
 			return;
 		}
 		console.log(`- Converting births GeoTIFF to rasters ...`);
 		await GeoTIFF.convertToPNGs(this.input_births_raster, `${this.intermediate_births_folder}births`, {
 			...options,
 			format: "float32",
-			target_years: target_years,
+			target_years: pending_years,
 			years: this.years
 		});
 		console.log(`- Converting deaths GeoTIFF to rasters ...`);
 		await GeoTIFF.convertToPNGs(this.input_deaths_raster, `${this.intermediate_deaths_folder}deaths`, {
 			...options,
 			format: "float32",
-			target_years: target_years,
+			target_years: pending_years,
 			years: this.years
 		});
 		
@@ -51,6 +56,15 @@ global.births_deaths_Kummu = class {
 	static async B_generateArealMasks (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		//Guard clauses
+		if (!overwrite &&
+			fs.existsSync(`${this.intermediate_birthrate_folder}births_masks.png`) &&
+			fs.existsSync(`${this.intermediate_deathrate_folder}deaths_masks.png`)) {
+			console.log("[births_deaths_Kummu] Step B: Areal masks already exist; skipping.");
+			return null;
+		}
 
 		//Declare local instance variables
 		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
@@ -108,9 +122,11 @@ global.births_deaths_Kummu = class {
 			let local_deaths_path = `${this.intermediate_deaths_folder}deaths_${current_year}.png`;
 			if (!fs.existsSync(local_births_path) || !fs.existsSync(local_deaths_path)) continue;
 
-			let local_stadester_path = `${population_Stadester.input_popc_folder}stadester_population_${current_year}.png`;
-			if (!fs.existsSync(local_stadester_path) && global.population_Velkscala?.input_popc_folder)
-				local_stadester_path = `${population_Velkscala.input_popc_folder}population_${current_year}.png`;
+			let local_stadester_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${current_year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${current_year}.png`;
+			if (!fs.existsSync(local_stadester_path) && typeof population_Stadester !== "undefined")
+				local_stadester_path = `${population_Stadester.input_popc_folder}stadester_population_${current_year}.png`;
 			if (!fs.existsSync(local_stadester_path)) {
 				console.warn(`[WARN] Missing Stadestér/Velkscala population raster for Kummu year ${current_year}. Skipping.`);
 				continue;

@@ -315,6 +315,42 @@
 	};
 	
 	/**
+	 * Configures host-specific worker bootstrap globals, module paths, and progress telemetry hooks
+	 * so that GeoPNG remains free of application-specific imports.
+	 * @alias GeoPNG.configureWorkers
+	 *
+	 * @param {Object} [arg0_options]
+	 *  @param {Array<string>} [arg0_options.bootstrap_modules] - Module paths (relative to root_dir or absolute) to require inside workers.
+	 *  @param {Object} [arg0_options.globals] - Key-value map of globals to inject inside workers.
+	 *  @param {string} [arg0_options.ipc_telemetry_channel] - Optional Electron IPC channel name for progress events.
+	 *  @param {function} [arg0_options.on_progress] - Optional progress callback `(payload) => void`.
+	 *  @param {string} [arg0_options.root_dir] - Project root directory for resolving relative module paths.
+	 *  @param {Array<string>} [arg0_options.task_modules] - Additional task handler module paths to load inside workers.
+	 *
+	 * @returns {Object}
+	 */
+	GeoPNG.configureWorkers = function (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
+		//Initialise options
+		if (!GeoPNG._worker_config) GeoPNG._worker_config = {};
+		if (options.root_dir !== undefined) GeoPNG._worker_config.root_dir = options.root_dir;
+		if (options.globals !== undefined)
+			GeoPNG._worker_config.globals = Object.assign({}, GeoPNG._worker_config.globals || {}, options.globals);
+		if (Array.isArray(options.bootstrap_modules))
+			GeoPNG._worker_config.bootstrap_modules = options.bootstrap_modules.slice();
+		if (Array.isArray(options.task_modules))
+			GeoPNG._worker_config.task_modules = options.task_modules.slice();
+		if (options.on_progress !== undefined) GeoPNG._worker_config.on_progress = options.on_progress;
+		if (options.ipc_telemetry_channel !== undefined)
+			GeoPNG._worker_config.ipc_telemetry_channel = options.ipc_telemetry_channel;
+
+		//Return statement
+		return GeoPNG._worker_config;
+	};
+
+	/**
 	 * Initialises and retrieves the persistent worker thread pool for geoprocessing.
 	 * @alias GeoPNG.getWorkerPool
 	 * 
@@ -364,6 +400,13 @@
 		if (GeoPNG._worker_pool === undefined) GeoPNG._worker_pool = [];
 		
 		//Instantiate workers up to capacity
+		let serialisable_worker_config = (GeoPNG._worker_config) ? {
+			bootstrap_modules: GeoPNG._worker_config.bootstrap_modules || [],
+			globals: GeoPNG._worker_config.globals || {},
+			root_dir: GeoPNG._worker_config.root_dir,
+			task_modules: GeoPNG._worker_config.task_modules || []
+		} : {};
+
 		if (GeoPNG._worker_pool.length === 0)
 			for (let i = 0; i < max_workers; i++) {
 				let worker = null;
@@ -372,7 +415,11 @@
 				if (NodeWorker) {
 					try {
 						worker = new NodeWorker(worker_file_path, {
-							workerData: { parent_pid: process.pid, worker_id: i }
+							workerData: {
+								parent_pid: process.pid,
+								worker_config: serialisable_worker_config,
+								worker_id: i
+							}
 						});
 					} catch (e) {
 						worker = null;
@@ -385,7 +432,8 @@
 						env: {
 							...process.env,
 							ELECTRON_RUN_AS_NODE: "1",
-							SVEA_PARENT_PID: String(process.pid),
+							GEOPNG_PARENT_PID: String(process.pid),
+							GEOPNG_WORKER_CONFIG: JSON.stringify(serialisable_worker_config),
 							WORKER_ID: String(i)
 						},
 						stdio: ["inherit", "inherit", "inherit", "ipc"]
@@ -674,21 +722,23 @@
 					console.log(`- [${task_name}] Progress: ${percent}% (${completed_count}/${total_items} items)`);
 				}
 				
-				//Forward telemetry to Electron main process
-				if (typeof require !== "undefined") {
+				//Forward configured progress telemetry
+				let progress_payload = {
+					completed: completed_count,
+					current_item: item_label,
+					percent: percent,
+					progress: completed_count / total_items,
+					task_name: task_name,
+					total: total_items
+				};
+				if (GeoPNG._worker_config && typeof GeoPNG._worker_config.on_progress === "function") {
+					try { GeoPNG._worker_config.on_progress(progress_payload); } catch (e) {}
+				}
+				if (GeoPNG._worker_config && GeoPNG._worker_config.ipc_telemetry_channel && typeof require !== "undefined") {
 					try {
 						let electron_mod = require("electron");
 						let ipc = electron_mod.ipcRenderer;
-						if (ipc) {
-							ipc.send("training:telemetry", {
-								completed: completed_count,
-								current_item: item_label,
-								percent: percent,
-								progress: completed_count / total_items,
-								task_name: task_name,
-								total: total_items
-							});
-						}
+						if (ipc) ipc.send(GeoPNG._worker_config.ipc_telemetry_channel, progress_payload);
 					} catch (e) {}
 				}
 				
@@ -714,21 +764,23 @@
 		await Promise.all(active_promises);
 		console.log(`- [${task_name}] Completed all ${total_items} items successfully.`);
 		
-		//Clear taskbar progress bar
-		if (typeof require !== "undefined") {
+		//Clear taskbar / progress hook on completion
+		let complete_payload = {
+			completed: total_items,
+			current_item: "Complete",
+			percent: 100,
+			progress: -1,
+			task_name: task_name,
+			total: total_items
+		};
+		if (GeoPNG._worker_config && typeof GeoPNG._worker_config.on_progress === "function") {
+			try { GeoPNG._worker_config.on_progress(complete_payload); } catch (e) {}
+		}
+		if (GeoPNG._worker_config && GeoPNG._worker_config.ipc_telemetry_channel && typeof require !== "undefined") {
 			try {
 				let electron_mod = require("electron");
 				let ipc = electron_mod.ipcRenderer;
-				if (ipc) {
-					ipc.send("training:telemetry", {
-						completed: total_items,
-						current_item: "Complete",
-						percent: 100,
-						progress: -1,
-						task_name: task_name,
-						total: total_items
-					});
-				}
+				if (ipc) ipc.send(GeoPNG._worker_config.ipc_telemetry_channel, complete_payload);
 			} catch (e) {}
 		}
 		

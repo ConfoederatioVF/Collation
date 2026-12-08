@@ -588,7 +588,7 @@
 				
 				for (let x = 0; x < matrix.length; x++)
 					if (i !== x)
-						local_sum += matrix[i][x]*(j < i ? next_solution[x] : solution[x]);
+						local_sum += matrix[i][x]*(x < i ? next_solution[x] : solution[x]);
 				
 				next_solution[i] = (matrix[i][matrix.length] - local_sum)/matrix[i][i];
 			}
@@ -818,8 +818,8 @@
 				min_value = Array.getMinimum(array[i], min_value);
 			} else {
 				if (typeof array[i] === "number")
-					if (min_value) {
-						min_value = Math.max(array[i], min_value);
+					if (min_value !== undefined) {
+						min_value = Math.min(array[i], min_value);
 					} else {
 						min_value = array[i];
 					}

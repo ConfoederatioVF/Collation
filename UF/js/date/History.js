@@ -36,6 +36,19 @@
  * @type {History}
  */
 global.History = class extends ve.Class {
+	static default_date_provider = null;
+
+	/**
+	 * Resolves the fallback date from {@link History.default_date_provider} or `global.main.date`.
+	 * @alias History._resolveDefaultDate
+	 *
+	 * @returns {number|Object|undefined}
+	 */
+	static _resolveDefaultDate () {
+		if (typeof History.default_date_provider === "function")
+			return History.default_date_provider();
+		return global.main?.date;
+	}
 	constructor (arg0_keyframes_obj, arg1_options) {
 		//Convert from parameters
 		super();
@@ -127,7 +140,7 @@ global.History = class extends ve.Class {
 	 */
 	addKeyframe (arg0_date, ...argn_arguments) {
 		//Convert from parameters
-		let date = (arg0_date !== undefined) ? Date.convertTimestampToDate(arg0_date) : main.date;
+		let date = (arg0_date !== undefined) ? Date.convertTimestampToDate(arg0_date) : History._resolveDefaultDate();
 		
 		//Declare local instance variables
 		let timestamp = Date.getTimestamp(date);
@@ -390,7 +403,7 @@ global.History = class extends ve.Class {
 			}
 			this.do_not_draw = false;
 		} else {
-			console.error(`naissance.History.fromJSON() requires arg0_json to have a .keyframes Array<Object>.`, json);
+			console.error(`History.fromJSON() requires arg0_json to have a .keyframes Array<Object>.`, json);
 		}
 	}
 	
@@ -501,7 +514,7 @@ global.History = class extends ve.Class {
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Initialise options
-		if (options.date === undefined) options.date = main.date;
+		if (options.date === undefined) options.date = History._resolveDefaultDate();
 		
 		//Declare local instance variables
 		let return_keyframes = {};
@@ -657,7 +670,7 @@ global.History = class extends ve.Class {
 	 */
 	removeKeyframe (arg0_date) {
 		//Convert from parameters
-		let date = (arg0_date !== undefined) ? Date.convertTimestampToDate(arg0_date) : main.date;
+		let date = (arg0_date !== undefined) ? Date.convertTimestampToDate(arg0_date) : History._resolveDefaultDate();
 		
 		//Declare local instance variables
 		let timestamp = Date.getTimestamp(date);

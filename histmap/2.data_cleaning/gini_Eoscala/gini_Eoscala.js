@@ -159,10 +159,12 @@ global.gini_Eoscala = class {
 		
 		for (let i = 0; i < target_years.length; i++) {
 			let local_year = target_years[i];
+			let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 			let source_path = `${src_dir}gini_OLS_${local_year}.png`;
 			let output_path = `${dest_dir}gini_OLS_normalised_${local_year}.png`;
 			
 			if (!fs.existsSync(source_path)) continue;
+			if (!overwrite && fs.existsSync(output_path)) continue;
 			
 			let raw_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
 			
@@ -320,10 +322,12 @@ global.gini_Eoscala = class {
 		
 		for (let i = 0; i < years.length; i++) {
 			let year = years[i];
+			let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 			let source_path = `${src_dir}gini_OLS_normalised_${year}.png`;
 			let output_path = `${dest_dir}gini_clamped_${year}.png`;
 			
 			if (!fs.existsSync(source_path)) continue;
+			if (!overwrite && fs.existsSync(output_path)) continue;
 			
 			if (year < this.options.gapminder_domain[0]) {
 				console.log(`Pre-modern year ${year} already bounded. Copying directly...`);

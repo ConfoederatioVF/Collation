@@ -18,7 +18,7 @@ This skill executes the **VISCOUNT-STEER v2.0** closed-loop historical toponymy 
 - **Reconciler & Config**: [config/reconciler_config.json5](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/config/reconciler_config.json5)
 - **FIFO Diff & Lease IPC Protocol**: [references/diff_protocol.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/diff_protocol.md)
 - **Visual & Red-Team Grading Rubric**: [references/steering_rubric_v2.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/steering_rubric_v2.md)
-- **Steering Architecture Report**: [references/steering_architecture_report.md](file:///C:/Users/htmlp/.gemini/antigravity/brain/283d1e77-db44-4128-9811-5d81bee74d4f/steering_architecture_report.md)
+- **Steering Architecture Report**: [references/steering_architecture_report.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/steering_architecture_report.md)
 
 ---
 
@@ -29,7 +29,7 @@ This skill executes the **VISCOUNT-STEER v2.0** closed-loop historical toponymy 
 3. **Pro-Only Strictly Blind Visual Auditors (`<= 6` panels/batch)**: Every `blind_visual_auditor` MUST run on `Model: "pro"`, with zero write tools, zero fix hints, and access limited exclusively to its assigned swarm round's `.png` images (never `.labels.json` or raw shards).
 4. **Anti-Skimming Recall (`>= 85%`) & Single-Use IDs**: Reject any visual receipt below `85%` normalised label coverage. Never reuse any `conversationId` recorded in `tests/alignment/auditor_history.jsonl`.
 5. **Adversarial Red-Team Gate**: Invoke a fresh, distinct `Model: "pro"` `adversarial_red_team_steerer` **only** after all visual batches in the current round return `approved: true` and `0` defects.
-6. **Workspace Hygiene**: Never edit `README.md`, never create `common/stadester/`, and never write temporary scripts or dumps into the `SVEA` or `Dataview` project roots (`SC-26` / `SC-27`). Keep swarm scratch artifacts strictly inside `tests/uud_audit/swarms/<swarm_id>/`.
+6. **Workspace Hygiene**: Never edit `README.md`, never create `common/stadester/` or `common/atlas_subadmin/`, and never write temporary scripts or dumps into the `SVEA` or `Dataview` project roots (`SC-26` / `SC-27`). Keep swarm scratch artifacts strictly inside `tests/uud_audit/swarms/<swarm_id>/`.
 7. **NO-BBOX-LAW (Bboxes Are Strictly Read-Only, Never Write-To)**: NEVER use rectangular `lat`/`lon` bounding boxes (`lat_min <= lat <= lat_max && lon_min <= lon <= lon_max`, `[west, east, south, north]`) for enculturation, filtering, selection, enrichment, backfill, thinning, decimation, population scaling, or spatiotemporal cutoffs in remediation scripts, reconcilers, or data pipelines. **Bboxes are strictly READ-ONLY (camera viewports for PNG screenshot exports and read-only diagnostic probes), NEVER WRITE-TO.** All spatial gap-filling, thinning, and chronological inheritance MUST operate country-wide / globally via ISO-3 / polygon membership and pure metric-isotropic radial kernels (`hav_km`), continuous annular density fields, or primary `city_metadata` / historical gazetteer attestations. Any discontinuity across coordinate seams (`34,5°E`/`35°E`/`41°E` Russia/`POLARIS`, Right-Bank Ukraine, `35,0°N`/`71,0°E` Kashmir, `18,5°N` Laos) is an immediate blocking failure.
 
 ---

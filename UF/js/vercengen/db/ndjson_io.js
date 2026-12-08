@@ -68,6 +68,7 @@ if (!global?.NDJSON) global.NDJSON = {};
     let bak_path = `${options.target_path}.bak`;
     let folder_path = options.folder_path;
     let has_written_entry = false;
+    let metadata_key = options.metadata_key || global.NDJSON?.config?.metadata_key || "metadata";
     let metadata_path = path.join(folder_path, "metadata.json");
     let pool_length = Math.max(1, options.pool_length || 1);
     let target_dir = path.dirname(options.target_path);
@@ -118,11 +119,11 @@ if (!global?.NDJSON) global.NDJSON = {};
     try {
       await appendBuf(open_brace_buf);
 
-      //1. Write map_settings metadata without trailing comma
+      //1. Write configured metadata block without trailing comma
       if (fs.existsSync(metadata_path)) {
         let meta_raw = (await fs.promises.readFile(metadata_path, "utf8")).trim();
         if (meta_raw.length > 0) {
-          await appendBuf(Buffer.from(`"map_settings":${meta_raw}`));
+          await appendBuf(Buffer.from(`"${metadata_key}":${meta_raw}`));
           has_written_entry = true;
         }
       }
@@ -309,6 +310,7 @@ if (!global?.NDJSON) global.NDJSON = {};
     let is_escaped = false;
     let key_chunks = [];
     let key_start = -1;
+    let metadata_key = options.metadata_key || global.NDJSON?.config?.metadata_key || "metadata";
     let pool_length = Math.max(1, options.pool_length || 1);
     let root_opened = false;
     let state = "SEEK_KEY";
@@ -336,7 +338,7 @@ if (!global?.NDJSON) global.NDJSON = {};
     let writeEntry = async function (arg0_key, arg1_val_str) {
       let key = arg0_key;
       let val_str = arg1_val_str;
-      if (key === "map_settings") {
+      if (key === metadata_key) {
         if (!metadata_ws.write(val_str))
           await new Promise((r) => metadata_ws.once("drain", r));
       } else {

@@ -128,7 +128,7 @@ ve.UndoRedo = class extends ve.Component {
 							}
 						})
 					}),
-					file_explorer: veFileExplorer(path.join(process.cwd(), "saves"), {
+					file_explorer: veFileExplorer(this.options.saves_folder || path.join(process.cwd(), "saves"), {
 						name: " ",
 						navigation_only: true,
 						

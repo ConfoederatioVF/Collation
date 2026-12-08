@@ -229,6 +229,16 @@ let win;
 {
   let ve = require("./UF/js/vercengen/engine/vercengen_electron");
   ve.initialiseIPC();
+  if (global.NDJSON && typeof NDJSON.configure === "function") {
+    NDJSON.configure({
+      cache_dir: "saves/.cache",
+      legacy_temp_dir: "saves/.temp",
+      metadata_key: "map_settings",
+      source_path_key: "naissance_file_path"
+    });
+  }
+  let proc = require("./core/process/workers/process_main.js");
+  if (proc && typeof proc.initialiseIPC === "function") proc.initialiseIPC(ipcMain);
   
   ipcMain.on("discord-update-presence", (_event, activity) => {
     Discord_setRPCActivity(activity);

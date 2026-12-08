@@ -25,7 +25,7 @@ import viscount_adm123_raster_builder as rbuilder  # noqa: E402
 
 NICETHI_HGIS_DIR = os.path.join(REPO_ROOT, "histmap", "1.data_raw", "population_regional", "NICETHI", "_shared", "subadmin_hgis")
 ENUM_JSON = os.path.join(NICETHI_HGIS_DIR, "enumerations", "nicethi_subadmin_enumerations.json")
-SHARD_JSONL = os.path.join(REPO_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin", "shards", "NICETHI.jsonl")
+SHARD_JSONL = os.path.join(REPO_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "shards", "NICETHI.jsonl")
 UID_AREA_CACHE = os.path.join(NICETHI_HGIS_DIR, "enumerations", "nicethi_uid_area_km2.json")
 ARF_EVIDENCE_JSON = os.path.join(REPO_ROOT, "histmap", "1.data_raw", "population_regional", "NICETHI", "_shared", "settlement_sources", "africa_research_files_extracted_evidence.json")
 MITCHELL_DIR = r"F:\Preserves\br-mitchell\output\json\africa_asia_oceania"

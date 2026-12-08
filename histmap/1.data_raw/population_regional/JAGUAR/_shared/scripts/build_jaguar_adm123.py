@@ -32,7 +32,7 @@ THIS_DIR = Path(__file__).resolve().parent
 JAGUAR_DIR = THIS_DIR.parent.parent
 SVEA_ROOT = JAGUAR_DIR.parent.parent.parent.parent
 SHARED_GLOBAL = JAGUAR_DIR.parent / "_shared"
-ATLAS_DIR = SVEA_ROOT / "histmap" / "2.data_cleaning" / "atlas_subadmin"
+ATLAS_DIR = SVEA_ROOT / "histmap" / "2.data_cleaning" / "subadmin_Atlas"
 
 for _p in (str(SHARED_GLOBAL), str(ATLAS_DIR)):
   if _p not in sys.path:
@@ -49,7 +49,7 @@ RASTERS_DIR = SUBADMIN_DIR / "rasters"
 QA_DIR = SUBADMIN_DIR / "qa_visuals"
 RAW_SS = JAGUAR_DIR / "_shared" / "settlement_sources" / "raw"
 PARSED_SS = JAGUAR_DIR / "_shared" / "settlement_sources" / "parsed"
-SHARD_PATH = SVEA_ROOT / "histmap" / "2.data_cleaning" / "atlas_subadmin" / "shards" / "JAGUAR.jsonl"
+SHARD_PATH = SVEA_ROOT / "histmap" / "2.data_cleaning" / "subadmin_Atlas" / "shards" / "JAGUAR.jsonl"
 
 ISLAND_TOKENS = (
   "island", "isla", "cay", "cayo", "roatan", "utila", "guanaja", "cozumel",

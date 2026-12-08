@@ -76,9 +76,9 @@
       }
     } catch (e) {}
 
-    if (GeoPNG.native && GeoPNG.native.isAvailable() && GeoPNG.native._fn && typeof GeoPNG.native._fn.svea_set_process_below_normal === "function") {
+    if (GeoPNG.native && GeoPNG.native.isAvailable() && GeoPNG.native._fn && typeof GeoPNG.native._fn.geopng_set_process_below_normal === "function") {
       try {
-        GeoPNG.native._fn.svea_set_process_below_normal();
+        GeoPNG.native._fn.geopng_set_process_below_normal();
         applied = true;
       } catch (e) {}
     }
@@ -257,6 +257,8 @@
     }
 
     if (fs_mod && path_mod) {
+      if (typeof overrides.config_path === "string" && overrides.config_path)
+        cfg_candidates.push(overrides.config_path);
       if (typeof process !== "undefined" && process.cwd)
         cfg_candidates.push(path_mod.join(process.cwd(), "common/defines/geopng_compute.json5"));
       if (typeof __dirname !== "undefined")
@@ -408,6 +410,7 @@
    * @namespace GeoPNG.gpu
    */
   let preserved_kernel_src = (GeoPNG.gpu && GeoPNG.gpu._opencl_kernel_source) ? GeoPNG.gpu._opencl_kernel_source : "";
+  let preserved_programs = (GeoPNG.gpu && GeoPNG.gpu._registered_programs) ? GeoPNG.gpu._registered_programs : {};
   GeoPNG.gpu = {
     _allocated_vram_bytes: 0,
     _buffer_pool: new Map(),
@@ -415,6 +418,7 @@
     _ctx: null,
     _device: null,
     _device_info: null,
+    _extra_programs: [],
     _init_attempted: false,
     _init_error: null,
     _kernels: {},
@@ -423,6 +427,7 @@
     _program: null,
     _queue: null,
     _ready: false,
+    _registered_programs: preserved_programs,
     _shutdown_hooks: []
   };
 
@@ -694,20 +699,13 @@
       }
 
       let kernel_names = [
-        "accumulate_positive_f32",
         "binary_op_be_rgba",
-        "clamp_cohort_be_rgba",
         "convert_f32_to_u32_be_rgba",
-        "reconcile_pass1_be_rgba",
-        "reconcile_pass2_be_rgba",
         "reduce_sum_be_rgba",
         "regional_scale_be_rgba",
         "regional_sum_be_rgba",
         "scale_be_f32",
-        "threshold_clamp_be_f32",
-        "velkscala_antiquity_blend",
-        "velkscala_harmonic_step",
-        "velkscala_seam_init"
+        "threshold_clamp_be_f32"
       ];
       let kernels = {};
       for (let i = 0; i < kernel_names.length; i++) {
@@ -731,6 +729,12 @@
       GeoPNG.gpu._ready = true;
       GeoPNG.gpu._init_error = null;
 
+      let extra_keys = Object.keys(GeoPNG.gpu._registered_programs || {});
+      for (let i = 0; i < extra_keys.length; i++) {
+        let spec = GeoPNG.gpu._registered_programs[extra_keys[i]];
+        if (spec) GeoPNG.gpu._compileRegisteredProgram(spec);
+      }
+
       console.log(`- [GeoPNG.gpu] Initialised ${selected_info.platform} :: ${selected_info.device} (${selected_info.compute_units} SMs, ${selected_info.vram_mb} MiB VRAM; cap=${GeoPNG.compute_limits.gpu.max_vram_mb} MiB, wave=${GeoPNG.compute_limits.gpu.max_dispatch_pixels} px, pacing=${GeoPNG.compute_limits.gpu.pacing_ms}ms)`);
 
       //Return statement
@@ -739,6 +743,83 @@
       GeoPNG.gpu._init_error = e.message || String(e);
       return false;
     }
+  };
+
+  /**
+   * Compiles a registered external OpenCL kernel program on the active device and attaches kernels to `GeoPNG.gpu._kernels`.
+   * @alias GeoPNG.gpu._compileRegisteredProgram
+   *
+   * @param {{ key: string, kernel_names: Array<string>, kernel_source: string }} arg0_spec
+   *
+   * @returns {boolean}
+   * @private
+   */
+  GeoPNG.gpu._compileRegisteredProgram = function (arg0_spec) {
+    //Convert from parameters
+    let spec = arg0_spec;
+
+    //Guard clauses
+    if (!spec || !spec.kernel_source || !GeoPNG.gpu._ready || !GeoPNG.gpu._cl || !GeoPNG.gpu._ctx || !GeoPNG.gpu._device)
+      return false;
+
+    //Declare local instance variables
+    let cl = GeoPNG.gpu._cl;
+    let err = [0];
+    let prog = cl.clCreateProgramWithSource(GeoPNG.gpu._ctx, 1, [spec.kernel_source], null, err);
+    if (!prog || err[0] !== 0) return false;
+
+    let brc = cl.clBuildProgram(prog, 1, [GeoPNG.gpu._device], "-cl-mad-enable", null, null);
+    if (brc !== 0) {
+      let log_buf = Buffer.alloc(16384);
+      let sz = [0];
+      cl.clGetProgramBuildInfo(prog, GeoPNG.gpu._device, 0x1183, 16384, log_buf, sz);
+      console.error(`- [GeoPNG.gpu] Program '${spec.key}' OpenCL build failed (${brc}): ${log_buf.toString("utf8", 0, sz[0])}`);
+      cl.clReleaseProgram(prog);
+      return false;
+    }
+
+    let names = Array.isArray(spec.kernel_names) ? spec.kernel_names : [];
+    for (let i = 0; i < names.length; i++) {
+      let k = cl.clCreateKernel(prog, names[i], err);
+      if (k && err[0] === 0) GeoPNG.gpu._kernels[names[i]] = k;
+    }
+    if (!Array.isArray(GeoPNG.gpu._extra_programs)) GeoPNG.gpu._extra_programs = [];
+    GeoPNG.gpu._extra_programs.push(prog);
+
+    //Return statement
+    return true;
+  };
+
+  /**
+   * Registers a domain-specific OpenCL kernel program for deferred or immediate compilation on `GeoPNG.gpu`.
+   * @alias GeoPNG.gpu.registerKernelProgram
+   *
+   * @param {string} arg0_program_key
+   * @param {string} arg1_kernel_source
+   * @param {Array<string>} arg2_kernel_names
+   *
+   * @returns {boolean}
+   */
+  GeoPNG.gpu.registerKernelProgram = function (arg0_program_key, arg1_kernel_source, arg2_kernel_names) {
+    //Convert from parameters
+    let key = String(arg0_program_key || "custom");
+    let kernel_names = Array.isArray(arg2_kernel_names) ? arg2_kernel_names.slice() : [];
+    let kernel_source = String(arg1_kernel_source || "");
+
+    //Guard clause
+    if (!kernel_source) return false;
+
+    //Declare local instance variables
+    let spec = { kernel_names: kernel_names, kernel_source: kernel_source, key: key };
+
+    if (!GeoPNG.gpu._registered_programs) GeoPNG.gpu._registered_programs = {};
+    GeoPNG.gpu._registered_programs[key] = spec;
+
+    if (GeoPNG.gpu._ready)
+      return GeoPNG.gpu._compileRegisteredProgram(spec);
+
+    //Return statement
+    return true;
   };
 
   /**
@@ -869,6 +950,12 @@
     }
     GeoPNG.gpu._kernels = {};
 
+    if (Array.isArray(GeoPNG.gpu._extra_programs)) {
+      for (let i = 0; i < GeoPNG.gpu._extra_programs.length; i++) {
+        try { cl.clReleaseProgram(GeoPNG.gpu._extra_programs[i]); } catch (e) {}
+      }
+      GeoPNG.gpu._extra_programs = [];
+    }
     if (GeoPNG.gpu._program) {
       try { cl.clReleaseProgram(GeoPNG.gpu._program); } catch (e) {}
       GeoPNG.gpu._program = null;
@@ -1032,7 +1119,7 @@
     GeoPNG.gpu._last_velk_static_key = null;
   };
 
-  if (typeof require !== "undefined" && !GeoPNG.gpu.reconcileDemographicsRGBA) {
+  if (typeof require !== "undefined" && !GeoPNG.gpu.binaryOpRGBA) {
     try { require("./png_gpu_pipelines.js"); } catch (e) {}
   }
 

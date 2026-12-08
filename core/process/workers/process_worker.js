@@ -5,7 +5,7 @@ let { parentPort, workerData } = require("node:worker_threads");
 
 //Import headless dependencies
 if (!global.turf)
-  global.turf = require(path.resolve(__dirname, "../../../UF/js/geospatiale/turf.min.js"));
+  global.turf = require(path.resolve(__dirname, "../../../UF/libraries/turf.min.js"));
 
 if (!global.Blacktraffic)
   require(path.resolve(__dirname, "../../../UF/js/blacktraffic/blacktraffic_basic.js"));

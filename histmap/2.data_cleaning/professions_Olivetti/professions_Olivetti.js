@@ -16,7 +16,7 @@ global.professions_Olivetti = class {
 		let max_year = -Infinity;
 		let min_year = Infinity;
 		
-		if (csv_array.length === 0) return { data: return_obj, earliest_year: 1890, latest_year: 2025 };
+		if (csv_array.length === 0) return { data: return_obj, earliest_year: 1890, latest_year: 2026 };
 		
 		// Map headers to isolate year columns numerically
 		let headers = Object.keys(csv_array[0]);
@@ -71,7 +71,7 @@ global.professions_Olivetti = class {
 		return {
 			data: return_obj,
 			earliest_year: (min_year === Infinity) ? 1890 : min_year,
-			latest_year: (max_year === -Infinity) ? 2025 : Math.min(max_year, 2025)
+			latest_year: (max_year === -Infinity) ? 2026 : Math.min(max_year, 2026)
 		};
 	}
 	
@@ -99,7 +99,7 @@ global.professions_Olivetti = class {
 				}
 			}
 		}
-		let max_empirical_year = Math.max(parsed_olivetti.latest_year, max_ilo_yr || 2025);
+		let max_empirical_year = Math.max(parsed_olivetti.latest_year, max_ilo_yr || 2026);
 		let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: parsed_olivetti.earliest_year, max: max_empirical_year }, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter(y => y >= parsed_olivetti.earliest_year && y <= max_empirical_year);
@@ -143,7 +143,7 @@ global.professions_Olivetti = class {
 		});
 		
 		let bins = ['agriculture', 'manufacturing', 'services', 'informal_labour'];
-		let working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60"];
+		let working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80"];
 		let primary_sexes = ["m", "f"];
 		
 		for (let y = 0; y < hyde_years.length; y++) {

@@ -189,6 +189,75 @@
     }
 
     /**
+     * Configures GeoPNG compute limits, worker bootstrap globals, and relocated task handlers.
+     * @alias NWM.configureGeoWorkers
+     *
+     * @param {Object} [arg0_options]
+     *  @param {string} [arg0_options.ipc_telemetry_channel]
+     *  @param {function} [arg0_options.on_progress]
+     *  @param {string} [arg0_options.root_dir]
+     */
+    static configureGeoWorkers (arg0_options) {
+      //Convert from parameters
+      let options = (arg0_options) ? arg0_options : {};
+
+      //Guard clause
+      if (typeof global.GeoPNG === "undefined") return;
+
+      //Declare local instance variables
+      let local_path = global.path || require("path");
+      let root_dir = options.root_dir || global.main_dir || ((typeof process !== "undefined" && process.cwd) ? process.cwd() : "");
+
+      //Function body
+      if (typeof GeoPNG.loadComputeLimits === "function") {
+        GeoPNG.loadComputeLimits({
+          config_path: local_path.join(root_dir, "common", "defines", "geopng_compute.json5")
+        });
+      }
+      if (typeof GeoPNG.configureWorkers === "function") {
+        GeoPNG.configureWorkers({
+          bootstrap_modules: [
+            "common/.config_backend.js",
+            "histmap/2.data_cleaning/metadata_HYDE/metadata_HYDE.js",
+            "histmap/2.data_cleaning/landuse_HYDE/landuse_HYDE.js",
+            "histmap/2.data_cleaning/population_Global/population_Global.js",
+            "histmap/2.data_cleaning/population_Stadester/config/stadester_config.js",
+            "histmap/2.data_cleaning/population_Stadester/StadesterPartitionIO.js",
+            "histmap/2.data_cleaning/population_Stadester/ViscountGazetteerLoader.js",
+            "histmap/2.data_cleaning/population_Stadester/stadester_density.js",
+            "histmap/2.data_cleaning/population_Stadester/stadester_rasters.js",
+            "histmap/2.data_cleaning/population_Stadester/stadester_rasters_reconcile.js",
+            "histmap/2.data_cleaning/population_Stadester/stadester_uud.js",
+            "histmap/2.data_cleaning/population_Stadester/stadester_uud_fixes.js",
+            "histmap/2.data_cleaning/population_Stadester/stadester_ghs_pop.js",
+            "histmap/2.data_cleaning/admin_modern/admin_modern.js",
+            "histmap/2.data_cleaning/professions_Bairoch/professions_Bairoch.js",
+            "histmap/3.data_transform/professions/professions.js"
+          ],
+          globals: {
+            h1: local_path.join(root_dir, "histmap/1.data_raw/"),
+            h2: local_path.join(root_dir, "histmap/2.data_cleaning/"),
+            h3: local_path.join(root_dir, "histmap/3.data_transform/"),
+            h4: local_path.join(root_dir, "histmap/4.data_exports/"),
+            h5: local_path.join(root_dir, "histmap/5.data_visualisation/")
+          },
+          ipc_telemetry_channel: options.ipc_telemetry_channel,
+          on_progress: options.on_progress,
+          root_dir: root_dir,
+          task_modules: [
+            "histmap/2.data_cleaning/population_Stadester/tasks_stadester.js",
+            "histmap/3.data_transform/age_sex/age_sex_graduation.js",
+            "histmap/3.data_transform/age_sex/tasks_age_sex_smoothing.js",
+            "histmap/3.data_transform/age_sex/tasks_age_sex_hmd.js",
+            "histmap/3.data_transform/age_sex_counterfactuals/age_sex_GAM/age_sex_GAM_predictor.js",
+            "histmap/3.data_transform/professions/tasks_professions.js",
+            "histmap/3.data_transform/wealth_income/tasks_wealth_income_WID.js"
+          ]
+        });
+      }
+    }
+
+    /**
      * Loads all required pipeline dependency classes if not already present in the global scope.
      * @alias NWM.loadDependencies
      * 
@@ -200,6 +269,7 @@
       
       //Declare local instance variables
       this.loadDefines();
+      this.configureGeoWorkers(options);
       let dep_keys;
       let dep_map = {
         admin_modern: (global.h2) ? path.join(h2, "admin_modern", "admin_modern.js") : "",
@@ -219,7 +289,7 @@
         GDP_PPP: (global.h3) ? path.join(h3, "GDP_PPP", "GDP_PPP.js") : "",
         GDP_nominal_OLS: (global.h2) ? path.join(h2, "GDP_nominal_OLS", "GDP_nominal_OLS.js") : "",
         GDP_nominal: (global.h2) ? path.join(h2, "GDP_nominal", "GDP_nominal.js") : "",
-        Eoscala_GDP: (global.h3) ? path.join(h3, "Eoscala_GDP", "Eoscala_GDP.js") : "",
+        GDP_Eoscala: (global.h3) ? path.join(h3, "GDP_Eoscala", "GDP_Eoscala.js") : "",
         GDP_PPP_pc: (global.h3) ? path.join(h3, "GDP_PPP_pc", "GDP_PPP_pc.js") : "",
         GDP_pc: (global.h3) ? path.join(h3, "GDP_pc", "GDP_pc.js") : "",
         population_Stadester_transform: (global.h3) ? path.join(h3, "population_Stadester.transform", "population_Stadester_transform.js") : "",
@@ -446,7 +516,7 @@
     }
     
     /**
-     * Step D: Downscales historical GDP and per capita GDP (PPP and Nominal) in parallel via unified Eoscala_GDP,
+     * Step D: Downscales historical GDP and per capita GDP (PPP and Nominal) in parallel via unified GDP_Eoscala,
      * simultaneously producing both national-scaled total GDP and per-capita GDP rasters.
      * @alias NWM.D_processGDPPerCapita
      * 

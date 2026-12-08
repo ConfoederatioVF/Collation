@@ -33,12 +33,12 @@ CENSUS_DIR = os.path.join(SHARED_DIR, "_census_cache")
 GIS_DIR = os.path.join(SHARED_DIR, "_gis_cache")
 RAW_DIR = os.path.join(SCRIPT_DIR, "raw_sources")
 RASTERS_DIR = os.path.join(SCRIPT_DIR, "rasters")
-SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin", "shards", "JADE.jsonl")
+SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "shards", "JADE.jsonl")
 DOMAIN_MASK_PNG = os.path.join(SHARED_DIR, "sites_east_asia", "config", "jade_domain_mask.png")
 
 sys.path.insert(0, os.path.abspath(os.path.join(JADE_DIR, "..", "_shared")))
 sys.path.insert(0, SCRIPT_DIR)
-sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin"))
+sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas"))
 
 import uf_time
 if not hasattr(uf_time, "DAY_MINUTES"):

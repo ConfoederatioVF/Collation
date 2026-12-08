@@ -21,6 +21,8 @@
 	 *  @param {number} [arg0_options.width=4320]
 	 *  
 	 *  @param {number} [arg0_options.radius=64] - The default brush radius/tolerance.
+	 *  @param {number} [arg0_options.weight_max=5000] - Upper density weight bound for full unblurred fidelity.
+	 *  @param {number} [arg0_options.weight_min=5] - Lower density weight bound below which blur dominates.
 	 */
 	GeoPNG.dasymetricBlur = function (arg0_options) {
 		//Convert from parameters
@@ -132,9 +134,11 @@
 		
 		// 3. Apply the Smart Brush (Interpolate Alpha via Distance & Population)
 		let output_data = new Float32Array(N);
+		let weight_max = Math.returnSafeNumber(options.weight_max, 5000);
+		let weight_min = Math.returnSafeNumber(options.weight_min, 5);
 		
-		let log_min = Math.log10(5);
-		let log_max = Math.log10(5000);
+		let log_min = Math.log10(Math.max(1e-9, weight_min));
+		let log_max = Math.log10(Math.max(weight_min + 1e-9, weight_max));
 		
 		for (let i = 0; i < N; i++) {
 			if (target_data[i] === 0) {

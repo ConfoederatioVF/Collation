@@ -17,7 +17,7 @@ Properties to change: `.id`, `.state_id`; the key of the GeometryPolygon is the 
 
 ## Step 2. Regenerate IDs.
 
-1. Write a NodeJS script in /temp_jobs/ to regenerate the IDs for `saves/atlas_defacto.naissance` and associated filepaths as specified.
+1. Write a NodeJS script in `/tests/atlas_defacto_jobs/` to regenerate the IDs for `saves/atlas_defacto.naissance` and associated filepaths as specified, and delete `/tests/atlas_defacto_jobs/` once Step 3 completes and verifies.
 2. Execute the NodeJS script.
 3. Ensure that capital cities are correctly packed in Dataview.
 

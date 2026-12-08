@@ -35,7 +35,7 @@
 
       //Declare local instance variables
       var all_object_keys = Object.keys(object);
-      var lowercase_input = lowercase_input;
+      var lowercase_input = String(input || "").toLowerCase();
       var processed_object = {};
 
       //Guard clause for object
@@ -57,8 +57,8 @@
 
               if (!local_score) {
                 processed_object[all_object_keys[i]] = {
-                  id: "${all_object_keys[i]}",
-                  value: ${local_relevancy}
+                  id: all_object_keys[i],
+                  value: local_relevancy
                 };
               } else {
                 local_score.value = local_score.value ${(options.priority_compounding === "multiplicative") ? `*` : `+`} local_relevancy;
@@ -79,8 +79,8 @@
 
                   if (!local_score) {
                     processed_object[all_object_keys[i]] = {
-                      id: "${all_object_keys[i]}",
-                      value: ${local_relevancy}
+                      id: all_object_keys[i],
+                      value: local_relevancy
                     };
                   } else {
                     local_score.value = local_score.value ${(options.priority_compounding === "multiplicative") ? `*` : `+`} local_relevancy;
@@ -94,7 +94,7 @@
 		
 		//Sort object
 		function_expression.push(`
-      processed_object = sortObject(processed_object);
+      processed_object = (typeof Object.sort === "function") ? Object.sort(processed_object) : processed_object;
 
       //Return statement
       return processed_object;
@@ -141,10 +141,11 @@
       //Convert from parameters
       var object = arg0_object;
       var input = arg1_input;
+      var options = (arg2_options) ? arg2_options : {};
 
       //Declare local instance variables
       var all_object_keys = Object.keys(object);
-      var lowercase_input = lowercase_input;
+      var lowercase_input = String(input || "").toLowerCase();
       var variable_exists = [false, undefined]; //[<variable_exists>, <variable_value>];
 
       //Object/key guard clause

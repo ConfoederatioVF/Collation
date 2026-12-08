@@ -2,7 +2,7 @@
 
 Scans every `(region, adm_level, year)` snapshot across all 14 Viscount macroregions,
 joins units in `subadmin_adm<L>_meta_<year>.json` to vector timelines in
-`histmap/2.data_cleaning/atlas_subadmin/shards/<REGION>.jsonl`, resolves pairwise
+`histmap/2.data_cleaning/subadmin_Atlas/shards/<REGION>.jsonl`, resolves pairwise
 overlaps deterministically via Shapely `STRtree`:
   - Nested independent-city enclaves (>= 80% containment): carved out of enclosing outer unit
   - Boundary slivers / cross-source overlaps (< 80% containment): deterministic tie-break by
@@ -29,7 +29,7 @@ from shapely.validation import make_valid
 
 SHARED_DIR = os.path.dirname(os.path.abspath(__file__))
 SVEA_ROOT = os.path.abspath(os.path.join(SHARED_DIR, "..", "..", "..", ".."))
-ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 SHARDS_DIR = os.path.join(ATLAS_DIR, "shards")
 if ATLAS_DIR not in sys.path:
   sys.path.insert(0, ATLAS_DIR)

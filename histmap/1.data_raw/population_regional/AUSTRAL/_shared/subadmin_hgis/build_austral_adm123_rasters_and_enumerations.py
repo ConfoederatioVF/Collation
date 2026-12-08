@@ -26,7 +26,7 @@ SHARED_DIR = os.path.join(AUSTRAL_DIR, "_shared")
 SET_DIR = os.path.join(SHARED_DIR, "settlement_sources")
 REGIONAL_SHARED = os.path.abspath(os.path.join(AUSTRAL_DIR, "..", "_shared"))
 SVEA_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", "..", "..", "..", ".."))
-ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 SHARD_PATH = os.path.join(ATLAS_DIR, "shards", "AUSTRAL.jsonl")
 
 DOMAIN_MASK_PNG = os.path.join(SHARED_DIR, "sites_austral_oceania", "config", "austral_domain_mask.png")

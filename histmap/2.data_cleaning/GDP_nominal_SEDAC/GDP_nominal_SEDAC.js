@@ -10,16 +10,18 @@ global.GDP_nominal_SEDAC = class {
 		//Declare local instance variables
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years;
-		if (years.length === 0) {
-			console.log("[GDP_nominal_SEDAC] Step A: No overlapping years in [1990, 2022]; skipping.");
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let target_years = years.filter((y) => overwrite || !fs.existsSync(`${this.bf}GDP_${y}.png`));
+		if (target_years.length === 0) {
+			console.log("[GDP_nominal_SEDAC] Step A: No overlapping/pending years in [1990, 2022]; skipping.");
 			return;
 		}
 		let all_ppp_files = await File.getAllFiles(GDP_PPP_SEDAC.bf);
-		let allowed_years_set = new Set(years);
-		let gdp_obj = GDP_nominal.getGDPObject({ years: years });
+		let allowed_years_set = new Set(target_years);
+		let gdp_obj = GDP_nominal.getGDPObject({ years: target_years });
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
-		let world_gdp_obj = GDP_nominal.getWorldGDPObject({ years: years });
+		let world_gdp_obj = GDP_nominal.getWorldGDPObject({ years: target_years });
 		
 		//Copy matching SEDAC PPP files into this.bf
 		for (let i = 0; i < all_ppp_files.length; i++)
@@ -34,9 +36,9 @@ global.GDP_nominal_SEDAC = class {
 				await Blacktraffic.yield();
 			}
 		
-		//Iterate over all_files; normalise them to world_gdp_obj
-		for (let i = 0; i < years.length; i++) {
-			let local_file_path = `${this.bf}GDP_${years[i]}.png`;
+		//Iterate over target_years; normalise them to world_gdp_obj
+		for (let i = 0; i < target_years.length; i++) {
+			let local_file_path = `${this.bf}GDP_${target_years[i]}.png`;
 			if (!fs.existsSync(local_file_path)) continue;
 			let local_input_png = GeoPNG.loadNumberRasterImage(local_file_path, {
 				format: "float32"
@@ -44,7 +46,7 @@ global.GDP_nominal_SEDAC = class {
 			let local_input_sum = GeoPNG.getImageSum(local_file_path, {
 				format: "float32"
 			});
-			let local_target = world_gdp_obj[years[i]];
+			let local_target = world_gdp_obj[target_years[i]];
 			let local_scalar = (local_input_sum > 0 && local_target) ? local_target / local_input_sum : 1;
 			
 			GeoPNG.saveNumberRasterImage({
@@ -54,15 +56,15 @@ global.GDP_nominal_SEDAC = class {
 				height: 2160,
 				function: (local_index) => local_input_png.data[local_index] * local_scalar
 			});
-			console.log(`- ${years[i]} - Input GDP: ${String.formatNumber(local_input_sum)}, Target GDP: ${String.formatNumber(local_target)} - Scalar: ${local_scalar}`);
+			console.log(`- ${target_years[i]} - Input GDP: ${String.formatNumber(local_input_sum)}, Target GDP: ${String.formatNumber(local_target)} - Scalar: ${local_scalar}`);
 			await Blacktraffic.yield();
 		}
 		
-		//Iterate over all years
-		for (let i = 0; i < years.length; i++) {
+		//Iterate over target_years
+		for (let i = 0; i < target_years.length; i++) {
 			let local_gdp_scalars = {};
 			let local_gdp_sums = {};
-			let local_file_path = `${this.bf}GDP_${years[i]}.png`;
+			let local_file_path = `${this.bf}GDP_${target_years[i]}.png`;
 			if (!fs.existsSync(local_file_path)) continue;
 			let local_raster = GeoPNG.loadNumberRasterImage(local_file_path, {
 				format: "float32"
@@ -86,7 +88,7 @@ global.GDP_nominal_SEDAC = class {
 				}
 			});
 			Object.iterate(local_gdp_sums, (local_key, local_value) => {
-				let local_actual_gdp = gdp_obj[local_key]?.[years[i]];
+				let local_actual_gdp = gdp_obj[local_key]?.[target_years[i]];
 				local_gdp_scalars[local_key] = (local_actual_gdp && local_value > 0) ? local_actual_gdp / local_value : 1;
 			});
 			
@@ -108,7 +110,7 @@ global.GDP_nominal_SEDAC = class {
 					
 					if (local_geocodes)
 						for (let x = 0; x < local_geocodes.length; x++) {
-							let local_gdp = gdp_obj[local_geocodes[x]]?.[years[i]];
+							let local_gdp = gdp_obj[local_geocodes[x]]?.[target_years[i]];
 							let local_scalar = local_gdp_scalars[local_geocodes[x]];
 							if (local_gdp && isFinite(local_scalar)) return local_value * local_scalar;
 						}
@@ -156,11 +158,12 @@ global.GDP_nominal_SEDAC = class {
 	static async B_trainGDPModels (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let years = ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years)
-			.filter((y) => fs.existsSync(`${this.bf}/GDP_${y}.png`));
+			.filter((y) => fs.existsSync(`${this.bf}/GDP_${y}.png`) && (overwrite || !fs.existsSync(`${this.intermediate_ols_folder}/OLS_GDP_${y}.json`)));
 		if (years.length === 0) {
-			console.log("[GDP_nominal_SEDAC] Step B: No overlapping SEDAC rasters available for OLS training; skipping.");
+			console.log("[GDP_nominal_SEDAC] Step B: No overlapping/pending SEDAC rasters for OLS training; skipping.");
 			return [];
 		}
 		
@@ -194,9 +197,13 @@ global.GDP_nominal_SEDAC = class {
 		});
 	}
 	
-	static async C_geomeanGDPModel (arg0_prefix) {
+	static async C_geomeanGDPModel (arg0_prefix, arg1_options) {
 		//Convert from parameters
 		let prefix = (arg0_prefix) ? arg0_prefix : "OLS_GDP_";
+		let options = (arg1_options) ? arg1_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let geomean_path = `${this.intermediate_ols_folder}/geomean_${prefix.replace(/_$/, "")}.json`;
+		if (!overwrite && fs.existsSync(geomean_path)) return JSON.parse(fs.readFileSync(geomean_path, "utf8"));
 		
 		//Return statement
 		return Statistics.geomeanOLSModels(this.intermediate_ols_folder, prefix, {
@@ -242,7 +249,7 @@ global.GDP_nominal_SEDAC = class {
 		
 		//3. Compute geomean
 		if (!options.exclude.includes("C") && !skip_training) try {
-			await this.C_geomeanGDPModel("OLS_GDP_");
+			await this.C_geomeanGDPModel("OLS_GDP_", options);
 		} catch (e) { console.error(e); }
 		
 		//4. Bidirectionally adjust weights

@@ -3,7 +3,7 @@ if (!proc.actions) proc.actions = {};
 
 //Initialise batch feature action functions
 {
-  let turf = (global.turf) ? global.turf : (typeof require !== "undefined" ? require("../../../UF/js/geospatiale/turf.min.js") : null);
+  let turf = (global.turf) ? global.turf : (typeof require !== "undefined" ? require("../../../UF/libraries/turf.min.js") : null);
 
   /**
    * Cleans duplicate keyframes and redundant consecutive values.

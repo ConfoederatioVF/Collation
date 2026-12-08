@@ -345,7 +345,7 @@ def get_ussr_europe_mask(arg0_yr):
     return _USSR_EURO_CACHE[yr_k]
   import sys as _sys
   from PIL import ImageDraw as _Draw
-  _sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin"))
+  _sys.path.insert(0, os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas"))
   import uf_time as _ut
   from A_build_defacto_index import DefactoIndex as _DI
   from shapely.geometry import box as _box

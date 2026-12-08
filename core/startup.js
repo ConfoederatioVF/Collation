@@ -106,6 +106,13 @@ global.l4p = "./livemap/4.view/politics/";
 		{
 			if (!fs.existsSync("./saves/")) fs.mkdirSync("./saves/");
 			loadSettings();
+			if (global.Geospatiale) Geospatiale.default_user_agent = "Naissance HGIS";
+			if (global.History) History.default_date_provider = () => global.main?.date;
+			if (global.NWM && typeof NWM.configureGeoWorkers === "function") {
+				NWM.configureGeoWorkers({ ipc_telemetry_channel: "training:telemetry" });
+			} else if (global.GeoPNG && typeof GeoPNG.loadComputeLimits === "function") {
+				GeoPNG.loadComputeLimits({ config_path: path.join(process.cwd(), "common/defines/geopng_compute.json5") });
+			}
 		}
 		
 		//Initialise global.scene
@@ -206,6 +213,18 @@ global.l4p = "./livemap/4.view/politics/";
 			for (let i = 0; i < mousedown_dictionary.length; i++)
 				delete HTML[mousedown_dictionary[i]];
 		});
+
+		//Ctrl key disables map scroll-wheel zoom while held
+		document.addEventListener("keydown", (e) => {
+			if (e.keyCode === 17 && global.map?.scrollWheelZoom) {
+				try { global.map.scrollWheelZoom.disable(); } catch (err) { console.error(err); }
+			}
+		});
+		document.addEventListener("keyup", (e) => {
+			if (e.keyCode === 17 && global.map?.scrollWheelZoom) {
+				try { global.map.scrollWheelZoom.enable(); } catch (err) { console.error(err); }
+			}
+		});
 		
 		//2. Set aliases
 		main.brush = main.user.brush;
@@ -262,6 +281,8 @@ global.l4p = "./livemap/4.view/politics/";
 {
 	global.is_naissance = true;
 	ve.start({
+		ignored_directories: ["node_modules", "saves", "temp_jobs", "data_raw", "uud", "backups", "archives"],
+		ignored_directory_substrings: ["_rasters", "rasters_"],
 		//Accepts wildcards (*), exclusionary patterns (!), and folders/file paths
 		load_files: [
 			"common",
@@ -274,7 +295,7 @@ global.l4p = "./livemap/4.view/politics/";
 			"!core/ui/rightbar/ui_wiki.css",
 			"histmap",
 			"!histmap/1.data_raw",
-			"!histmap/2.data_cleaning/atlas_subadmin/F_verify_naissance_node.js",
+			"!histmap/2.data_cleaning/subadmin_Atlas/F_verify_naissance_node.js",
 			"!histmap/3.data_transform/age_sex_counterfactuals/archives",
 			"!histmap/**/_rasters",
 			"!histmap/**/stadester_*_rasters",

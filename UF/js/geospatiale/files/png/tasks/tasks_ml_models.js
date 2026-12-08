@@ -254,18 +254,27 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
     }
 
     let mask_uninhabited = (opt.mask_uninhabited !== undefined) ? opt.mask_uninhabited : true;
-    let popc_idx = key_to_valid_idx["popc_"];
-    let popc_arr = (popc_idx !== undefined) ? feature_arrays[popc_idx] : null;
-    let popd_idx = key_to_valid_idx["popd_"];
-    let popd_arr = (popd_idx !== undefined) ? feature_arrays[popd_idx] : null;
+    let mask_keys = (Array.isArray(opt.mask_keys) && opt.mask_keys.length > 0) ? opt.mask_keys : ["popd_", "popc_"];
+    let mask_threshold = (opt.mask_threshold !== undefined) ? Number(opt.mask_threshold) : 0;
+    let mask_arrays = mask_keys.map((k) => {
+      let m_idx = key_to_valid_idx[k];
+      return (m_idx !== undefined) ? feature_arrays[m_idx] : null;
+    });
 
     let p_vals = new Float64Array(num_cats);
     let x_buf = new Float64Array(100);
 
     for (let i = 0; i < data_len; i++) {
       if (mask_uninhabited) {
-        let pop = (popd_arr ? popd_arr[i] : 0) || (popc_arr ? popc_arr[i] : 0);
-        if (isNaN(pop) || pop <= 0) {
+        let mask_val = 0;
+        for (let mk = 0; mk < mask_arrays.length; mk++) {
+          let arr = mask_arrays[mk];
+          if (arr && arr[i]) {
+            mask_val = arr[i];
+            break;
+          }
+        }
+        if (isNaN(mask_val) || mask_val <= mask_threshold) {
           for (let j = 0; j < num_cats; j++) output_arrays[keys[j]][i] = 0;
           continue;
         }
@@ -759,7 +768,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
       return null;
     }
 
-    let max_samples = 5000;
+    let max_samples = Math.max(1, Math.returnSafeNumber(opt.max_samples, 5000));
     if (X.length > max_samples) {
       let sampled_X = [];
       let sampled_Y = [];
@@ -774,13 +783,14 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
       Y = sampled_Y;
     }
 
+    let rf_options = Object.assign({ max_depth: 8, min_samples_split: 5, n_trees: 15 }, opt.rf_options || {});
     let model = await Statistics.trainSuperlearner(model_path, {
       keys: valid_keys,
       X: X,
       Y: Y
     }, {
       linear_options: { fit_intercept: true, lambda: Math.returnSafeNumber(opt.lambda, 1e-4) },
-      rf_options: { max_depth: 8, min_samples_split: 5, n_trees: 15 }
+      rf_options: rf_options
     });
 
     //Return statement

@@ -1,6 +1,12 @@
 //Initialise functions
 {
   if (!global.population_Velkscala) global.population_Velkscala = {};
+  if (typeof require !== "undefined" && !global.population_Velkscala_accel) {
+    try {
+      let accel_path = require("path").join(__dirname, "velkscala_gpu_pipelines.js");
+      if (require("fs").existsSync(accel_path)) require(accel_path);
+    } catch (e) {}
+  }
 
   /**
    * Main class interface for the Velkscala Demographic Compositing pipeline.
@@ -337,7 +343,7 @@
       let ext_diff_b = new Float32Array(total_px);
       let max_cached_anchors = (typeof GeoPNG !== "undefined" && GeoPNG.compute_limits && GeoPNG.compute_limits.ram && GeoPNG.compute_limits.ram.max_cached_rasters) ?
         Math.max(2, Number(GeoPNG.compute_limits.ram.max_cached_rasters)) : 8;
-      let use_accel = (options.use_gpu !== false && typeof GeoPNG !== "undefined" && GeoPNG.gpu && ((GeoPNG.native && GeoPNG.native.isAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
+      let use_accel = (options.use_gpu !== false && typeof GeoPNG !== "undefined" && GeoPNG.gpu && typeof population_Velkscala_accel !== "undefined" && ((typeof population_Velkscala_accel.isNativeAvailable === "function" && population_Velkscala_accel.isNativeAvailable()) || GeoPNG.gpu.isAvailable()) && typeof GeoPNG.loadRawRGBAAsync === "function");
 
       if (use_accel) {
         if (typeof GeoPNG.applyBackgroundProcessPriority === "function")
@@ -443,7 +449,8 @@
             if (h_la_cache_acc.size > 6) h_la_cache_acc.clear();
 
             let frac = (a1 !== a0) ? (yr - a0)/Math.max(1, a1 - a0) : 0;
-            let gpu_res = await GeoPNG.gpu.velkscalaAntiquityOverlayRGBA({
+            let gpu_res = (typeof population_Velkscala_accel !== "undefined" && typeof population_Velkscala_accel.velkscalaAntiquityOverlayRGBA === "function") ?
+              await population_Velkscala_accel.velkscalaAntiquityOverlayRGBA({
               bfs_dist: bfs_dist,
               frac: frac,
               grid_a_rgba: ga_rgba,
@@ -460,7 +467,7 @@
               urbc_rgba: (urbc_raw && urbc_raw.data) ? urbc_raw.data : zero_rgba,
               viscount_pixels: viscount_pixels_u32,
               width: width
-            });
+            }) : null;
 
             if (gpu_res) {
               if (global.population_Stadester_rasters && typeof global.population_Stadester_rasters.reconcileAntiquityViscountSettlements === "function") {

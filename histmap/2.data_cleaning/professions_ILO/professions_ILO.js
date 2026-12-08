@@ -129,7 +129,7 @@ global.professions_ILO = class {
 			data: shares_obj,
 			unique_professions: Array.from(unique_professions),
 			earliest_year: (min_year === Infinity) ? 1990 : min_year,
-			latest_year: (max_year === -Infinity) ? 2025 : max_year
+			latest_year: (max_year === -Infinity) ? 2026 : max_year
 		};
 	}
 	
@@ -170,7 +170,7 @@ global.professions_ILO = class {
 			});
 		});
 		
-		let working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60"];
+		let working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80"];
 		let sexes = ["m", "f", "t"];
 		
 		for (let y = 0; y < hyde_years.length; y++) {

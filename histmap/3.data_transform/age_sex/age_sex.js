@@ -1,3 +1,15 @@
+if (typeof require !== "undefined") {
+	try {
+		let path_mod = require("path");
+		if (!global.Statistics || !Statistics.coupleAgeSexCohorts)
+			require(path_mod.join(__dirname, "age_sex_graduation.js"));
+		if (!global.GeoPNG || !GeoPNG.tasks || !GeoPNG.tasks.clamp_cohorts_unified)
+			require(path_mod.join(__dirname, "tasks_age_sex_smoothing.js"));
+		if (!global.GeoPNG || !GeoPNG.tasks || !GeoPNG.tasks.composite_cohorts_hmd)
+			require(path_mod.join(__dirname, "tasks_age_sex_hmd.js"));
+	} catch (e) {}
+}
+
 global.age_sex = class {
 	static cf = `${h3}/age_sex/`;
 	static hf = () => `${landuse_HYDE.bf}/rasters/`;
@@ -703,18 +715,16 @@ global.age_sex = class {
 						}
 					}
 					
-					//2. WorldPop actuals take precedence for 2015+ (2026+ uses exact if present, else falls back to valid 2025)
+					//2. WorldPop actuals take precedence for 2015+ only when exact non-fallback raster exists for the year
 					if (year >= 2015) {
 						let wp_resolved = (typeof age_sex_WorldPop !== "undefined" && typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") ?
 							age_sex_WorldPop.resolveWorldPopRasterPath(cohort, year) : null;
-						if (wp_resolved) {
+						if (wp_resolved && !wp_resolved.is_fallback) {
 							src_path = wp_resolved.path;
-						} else if (year <= 2023) {
-							//Fallback to UNWPP if within UNWPP empirical domain [1950..2023]
-							if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
-								let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
-								if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
-							}
+						} else if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
+							//Fallback to UNWPP clamped raster when present for the exact year (avoids copying 2025 WorldPop unscaled into 2026)
+							let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
+							if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
 						}
 					}
 					

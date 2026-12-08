@@ -61,10 +61,20 @@ try { global.mathjs = require("mathjs"); } catch (e) {}
 try { global.ml_matrix = require("ml-matrix"); } catch (e) {}
 try { global.cubic_spline = require("cubic-spline"); } catch (e) {}
 
+//Parse worker_config passed via workerData or GEOPNG_WORKER_CONFIG
+let worker_config = (workerData && workerData.worker_config) ? workerData.worker_config : {};
+if ((!workerData || !workerData.worker_config) && process.env.GEOPNG_WORKER_CONFIG) {
+  try {
+    worker_config = JSON.parse(process.env.GEOPNG_WORKER_CONFIG);
+  } catch (e) {}
+}
+
 //Load core UF dependencies
-let root_dir = (workerData && workerData.root_dir) ?
-  workerData.root_dir :
-  (fs.existsSync(path.join(process.cwd(), "package.json")) ? process.cwd() : path.resolve(__dirname, "../../../../../"));
+let root_dir = (worker_config && worker_config.root_dir) ?
+  worker_config.root_dir :
+  ((workerData && workerData.root_dir) ?
+    workerData.root_dir :
+    (fs.existsSync(path.join(process.cwd(), "package.json")) ? process.cwd() : path.resolve(__dirname, "../../../../../")));
 
 let loadDirectory = function (rel_dir) {
   let full_dir = path.join(root_dir, rel_dir);
@@ -99,43 +109,33 @@ if (global.GeoPNG && typeof global.GeoPNG.applyBackgroundProcessPriority === "fu
 if (global.GeoPNG && global.GeoPNG.compute_limits && global.GeoPNG.compute_limits.gpu)
   global.GeoPNG.compute_limits.gpu.enabled = false;
 
-//Define Histmap paths on global for stage modules
-global.h1 = path.join(root_dir, "histmap/1.data_raw/");
-global.h2 = path.join(root_dir, "histmap/2.data_cleaning/");
-global.h3 = path.join(root_dir, "histmap/3.data_transform/");
-global.h4 = path.join(root_dir, "histmap/4.data_exports/");
-global.h5 = path.join(root_dir, "histmap/5.data_visualisation/");
+//Inject configured host globals
+if (worker_config && worker_config.globals && typeof worker_config.globals === "object") {
+  let global_keys = Object.keys(worker_config.globals);
+  for (let i = 0; i < global_keys.length; i++) {
+    let key = global_keys[i];
+    global[key] = worker_config.globals[key];
+  }
+}
 
-let safeRequire = function (rel_path) {
-  let full_path = path.join(root_dir, rel_path);
+let safeRequire = function (mod_path) {
+  let full_path = path.isAbsolute(mod_path) ? mod_path : path.join(root_dir, mod_path);
   if (fs.existsSync(full_path)) {
     try {
       require(full_path);
     } catch (err) {
-      console.error(`[GeoWorker ${worker_id}] Failed to require ${rel_path}:`, err);
+      console.error(`[GeoWorker ${worker_id}] Failed to require ${mod_path}:`, err);
     }
   }
 };
 
-//Load common histmap pipeline modules
-safeRequire("common/.config_backend.js");
-safeRequire("histmap/2.data_cleaning/metadata_HYDE/metadata_HYDE.js");
-safeRequire("histmap/2.data_cleaning/landuse_HYDE/landuse_HYDE.js");
-safeRequire("histmap/2.data_cleaning/population_Global/population_Global.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/config/stadester_config.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/StadesterPartitionIO.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/ViscountGazetteerLoader.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/stadester_density.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/stadester_rasters.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/stadester_rasters_reconcile.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/stadester_uud.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/stadester_uud_fixes.js");
-safeRequire("histmap/2.data_cleaning/population_Stadester/stadester_ghs_pop.js");
-safeRequire("histmap/2.data_cleaning/admin_modern/admin_modern.js");
-safeRequire("histmap/2.data_cleaning/professions_Bairoch/professions_Bairoch.js");
-safeRequire("histmap/3.data_transform/professions/professions.js");
+//Load configured host bootstrap modules
+if (worker_config && Array.isArray(worker_config.bootstrap_modules)) {
+  for (let i = 0; i < worker_config.bootstrap_modules.length; i++)
+    safeRequire(worker_config.bootstrap_modules[i]);
+}
 
-//Load modular task definitions from ./tasks/
+//Load modular generic task definitions from ./tasks/
 let loadTasks = function () {
   let tasks_dir = path.join(__dirname, "tasks");
   if (fs.existsSync(tasks_dir)) {
@@ -151,6 +151,12 @@ let loadTasks = function () {
 };
 
 loadTasks();
+
+//Load configured host task handler modules
+if (worker_config && Array.isArray(worker_config.task_modules)) {
+  for (let i = 0; i < worker_config.task_modules.length; i++)
+    safeRequire(worker_config.task_modules[i]);
+}
 
 //Task execution router
 let handleTask = async function (task) {
@@ -194,7 +200,7 @@ if (message_port) {
 
   //Ensure safe exit if parent port closes, parent process dies, or termination signals arrive
   let parent_pid = (workerData && workerData.parent_pid) ?
-    Number(workerData.parent_pid) : (process.env.SVEA_PARENT_PID ? parseInt(process.env.SVEA_PARENT_PID, 10) : 0);
+    Number(workerData.parent_pid) : (process.env.GEOPNG_PARENT_PID ? parseInt(process.env.GEOPNG_PARENT_PID, 10) : 0);
 
   let exitWorkerCleanly = () => {
     try {

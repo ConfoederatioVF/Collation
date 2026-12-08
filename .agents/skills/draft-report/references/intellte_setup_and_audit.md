@@ -404,7 +404,7 @@ emit_crd_footnotes()
 
 ## 3. Automated Compilation, Figure Audit & Verification Script (`pymupdf` + PDF Archive Validator)
 
-Run `python .agents/skills/population-regional-study/scripts/audit_figure_scripts.py <report_dir>` before compiling figures and prose to ensure every figure script preserves default Matplotlib styling (`plt.rcdefaults(); plt.style.use("default")`, `DejaVu Sans`, 4-sided spines, rendered `$...$` MathText with `{,}` decimals, `FuncFormatter` comma ticks, zero `$10^k$` / `1e4` scientific notation on counts or densities via `apply_human_log_ticks()` / `euro_log_formatter()`), renders smooth vector GeoJSON polygons with `set_aspect("equal")` instead of pixelated categorical mask `imshow()` calls, splits distant non-contiguous exclaves into dedicated insets and verifies zero panel-spine bleeds or text overlaps via `verify_panel_bounds_and_overlaps()` before saving (`pdf.mtime >= max(fig.mtime)`):
+Run `node .agents/skills/population-regional-study/scripts/audit_figure_scripts.js <report_dir>` before compiling figures and prose to ensure every figure script preserves default Matplotlib styling (`plt.rcdefaults(); plt.style.use("default")`, `DejaVu Sans`, 4-sided spines, rendered `$...$` MathText with `{,}` decimals, `FuncFormatter` comma ticks, zero `$10^k$` / `1e4` scientific notation on counts or densities via `apply_human_log_ticks()` / `euro_log_formatter()`), renders smooth vector GeoJSON polygons with `set_aspect("equal")` instead of pixelated categorical mask `imshow()` calls, splits distant non-contiguous exclaves into dedicated insets and verifies zero panel-spine bleeds or text overlaps via `verify_panel_bounds_and_overlaps()` before saving (`pdf.mtime >= max(fig.mtime)`):
 
 ```python
 import math

@@ -208,7 +208,8 @@
 		
 		//Declare local instance variables
 		let model_obj = (typeof options.model_obj === "string") ? File.loadJSON(options.model_obj) : options.model_obj;
-		let mode = options.mode || ((model_obj && model_obj.type === "anchored_multinomial_gam") ? "anchored_multinomial_gam" : "multinomial_logit");
+		let has_custom = (model_obj && Statistics.LearningFramework && typeof Statistics.LearningFramework.hasPredictor === "function" && Statistics.LearningFramework.hasPredictor(model_obj.type));
+		let mode = options.mode || (has_custom ? model_obj.type : "multinomial_logit");
 
 		//Return statement
 		return await Statistics.LearningFramework.predictRaster(output_file_path, options.model_obj, {

@@ -5,6 +5,32 @@ global.age_sex_UNWPP = class {
 	static intermediate_worldpop_backcalculated = `${this.bf}/1.backcalculated_from_worldpop/`;
 	static output_clamped_to_stadester = `${this.bf}/2.clamped_to_stadester/`;
 	static unwpp_years = Array.getFilledDomain(1950, 2023);
+
+	/**
+	 * Resolves the maximum available UNWPP year across parsed country records, bounded to [2023, 2026].
+	 *
+	 * @param {Object} [arg0_data]
+	 * @returns {number}
+	 */
+	static _getMaxUNWPPYear (arg0_data) {
+		//Convert from parameters
+		let data = (arg0_data) ? arg0_data : this.unwpp_data;
+		let max_yr = 2023;
+
+		if (data) {
+			let codes = Object.keys(data);
+			for (let i = 0; i < codes.length; i++) {
+				let yrs = Object.keys(data[codes[i]] || {});
+				for (let y = 0; y < yrs.length; y++) {
+					let parsed = parseInt(yrs[y], 10);
+					if (Number.isFinite(parsed) && parsed > max_yr && parsed <= 2026) max_yr = parsed;
+				}
+			}
+		}
+
+		//Return statement
+		return max_yr;
+	}
 	
 	static async A_getUNWPPGroups () {
 		//Declare local instance variables
@@ -192,17 +218,18 @@ global.age_sex_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
-		//UNWPP historical boundary 1950-2023 (+ 1950 anchor when HMD [1751, 1949] overlaps)
+		//UNWPP historical boundary 1950-max_unwpp_year (+ 1950 anchor when HMD [1751, 1949] overlaps)
+		let max_unwpp_year = this._getMaxUNWPPYear(unwpp_data);
 		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1751, max: 1949 }, options).length > 0 : true;
 		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: max_unwpp_year }, {
 				...options,
 				force_anchors: needs_hmd_base,
 				include_anchors: needs_hmd_base ? [1950] : []
-			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : this.unwpp_years);
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= max_unwpp_year) : Array.getFilledDomain(1950, max_unwpp_year));
 		if (unwpp_years.length === 0) {
-			console.log("[age_sex_UNWPP] Step A: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			console.log(`[age_sex_UNWPP] Step A: No overlapping years in [1950, ${max_unwpp_year}] (nor 1950 HMD base needed); skipping.`);
 			return;
 		}
 		
@@ -328,22 +355,23 @@ global.age_sex_UNWPP = class {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
-		//Establish temporal bounds (1950 - 2023 + 1950 if HMD overlaps)
+		//Declare local instance variables
+		let unwpp_data = this.unwpp_data || await this.A_getUNWPPGroups();
+		let max_unwpp_year = this._getMaxUNWPPYear(unwpp_data);
+
+		//Establish temporal bounds (1950 - max_unwpp_year + 1950 if HMD overlaps)
 		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1751, max: 1949 }, options).length > 0 : true;
 		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: max_unwpp_year }, {
 				...options,
 				force_anchors: needs_hmd_base,
 				include_anchors: needs_hmd_base ? [1950] : []
-			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : this.unwpp_years);
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= max_unwpp_year) : Array.getFilledDomain(1950, max_unwpp_year));
 		if (unwpp_years.length === 0) {
-			console.log("[age_sex_UNWPP] Step B: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			console.log(`[age_sex_UNWPP] Step B: No overlapping years in [1950, ${max_unwpp_year}] (nor 1950 HMD base needed); skipping.`);
 			return;
 		}
-
-		//Declare local instance variables
-		let unwpp_data = this.unwpp_data || await this.A_getUNWPPGroups();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
@@ -370,9 +398,11 @@ global.age_sex_UNWPP = class {
 				}
 				if (all_exist) continue;
 			}
-			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
-			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
-				pop_path = `${population_Velkscala.input_popc_folder}population_${local_year}.png`;
+			let pop_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${local_year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
+			if (!fs.existsSync(pop_path) && typeof population_Stadester !== "undefined")
+				pop_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
 			
 			//Guard clause if no Stadestér/Velkscala temporal anchor exists for this year
 			if (!fs.existsSync(pop_path)) continue;

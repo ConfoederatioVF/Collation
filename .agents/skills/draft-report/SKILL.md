@@ -29,7 +29,7 @@ Unlike `/literature-review-population` (which is restricted to Holocene regional
   - Whenever external academic scholarship, archival monographs or benchmark studies are cited, download and archive the primary/secondary source PDFs into `<report_dir>/papers/<author_year_short_title>.pdf`.
   - Verify every file in `./papers/` begins with a valid `%PDF` header and is `> 10 KB` (never save HTML landing/error pages as `.pdf`).
   - Open-access repositories (CyberLeninka, Zenodo, JSTOR Open, Archive.org, arXiv, SSRN, institutional repositories) and shadow libraries (`Sci-Hub`, `LibGen`, `Anna's Archive`) are permitted to obtain regional monographs and journal articles, but bibliographies MUST remain diverse across primary journals, university presses and official statistical agencies (cap Zenodo at `<= 15%` and Wikidata/OSM/GeoNames at `<= 10%` of `.bib` entries).
-  - Run heavy Python/Node/R EDA, scraping or compilation jobs via `python .agents/skills/population-regional-study/scripts/run_bounded.py -- <cmd>` so Win32 Job Objects, `BelowNormal` CPU priority and `geopng_compute.json5` RAM/thread limits prevent workstation lag and orphaned processes.
+  - Run heavy Python/Node/R EDA, scraping or compilation jobs via `node .agents/skills/population-regional-study/scripts/run_bounded.js -- <cmd>` so Win32 Job Objects, `BelowNormal` CPU priority and `geopng_compute.json5` RAM/thread limits prevent workstation lag and orphaned processes.
   - Reference archived PDFs in `<report_stem>.bib` (`note = {Archived PDF: ./papers/<filename>.pdf}`) and link them in prose where appropriate (`[archived PDF](papers/<filename>.pdf)`).
 
 ### 2. Prose, Style and Localisation Rules
@@ -121,7 +121,7 @@ Unlike `/literature-review-population` (which is restricted to Holocene regional
 4. If the user also requested supplementary machine-readable outputs (e.g. a cleaned `.json`, `.csv` or `.Rmd` data appendix), generate and validate them alongside the main report.
 
 ### Step 5: Automated Verification & Cleanup
-1. Audit any Matplotlib/R figure generator script with `python .agents/skills/population-regional-study/scripts/audit_figure_scripts.py <report_dir>` (`exit 0`, verifying default theme, MathText, vector map polygons and `set_aspect('equal')`), recompile `<report_stem>.pdf` and `<report_stem>.md` via `Rscript.exe` after any final figure regeneration (`pdf.mtime >= fig.mtime`) and run the automated `pymupdf` verification script in [`references/intellte_setup_and_audit.md`](./references/intellte_setup_and_audit.md) to verify:
+1. Audit any Matplotlib/R figure generator script with `node .agents/skills/population-regional-study/scripts/audit_figure_scripts.js <report_dir>` (`exit 0`, verifying default theme, MathText, vector map polygons and `set_aspect('equal')`), recompile `<report_stem>.pdf` and `<report_stem>.md` via `Rscript.exe` after any final figure regeneration (`pdf.mtime >= fig.mtime`) and run the automated `pymupdf` verification script in [`references/intellte_setup_and_audit.md`](./references/intellte_setup_and_audit.md) to verify:
    - `max_x1 <= 540.1 pt` across all pages (zero right-margin overflow).
    - `0` orphaned Page-1 `Abstract` or bottom section headings (`>= 2` prose lines below every Page-1 heading; push to Page 2 with its paragraph if Page 1 lacks space).
    - `0` unintended monospace font pages (`LMMono`, `Courier`, etc.) unless the report explicitly contains visible code blocks.

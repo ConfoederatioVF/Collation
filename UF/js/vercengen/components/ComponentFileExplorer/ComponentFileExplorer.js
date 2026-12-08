@@ -616,7 +616,12 @@ ve.FileExplorer = class extends ve.Component {
 											file_size = fs.statSync(local_full_path).size;
 										} catch (e) {}
 										
-										if (file_size > 100*1024*1024 || global.main?.settings?.load_savefile_as === "file") {
+										let max_memory_read_bytes = (this.options.max_memory_read_bytes !== undefined) ?
+											this.options.max_memory_read_bytes : 100*1024*1024;
+										let load_as_path = (typeof this.options.load_as_path === "function") ?
+											this.options.load_as_path() : Boolean(this.options.load_as_path);
+										
+										if (file_size > max_memory_read_bytes || load_as_path) {
 											if (this.options.load_function)
 												try {
 													this.options.load_function(null, local_full_path);

@@ -183,23 +183,23 @@ global.population_Substrata_outlier_removal = class {
     }
 
     //3. Mask out and inpaint HYDE urban areas for years < 1800 AD (same IDW boundary scheme as c14bazAAR + HYDE urbc_<yr> > 0)
-    if (year < urban_mask_end_year && typeof GeoPNG.getModernUrbanMask === "function" && typeof GeoPNG.inpaintUrbanMask === "function") {
+    if (year < urban_mask_end_year && typeof GeoPNG.createBufferedThresholdMask === "function" && typeof GeoPNG.inpaintMaskedPixels === "function") {
       let urbc_mcevedy_path = `${landuse_HYDE.intermediate_rasters_mcevedy}urbc_${year}.png`;
       let urbc_raw_path = `${landuse_HYDE.intermediate_rasters_equirectangular}urbc_${landuse_HYDE._getHYDEYearName(year)}.png`;
       let urbc_path = (fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
-      let urban_mask = GeoPNG.getModernUrbanMask(this.input_hyde_uopp_raster, {
+      let urban_mask = GeoPNG.createBufferedThresholdMask(this.input_hyde_uopp_raster, {
         buffer_radius: this.options.urban_mask_buffer_radius,
         height: hyde_raster.height,
         threshold: this.options.urban_uopp_threshold,
-        urbc_raster: urbc_path,
+        union_raster: urbc_path,
         width: hyde_raster.width
       });
 
-      GeoPNG.inpaintUrbanMask(cleaned_data, urban_mask, {
+      GeoPNG.inpaintMaskedPixels(cleaned_data, urban_mask, {
         fallback_data: (fallback_raster) ? fallback_raster.data : null,
         height: hyde_raster.height,
-        land_area: (land_area_raster) ? land_area_raster.data : null,
         radius: this.options.urban_mask_inpaint_radius,
+        valid_mask: (land_area_raster) ? land_area_raster.data : null,
         width: hyde_raster.width
       });
     }

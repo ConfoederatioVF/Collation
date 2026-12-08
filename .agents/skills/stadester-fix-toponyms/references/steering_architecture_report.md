@@ -128,9 +128,9 @@ flowchart TD
 ### 3.4 Hooks, State Stores & Historical Scripts
 
 - **Hooks**: [.agents/hooks.json](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/hooks.json), [root_clutter_guard.js](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/hooks/root_clutter_guard.js), [signoff_integrity_guard.js](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/hooks/signoff_integrity_guard.js), [viscount37_perm_guard.js](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/hooks/viscount37_perm_guard.js).
-- **Audit State**: [auditor_history.jsonl](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/tests/alignment/auditor_history.jsonl), `tests/alignment/receipts/`, `tests/uud_audit/auditor_signoff.json`, `tests/uud_audit/live_panel_exports/`, `tests/uud_audit/pngs/steering_v2/`.
+- **Audit State**: [auditor_history.jsonl](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/tests/alignment/auditor_history.jsonl), `tests/uud_audit/auditor_signoff.json`, `tests/diagnostics/stadester_uud/steering_pngs/steering_v2/`.
 - **Data Mirrors**: `histmap/5.data_visualisation/stadester/stadester_2.0/`, `histmap/3.data_transform/population_Stadester.transform/stadester/`, `F:/Active Projects/Project 1436 - Dataview/data/stadester/stadester_2.0/` (shards + `15` `city_metadata/` files), and `F:/Active Projects/Project 1436 - Dataview/data/stadester/cache/stadester_2.0/` (`hot_index.bin`).
-- **One-Off Remediation Scripts**: `~85` historical `remediate_round1_*.js` through `remediate_round50b_berlin_london_dups.py` scripts under `tests/alignment/`.
+- **One-Off Remediation Scripts**: Historical `remediate_round1_*` through `remediate_round50b_berlin_london_dups.py` scripts formerly under `tests/alignment/` were retired after VISCOUNT-STEER v2.0 certification.
 
 ---
 

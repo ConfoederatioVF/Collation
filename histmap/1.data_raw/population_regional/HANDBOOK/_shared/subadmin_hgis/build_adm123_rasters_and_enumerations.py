@@ -43,7 +43,7 @@ if SHARED_UTILS_DIR not in sys.path:
 if HB_SCRIPTS_DIR not in sys.path:
   sys.path.insert(0, HB_SCRIPTS_DIR)
 
-ATLAS_CLEAN_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_CLEAN_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 if ATLAS_CLEAN_DIR not in sys.path:
   sys.path.insert(0, ATLAS_CLEAN_DIR)
 

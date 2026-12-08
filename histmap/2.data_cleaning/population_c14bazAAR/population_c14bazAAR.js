@@ -106,7 +106,7 @@
 
     /**
      * Inpaints buffered modern urban mask pixels via inverse-distance weighted boundary interpolation,
-     * delegating to shared GeoPNG.inpaintUrbanMask.
+     * delegating to shared GeoPNG.inpaintMaskedPixels.
      * @param {Float32Array} [arg0_raster_data] - Global float32 raster buffer.
      * @param {Uint8Array} [arg1_urban_mask] - Binary mask of modern urban pixels.
      * @param {Object} [arg2_options]
@@ -120,7 +120,7 @@
       let options = (arg2_options) ? arg2_options : {};
 
       //Return statement
-      return GeoPNG.inpaintUrbanMask(raster_data, urban_mask, options);
+      return GeoPNG.inpaintMaskedPixels(raster_data, urban_mask, options);
     }
 
 
@@ -292,9 +292,9 @@
         }
       }
 
-      //Generate 1-pixel buffered modern urban mask via shared GeoPNG.getModernUrbanMask
+      //Generate 1-pixel buffered modern urban mask via shared GeoPNG.createBufferedThresholdMask
       console.log("- Constructing 1px-buffered modern urban mask from HYDE 2023 uopp ...");
-      urban_mask = GeoPNG.getModernUrbanMask(uopp_raster || this.input_hyde_uopp_raster, {
+      urban_mask = GeoPNG.createBufferedThresholdMask(uopp_raster || this.input_hyde_uopp_raster, {
         buffer_radius: 1,
         threshold: 10.0
       });
@@ -318,10 +318,10 @@
         let urbc_mcevedy_path = path.join(h2, "landuse_HYDE/rasters_mcevedy", `urbc_${yr}.png`);
         let urbc_raw_path = path.join(h2, "landuse_HYDE/rasters", `urbc_${yr_name}.png`);
         let urbc_mask_path = (fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
-        let yr_urban_mask = GeoPNG.getModernUrbanMask(uopp_raster || this.input_hyde_uopp_raster, {
+        let yr_urban_mask = GeoPNG.createBufferedThresholdMask(uopp_raster || this.input_hyde_uopp_raster, {
           buffer_radius: 1,
           threshold: 10.0,
-          urbc_raster: urbc_mask_path
+          union_raster: urbc_mask_path
         });
 
         let cr = (fs.existsSync(cr_path)) ? GeoPNG.loadNumberRasterImage(cr_path, { format: "float32" }) : null;

@@ -15,7 +15,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
   let PYTHON_EXE = fs.existsSync("C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe") ?
     "C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe" : "python";
   let { viscount_adm123_qa_check } = require(path.join(__dirname, "viscount_adm123_qa_check.js"));
-  let SPOTCHECK_SCRIPT = path.join(SVEA_ROOT, "histmap/2.data_cleaning/atlas_subadmin/E_audit_and_spotcheck.py");
+  let SPOTCHECK_SCRIPT = path.join(SVEA_ROOT, "histmap/2.data_cleaning/subadmin_Atlas/E_audit_and_spotcheck.py");
 
   let viscount_adm123_controller = {
     /**
@@ -840,7 +840,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
       //Declare local instance variables
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
-      let shard_path = path.join(SVEA_ROOT, "histmap/2.data_cleaning/atlas_subadmin/shards", `${region}.jsonl`);
+      let shard_path = path.join(SVEA_ROOT, "histmap/2.data_cleaning/subadmin_Atlas/shards", `${region}.jsonl`);
       let sub_dir = path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional", region, "_shared/subadmin_hgis");
 
       //Guard clauses

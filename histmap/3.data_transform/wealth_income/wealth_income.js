@@ -1,3 +1,10 @@
+if (typeof require !== "undefined") {
+	try {
+		if (!global.GeoPNG || !GeoPNG.tasks || !GeoPNG.tasks.interpolate_wid_raster)
+			require(require("path").join(__dirname, "tasks_wealth_income_WID.js"));
+	} catch (e) {}
+}
+
 global.wealth_income = class {
 	static cf = `${h3}/wealth_income/`;
 	
@@ -15,19 +22,27 @@ global.wealth_income = class {
 		interpolate_to_WID_domain: [1700, 1800]
 	};
 	
-	//[QUARANTINE]
+	/**
+	 * Resolves the final wealth/income raster folder for a target variable.
+	 *
+	 * @param {string} arg0_variable
+	 * @returns {string}
+	 */
 	static getOutputFolder (arg0_variable) {
-		switch (arg0_variable) {
-			case "discretionary_income": return this.output_discretionary_income_folder;
-			case "disposable_income": return this.output_disposable_income_folder;
-			case "net_income": return this.output_net_income_folder;
-			case "net_wealth": return this.output_net_wealth_folder;
-			default: return `${this.cf}1.${arg0_variable}/`;
-		}
+		//Convert from parameters
+		let variable = arg0_variable;
+
+		//Return statement
+		if (variable === "discretionary_income") return this.output_discretionary_income_folder;
+		else if (variable === "disposable_income") return this.output_disposable_income_folder;
+		else if (variable === "net_income") return this.output_net_income_folder;
+		else if (variable === "net_wealth") return this.output_net_wealth_folder;
+		else return `${this.cf}1.${variable}/`;
 	}
 	
 	static async A_normaliseOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears(null, options) :
@@ -57,6 +72,7 @@ global.wealth_income = class {
 				let output_path = `${local_dest_dir}OLS_normalised_${current_variable}_${year}.png`;
 				
 				if (!fs.existsSync(source_path)) continue;
+				if (!overwrite && fs.existsSync(output_path)) continue;
 				
 				let raw_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
 				let popc_info = wealth_income_OLS.covariates_obj["popc_"](year);
@@ -147,6 +163,7 @@ global.wealth_income = class {
 	
 	static async B_clampOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears(null, options) :
@@ -179,6 +196,7 @@ global.wealth_income = class {
 				let output_path = `${local_dest_dir}clamped_${current_variable}_${year}.png`;
 				
 				if (!fs.existsSync(source_path)) continue;
+				if (!overwrite && fs.existsSync(output_path)) continue;
 
 				if (year < clamp_start_yr) {
 					fs.copyFileSync(source_path, output_path);
@@ -357,11 +375,14 @@ global.wealth_income = class {
 
 			for (let x = 0; x < years.length; x++) {
 				let current_year = years[x];
+				let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+				let out_path = `${dest_dir}${current_variable}_${current_year}.png`;
+				if (!overwrite && fs.existsSync(out_path)) continue;
 				all_tasks.push({
 					brushed_target_path: brushed_target_path,
 					clamped_source: `${local_src_dir}clamped_${current_variable}_${current_year}.png`,
 					dest_dir: dest_dir,
-					output_path: `${dest_dir}${current_variable}_${current_year}.png`,
+					output_path: out_path,
 					source_path: `${this.intermediate_normalised_rasters}${current_variable}/OLS_normalised_${current_variable}_${current_year}.png`,
 					variable: current_variable,
 					year: current_year

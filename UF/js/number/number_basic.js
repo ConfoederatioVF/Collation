@@ -396,7 +396,7 @@
 		
 		//Declare local instance variables
 		let magnitude = Math.floor(Math.log10(Math.abs(number))) + 1;
-		let multiplier = Math.pow(10, n - magnitude);
+		let multiplier = Math.pow(10, sigfigs - magnitude);
 		
 		//Return statement
 		return Math.round(number*multiplier)/multiplier;

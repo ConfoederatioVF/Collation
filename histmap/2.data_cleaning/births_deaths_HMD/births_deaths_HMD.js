@@ -241,9 +241,11 @@ global.births_deaths_HMD = class {
 			let base_raster = GeoPNG.loadNumberRasterImage(base_1950_path, {
 				format: "float32"
 			});
-			let base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${anchor_year}.png`;
-			if (!fs.existsSync(base_popc_path) && global.population_Velkscala?.input_popc_folder)
-				base_popc_path = `${population_Velkscala.input_popc_folder}population_${anchor_year}.png`;
+			let base_popc_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${anchor_year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${anchor_year}.png`;
+			if (!fs.existsSync(base_popc_path) && typeof population_Stadester !== "undefined")
+				base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${anchor_year}.png`;
 			let base_popc_raster = (fs.existsSync(base_popc_path)) ? GeoPNG.loadNumberRasterImage(base_popc_path, { format: "float32" }) : null;
 			
 			//1. Calculate the 1950 starting event and population mass for each HMD region
@@ -310,9 +312,11 @@ global.births_deaths_HMD = class {
 				});
 				if (Object.keys(year_colour_to_geocode).length === 0) continue;
 				
-				let target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
-				if (!fs.existsSync(target_popc_path) && global.population_Velkscala?.input_popc_folder)
-					target_popc_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
+				let target_popc_path = (global.population_Velkscala?.input_popc_folder) ?
+					`${population_Velkscala.input_popc_folder}population_${year}.png` :
+					`${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
+				if (!fs.existsSync(target_popc_path) && typeof population_Stadester !== "undefined")
+					target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 				if (!fs.existsSync(target_popc_path)) continue;
 				let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 				
@@ -435,9 +439,11 @@ global.births_deaths_HMD = class {
 			//GUARD CLAUSE: HMD is strictly for historical backcalculation prior to the UNWPP era.
 			if (year_num >= 1950) continue;
 			
-			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
-			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
-				pop_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
+			let pop_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
+			if (!fs.existsSync(pop_path) && typeof population_Stadester !== "undefined")
+				pop_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 			
 			//Guard clause if no Stadestér/Velkscala temporal anchor exists for this year
 			if (!fs.existsSync(pop_path)) continue;

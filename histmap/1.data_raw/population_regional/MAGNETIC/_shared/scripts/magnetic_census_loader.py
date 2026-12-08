@@ -28,7 +28,7 @@ RAW_SRC = os.path.join(MAG_SHARED, "subadmin_hgis", "raw_sources")
 PARSED_DIR = os.path.join(MAG_SHARED, "subadmin_hgis", "parsed")
 SETT_SRC = os.path.join(MAG_SHARED, "settlement_sources")
 SCRIPTS_DIR = os.path.join(MAG_SHARED, "scripts")
-ATLAS_SUBADMIN_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_SUBADMIN_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 REGIONS_DIR = os.path.join(ATLAS_SUBADMIN_DIR, "regions")
 for _p in (SCRIPTS_DIR, ATLAS_SUBADMIN_DIR, REGIONS_DIR):
   if _p not in sys.path:

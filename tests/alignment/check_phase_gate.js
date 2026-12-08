@@ -212,7 +212,7 @@ let path = require("path");
           }
         }
       } else if (phase === 4) {
-        let png_dir = path.join(root_dir, "tests/uud_audit/pngs");
+        let png_dir = path.join(root_dir, "tests/diagnostics/stadester_uud/steering_pngs");
         let yrs = contract.required_benchmark_years || [];
         let bboxes = ["europe", "greece_turkey"];
         for (let b = 0; b < bboxes.length; b++) {

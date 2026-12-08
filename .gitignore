@@ -194,3 +194,15 @@ svea_settings.json
 
 /histmap/1.data_raw/population_regional/POLARIS
 /histmap/3.data_transform/population_Substrata.northern_america/.git
+
+# Unpacked Electron root binaries
+/builder-debug.yml
+/*.dll
+/*.pak
+/*.bin
+/icudtl.dat
+/vk_swiftshader_icd.json
+
+# Python bytecode caches
+**/__pycache__/
+*.py[cod]

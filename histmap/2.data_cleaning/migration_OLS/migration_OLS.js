@@ -13,12 +13,38 @@ global.migration_OLS = class {
 	static output_male_migration_folder = `${h2}/births_deaths_OLS/4.male_net_migration/`;
 	static output_net_migration_folder = `${h2}/births_deaths_OLS/4.net_migration/`;
 
+	/**
+	 * Resolves the empirical upper UNWPP year bound in [2023, 2026] from generated vital-rate rasters.
+	 *
+	 * @returns {number}
+	 */
+	static _getMaxUNWPPYear () {
+		let folder = (typeof births_deaths_UNWPP !== "undefined") ?
+			births_deaths_UNWPP.output_crude_births_folder :
+			(global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.crude_births/") : null);
+		let max_yr = 2023;
+		if (folder && fs.existsSync(folder)) {
+			let files = fs.readdirSync(folder);
+			for (let i = 0; i < files.length; i++) {
+				let m = files[i].match(/^births_(\d{4})\.png$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (yr > max_yr && yr <= 2026) max_yr = yr;
+				}
+			}
+		}
+
+		//Return statement
+		return max_yr;
+	}
+
 	static async A_generateTargetRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, options) :
-			((options.years || landuse_HYDE.sorted_hyde_years).filter(y => y >= 1950 && y <= 2023));
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: max_unwpp_yr }, options) :
+			((options.years || landuse_HYDE.sorted_hyde_years).filter(y => y >= 1950 && y <= max_unwpp_yr));
 		if (years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
@@ -42,7 +68,7 @@ global.migration_OLS = class {
 				let unwpp_b_path = (unwpp_b_folder) ? path.join(unwpp_b_folder, `births_${year}.png`) : null;
 				let unwpp_fd_path = (unwpp_fd_folder) ? path.join(unwpp_fd_folder, `female_deaths_${year}.png`) : null;
 				let unwpp_md_path = (unwpp_md_folder) ? path.join(unwpp_md_folder, `male_deaths_${year}.png`) : null;
-				let has_unwpp = (year >= 1950 && year <= 2023 && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
+				let has_unwpp = (year >= 1950 && year <= max_unwpp_yr && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
 
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
 				let popc_path = `${age_sex.sf().input_popc_folder}population_${year}.png`;
@@ -112,12 +138,13 @@ global.migration_OLS = class {
 	static async B_trainOLSModels (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let lambda_val = (options.lambda !== undefined) ? options.lambda : 1;
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		
 		let covariates_obj = this.covariates_obj();
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, options) :
-			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1950 && y <= 2023);
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: max_unwpp_yr }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1950 && y <= max_unwpp_yr);
 		if (years.length === 0) return;
 		
 		let target_years = years.filter((year) => {
@@ -144,12 +171,15 @@ global.migration_OLS = class {
 			}, { concurrency: options.concurrency, name: `OLS Training (migration)` });
 		}
 		
-		try {
-			await Statistics.geomeanOLSModels(this.intermediate_ols, "OLS_migration_", {
-				weighting_function: (value) => Math.abs(value)
-			});
-		} catch (e) {
-			console.error(`Error calculating geomean for migration models:`, e);
+		let geomean_path = `${this.intermediate_ols}geomean_OLS_migration.json`;
+		if (overwrite || target_years.length > 0 || !fs.existsSync(geomean_path)) {
+			try {
+				await Statistics.geomeanOLSModels(this.intermediate_ols, "OLS_migration_", {
+					weighting_function: (value) => Math.abs(value)
+				});
+			} catch (e) {
+				console.error(`Error calculating geomean for migration models:`, e);
+			}
 		}
 	}
 	
@@ -361,7 +391,8 @@ global.migration_OLS = class {
 				
 				let popc_raster = GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" });
 
-				// Check empirical sources (backcalculated UNWPP / Niva et al. 1950-2023)
+				// Check empirical sources (backcalculated UNWPP / Niva et al. 1950-max_unwpp_yr)
+				let max_unwpp_yr = this._getMaxUNWPPYear();
 				let unwpp_b_folder = (typeof births_deaths_UNWPP !== "undefined") ? births_deaths_UNWPP.output_crude_births_folder : (global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.crude_births/") : null);
 				let unwpp_fd_folder = (typeof births_deaths_UNWPP !== "undefined") ? births_deaths_UNWPP.output_female_crude_deaths_folder : (global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.female_crude_deaths/") : null);
 				let unwpp_md_folder = (typeof births_deaths_UNWPP !== "undefined") ? births_deaths_UNWPP.output_male_crude_deaths_folder : (global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.male_crude_deaths/") : null);
@@ -369,7 +400,7 @@ global.migration_OLS = class {
 				let unwpp_b_path = (unwpp_b_folder) ? path.join(unwpp_b_folder, `births_${year}.png`) : null;
 				let unwpp_fd_path = (unwpp_fd_folder) ? path.join(unwpp_fd_folder, `female_deaths_${year}.png`) : null;
 				let unwpp_md_path = (unwpp_md_folder) ? path.join(unwpp_md_folder, `male_deaths_${year}.png`) : null;
-				let has_unwpp = (year >= 1950 && year <= 2023 && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
+				let has_unwpp = (year >= 1950 && year <= max_unwpp_yr && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
 
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
 				if (!fs.existsSync(delta_path) && years.length > 1 && year === years[0])

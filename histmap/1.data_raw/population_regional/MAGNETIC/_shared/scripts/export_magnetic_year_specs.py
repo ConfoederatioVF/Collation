@@ -39,7 +39,7 @@ def load_or_cache_cstore(arg0_meta):
   """Load `MagneticCensusStore` with mtime-keyed pickle cache."""
   os.makedirs(PKL_DIR, exist_ok=True)
   src_py = os.path.join(SCRIPTS_DIR, "magnetic_census_loader.py")
-  meta_p = os.path.join(bm.SVEA_ROOT, "common", "atlas_subadmin", "regions", "magnetic_metadata.json5")
+  meta_p = os.path.join(bm.SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "config", "regions", "magnetic_metadata.json5")
   sig = f"{os.path.getmtime(src_py):.3f}_{os.path.getmtime(meta_p):.3f}_{os.path.getsize(src_py)}"
   pkl_p = os.path.join(PKL_DIR, "cstore_cache.pkl")
   if os.path.isfile(pkl_p):
@@ -147,7 +147,7 @@ def export_specs(arg0_years_filter=None):
   os.makedirs(CACHE_ROOT, exist_ok=True)
   os.makedirs(LAND_MASK_DIR, exist_ok=True)
 
-  meta = sc.load_json5(os.path.join(bm.SVEA_ROOT, "common", "atlas_subadmin", "regions", "magnetic_metadata.json5"))
+  meta = sc.load_json5(os.path.join(bm.SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "config", "regions", "magnetic_metadata.json5"))
   records, shard_mtime, shard_size = load_indexed_shard_records()
   cstore = load_or_cache_cstore(meta)
   lau_anchor = bm.build_lau_spatial_anchor()

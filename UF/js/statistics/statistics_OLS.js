@@ -659,6 +659,7 @@
 	 * @param {Object} [arg2_options]
 	 *  @param {number} [arg2_options.concurrency] - Worker thread count.
 	 *  @param {string} [arg2_options.name="OLS Model Training"]
+	 *  @param {boolean} [arg2_options.overwrite=true] - Whether to overwrite existing valid models.
 	 *
 	 * @returns {Promise<Array<Object>>}
 	 */
@@ -670,6 +671,15 @@
 		
 		//Declare local instance variables
 		let name = options.name || "OLS Model Training";
+		let isExistingValidModel = (arg0_path, arg1_task_opts) => {
+			let eff_overwrite = (arg1_task_opts && arg1_task_opts.overwrite !== undefined) ? arg1_task_opts.overwrite : options.overwrite;
+			if (eff_overwrite !== false || !arg0_path || !fs.existsSync(arg0_path)) return false;
+			try {
+				return fs.statSync(arg0_path).size > 16;
+			} catch (e) {
+				return false;
+			}
+		};
 		
 		if (items.length === 0) return [];
 		
@@ -681,6 +691,7 @@
 			task_generator: (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;
+				if (isExistingValidModel(task_def.output_file_path, task_def.options)) return null;
 				if (task_def.type) return task_def;
 				
 				return {
@@ -698,6 +709,8 @@
 			handler: async (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;
+				if (isExistingValidModel(task_def.output_file_path, task_def.options))
+					return { output_file_path: task_def.output_file_path, skipped: true };
 				
 				if (task_def.points) {
 					let dataset = await Statistics.LearningFramework.extractPointDataset(task_def.points, task_def.target_year || item, {
@@ -742,6 +755,7 @@
 	 * @param {Object} [arg2_options]
 	 *  @param {number} [arg2_options.concurrency]
 	 *  @param {string} [arg2_options.name="OLS Raster Generation"]
+	 *  @param {boolean} [arg2_options.overwrite=true] - Whether to overwrite existing valid PNG rasters.
 	 *
 	 * @returns {Promise<Array<Object>>}
 	 */
@@ -753,6 +767,25 @@
 		
 		//Declare local instance variables
 		let name = options.name || "OLS Raster Generation";
+		let isExistingValidRaster = (arg0_path, arg1_task_opts) => {
+			let eff_overwrite = (arg1_task_opts && arg1_task_opts.overwrite !== undefined) ? arg1_task_opts.overwrite : options.overwrite;
+			if (eff_overwrite !== false || !arg0_path || !fs.existsSync(arg0_path)) return false;
+			let fd = -1;
+			try {
+				let st = fs.statSync(arg0_path);
+				if (st.size <= 1000) return false;
+				let hdr = Buffer.allocUnsafe(4);
+				fd = fs.openSync(arg0_path, "r");
+				let bytes_read = fs.readSync(fd, hdr, 0, 4, 0);
+				return bytes_read === 4 && hdr[0] === 0x89 && hdr[1] === 0x50 && hdr[2] === 0x4E && hdr[3] === 0x47;
+			} catch (e) {
+				return false;
+			} finally {
+				if (fd !== -1) {
+					try { fs.closeSync(fd); } catch (close_err) {}
+				}
+			}
+		};
 		
 		if (items.length === 0) return [];
 		
@@ -764,6 +797,7 @@
 			task_generator: (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;
+				if (isExistingValidRaster(task_def.output_file_path, task_def.options)) return null;
 				if (task_def.type) return task_def;
 				
 				return {
@@ -777,6 +811,8 @@
 			handler: async (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;
+				if (isExistingValidRaster(task_def.output_file_path, task_def.options))
+					return { output_file_path: task_def.output_file_path, skipped: true };
 				return await Statistics.generateOLSRaster(task_def.output_file_path, {
 					...(task_def.options || {}),
 					covariates_obj: task_def.covariates_map,

@@ -11,6 +11,32 @@ global.births_deaths_UNWPP = class {
 	static output_male_crude_deaths_folder = `${this.bf}/1.male_crude_deaths/`;
 	
 	/**
+	 * Resolves the maximum available UNWPP year across parsed fertility/mortality records, bounded to [2023, 2026].
+	 *
+	 * @param {Object} [arg0_data]
+	 * @returns {number}
+	 */
+	static _getMaxUNWPPYear (arg0_data) {
+		//Convert from parameters
+		let data = (arg0_data) ? arg0_data : this.births_data;
+		let max_yr = 2023;
+
+		if (data) {
+			let codes = Object.keys(data);
+			for (let i = 0; i < codes.length; i++) {
+				let yrs = Object.keys(data[codes[i]] || {});
+				for (let y = 0; y < yrs.length; y++) {
+					let parsed = parseInt(yrs[y], 10);
+					if (Number.isFinite(parsed) && parsed > max_yr && parsed <= 2026) max_yr = parsed;
+				}
+			}
+		}
+
+		//Return statement
+		return max_yr;
+	}
+
+	/**
 	 * Helper function to compute national sums of a number raster via ISO3 geocodes.
 	 * @param {Object} arg0_raster - The loaded number raster.
 	 * @param {Object} arg1_geocode_obj - The colour-key to ISO3 lookup object.
@@ -169,22 +195,23 @@ global.births_deaths_UNWPP = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
-		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options).length > 0 : true;
-		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
-				...options,
-				force_anchors: needs_hmd_base,
-				include_anchors: needs_hmd_base ? [1950] : []
-			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years);
-		if (unwpp_years.length === 0) {
-			console.log("[births_deaths_UNWPP] Step B: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
-			return;
-		}
-
 		let groups = (this.births_data && this.deaths_data) ? { births: this.births_data, deaths: this.deaths_data } : await this.A_getUNWPPGroups();
 		let births_data = groups.births;
 		let deaths_data = groups.deaths;
+		let max_unwpp_year = this._getMaxUNWPPYear(births_data);
+
+		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options).length > 0 : true;
+		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: max_unwpp_year }, {
+				...options,
+				force_anchors: needs_hmd_base,
+				include_anchors: needs_hmd_base ? [1950] : []
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= max_unwpp_year) : Array.getFilledDomain(1950, max_unwpp_year));
+		if (unwpp_years.length === 0) {
+			console.log(`[births_deaths_UNWPP] Step B: No overlapping years in [1950, ${max_unwpp_year}] (nor 1950 HMD base needed); skipping.`);
+			return;
+		}
 		
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
@@ -237,9 +264,11 @@ global.births_deaths_UNWPP = class {
 			if (base_year !== current_base_year) {
 				let base_births_path = `${births_deaths_Kummu.output_births_folder}births_${base_year}.png`;
 				let base_deaths_path = `${births_deaths_Kummu.output_deaths_folder}deaths_${base_year}.png`;
-				let base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${base_year}.png`;
-				if (!fs.existsSync(base_popc_path) && global.population_Velkscala?.input_popc_folder)
-					base_popc_path = `${population_Velkscala.input_popc_folder}population_${base_year}.png`;
+				let base_popc_path = (global.population_Velkscala?.input_popc_folder) ?
+					`${population_Velkscala.input_popc_folder}population_${base_year}.png` :
+					`${population_Stadester.input_popc_folder}stadester_population_${base_year}.png`;
+				if (!fs.existsSync(base_popc_path) && typeof population_Stadester !== "undefined")
+					base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${base_year}.png`;
 				
 				if (!fs.existsSync(base_births_path) || !fs.existsSync(base_deaths_path) || !fs.existsSync(base_popc_path)) {
 					console.warn(`[WARN] Missing Kummu/Stadester base rasters for base year ${base_year}. Skipping ${local_year}.`);
@@ -269,10 +298,12 @@ global.births_deaths_UNWPP = class {
 				console.log(`- Loaded Kummu base spatial masks from ${base_year}`);
 			}
 			
-			//Load target-year Stadestér population anchor raster
-			let target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
-			if (!fs.existsSync(target_popc_path) && global.population_Velkscala?.input_popc_folder)
-				target_popc_path = `${population_Velkscala.input_popc_folder}population_${local_year}.png`;
+			//Load target-year Velkscala/Stadestér population anchor raster
+			let target_popc_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${local_year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
+			if (!fs.existsSync(target_popc_path) && typeof population_Stadester !== "undefined")
+				target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
 			if (!fs.existsSync(target_popc_path)) continue;
 			let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 			
@@ -427,16 +458,17 @@ global.births_deaths_UNWPP = class {
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
+		let max_unwpp_year = this._getMaxUNWPPYear(births_data);
 		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1749, max: 1949 }, options).length > 0 : true;
 		let unwpp_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1950, max: 2023 }, {
+			landuse_HYDE.getOverlappingYears({ min: 1950, max: max_unwpp_year }, {
 				...options,
 				force_anchors: needs_hmd_base,
 				include_anchors: needs_hmd_base ? [1950] : []
-			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= 2023) : age_sex_UNWPP.unwpp_years);
+			}) : ((options.years) ? options.years.filter((y) => y >= 1950 && y <= max_unwpp_year) : Array.getFilledDomain(1950, max_unwpp_year));
 		if (unwpp_years.length === 0) {
-			console.log("[births_deaths_UNWPP] Step C: No overlapping years in [1950, 2023] (nor 1950 HMD base needed); skipping.");
+			console.log(`[births_deaths_UNWPP] Step C: No overlapping years in [1950, ${max_unwpp_year}] (nor 1950 HMD base needed); skipping.`);
 			return;
 		}
 		
@@ -450,9 +482,11 @@ global.births_deaths_UNWPP = class {
 		//Iterate over temporal bounds
 		for (let y = 0; y < unwpp_years.length; y++) {
 			let local_year = unwpp_years[y];
-			let pop_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
-			if (!fs.existsSync(pop_path) && global.population_Velkscala?.input_popc_folder)
-				pop_path = `${population_Velkscala.input_popc_folder}population_${local_year}.png`;
+			let pop_path = (global.population_Velkscala?.input_popc_folder) ?
+				`${population_Velkscala.input_popc_folder}population_${local_year}.png` :
+				`${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
+			if (!fs.existsSync(pop_path) && typeof population_Stadester !== "undefined")
+				pop_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
 			
 			//Guard clause if no Stadestér/Velkscala temporal anchor exists for this year
 			if (!fs.existsSync(pop_path)) continue;

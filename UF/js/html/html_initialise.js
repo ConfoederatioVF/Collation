@@ -11,10 +11,6 @@
 		{
 			document.addEventListener("keydown", (e) => {
 				if (e.keyCode === 17) { //Ctrl
-					if (window.is_naissance)
-						try { 
-							map.scrollWheelZoom.disable(); 
-						} catch (e) { console.log(e); } //Disable map zoom upon Ctrl down
 					/**
 					 * Whether the `Ctrl` key is currently pressed.
 					 * @type {boolean}
@@ -26,11 +22,6 @@
 			});
 			document.addEventListener("keyup", (e) => {
 				if (e.keyCode === 17) { //Ctrl
-					if (window.is_naissance) {
-						try { 
-							map.scrollWheelZoom.enable(); 
-						} catch (e) { console.log(e); } //Re-enable map zoom upon Ctrl up
-					}
 					delete HTML.ctrl_pressed;
 				}
 				if (e.keyCode === 16) //Shift

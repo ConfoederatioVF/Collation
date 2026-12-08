@@ -4,10 +4,14 @@ global.GDP_PPP_SEDAC = class {
 	static intermediate_ols_folder = `${h2}/GDP_PPP_SEDAC/OLS/`;
 	static years = Array.getFilledDomain(1990, 2022);
 	
-	//Hollinger (land-use); Stadestér (demographics) formatters
+	//Hollinger (land-use); Velkscala (demographics, with Stadestér fallback) formatters
 	static hf = () => landuse_HYDE.hollinger_landuse_folder;
 	static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
-	static sf = () => population_Stadester;
+	static sf = () => (typeof population_Velkscala !== "undefined") ? population_Velkscala : population_Stadester;
+	static _resolveDemoPath (arg0_velk_rel, arg1_stad_rel) {
+		if (typeof population_Velkscala !== "undefined" && fs.existsSync(arg0_velk_rel)) return arg0_velk_rel;
+		return arg1_stad_rel;
+	}
 	static covariates_obj = {
 		//LU (Land Use - Hollinger)
 		"conv_rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("conv_rangeland", y), "float32"],
@@ -26,9 +30,18 @@ global.GDP_PPP_SEDAC = class {
 		
 		//POP (Demographics)
 		//We only include popd_, rurc_, urbc_ to prevent double-counting pops
-		"popd_": (y) => [`${this.sf().intermediate_popd_folder}/stadester_density_${y}.png`, "float32"],
-		"rurc_": (y) => [`${this.sf().input_rurc_folder}/stadester_rural_${y}.png`, "float32"],
-		"urbc_": (y) => [`${this.sf().input_urbc_folder}/stadester_urban_${y}.png`, "float32"]
+		"popd_": (y) => [GDP_PPP_SEDAC._resolveDemoPath(
+			`${population_Velkscala?.intermediate_popd_folder}population_density_${y}.png`,
+			`${population_Stadester?.intermediate_popd_folder}/stadester_density_${y}.png`
+		), "float32"],
+		"rurc_": (y) => [GDP_PPP_SEDAC._resolveDemoPath(
+			`${population_Velkscala?.input_rurc_folder}population_rural_${y}.png`,
+			`${population_Stadester?.input_rurc_folder}/stadester_rural_${y}.png`
+		), "float32"],
+		"urbc_": (y) => [GDP_PPP_SEDAC._resolveDemoPath(
+			`${population_Velkscala?.input_urbc_folder}population_urban_${y}.png`,
+			`${population_Stadester?.input_urbc_folder}/stadester_urban_${y}.png`
+		), "float32"]
 	};
 	
 	/**
@@ -49,10 +62,13 @@ global.GDP_PPP_SEDAC = class {
 		let offset_y = Math.returnSafeNumber(options.offset_y, 0);
 		let overlapping_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : GDP_PPP_SEDAC.years;
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		if (overlapping_years.length === 0) {
 			console.log("[GDP_PPP_SEDAC] Step A: No overlapping years in [1990, 2022]; skipping.");
 			return [];
 		}
+		if (!overwrite && overlapping_years.every((y) => fs.existsSync(`${GDP_PPP_SEDAC.bf}/GDP_PPP_${y}.png`)))
+			return [];
 		
 		//Return statement
 		return GeoTIFF.convertToPNGs(`${GDP_PPP_SEDAC.bf}/GDP_PPP_1990_2022.tif`, `${GDP_PPP_SEDAC.bf}/GDP_PPP`, {
@@ -110,11 +126,12 @@ global.GDP_PPP_SEDAC = class {
 		//Declare local instance variables
 		let all_covariate_keys = Object.keys(this.covariates_obj);
 		let lambda_val = (options.lambda !== undefined) ? options.lambda : 1e11;
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let train_years = ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 1990, max: 2022 }, options) : this.years)
-			.filter((y) => fs.existsSync(`${this.bf}/GDP_PPP_${y}.png`));
+			.filter((y) => fs.existsSync(`${this.bf}/GDP_PPP_${y}.png`) && (overwrite || !fs.existsSync(`${this.intermediate_ols_folder}/OLS_GDP_PPP_${y}.json`)));
 		if (train_years.length === 0) {
-			console.log("[GDP_PPP_SEDAC] Step B: No overlapping SEDAC rasters available for OLS training; skipping.");
+			console.log("[GDP_PPP_SEDAC] Step B: No overlapping/pending SEDAC rasters for OLS training; skipping.");
 			return [];
 		}
 		
@@ -144,9 +161,13 @@ global.GDP_PPP_SEDAC = class {
 		});
 	}
 	
-	static async C_geomeanGDP_PPPModel (arg0_prefix) {
+	static async C_geomeanGDP_PPPModel (arg0_prefix, arg1_options) {
 		//Convert from parameters
 		let prefix = (arg0_prefix) ? arg0_prefix : "OLS_GDP_PPP_";
+		let options = (arg1_options) ? arg1_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let geomean_path = `${this.intermediate_ols_folder}/geomean_${prefix.replace(/_$/, "")}.json`;
+		if (!overwrite && fs.existsSync(geomean_path)) return JSON.parse(fs.readFileSync(geomean_path, "utf8"));
 		
 		//Return statement
 		return Statistics.geomeanOLSModels(this.intermediate_ols_folder, prefix, {
@@ -195,7 +216,7 @@ global.GDP_PPP_SEDAC = class {
 		
 		//3. Compute geomean
 		if (!options.exclude.includes("C") && !skip_training) try {
-			await this.C_geomeanGDP_PPPModel("OLS_GDP_PPP_");
+			await this.C_geomeanGDP_PPPModel("OLS_GDP_PPP_", options);
 		} catch (e) { console.error(e); }
 		
 		//4. Bidirectionally adjust weights

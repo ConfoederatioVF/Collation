@@ -28,11 +28,11 @@ CENSUS_CACHE = os.path.join(CASTLE_DIR, "_shared", "_census_cache")
 RAW_SOURCES = os.path.join(THIS_DIR, "raw_sources")
 ENUM_DIR = os.path.join(THIS_DIR, "enumerations")
 RASTER_ROOT = os.path.join(THIS_DIR, "rasters")
-SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin", "shards", "CASTLE.jsonl")
+SHARD_PATH = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "shards", "CASTLE.jsonl")
 
 for _p in (
   SHARED_POP,
-  os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin"),
+  os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas"),
 ):
   if _p not in sys.path:
     sys.path.insert(0, _p)

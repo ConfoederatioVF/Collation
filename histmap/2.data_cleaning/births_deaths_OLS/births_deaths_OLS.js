@@ -71,16 +71,42 @@ global.births_deaths_OLS = class {
 	}
 	
 	/**
+	 * Scans available UNWPP crude-births rasters to resolve the empirical upper year bound in [2023, 2026].
+	 *
+	 * @returns {number}
+	 */
+	static _getMaxUNWPPYear () {
+		let folder = (typeof births_deaths_UNWPP !== "undefined") ?
+			births_deaths_UNWPP.output_crude_births_folder :
+			(global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.crude_births/") : null);
+		let max_yr = 2023;
+		if (folder && fs.existsSync(folder)) {
+			let files = fs.readdirSync(folder);
+			for (let i = 0; i < files.length; i++) {
+				let m = files[i].match(/^births_(\d{4})\.png$/);
+				if (m) {
+					let yr = parseInt(m[1], 10);
+					if (yr > max_yr && yr <= 2026) max_yr = yr;
+				}
+			}
+		}
+
+		//Return statement
+		return max_yr;
+	}
+
+	/**
 	 * Returns the actual (Kummu/UNWPP/HMD) count raster path for a variable/year, or null.
 	 */
 	static _getActualPath (arg0_variable_obj, arg1_year) {
 		//Convert from parameters
 		let variable_obj = arg0_variable_obj;
 		let year = arg1_year;
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		let min_yr = (variable_obj && variable_obj.actual_prefix === "births") ? 1749 : 1751;
 
 		//Guard clauses
-		if (year < min_yr || year > 2023) return null;
+		if (year < min_yr || year > max_unwpp_yr) return null;
 		
 		//Declare local instance variables
 		let folder = (year >= 1950) ? variable_obj.actual_folder_unwpp : variable_obj.actual_folder_hmd;
@@ -293,10 +319,11 @@ global.births_deaths_OLS = class {
 		//Initialise options
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		let variables_obj = this._getVariablesObj();
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1749, max: 2023 }, options) :
-			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y <= 2023);
+			landuse_HYDE.getOverlappingYears({ min: 1749, max: max_unwpp_yr }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y <= max_unwpp_yr);
 		if (years.length === 0) return;
 		
 		await GeoPNG.processTimeseriesParallel({
@@ -410,12 +437,15 @@ global.births_deaths_OLS = class {
 				});
 			}
 			
-			try {
-				await Statistics.geomeanOLSModels(variable_obj.ols_folder, variable_obj.model_prefix, {
-					weighting_function: (value) => Math.abs(value)
-				});
-			} catch (e) {
-				console.error(`Error calculating geomean for ${variable_obj.actual_prefix} models:`, e);
+			let geomean_path = `${variable_obj.ols_folder}geomean_${variable_obj.model_prefix.replace(/_$/, "")}.json`;
+			if (overwrite || target_years.length > 0 || !fs.existsSync(geomean_path)) {
+				try {
+					await Statistics.geomeanOLSModels(variable_obj.ols_folder, variable_obj.model_prefix, {
+						weighting_function: (value) => Math.abs(value)
+					});
+				} catch (e) {
+					console.error(`Error calculating geomean for ${variable_obj.actual_prefix} models:`, e);
+				}
 			}
 		}
 	}

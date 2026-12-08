@@ -427,13 +427,15 @@ global.gini_OLS = class {
 		
 		//Declare local instance variables
 		let formatted_points = [];
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let raw_points = this.getEoscalaGiniObject();
 		let unique_years = [];
 		
 		for (let i = 0; i < raw_points.length; i++) {
 			let target_year = parseInt(raw_points[i].year);
 			if (!isNaN(target_year) && Math.abs(target_year - this._getNearestCovariateYear(target_year)) <= 100) {
-				if (!unique_years.includes(target_year))
+				let model_path = `${this.intermediate_ols_eoscala}/OLS_Eoscala_${target_year}.json`;
+				if ((overwrite || !fs.existsSync(model_path)) && !unique_years.includes(target_year))
 					unique_years.push(target_year);
 				formatted_points.push({
 					coords: raw_points[i].coords,
@@ -490,9 +492,12 @@ global.gini_OLS = class {
 	static async A_trainEoscalaOLS (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let geomean_path = `${this.intermediate_ols_eoscala}geomean_OLS_Eoscala.json`;
 		
 		//1. Train individual yearly OLS models on points
-		await this.A_trainEoscalaModels(options);
+		let trained = await this.A_trainEoscalaModels(options);
+		if (!overwrite && (!trained || trained.length === 0) && fs.existsSync(geomean_path)) return;
 		
 		//2. Compute geomean of yearly models
 		try {
@@ -523,6 +528,8 @@ global.gini_OLS = class {
 		let gapminder_obj = this.getGapminderGiniObject();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
 		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let trained_count = 0;
 		
 		let base_dir = this.intermediate_ols_gapminder;
 		if (!fs.existsSync(base_dir)) fs.mkdirSync(base_dir, { recursive: true });
@@ -531,6 +538,8 @@ global.gini_OLS = class {
 		for (let i = 0; i < target_years.length; i++) {
 			let year = target_years[i];
 			let target_raster_path = `${base_dir}gini_target_${year}.png`;
+			let model_output_path = `${base_dir}OLS_Gapminder_${year}.json`;
+			if (!overwrite && fs.existsSync(model_output_path)) continue;
 			
 			//1. Generate Gini target raster for this year
 			GeoPNG.saveNumberRasterImage({
@@ -572,23 +581,25 @@ global.gini_OLS = class {
 				continue;
 			}
 			
-			let model_output_path = `${base_dir}OLS_Gapminder_${year}.json`;
 			await Statistics.trainOLSModel(model_output_path, covariates_obj, {
 				...options,
 				lambda: options.lambda,
 				key: year.toString()
 			});
+			trained_count++;
 			
 			await Blacktraffic.yield();
 		}
 		
 		//3. Compute geometric mean over the trained Gapminder models
-		try {
-			await Statistics.geomeanOLSModels(base_dir, "OLS_Gapminder_", {
-				weighting_function: (value) => Math.abs(value)
-			});
-		} catch (e) {
-			console.error(`Error calculating geomean for Gapminder models:`, e);
+		if (overwrite || trained_count > 0 || !fs.existsSync(`${base_dir}geomean_OLS_Gapminder.json`)) {
+			try {
+				await Statistics.geomeanOLSModels(base_dir, "OLS_Gapminder_", {
+					weighting_function: (value) => Math.abs(value)
+				});
+			} catch (e) {
+				console.error(`Error calculating geomean for Gapminder models:`, e);
+			}
 		}
 	}
 	
@@ -612,6 +623,8 @@ global.gini_OLS = class {
 		let subngini_obj = this.getEmpiricalSubNGiniObject();
 		let areal_raster_path = gini_SubNGini.output_areal_raster;
 		let areal_raster = GeoPNG.loadImage(areal_raster_path);
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+		let trained_count = 0;
 		
 		let base_dir = this.intermediate_ols_subngini;
 		if (!fs.existsSync(base_dir)) fs.mkdirSync(base_dir, { recursive: true });
@@ -636,6 +649,8 @@ global.gini_OLS = class {
 		for (let i = 0; i < target_years.length; i++) {
 			let year = target_years[i];
 			let target_raster_path = `${base_dir}gini_target_${year}.png`;
+			let model_output_path = `${base_dir}OLS_SubNGini_${year}.json`;
+			if (!overwrite && fs.existsSync(model_output_path)) continue;
 
 			//Skip years with zero non-zero SubNGini regional targets so an all-zero model never poisons geomean_OLS_SubNGini
 			let has_year_targets = false;
@@ -689,23 +704,25 @@ global.gini_OLS = class {
 				continue;
 			}
 			
-			let model_output_path = `${base_dir}OLS_SubNGini_${year}.json`;
 			await Statistics.trainOLSModel(model_output_path, covariates_obj, {
 				...options,
 				lambda: options.lambda,
 				key: year.toString()
 			});
+			trained_count++;
 			
 			await Blacktraffic.yield();
 		}
 		
 		//4. Compute geometric mean over all trained SubNGini yearly models
-		try {
-			await Statistics.geomeanOLSModels(base_dir, "OLS_SubNGini_", {
-				weighting_function: (value) => Math.abs(value)
-			});
-		} catch (e) {
-			console.error(`Error calculating geomean for SubNGini models:`, e);
+		if (overwrite || trained_count > 0 || !fs.existsSync(`${base_dir}geomean_OLS_SubNGini.json`)) {
+			try {
+				await Statistics.geomeanOLSModels(base_dir, "OLS_SubNGini_", {
+					weighting_function: (value) => Math.abs(value)
+				});
+			} catch (e) {
+				console.error(`Error calculating geomean for SubNGini models:`, e);
+			}
 		}
 	}
 	

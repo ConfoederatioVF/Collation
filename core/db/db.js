@@ -10,6 +10,14 @@ let is_renderer = Boolean(typeof window !== "undefined" || (typeof process !== "
 
 //Initialise functions
 {
+	if (!is_renderer && global.NDJSON && typeof NDJSON.configure === "function") {
+		NDJSON.configure({
+			cache_dir: "saves/.cache",
+			legacy_temp_dir: "saves/.temp",
+			metadata_key: "map_settings",
+			source_path_key: "naissance_file_path"
+		});
+	}
 	/**
 	 * Returns a diff over `.history.keyframes` for the ID in question.
 	 *

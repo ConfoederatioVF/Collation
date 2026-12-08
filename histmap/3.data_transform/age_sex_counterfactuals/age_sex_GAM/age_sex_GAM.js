@@ -1,3 +1,9 @@
+if (typeof require !== "undefined") {
+  try {
+    require(require("path").join(__dirname, "age_sex_GAM_predictor.js"));
+  } catch (e) {}
+}
+
 global.age_sex_GAM = class {
   static bf = `${h3}/age_sex_counterfactuals/age_sex_GAM/`;
   static hf = () => `${landuse_HYDE.bf}/rasters/`;

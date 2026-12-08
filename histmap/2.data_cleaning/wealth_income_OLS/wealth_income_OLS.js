@@ -60,10 +60,11 @@ global.wealth_income_OLS = class {
 		if (!options.weighting_mode && !options.weighting_function) options.weighting_mode = "abs";
 
 		//Declare local instance variables
+		let cloneable_options = { ...options };
+		let emp_domains = wealth_income_WID.options.empirical_domains || {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let training_tasks = [];
 		let variables = wealth_income_WID.options.variables;
-		let emp_domains = wealth_income_WID.options.empirical_domains || {};
-		let cloneable_options = { ...options };
 		delete cloneable_options.weighting_function;
 
 		for (let i = 0; i < variables.length; i++) {
@@ -79,9 +80,10 @@ global.wealth_income_OLS = class {
 
 			for (let x = 0; x < years.length; x++) {
 				let current_year = years[x];
+				let model_output_path = `${local_models_folder}OLS_${current_variable}_${current_year}.json`;
 				let utility_raster_path = `${wealth_income_WID.bf}${current_variable}/${current_variable}_${current_year}.png`;
 
-				if (fs.existsSync(utility_raster_path)) {
+				if (fs.existsSync(utility_raster_path) && (overwrite || !fs.existsSync(model_output_path))) {
 					training_tasks.push({
 						variable: current_variable,
 						year: current_year
@@ -129,12 +131,15 @@ global.wealth_income_OLS = class {
 	
 	static async B_geomeanWIDModels (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let variables = wealth_income_WID.options.variables;
 		
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
 			let local_models_folder = `${this.intermediate_ols_models_folder}${current_variable}/`;
 			let model_prefix = `OLS_${current_variable}_`;
+			let geomean_path = `${local_models_folder}geomean_${model_prefix.replace(/_$/, "")}.json`;
+			if (!overwrite && fs.existsSync(geomean_path)) continue;
 			
 			if (fs.existsSync(local_models_folder)) {
 				let model_files = fs.readdirSync(local_models_folder).filter((f) => f.startsWith(model_prefix) && f.endsWith(".json"));
@@ -153,6 +158,7 @@ global.wealth_income_OLS = class {
 
 		//Declare local instance variables
 		let landarea_file = metadata_HYDE.input_raster_land_area;
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let target_tasks = [];
 		let variables = wealth_income_WID.options.variables;
 		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
@@ -172,6 +178,8 @@ global.wealth_income_OLS = class {
 			if (!fs.existsSync(local_rasters_folder)) fs.mkdirSync(local_rasters_folder, { recursive: true });
 
 			for (let x = 0; x < years.length; x++) {
+				let local_output_path = `${local_rasters_folder}OLS_${current_variable}_${years[x]}.png`;
+				if (!overwrite && fs.existsSync(local_output_path)) continue;
 				target_tasks.push({
 					model_path: geomean_model_path,
 					variable: current_variable,

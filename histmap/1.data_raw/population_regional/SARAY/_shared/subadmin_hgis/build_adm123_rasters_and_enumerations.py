@@ -32,7 +32,7 @@ POP_REG_DIR = os.path.abspath(os.path.join(SARAY_DIR, ".."))
 SHARED_DIR = os.path.join(POP_REG_DIR, "_shared")
 SVEA_ROOT = os.path.abspath(os.path.join(POP_REG_DIR, "..", "..", ".."))
 
-ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 SHARD_PATH = os.path.join(ATLAS_DIR, "shards", "SARAY.jsonl")
 CENSUS_DIR = os.path.join(SARAY_DIR, "_shared", "_census_cache")
 HB_CENSUS_DIR = os.path.join(POP_REG_DIR, "HANDBOOK", "_shared", "_census_cache")

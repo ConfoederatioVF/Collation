@@ -41,7 +41,7 @@
 					y >= 0 &&
 					y < options.height
 				) {
-					const local_index = (y * options.width + x) * 4;
+					let local_index = (y * options.width + x) * 4;
 					rgba_buffer[local_index] = colour[0];
 					rgba_buffer[local_index + 1] = colour[1];
 					rgba_buffer[local_index + 2] = colour[2];
@@ -52,16 +52,16 @@
 		}
 		
 		function findIntersections(y, ring) {
-			const intersections = [];
+			let intersections = [];
 			for (let i = 0; i < ring.length - 1; i++) {
-				const [lon1, lat1] = ring[i];
-				const [lon2, lat2] = ring[i + 1];
+				let [lon1, lat1] = ring[i];
+				let [lon2, lat2] = ring[i + 1];
 				
-				const { x_coord: x1, y_coord: y1 } = Geospatiale.getEquirectangularCoordsPixel(lon1, lat1, { return_object: true, width: options.width, height: options.height });
-				const { x_coord: x2, y_coord: y2 } = Geospatiale.getEquirectangularCoordsPixel(lon2, lat2, { return_object: true, width: options.width, height: options.height });
+				let { x_coord: x1, y_coord: y1 } = Geospatiale.getEquirectangularCoordsPixel(lon1, lat1, { return_object: true, width: options.width, height: options.height });
+				let { x_coord: x2, y_coord: y2 } = Geospatiale.getEquirectangularCoordsPixel(lon2, lat2, { return_object: true, width: options.width, height: options.height });
 				
 				if ((y1 <= y && y2 > y) || (y2 <= y && y1 > y)) {
-					const x_intersection = Math.round(x1 + ((y - y1) * (x2 - x1)) / (y2 - y1));
+					let x_intersection = Math.round(x1 + ((y - y1) * (x2 - x1)) / (y2 - y1));
 					intersections.push(x_intersection);
 				}
 			}
@@ -70,7 +70,7 @@
 		
 		polygon.forEach((ring) => {
 			for (let y = 0; y < options.height; y++) {
-				const intersections = findIntersections(y, ring);
+				let intersections = findIntersections(y, ring);
 				for (let i = 0; i < intersections.length; i += 2) {
 					if (i + 1 < intersections.length) {
 						fillHorizontalLine(y, intersections[i], intersections[i + 1], options.colour);
@@ -96,12 +96,12 @@
 		// Only supports Polygon and MultiPolygon
 		function polygonCentroid(coords) {
 			// Only use the exterior ring
-			const ring = coords[0];
+			let ring = coords[0];
 			let area = 0, x = 0, y = 0;
 			for (let i = 0, len = ring.length - 1; i < len; i++) {
-				const [x0, y0] = ring[i];
-				const [x1, y1] = ring[i + 1];
-				const a = x0 * y1 - x1 * y0;
+				let [x0, y0] = ring[i];
+				let [x1, y1] = ring[i + 1];
+				let a = x0 * y1 - x1 * y0;
 				area += a;
 				x += (x0 + x1) * a;
 				y += (y0 + y1) * a;
@@ -120,9 +120,9 @@
 			return polygonCentroid(geometry.coordinates);
 		} else if (geometry.type === "MultiPolygon") {
 			// Average centroids of all polygons
-			const centroids = geometry.coordinates.map(polygonCentroid);
-			const n = centroids.length;
-			const sum = centroids.reduce((acc, c) => [acc[0] + c[0], acc[1] + c[1]], [0, 0]);
+			let centroids = geometry.coordinates.map(polygonCentroid);
+			let n = centroids.length;
+			let sum = centroids.reduce((acc, c) => [acc[0] + c[0], acc[1] + c[1]], [0, 0]);
 			return [sum[0] / n, sum[1] / n];
 		}
 		throw new Error("Unsupported geometry type for centroid");
@@ -135,7 +135,7 @@
 	 * @param {string} arg0_input_file_path - `.geojson` input file to specify.
 	 * @param {string} arg1_output_file_path - `.png` output file path.
 	 * @param {Object} [arg2_options]
-	 *  @param {string} [arg2_options.property_key="ID_UC_G0"] - The `.feature.properties` key to encode as the colour of each GeoJSON Polygon.
+	 *  @param {string} [arg2_options.property_key="id"] - The `.feature.properties` key to encode as the colour of each GeoJSON Polygon.
 	 *  
 	 *  @param {number} [arg2_options.height=2160]
 	 *  @param {number} [arg2_options.width=4320]
@@ -153,7 +153,7 @@
 		//Declare local instance variables
 		let geojson = JSON.parse(fs.readFileSync(input_file_path, "utf8"));
 		let property_key = (options.property_key) ? 
-			options.property_key : "ID_UC_G0";
+			options.property_key : "id";
 		let rgba_buffer = Buffer.alloc(options.width * options.height * 4, 0);
 		
 		geojson.features.forEach((feature, index) => {
@@ -170,7 +170,7 @@
 					if (!pixelWritten) {
 						//Write centroid pixel
 						let [lon, lat] = GeoJSON.getCentroid(local_geometry);
-						let { x_coord, y_coord } = GeoPNG.getEquirectangularCoordsPixel(
+						let { x_coord, y_coord } = Geospatiale.getEquirectangularCoordsPixel(
 							lon,
 							lat,
 							{
@@ -203,7 +203,7 @@
 								type: "Polygon",
 								coordinates: polygon,
 							});
-							let { x_coord, y_coord } = GeoPNG.getEquirectangularCoordsPixel(
+							let { x_coord, y_coord } = Geospatiale.getEquirectangularCoordsPixel(
 								lon,
 								lat,
 								{

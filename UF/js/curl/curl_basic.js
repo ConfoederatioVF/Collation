@@ -211,6 +211,19 @@
 		//Return statement
 		return Array.unique(links);
 	};
+
+	/**
+	 * Sleeps asynchronously for the requested duration in milliseconds.
+	 * @alias CURL.sleep
+	 *
+	 * @param {number} [arg0_ms=0]
+	 *
+	 * @returns {Promise<void>}
+	 */
+	CURL.sleep = function (arg0_ms) {
+		let ms = Math.max(0, Number(arg0_ms) || 0);
+		return new Promise((resolve) => setTimeout(resolve, ms));
+	};
 	
 	/**
 	 * Fetches and returns a stripped plaintext version of a website.
@@ -262,7 +275,10 @@
 		
 		//Cache to /cache if options.cache is true
 		if (options.cache) {
-			let cache_file_name = `${options.cache_folder}${options.cache_prefix}${ABRS.returnDateString()}.txt`;
+			let stamp = (typeof String.getDateString === "function") ?
+				String.getDateString() :
+				new Date().toISOString().replace(/[:.]/g, "-");
+			let cache_file_name = `${options.cache_folder}${options.cache_prefix}${stamp}.txt`;
 			CURL.writeTextFile(cache_file_name, string);
 		}
 		

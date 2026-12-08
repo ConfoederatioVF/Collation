@@ -23,7 +23,7 @@ from shapely.strtree import STRtree
 
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..", "..", "..", ".."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
-SUBADMIN_CLEAN_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+SUBADMIN_CLEAN_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 REGIONS_CLEAN_DIR = os.path.join(SUBADMIN_CLEAN_DIR, "regions")
 MAG_SHARED = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "MAGNETIC", "_shared")
 SCRIPTS_DIR = os.path.join(MAG_SHARED, "scripts")
@@ -770,7 +770,7 @@ def render_qa_png(arg0_id_grid, arg1_meta_units, arg2_year, arg3_out_path):
 
 def build_all(arg0_resume_from=None):
   """Execute full MAGNETIC ADM1/2/3 raster, ledger, and QA pipeline."""
-  meta = sc.load_json5(os.path.join(SVEA_ROOT, "common", "atlas_subadmin", "regions", "magnetic_metadata.json5"))
+  meta = sc.load_json5(os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "config", "regions", "magnetic_metadata.json5"))
   records = load_shard_records()
   cstore = MagneticCensusStore(meta)
   lau_anchor = build_lau_spatial_anchor()

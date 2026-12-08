@@ -271,6 +271,8 @@
 		let options = (arg2_options) ? arg2_options : {};
 
 		//Initialise options
+		let exclude_substrings = Array.isArray(options.exclude_substrings) ?
+			options.exclude_substrings : ["unified", "geomean", "weights", "preindustrial", "industrial", "modern"];
 		let max_year = (options.max_year !== undefined) ? options.max_year : Infinity;
 		let min_year = (options.min_year !== undefined) ? options.min_year : -Infinity;
 		let weighted = (options.weighted !== undefined) ? options.weighted : true;
@@ -295,7 +297,7 @@
 		for (let i = 0; i < all_files.length; i++) {
 			let file_name = all_files[i];
 			if (file_name.startsWith(model_prefix) && file_name.endsWith(".json")) {
-				if (file_name.includes("unified") || file_name.includes("geomean") || file_name.includes("weights") || file_name.includes("preindustrial") || file_name.includes("industrial") || file_name.includes("modern"))
+				if (exclude_substrings.some((sub) => file_name.includes(sub)))
 					continue;
 
 				let year_match = file_name.match(/_(-?\d+)\.json$/);
@@ -506,12 +508,22 @@
 		if (options.landarea_raster_path && fs.existsSync(options.landarea_raster_path))
 			land_raster_data = GeoPNG.loadNumberRasterImage(options.landarea_raster_path, { format: "int32" })?.data;
 
+		let mask_keys = (Array.isArray(options.mask_keys) && options.mask_keys.length > 0) ? options.mask_keys : ["popd_", "popc_"];
+		let mask_threshold = (options.mask_threshold !== undefined) ? Number(options.mask_threshold) : 0;
+
 		passes_guard = (local_index) => {
 			if (options.guard_clause)
 				return options.guard_clause(local_index, rasters_obj);
 			if (options.guard_type === "uninhabited" || options.mask_uninhabited) {
-				let local_pop = Math.returnSafeNumber(rasters_obj["popd_"]?.data[local_index] || rasters_obj["popc_"]?.data[local_index], 0);
-				if (local_pop === 0) return false;
+				let local_mask = 0;
+				for (let mk = 0; mk < mask_keys.length; mk++) {
+					let val = rasters_obj[mask_keys[mk]]?.data[local_index];
+					if (val) {
+						local_mask = val;
+						break;
+					}
+				}
+				if (local_mask <= mask_threshold) return false;
 				if (land_raster_data && land_raster_data[local_index] === 0) return false;
 			}
 			return true;

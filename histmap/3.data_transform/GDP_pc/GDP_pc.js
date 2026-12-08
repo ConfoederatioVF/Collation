@@ -1,18 +1,18 @@
 //Initialise functions
 {
-  if (!global.Eoscala_GDP && typeof require !== "undefined") {
-    let engine_path = (global.h3) ? path.resolve(h3, "Eoscala_GDP", "Eoscala_GDP.js") : path.resolve(__dirname, "../Eoscala_GDP/Eoscala_GDP.js");
+  if (!global.GDP_Eoscala && typeof require !== "undefined") {
+    let engine_path = (global.h3) ? path.resolve(h3, "GDP_Eoscala", "GDP_Eoscala.js") : path.resolve(__dirname, "../GDP_Eoscala/GDP_Eoscala.js");
     if (fs.existsSync(engine_path)) require(engine_path);
   }
   
   /**
    * Historical Nominal GDP and GDP per capita pipeline.
-   * Extends unified Eoscala_GDP.
+   * Extends unified GDP_Eoscala.
    * 
    * @class GDP_pc
-   * @augments Eoscala_GDP
+   * @augments GDP_Eoscala
    */
-  global.GDP_pc = class extends Eoscala_GDP {
+  global.GDP_pc = class extends GDP_Eoscala {
     static cf = `${h3}/GDP_pc/`;
     static mode = "nominal";
     static prefix = "GDP";

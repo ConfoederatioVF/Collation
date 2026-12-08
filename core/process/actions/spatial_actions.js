@@ -3,7 +3,7 @@ if (!proc.actions) proc.actions = {};
 
 //Initialise spatial helper functions
 {
-  let turf = (global.turf) ? global.turf : (typeof require !== "undefined" ? require("../../../UF/js/geospatiale/turf.min.js") : null);
+  let turf = (global.turf) ? global.turf : (typeof require !== "undefined" ? require("../../../UF/libraries/turf.min.js") : null);
   /**
    * Cleans rings within a GeoJSON geometry/feature.
    *
@@ -128,7 +128,7 @@ if (!proc.actions) proc.actions = {};
 
 //Initialise spatial action functions
 {
-  let turf = (global.turf) ? global.turf : (typeof require !== "undefined" ? require("../../../UF/js/geospatiale/turf.min.js") : null);
+  let turf = (global.turf) ? global.turf : (typeof require !== "undefined" ? require("../../../UF/libraries/turf.min.js") : null);
 
   /**
    * Adds/unions a geometry into a target entity at a given timestamp.

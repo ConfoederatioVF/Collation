@@ -1,77 +1,7 @@
 {
-  "hollinger-indicator-stop-hook": {
-    "enabled": true,
-    "Stop": [
-      {
-        "type": "command",
-        "command": "node ./hooks/hollinger_stop_hook.js",
-        "timeout": 15
-      }
-    ]
-  },
-  "viscount-subadmin-stop-hook": {
-    "enabled": true,
-    "Stop": [
-      {
-        "type": "command",
-        "command": "node ./hooks/viscount_subadmin_stop_hook.js",
-        "timeout": 15
-      }
-    ]
-  },
-  "viscount-subadmin-perm-guard": {
+  "svea-hygiene-and-signoff-guards": {
     "enabled": true,
     "PreToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node ./hooks/viscount_subadmin_perm_guard.js",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
-  },
-  "viscount-adm123-stop-hook": {
-    "enabled": true,
-    "Stop": [
-      {
-        "type": "command",
-        "command": "node ./hooks/viscount_adm123_stop_hook.js",
-        "timeout": 15
-      }
-    ]
-  },
-  "viscount-adm123-perm-guard": {
-    "enabled": true,
-    "PreToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node ./hooks/viscount_adm123_perm_guard.js",
-            "timeout": 10
-          }
-        ]
-      }
-    ]
-  },
-  "viscount37-perm-guard": {
-    "enabled": true,
-    "PreToolUse": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "node ./hooks/viscount37_perm_guard.js",
-            "timeout": 10
-          }
-        ]
-      },
       {
         "matcher": "write_file",
         "hooks": [
@@ -93,6 +23,81 @@
           {
             "type": "command",
             "command": "node ./hooks/signoff_integrity_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "hollinger-indicator-stop-hook": {
+    "enabled": false,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/hollinger_stop_hook.js",
+        "timeout": 15
+      }
+    ]
+  },
+  "viscount-subadmin-stop-hook": {
+    "enabled": false,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/viscount_subadmin_stop_hook.js",
+        "timeout": 15
+      }
+    ]
+  },
+  "viscount-subadmin-perm-guard": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/viscount_subadmin_perm_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "viscount-adm123-stop-hook": {
+    "enabled": false,
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./hooks/viscount_adm123_stop_hook.js",
+        "timeout": 15
+      }
+    ]
+  },
+  "viscount-adm123-perm-guard": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/viscount_adm123_perm_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  },
+  "viscount37-perm-guard": {
+    "enabled": false,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/viscount37_perm_guard.js",
             "timeout": 10
           }
         ]

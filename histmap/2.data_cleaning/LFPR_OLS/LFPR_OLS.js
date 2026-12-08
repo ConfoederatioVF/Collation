@@ -9,7 +9,7 @@ global.LFPR_OLS = class {
 	static output_active_labourforce = `${this.bf}/4.active_labourforce/`;
 	
 	static sexes = ["f", "m"];
-	static working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60"];
+	static working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80"];
 	
 	// Utilise demographic parameters and structural inequality (gini) as covariates
 	static covariates_obj = () => {
@@ -33,7 +33,7 @@ global.LFPR_OLS = class {
 		
 		//Declare local instance variables
 		let covariates_obj = this.covariates_obj();
-		let max_target_yr = 2025;
+		let max_target_yr = 2026;
 		if (typeof LFPR_Olivetti !== "undefined" && fs.existsSync(LFPR_Olivetti.intermediate_rasters_folder)) {
 			let ol_files = fs.readdirSync(LFPR_Olivetti.intermediate_rasters_folder);
 			for (let f_i = 0; f_i < ol_files.length; f_i++) {
@@ -91,13 +91,16 @@ global.LFPR_OLS = class {
 			}
 			
 			// Generate the generalized geomean model for the current sex
-			try {
-				await Statistics.geomeanOLSModels(this.intermediate_ols_models, `OLS_lfpr_${sex}_`, {
-					weighting_function: (value) => Math.abs(value)
-				});
-				console.log(`- Generated Geomean OLS model for ${sex}`);
-			} catch (e) {
-				console.error(`Error calculating geomean for LFPR models (sex ${sex}):`, e);
+			let geomean_path = `${this.intermediate_ols_models}geomean_OLS_lfpr_${sex}.json`;
+			if (overwrite || target_years.length > 0 || !fs.existsSync(geomean_path)) {
+				try {
+					await Statistics.geomeanOLSModels(this.intermediate_ols_models, `OLS_lfpr_${sex}_`, {
+						weighting_function: (value) => Math.abs(value)
+					});
+					console.log(`- Generated Geomean OLS model for ${sex}`);
+				} catch (e) {
+					console.error(`Error calculating geomean for LFPR models (sex ${sex}):`, e);
+				}
 			}
 		}
 	}
@@ -497,8 +500,8 @@ global.LFPR_OLS = class {
 				if (year >= 1890 && typeof LFPR_Olivetti !== "undefined") {
 					let target_res = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
 						landuse_HYDE.resolveFallbackRasterPath(year, (yr) => `${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${yr}.png`, {
-							fallback_year: 2025,
-							max_empirical_year: 2025,
+							fallback_year: 2026,
+							max_empirical_year: 2026,
 							min_year: 1890
 						}) :
 						(fs.existsSync(`${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${year}.png`) ? { path: `${LFPR_Olivetti.intermediate_rasters_folder}lfpr_${sex}_${year}.png` } : null);

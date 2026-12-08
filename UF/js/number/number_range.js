@@ -252,11 +252,11 @@
 		let root = Math.returnSafeNumber(arg1_root);
 		
 		//Apply operator
-		range[0] = root(range[0], root);
-		range[1] = root(range[1], root);
+		range[0] = Math.root(range[0], root);
+		range[1] = Math.root(range[1], root);
 		
 		//Return statement
-		return range.sort();
+		return range.sort((a, b) => a - b);
 	};
 	
 	/**

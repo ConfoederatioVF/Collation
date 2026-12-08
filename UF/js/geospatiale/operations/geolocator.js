@@ -1,6 +1,8 @@
 //Initialise functions
 {
 	if (!global.Geospatiale) global.Geospatiale = {};
+
+	Geospatiale.default_user_agent = "Geospatiale/1.0";
 	
 	/**
 	 * Geolocates a city on Google Maps if possible.
@@ -52,12 +54,15 @@
 	 * @alias Geospatiale.getOSMCityCoords 
 	 * 
 	 * @param {string} arg0_city_name
+	 * @param {Object} [arg1_options]
+	 *  @param {string} [arg1_options.user_agent]
 	 * 
 	 * @returns {number[]}
 	 */
-	Geospatiale.getOSMCityCoords = async function (arg0_city_name) {
+	Geospatiale.getOSMCityCoords = async function (arg0_city_name, arg1_options) {
 		//Convert from parameters
 		let city_name = arg0_city_name;
+		let options = (arg1_options) ? arg1_options : {};
 		
 		//Declare local instance variables
 		let params = new URLSearchParams({
@@ -68,11 +73,12 @@
 			limit: "10"
 		});
 		let url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+		let user_agent = (options.user_agent) ? options.user_agent : Geospatiale.default_user_agent;
 		
 		console.log(`Fetching data from ${url}:`);
 		try {
 			let response = await fetch(url, { 
-				headers: { "User-Agent": "Naissance HGIS" } 
+				headers: { "User-Agent": user_agent } 
 			});
 			if (!response.ok) console.error(`HTTP Error. Status: ${response.status}`);
 			let results = await response.json();
@@ -114,12 +120,15 @@
 	 * @alias Geospatiale.getNominatimSearch
 	 * 
 	 * @param {string} arg0_search_query
+	 * @param {Object} [arg1_options]
+	 *  @param {string} [arg1_options.user_agent]
 	 * 
 	 * @returns {Promise<Object[]>|undefined}
 	 */
-	Geospatiale.getNominatimSearch = async function (arg0_search_query) {
+	Geospatiale.getNominatimSearch = async function (arg0_search_query, arg1_options) {
 		//Convert from parameters
 		let search_query = arg0_search_query;
+		let options = (arg1_options) ? arg1_options : {};
 		
 		if (!search_query || search_query.length === 0) return; //Internal guard clause if search_query is nonexistent
 		
@@ -132,11 +141,12 @@
 			extratags: "1"
 		});
 		let url = `https://nominatim.openstreetmap.org/search?${params.toString()}`;
+		let user_agent = (options.user_agent) ? options.user_agent : Geospatiale.default_user_agent;
 		
 		console.log(`Fetching data from ${url}:`);
 		try {
 			let response = await fetch(url, {
-				headers: { "User-Agent": "Naissance HGIS" }
+				headers: { "User-Agent": user_agent }
 			});
 			if (!response.ok) console.error(`HTTP Error. Status: ${response.status}`);
 			return await response.json(); //Return statement
@@ -171,9 +181,10 @@
 		}
 	};
 	
-	Geospatiale.getPhotonSearch = async function (arg0_search_query) {
+	Geospatiale.getPhotonSearch = async function (arg0_search_query, arg1_options) {
 		//Convert from parameters
 		let search_query = arg0_search_query;
+		let options = (arg1_options) ? arg1_options : {};
 		
 		if (!search_query || search_query.length === 0) return; //Internal guard clause if search_query is nonexistent
 		
@@ -182,11 +193,12 @@
 			q: search_query
 		});
 		let url = `https://photon.komoot.io/api/?${params.toString()}`;
+		let user_agent = (options.user_agent) ? options.user_agent : Geospatiale.default_user_agent;
 		
 		console.log(`Fetching data from ${url}:`);
 		try {
 			let response = await fetch(url, {
-				headers: { "User-Agent": "Naissance HGIS" }
+				headers: { "User-Agent": user_agent }
 			});
 			if (!response.ok) console.error(`HTTP Error. Status: ${response.status}`);
 			return await response.json(); //Return statement

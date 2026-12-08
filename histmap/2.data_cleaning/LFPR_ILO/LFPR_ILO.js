@@ -62,7 +62,7 @@ global.LFPR_ILO = class {
 		return {
 			data: return_obj,
 			earliest_year: (min_year === Infinity) ? 1990 : min_year, // Fallback to 1990 if empty
-			latest_year: (max_year === -Infinity) ? 2025 : max_year
+			latest_year: (max_year === -Infinity) ? 2026 : max_year
 		};
 	}
 	
@@ -117,7 +117,7 @@ global.LFPR_ILO = class {
 		});
 		
 		// 3. Process aggregation logic per year, per sex
-		let working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60"];
+		let working_cohorts = ["15", "20", "25", "30", "35", "40", "45", "50", "55", "60", "65", "70", "75", "80"];
 		let sexes = ["m", "f"];
 		
 		for (let y = 0; y < hyde_years.length; y++) {

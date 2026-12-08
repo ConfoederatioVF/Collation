@@ -26,7 +26,7 @@ RASTERS_DIR = os.path.join(SUB_DIR, "rasters")
 CENSUS_DIR = os.path.join(PRETA_DIR, "_shared", "census_ingest")
 SVEA_ROOT = os.path.abspath(os.path.join(PRETA_DIR, "..", "..", "..", ".."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
-ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "atlas_subadmin")
+ATLAS_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas")
 SHARD_PATH = os.path.join(ATLAS_DIR, "shards", "PRETA.jsonl")
 
 for _p in (SHARED_DIR, ATLAS_DIR, THIS_DIR):

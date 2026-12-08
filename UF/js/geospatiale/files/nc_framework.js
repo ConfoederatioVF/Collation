@@ -29,6 +29,10 @@
 		//Initialise options
 		if (!options.latitude_key) options.latitude_key = "latitude";
 		if (!options.longitude_key) options.longitude_key = "longitude";
+		if (!options.ncks_command) options.ncks_command = "wsl ncks";
+		if (!options.ncdump_command) options.ncdump_command = "ncdump";
+		options.nodata = (options.nodata !== undefined) ? options.nodata : -9999;
+		options.nodata_source = (options.nodata_source !== undefined) ? options.nodata_source : -9;
 		options.time_index = Math.returnSafeNumber(options.time_index);
 		if (!options.variable_key) { //Guard clause if options.variable_key is not specified
 			console.error("convertNCToASC() - No variable key provided.");
@@ -41,25 +45,28 @@
 		
 		//Extract metadata from .nc file
 		let cellsize = reader.getDataVariable(options.longitude_key)[1] - reader.getDataVariable(options.longitude_key)[0];
+		let local_os = require("node:os");
+		let local_path = require("node:path");
 		let ncols = reader.dimensions.find((dimension) => dimension.name === options.longitude_key).size;
-		let nodata = -9999;
+		let nodata = options.nodata;
 		let nrows = reader.dimensions.find((dimension) => dimension.name === options.latitude_key).size;
+		let stamp = `${process.pid}_${Date.now()}`;
 		let xllcorner = reader.getDataVariable(options.longitude_key)[0];
 		let yllcorner = reader.getDataVariable(options.latitude_key)[nrows - 1];
 		
-		//Create temporary file names for async purposes
-		let temp_nc = "./temp_time_slice.nc";
-		let temp_ascii = "./temp_output.txt";
+		//Create temporary file names in OS temp dir for async purposes
+		let temp_nc = local_path.join(local_os.tmpdir(), `geonc_slice_${stamp}.nc`);
+		let temp_ascii = local_path.join(local_os.tmpdir(), `geonc_out_${stamp}.txt`);
 		
 		//Log extracted metadata
 		console.log(`Extracted Metadata: ncols=${ncols}, nrows=${nrows}, cellsize=${cellsize}, xllcorner=${xllcorner}, yllcorner=${yllcorner}`);
 		
 		try {
 			console.log(`Extracting time slice ${options.time_index} from ${input_file_path}...`);
-			child_process.execSync(`wsl ncks -d time,${options.time_index} ${input_file_path} -o ${temp_nc}`);
+			child_process.execSync(`${options.ncks_command} -d time,${options.time_index} ${input_file_path} -o ${temp_nc}`);
 			
 			console.log(`Converting .nc to .asc using ncdump (floating-point precision) ..`);
-			child_process.execSync(`ncdump -p 16,9 -v ${options.variable_key} ${temp_nc} > ${temp_ascii}`);
+			child_process.execSync(`${options.ncdump_command} -p 16,9 -v ${options.variable_key} ${temp_nc} > ${temp_ascii}`);
 			
 			console.log(`Processing ASCII output into .asc format ..`);
 			
@@ -95,8 +102,11 @@
 				let row_start = i*ncols;
 				let row_values = grid_data.slice(row_start, row_start + ncols);
 				
-				let clean_row = row_values.join(" "); // nsure single-space formatting
-				clean_row = clean_row.replace(/-9(\s|$)/g, "-9999 "); //Replace -9 with -9999
+				let clean_row = row_values.join(" "); //Ensure single-space formatting
+				if (options.nodata_source !== null && options.nodata_source !== undefined) {
+					let nd_regex = new RegExp(`${options.nodata_source}(\\s|$)`, "g");
+					clean_row = clean_row.replace(nd_regex, `${nodata} `);
+				}
 				clean_row = clean_row.replace(/\s+/g, " ").trim(); //Ensure only single spaces
 				write_stream.write(clean_row + "\n");
 			}
@@ -108,8 +118,8 @@
 			console.error(`Error processing NetCDF file:`, error);
 		} finally {
 			//Cleanup temporary files
-			fs.unlinkSync(temp_nc);
-			fs.unlinkSync(temp_ascii);
+			if (fs.existsSync(temp_nc)) fs.unlinkSync(temp_nc);
+			if (fs.existsSync(temp_ascii)) fs.unlinkSync(temp_ascii);
 		}
 	};
 	

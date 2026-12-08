@@ -10,7 +10,7 @@ from matplotlib.collections import LineCollection
 
 ROOT_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 AUDIT_DIR = os.path.dirname(os.path.abspath(__file__))
-PNG_DIR = os.path.join(AUDIT_DIR, "pngs")
+PNG_DIR = os.path.join(ROOT_DIR, "tests", "diagnostics", "stadester_uud", "steering_pngs")
 CHUNK_PATH = os.path.join(AUDIT_DIR, "chunk_stadester.json")
 LOG_PATH = os.path.join(AUDIT_DIR, "merge_audit_log.json")
 COAST_PATH = os.path.join(ROOT_DIR, "histmap", "1.data_raw", "population_regional", "_shared", "_gis_cache", "ne_50m_coastline.geojson")

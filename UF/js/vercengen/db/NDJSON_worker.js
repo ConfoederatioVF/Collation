@@ -12,6 +12,13 @@ if (!global.ve) global.ve = {};
 require("../db_shared/NDJSON_history.js");
 require("./ndjson_io.js");
 
+NDJSON.config = Object.assign({
+	cache_dir: "saves/.cache",
+	legacy_temp_dir: "saves/.temp",
+	metadata_key: "metadata",
+	source_path_key: "ndjson_file_path"
+}, workerData?.ndjson_config || {});
+
 //Declare variables
 let baseline_overrides = new Map();
 let current_file_path = null;
@@ -46,7 +53,8 @@ let recordBaseline = function (arg0_key) {
 	NDJSON.getCacheDirectory = function (arg0_file_path) {
 		let file_path = (arg0_file_path) ? arg0_file_path : "";
 		let base_name = (file_path) ? path.basename(file_path, path.extname(file_path)) : "current";
-		return path.resolve(process.cwd(), "saves/.cache", base_name);
+		let cache_dir = NDJSON.config?.cache_dir || "saves/.cache";
+		return path.resolve(process.cwd(), cache_dir, base_name);
 	};
 	NDJSON.getTempDirectory = NDJSON.getCacheDirectory;
 	
@@ -235,6 +243,7 @@ async function handleTask (arg0_task) {
 	if (type === "compile_savefile") {
 		let saved_path = await NDJSON.compileSavefile({
 			folder_path: task.folder_path,
+			metadata_key: task.metadata_key || NDJSON.config?.metadata_key || "metadata",
 			pool_length: task.pool_length,
 			target_folder_path: task.target_folder_path,
 			target_path: task.target_path
@@ -257,7 +266,8 @@ async function handleTask (arg0_task) {
 		if (fs.existsSync(legacy_file)) {
 			page_file = legacy_file;
 		} else {
-			let legacy_temp_dir = path.resolve(process.cwd(), "saves/.temp", path.basename(base_path, path.extname(base_path)));
+			let legacy_dir = NDJSON.config?.legacy_temp_dir || "saves/.temp";
+			let legacy_temp_dir = path.resolve(process.cwd(), legacy_dir, path.basename(base_path, path.extname(base_path)));
 			let legacy_temp_file = path.join(legacy_temp_dir, `partition_${workerData.worker_id}.ndjson`);
 			if (fs.existsSync(legacy_temp_file))
 				page_file = legacy_temp_file;

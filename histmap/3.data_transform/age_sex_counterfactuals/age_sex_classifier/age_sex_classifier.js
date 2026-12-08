@@ -295,15 +295,29 @@ global.age_sex_classifier = class {
 			for (let k = 0; k < keys.length; k++)
 				aggregate.features[keys[k]] = aggregate.population > 0 ? aggregate.sums[keys[k]]/aggregate.population : 0;
 			delete aggregate.sums;
-			let local_urban = aggregate.features.urbc_ || 0;
-			let local_rural = aggregate.features.rurc_ || 0;
-			let local_total = local_urban + local_rural || aggregate.features.popc_ || aggregate.population;
-			aggregate.features.urban_share = local_total > 0 ? local_urban/local_total : 0;
-			aggregate.features.log_population_density = Math.log(Math.max(0.01, aggregate.features.popd_ || 0));
-			aggregate.features.log_gdp_ppp_pc = Math.log(Math.max(1, aggregate.features.gdp_ppp_pc || 0));
-			aggregate.features.year_scaled = year/1000;
+			this._appendDerivedFeatures(aggregate, year);
 		});
 		return aggregates;
+	}
+
+	/**
+	 * Attaches age-sex classifier derived demographic/economic features onto an areal aggregate object.
+	 * @alias age_sex_classifier._appendDerivedFeatures
+	 *
+	 * @param {Object} arg0_aggregate
+	 * @param {number} arg1_year
+	 */
+	static _appendDerivedFeatures (arg0_aggregate, arg1_year) {
+		let aggregate = arg0_aggregate;
+		let year = Number(arg1_year) || 0;
+		if (!aggregate || !aggregate.features) return;
+		let local_urban = aggregate.features.urbc_ || 0;
+		let local_rural = aggregate.features.rurc_ || 0;
+		let local_total = local_urban + local_rural || aggregate.features.popc_ || aggregate.population;
+		aggregate.features.urban_share = local_total > 0 ? local_urban/local_total : 0;
+		aggregate.features.log_population_density = Math.log(Math.max(0.01, aggregate.features.popd_ || 0));
+		aggregate.features.log_gdp_ppp_pc = Math.log(Math.max(1, aggregate.features.gdp_ppp_pc || 0));
+		aggregate.features.year_scaled = year/1000;
 	}
 
 	static async _aggregateArealCovariatesAsync (arg0_year, arg1_source, arg2_raw_data, arg3_keys) {
@@ -368,15 +382,29 @@ global.age_sex_classifier = class {
 			for (let k = 0; k < keys.length; k++)
 				aggregate.features[keys[k]] = aggregate.population > 0 ? aggregate.sums[keys[k]]/aggregate.population : 0;
 			delete aggregate.sums;
-			let local_urban = aggregate.features.urbc_ || 0;
-			let local_rural = aggregate.features.rurc_ || 0;
-			let local_total = local_urban + local_rural || aggregate.features.popc_ || aggregate.population;
-			aggregate.features.urban_share = local_total > 0 ? local_urban/local_total : 0;
-			aggregate.features.log_population_density = Math.log(Math.max(0.01, aggregate.features.popd_ || 0));
-			aggregate.features.log_gdp_ppp_pc = Math.log(Math.max(1, aggregate.features.gdp_ppp_pc || 0));
-			aggregate.features.year_scaled = year/1000;
+			this._appendDerivedFeatures(aggregate, year);
 		});
 		return aggregates;
+	}
+
+	/**
+	 * Attaches age-sex classifier derived demographic/economic features onto an areal aggregate object.
+	 * @alias age_sex_classifier._appendDerivedFeatures
+	 *
+	 * @param {Object} arg0_aggregate
+	 * @param {number} arg1_year
+	 */
+	static _appendDerivedFeatures (arg0_aggregate, arg1_year) {
+		let aggregate = arg0_aggregate;
+		let year = Number(arg1_year) || 0;
+		if (!aggregate || !aggregate.features) return;
+		let local_urban = aggregate.features.urbc_ || 0;
+		let local_rural = aggregate.features.rurc_ || 0;
+		let local_total = local_urban + local_rural || aggregate.features.popc_ || aggregate.population;
+		aggregate.features.urban_share = local_total > 0 ? local_urban/local_total : 0;
+		aggregate.features.log_population_density = Math.log(Math.max(0.01, aggregate.features.popd_ || 0));
+		aggregate.features.log_gdp_ppp_pc = Math.log(Math.max(1, aggregate.features.gdp_ppp_pc || 0));
+		aggregate.features.year_scaled = year/1000;
 	}
 
 	static async _collectEmpiricalRows (arg0_options) {
@@ -463,6 +491,7 @@ global.age_sex_classifier = class {
 			let target_data = source === "HMD" ? hmd_targets : unwpp_targets;
 			let aggregates = year_aggregates_list[y] || {};
 			Object.iterate(aggregates, (geocode, aggregate) => {
+				this._appendDerivedFeatures(aggregate, year);
 				let target = target_data[geocode]?.[String(year)];
 				if (!target) return;
 				let iso3 = source === "HMD" ? this._hmdBaseCode(geocode) : geocode;

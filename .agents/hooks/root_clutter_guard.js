@@ -14,7 +14,6 @@ let path = require("path");
     "autodoc.sh",
     "autorun.bat",
     "autorun.sh",
-    "builder-debug.yml",
     "index.html",
     "jsdoc.json",
     "license",
@@ -65,6 +64,19 @@ let path = require("path");
         return {
           decision: "deny",
           reason: "SC-27 violation: common/stadester/ is prohibited. Place Stadestér config files in histmap/2.data_cleaning/population_Stadester/config/."
+        };
+      }
+      if (norm_path.startsWith(`${SVEA_ROOT}/common/atlas_subadmin/`) || norm_path === `${SVEA_ROOT}/common/atlas_subadmin` ||
+          norm_path.startsWith(`${SVEA_ROOT}/common/subadmin_atlas/`) || norm_path === `${SVEA_ROOT}/common/subadmin_atlas`) {
+        return {
+          decision: "deny",
+          reason: "SC-27 violation: common/atlas_subadmin/ and common/subadmin_Atlas/ are prohibited. Place Atlas subadmin config files in histmap/2.data_cleaning/subadmin_Atlas/config/."
+        };
+      }
+      if (norm_path.startsWith(`${SVEA_ROOT}/temp_jobs/`) || norm_path === `${SVEA_ROOT}/temp_jobs`) {
+        return {
+          decision: "deny",
+          reason: "SC-26 violation: /temp_jobs/ is prohibited. Place temporary job artefacts in /tests/<job_subdir>/ and clean up once complete."
         };
       }
 
