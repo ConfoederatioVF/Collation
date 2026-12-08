@@ -394,9 +394,12 @@
             for (let y = 0; y < pop_years.length; y++) {
               let yr = parseInt(pop_years[y], 10);
               let val = Number(raw_city.population[pop_years[y]]);
-              if (Number.isFinite(yr) && Number.isFinite(val) && val > 0) {
+              if (!Number.isFinite(yr) || !Number.isFinite(val)) continue;
+              if (val > 0) {
                 if (Number.isFinite(annex_yr) && yr >= annex_yr) continue;
                 clean_pop[yr] = Math.round(val);
+              } else if (val === 0 && (raw_city._raw_lapsed === true || yr === -999 || (yr >= 410 && yr <= 1150))) {
+                clean_pop[yr] = 0;
               }
             }
           }
@@ -414,6 +417,24 @@
                 extra_hist_aliases.push(hvals[hi]);
           }
 
+          let raw_granular = [];
+          let addGranularField = function (arg0_val) {
+            if (Array.isArray(arg0_val)) {
+              for (let gi = 0; gi < arg0_val.length; gi++) addGranularField(arg0_val[gi]);
+            } else if (typeof arg0_val === "string" && arg0_val.trim().length > 0) {
+              let g_clean = arg0_val.trim();
+              if (!raw_granular.includes(g_clean)) raw_granular.push(g_clean);
+            }
+          };
+          addGranularField(raw_city.sources);
+          addGranularField(raw_city.source);
+          addGranularField(raw_city.provenance);
+          addGranularField(raw_city.provenance_source);
+          addGranularField(raw_city.citation);
+          addGranularField(raw_city.bib_key);
+          addGranularField(raw_city.reference);
+          addGranularField(raw_city.evidence_basis);
+
           let raw_scope = String(raw_city.population_scope || raw_city.extent_type || "").toLowerCase();
           let is_metro_cand = Boolean(
             raw_scope === "metro" ||
@@ -421,6 +442,8 @@
             /\(metro\)|agglomeration|metropolitan/i.test(String(raw_city.name || city_key || ""))
           );
           let candidate_city = {
+            _chapter_refs: (proj.key && gaz_id) ? [`${proj.key}/${gaz_id}`] : [],
+            _granular_sources: raw_granular,
             _raw_lapsed: Boolean(raw_city._raw_lapsed === true || clean_pop["-999"] === 0),
             coords: [lat, lng],
             country: raw_city.country || gaz_entry.default_country || proj.default_country || "Russia",
@@ -613,9 +636,20 @@
               }
             }
             let cand_found = Number(candidate_city["found.yr"] !== undefined ? candidate_city["found.yr"] : candidate_city.foundation_year);
-            if (Number.isFinite(cand_found) && (ex_city["found.yr"] === undefined || cand_found < Number(ex_city["found.yr"]))) {
-              ex_city["found.yr"] = cand_found;
-              ex_city.foundation_year = cand_found;
+            let ex_found = Number(ex_city["found.yr"] !== undefined ? ex_city["found.yr"] : ex_city.foundation_year);
+            let auth_spec = (typeof uud.resolveAuthoritativeEuropeFoundationSpec === "function") ?
+              uud.resolveAuthoritativeEuropeFoundationSpec(ex_city) : null;
+            let auth_found = (auth_spec && Number.isFinite(auth_spec.year)) ? auth_spec.year : null;
+            let auth_exact = Boolean(auth_spec && auth_spec.exact);
+            if (Number.isFinite(cand_found) && (!Number.isFinite(ex_found) || (ex_is_higher_z === false && cand_found < ex_found))) {
+              if (auth_found === null || (!auth_exact && cand_found >= auth_found)) {
+                ex_city["found.yr"] = cand_found;
+                ex_city.foundation_year = cand_found;
+              }
+            }
+            if (Number.isFinite(auth_found) && (auth_exact || !Number.isFinite(Number(ex_city["found.yr"])) || Number(ex_city["found.yr"]) < auth_found)) {
+              ex_city["found.yr"] = auth_found;
+              ex_city.foundation_year = auth_found;
             }
             let eff_found = Number(ex_city["found.yr"] !== undefined ? ex_city["found.yr"] : ex_city.foundation_year);
             if (Number.isFinite(eff_found)) {
@@ -653,6 +687,8 @@
             for (let y = 0; y < candidate_city.original_names.length; y++)
               if (!ex_city.original_names.includes(candidate_city.original_names[y]))
                 ex_city.original_names.push(candidate_city.original_names[y]);
+            if (typeof uud.mergeCityCitationMetadata === "function")
+              uud.mergeCityCitationMetadata(ex_city, candidate_city);
             if (typeof uud.appendCitySources === "function") {
               uud.appendCitySources(ex_city, candidate_city.sources || proj.key);
             } else {

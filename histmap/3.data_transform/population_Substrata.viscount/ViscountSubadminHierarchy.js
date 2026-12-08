@@ -67,7 +67,7 @@
 
       //Function body
       let assigned_pop = new Float64Array(n_valid);
-      let claimed = new Uint8Array(n_valid);
+      let claimed_frac = new Float32Array(n_valid);
       let g_to_v = new Int32Array(snaps[0].width*snaps[0].height).fill(-1);
       for (let v = 0; v < n_valid; v++) g_to_v[valid_indices[v]] = v;
 
@@ -81,13 +81,17 @@
         let lvl_offset = is_legacy ? 0 : lvl_num*10000000;
         let uids = Array.from(snap.unit_pixels.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
         let locked_recs = [];
+        let prev_claimed_frac = Float32Array.from(claimed_frac);
+        let prev_assigned_pop = Float64Array.from(assigned_pop);
 
         if (active_levels.indexOf(lvl_key) < 0) active_levels.push(lvl_key);
 
         for (let i = 0; i < uids.length; i++) {
           let uid = uids[i];
           let u_meta = snap.unit_by_id.get(uid);
-          let raw_px = snap.unit_pixels.get(uid) || [];
+          let frac_ent = (snap.has_frac_weights && snap.unit_fracs) ? snap.unit_fracs.get(uid) : null;
+          let raw_px = frac_ent ? frac_ent.pixels : (snap.unit_pixels.get(uid) || []);
+          let raw_fr = frac_ent ? frac_ent.fracs : null;
           if (!u_meta || raw_px.length === 0) continue;
           if (!scaler.isUnitPopulationScalable(u_meta)) continue;
 
@@ -96,28 +100,40 @@
           if (!Number.isFinite(full_target) || full_target < 0) continue;
           if (options.require_positive_target && full_target <= 0) continue;
 
-          let all_v = [];
+          let all_frac = 0;
+          let free_f = [];
           let free_v = [];
-          let locked_v = [];
+          let locked_sum = 0;
+          let raw_frac_sum = 0;
+          let has_locked = false;
           for (let k = 0; k < raw_px.length; k++) {
+            let f = raw_fr ? raw_fr[k] : 1.0;
+            if (!(f > 0)) continue;
+            raw_frac_sum += f;
             let v = g_to_v[raw_px[k]];
             if (v < 0) continue;
-            all_v.push(v);
-            if (claimed[v]) locked_v.push(v);
-            else free_v.push(v);
+            all_frac += f;
+            let p_cf = prev_claimed_frac[v];
+            let fa = Math.max(0, Math.min(f, 1.0 - p_cf));
+            let fc = Math.max(0, f - fa);
+            if (fc > 1e-7) {
+              has_locked = true;
+              if (p_cf > 1e-7) locked_sum += prev_assigned_pop[v]*(fc/p_cf);
+            }
+            if (fa > 1e-7) {
+              free_v.push(v);
+              free_f.push(fa);
+            }
           }
-          if (free_v.length === 0) continue;
-
-          let locked_sum = 0;
-          for (let k = 0; k < locked_v.length; k++) locked_sum += assigned_pop[locked_v[k]];
+          if (free_v.length === 0 || raw_frac_sum <= 0) continue;
 
           let free_sum = 0;
-          for (let k = 0; k < free_v.length; k++) free_sum += base_w[free_v[k]];
+          for (let k = 0; k < free_v.length; k++) free_sum += free_f[k]*base_w[free_v[k]];
 
-          let dom_target = full_target*(all_v.length/raw_px.length);
+          let dom_target = full_target*(all_frac/raw_frac_sum);
           let residual_target = dom_target - locked_sum;
 
-          if (locked_v.length > 0 && residual_target <= 0) continue;
+          if (has_locked && residual_target <= 0) continue;
           if (free_sum <= 0 && residual_target > 0 && typeof options.seedZeroBase === "function")
             free_sum = Number(options.seedZeroBase(free_v, u_meta, base_w)) || 0;
           if (free_sum <= 0 && residual_target > 0) continue;
@@ -139,17 +155,19 @@
           unit_trusted.set(ck, true);
           units_by_id.set(ck, meta_copy);
           level_counts[lvl_key] = (level_counts[lvl_key] || 0) + 1;
-          locked_recs.push({ eff_target: eff_target, free_sum: free_sum, free_v: free_v });
+          locked_recs.push({ eff_target: eff_target, free_f: free_f, free_sum: free_sum, free_v: free_v });
         }
 
         for (let i = 0; i < locked_recs.length; i++) {
           let rec = locked_recs[i];
           let fvs = rec.free_v;
+          let ffs = rec.free_f;
           let sc = (rec.free_sum > 0) ? (rec.eff_target/rec.free_sum) : 0;
           for (let k = 0; k < fvs.length; k++) {
             let fv = fvs[k];
-            claimed[fv] = 1;
-            assigned_pop[fv] = (rec.free_sum > 0) ? (base_w[fv]*sc) : 0;
+            let fa = ffs[k];
+            claimed_frac[fv] = Math.min(1.0, claimed_frac[fv] + fa);
+            if (rec.free_sum > 0) assigned_pop[fv] += fa*base_w[fv]*sc;
           }
         }
       }
@@ -168,16 +186,24 @@
           for (let i = 0; i < uids.length; i++) {
             let uid = uids[i];
             let u_meta = snap.unit_by_id.get(uid);
-            let raw_px = snap.unit_pixels.get(uid) || [];
+            let frac_ent = (snap.has_frac_weights && snap.unit_fracs) ? snap.unit_fracs.get(uid) : null;
+            let raw_px = frac_ent ? frac_ent.pixels : (snap.unit_pixels.get(uid) || []);
+            let raw_fr = frac_ent ? frac_ent.fracs : null;
             if (!u_meta || raw_px.length === 0) continue;
 
             let free_v = [];
+            let free_f = [];
             let free_sum = 0;
             for (let k = 0; k < raw_px.length; k++) {
               let v = g_to_v[raw_px[k]];
-              if (v >= 0 && !claimed[v]) {
-                free_v.push(v);
-                free_sum += base_w[v];
+              let f = raw_fr ? raw_fr[k] : 1.0;
+              if (v >= 0 && claimed_frac[v] < 0.9999 && f > 0) {
+                let fa = Math.max(0, Math.min(f, 1.0 - claimed_frac[v]));
+                if (fa > 1e-7) {
+                  free_v.push(v);
+                  free_f.push(fa);
+                  free_sum += fa*base_w[v];
+                }
               }
             }
             if (free_v.length === 0 || free_sum <= 0) continue;
@@ -190,12 +216,14 @@
             unit_pixels.set(ck, free_v);
             unit_target.set(ck, free_sum);
             units_by_id.set(ck, meta_copy);
-            locked_by_unit.push(free_v);
+            locked_by_unit.push({ free_v: free_v, free_f: free_f });
           }
 
           for (let i = 0; i < locked_by_unit.length; i++) {
-            let fvs = locked_by_unit[i];
-            for (let k = 0; k < fvs.length; k++) claimed[fvs[k]] = 1;
+            let fvs = locked_by_unit[i].free_v;
+            let ffs = locked_by_unit[i].free_f;
+            for (let k = 0; k < fvs.length; k++)
+              claimed_frac[fvs[k]] = Math.min(1.0, claimed_frac[fvs[k]] + ffs[k]);
           }
         }
       }

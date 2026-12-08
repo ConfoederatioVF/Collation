@@ -349,6 +349,34 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
               for (let i = 0; i < n_v; i++)
                 if (Math.floor(sub_i[i]/1000) === 818 && work_field[i] > 0) work_field[i] *= eg_sc;
             }
+            //Ensure smooth 0 AD (NICETHI) -> 100..500 AD (HANDBOOK) continuity strictly for SDN (729/736) & MRT (478); ESH unaffected
+            if (yr >= 1 && yr <= 500) {
+              let hbk_cont_targets = [
+                { codes: [729, 736], base0: 1200000, rate: 0.00045 },
+                { codes: [478], base0: 85000, rate: 0.00030 }
+              ];
+              let t_fade = Math.max(0, 1.0 - (yr - 100)/400.0);
+
+              for (let hc = 0; hc < hbk_cont_targets.length; hc++) {
+                let spec = hbk_cont_targets[hc];
+                let sum_curr = 0;
+
+                for (let i = 0; i < n_v; i++) {
+                  let iso3 = Math.floor(sub_i[i]/1000);
+                  if (spec.codes.includes(iso3) && work_field[i] > 0) sum_curr += work_field[i];
+                }
+                if (sum_curr > 0) {
+                  let expected_pop = spec.base0*(1.0 + spec.rate*yr);
+                  let sc_raw = expected_pop/sum_curr;
+                  let sc_blend = 1.0 + (sc_raw - 1.0)*t_fade;
+
+                  for (let i = 0; i < n_v; i++) {
+                    let iso3 = Math.floor(sub_i[i]/1000);
+                    if (spec.codes.includes(iso3) && work_field[i] > 0) work_field[i] *= sc_blend;
+                  }
+                }
+              }
+            }
           }
           return orig_write_png.call(ViscountHUResidualHelpers, arg0_mask_data, work_field, arg2_out_path);
         }

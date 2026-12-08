@@ -7,17 +7,17 @@
     //Cooperative event-loop yield interval in ms (0 uses setImmediate without 15,6 ms Windows timer stall)
     cooperative_yield_ms: 0,
 
-    //Cap background worker_threads / child processes so CPU never hits 100% across all cores
-    max_workers: 4,
+    //Cap background worker_threads / child processes at 16 concurrent threads
+    max_workers: 16,
 
     //Bounded async I/O + codec pipeline depth (overlaps USB HDD reads, native sharp decode/encode & compute)
-    pipeline_concurrency: 4,
+    pipeline_concurrency: 16,
 
     //Drop Node & native worker thread scheduling priority to BELOW_NORMAL when running background pipelines
     priority_below_normal: true,
 
-    //Cap libvips/sharp native PNG codec threads per job (4 parallel jobs x 2 threads = 8 threads total)
-    sharp_concurrency: 2
+    //Cap libvips/sharp native PNG codec threads per job (16 parallel jobs x 1 thread = 16 threads total)
+    sharp_concurrency: 1
   },
 
   gpu: {
@@ -65,8 +65,8 @@
     //Enable Win32 Job Object (JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE) to prevent orphaned child/worker processes
     enforce_job_object: true,
 
-    //Number of BelowNormal C++ worker threads (8 of 32 logical threads on i9-14900F; leaves 24 threads for OS/DWM/IDE)
-    max_threads: 8
+    //Number of BelowNormal C++ worker threads (16 concurrent threads on i9-14900F; leaves 16 threads for OS/DWM/IDE)
+    max_threads: 16
   },
 
   ram: {
@@ -74,6 +74,6 @@
     max_cached_rasters: 8,
 
     //Soft RSS memory ceiling in MiB; exceeding triggers buffer pool eviction & optional GC
-    max_ram_mb: 6144
+    max_ram_mb: 16384
   }
 }

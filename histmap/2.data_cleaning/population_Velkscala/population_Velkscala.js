@@ -184,7 +184,7 @@
       let height = 2160;
       let land_area_path = (typeof metadata_HYDE !== "undefined" && metadata_HYDE.file_land_area) ?
         metadata_HYDE.file_land_area : path.join(discovery.root_dir, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
-      let owner_grid = discovery.owner_z_grid;
+      let owner_grid = discovery.owner_z_grid_pre1ad || discovery.owner_z_grid;
       let png_cls = (global.pngjs && global.pngjs.PNG) ? global.pngjs.PNG : (global.PNG || require("pngjs").PNG);
       let r2_dir = path.join(discovery.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
       let seam_px = 16;

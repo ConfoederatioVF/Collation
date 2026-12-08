@@ -92,6 +92,7 @@
       }
       let active_zone_series = [];
       let calibrated_series = [];
+      let is_pre1ad_series = [];
       let source_keys = Object.keys((context.manifest && context.manifest.substrata_sources) ? context.manifest.substrata_sources : {});
       let subadmin_disc = (global.ViscountSubadminScaler) ?
         global.ViscountSubadminScaler.A_discoverSubadminRasters(global.ViscountSubadminScaler.resolveProjectDirFromContext(context)) : null;
@@ -100,6 +101,7 @@
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
+        let active_v_mask = (yr <= 0 && context.active_v_pre1ad) ? context.active_v_pre1ad : context.active_v_post1ad;
         let is_ghsl_era = (yr >= 1975);
         let need_urban = (yr > 0 && yr < 1800 && Boolean(subadmin_disc && subadmin_disc.years_map && subadmin_disc.years_map.has(yr)));
         let urban_valid = new Float32Array(n_valid);
@@ -250,6 +252,7 @@
               if (!b0) continue;
               if (y0 === y1) {
                 for (let x = 0; x < n_valid; x++) {
+                  if (active_v_mask && active_v_mask[x] === 0) continue;
                   let idx = context.valid_indices[x];
                   if (context.pixel_domain[idx] !== src_dom) continue;
                   let val = this.readPositiveFloat32(b0.png.data, b0.dv, idx*4);
@@ -260,6 +263,7 @@
                 if (!b1) continue;
                 let t = (yr - y0)/(y1 - y0);
                 for (let x = 0; x < n_valid; x++) {
+                  if (active_v_mask && active_v_mask[x] === 0) continue;
                   let idx = context.valid_indices[x];
                   if (context.pixel_domain[idx] !== src_dom) continue;
                   let v0 = this.readPositiveFloat32(b0.png.data, b0.dv, idx*4);
@@ -343,7 +347,7 @@
 
               for (let a = 0; a < zone.pixels.length; a++) {
                 let v_idx = context.pixel_to_valid[zone.pixels[a]];
-                if (v_idx >= 0) {
+                if (v_idx >= 0 && (!active_v_mask || active_v_mask[v_idx] !== 0)) {
                   hi_cand_of_v[v_idx] = cand_id;
                   orig_v++;
                   if (pre_higher_rural[v_idx] > 0) orig_base_sum += pre_higher_rural[v_idx];
@@ -493,6 +497,7 @@
         //Discrete scanline areal scaling preserves 100% of within-unit spatial texture and 0-px boundary fidelity
         active_zone_series.push(active_zone_of_v);
         calibrated_series.push(rural_valid);
+        is_pre1ad_series.push(yr <= 0);
         urban_series.push(urban_valid);
         zone_targets_series.push(zone_targets_by_id);
       }
@@ -507,6 +512,7 @@
         if (!read_path) continue;
 
         let active_zones = active_zone_series[t];
+        let active_v_mask = (is_pre1ad_series[t] && context.active_v_pre1ad) ? context.active_v_pre1ad : context.active_v_post1ad;
         let cal_arr = calibrated_series[t];
         let out_png = PNG.sync.read(fs.readFileSync(read_path));
         let out_dv = new DataView(out_png.data.buffer, out_png.data.byteOffset, out_png.data.byteLength);
@@ -522,6 +528,7 @@
             let ph_updates = [];
 
             for (let i = 0; i < n_valid; i++) {
+              if (active_v_mask && active_v_mask[i] === 0) continue;
               let az = active_zones[i];
 
               if (smoothed_r[i] > 0 || (az >= 0 && z_targets[az].target_pop === 0)) continue;
@@ -564,6 +571,7 @@
         }
 
         for (let i = 0; i < n_valid; i++) {
+          if (active_v_mask && active_v_mask[i] === 0) continue;
           let az = active_zones[i];
           let idx = context.valid_indices[i];
           let ay = island_arrival ? island_arrival[idx] : -32000;
@@ -582,7 +590,7 @@
         }
 
         if (!is_ghsl_era)
-          this.applyOneSidedSeamBlend(context, out_png.data, out_dv, options);
+          this.applyOneSidedSeamBlend(context, out_png.data, out_dv, { ...options, year: yr });
         fs.writeFileSync(out_png_path, PNG.sync.write(out_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
         year_summaries[yr] = { combined: Math.round(total_pop) };
       }
@@ -1071,7 +1079,72 @@
         return (arg1_b.z_priority || arg1_b.order || 0) - (arg0_a.z_priority || arg0_a.order || 0);
       });
 
+      let registry = (global.StadesterPartitionIO && typeof global.StadesterPartitionIO.loadPrecedenceRegistry === "function") ?
+        global.StadesterPartitionIO.loadPrecedenceRegistry(options.precedence_config_path) : { projects_by_key: {}, temporal_iso3_overrides: [] };
+      let temporal_overrides = Array.isArray(registry.temporal_iso3_overrides) ? registry.temporal_iso3_overrides : [];
+      let root_dir_ref = options.project_root || (ordered_contexts[0] && ordered_contexts[0].root_dir) || process.cwd();
+      let ov_claim_post_exclude = new Map();
+      let ov_claim_pre_z = [];
+
+      for (let t_i = 0; t_i < temporal_overrides.length; t_i++) {
+        let ov = temporal_overrides[t_i];
+        let owner_key = String(ov.owner_project || "").toUpperCase();
+        let owner_ctx = ordered_contexts.find(function (arg0_c) { return String(arg0_c.key || "").toUpperCase() === owner_key; });
+        let owner_reg = (registry.projects_by_key && registry.projects_by_key[owner_key]) ? registry.projects_by_key[owner_key] : null;
+        let ov_z = owner_ctx ? Number(owner_ctx.z_priority || owner_ctx.order || 0) : Number(owner_reg ? (owner_reg.z_priority || owner_reg.order || 0) : 0);
+        if (ov_z <= 0 || !ov.mask_paths || typeof ov.mask_paths !== "object") continue;
+
+        let combined_m = new Uint8Array(n_pixels);
+        let mask_keys = Object.keys(ov.mask_paths);
+        for (let m_k = 0; m_k < mask_keys.length; m_k++) {
+          let m_abs = path.resolve(root_dir_ref, ov.mask_paths[mask_keys[m_k]]);
+          if (!fs.existsSync(m_abs)) continue;
+          let m_png = PNG.sync.read(fs.readFileSync(m_abs));
+          for (let idx = 0; idx < n_pixels; idx++) {
+            let p4 = idx*4;
+            if (m_png.data[p4 + 3] > 0 && (m_png.data[p4] | m_png.data[p4 + 1] | m_png.data[p4 + 2]) !== 0)
+              combined_m[idx] = 1;
+          }
+        }
+        ov_claim_post_exclude.set(owner_key, combined_m);
+        ov_claim_pre_z.push({ mask: combined_m, z: ov_z });
+      }
+
       //Function body
+      let owner_z_grid_pre1ad = new Uint8Array(n_pixels);
+      for (let i = 0; i < ordered_contexts.length; i++) {
+        let ctx = ordered_contexts[i];
+        let exclude_post = ov_claim_post_exclude.get(String(ctx.key || "").toUpperCase()) || null;
+        let old_valid = ctx.valid_indices || [];
+        let proj_z = Number(ctx.z_priority || ctx.order || 1);
+
+        for (let x = 0; x < old_valid.length; x++) {
+          let idx = old_valid[x];
+          if (owner_z_grid_pre1ad[idx] === 0) owner_z_grid_pre1ad[idx] = proj_z;
+          if (owner_z_grid[idx] === 0 && (!exclude_post || exclude_post[idx] === 0)) owner_z_grid[idx] = proj_z;
+        }
+      }
+
+      //Explicitly enforce temporal pre-1 AD ISO3 mask ownership on owner_z_grid_pre1ad (zero bbox clips; ESH unaffected)
+      for (let t_i = 0; t_i < ov_claim_pre_z.length; t_i++) {
+        let ov_entry = ov_claim_pre_z[t_i];
+        let ov_m = ov_entry.mask;
+        let ov_z = ov_entry.z;
+        for (let idx = 0; idx < n_pixels; idx++) {
+          if (ov_m[idx] === 1) owner_z_grid_pre1ad[idx] = ov_z;
+        }
+      }
+
+      //Keep pixels owned by this project in EITHER temporal regime, tracking active masks per regime
+      let combined_owner_filter = function (arg0_owner_post, arg1_owner_pre, arg2_proj_z) {
+        let out_grid = new Uint8Array(n_pixels);
+        for (let k = 0; k < n_pixels; k++) {
+          if (arg0_owner_post[k] === arg2_proj_z || arg1_owner_pre[k] === arg2_proj_z)
+            out_grid[k] = arg2_proj_z;
+        }
+        return out_grid;
+      };
+
       for (let i = 0; i < ordered_contexts.length; i++) {
         let ctx = ordered_contexts[i];
         let kept_valid = [];
@@ -1081,9 +1154,7 @@
 
         for (let x = 0; x < old_valid.length; x++) {
           let idx = old_valid[x];
-          let existing_owner = owner_z_grid[idx];
-          if (existing_owner === 0 || existing_owner === proj_z) {
-            owner_z_grid[idx] = proj_z;
+          if (owner_z_grid[idx] === proj_z || owner_z_grid_pre1ad[idx] === proj_z) {
             kept_valid.push(idx);
           } else {
             superseded_count++;
@@ -1092,7 +1163,7 @@
           }
         }
 
-        if (superseded_count > 0) {
+        if (superseded_count > 0 || temporal_overrides.length > 0) {
           let new_px_to_v = new Int32Array(n_pixels).fill(-1);
           for (let x = 0; x < kept_valid.length; x++)
             new_px_to_v[kept_valid[x]] = x;
@@ -1101,18 +1172,31 @@
           ctx.pixel_to_valid = new_px_to_v;
           ctx.valid_indices = Int32Array.from(kept_valid);
 
+          let keep_mask_grid = combined_owner_filter(owner_z_grid, owner_z_grid_pre1ad, proj_z);
           if (ctx.macro_entry)
-            this.filterMaskEntriesByOwnership([ctx.macro_entry], owner_z_grid, proj_z);
-          this.filterMaskEntriesByOwnership(ctx.specialist_entries, owner_z_grid, proj_z);
-          this.filterMaskEntriesByOwnership(ctx.national_epoch_entries, owner_z_grid, proj_z);
+            this.filterMaskEntriesByOwnership([ctx.macro_entry], keep_mask_grid, proj_z);
+          this.filterMaskEntriesByOwnership(ctx.specialist_entries, keep_mask_grid, proj_z);
+          this.filterMaskEntriesByOwnership(ctx.national_epoch_entries, keep_mask_grid, proj_z);
         }
 
-        //Construct isotropic 8-neighbour Euclidean chamfer seam belt exclusively inside lower-order exterior buffer
+        let active_v_post1ad = new Uint8Array(kept_valid.length);
+        let active_v_pre1ad = new Uint8Array(kept_valid.length);
+        for (let x = 0; x < kept_valid.length; x++) {
+          let g = kept_valid[x];
+          if (owner_z_grid[g] === proj_z) active_v_post1ad[x] = 1;
+          if (owner_z_grid_pre1ad[g] === proj_z) active_v_pre1ad[x] = 1;
+        }
+        ctx.active_v_post1ad = active_v_post1ad;
+        ctx.active_v_pre1ad = active_v_pre1ad;
+
+        //Construct isotropic 8-neighbour Euclidean chamfer seam belts for post-1AD and pre-1AD regimes
         let seam_px = Number(options.seam_feather_px || ctx.seam_feather_px || 24);
         let seam_belt = ViscountSubstrataSeamBlend.buildChamferSeamBelt(ctx, owner_z_grid, proj_z, seam_px);
+        let seam_belt_pre1ad = ViscountSubstrataSeamBlend.buildChamferSeamBelt(ctx, owner_z_grid_pre1ad, proj_z, seam_px);
 
         ctx.superseded_pixel_count = superseded_count;
         ctx.z_seam_blend = seam_belt;
+        ctx.z_seam_blend_pre1ad = seam_belt_pre1ad;
 
         stats.push({
           kept_pixels: kept_valid.length,
@@ -1124,7 +1208,7 @@
       }
 
       //Return statement
-      return { owner_z_grid: owner_z_grid, stats: stats };
+      return { owner_z_grid: owner_z_grid, owner_z_grid_pre1ad: owner_z_grid_pre1ad, stats: stats };
     }
 
 

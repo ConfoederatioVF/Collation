@@ -15,6 +15,22 @@
     },
     min_urban_raster_population: 5000,
     pixel_deg: 5/60,
+    reconciliation_kl_config: {
+      envelope_promote_threshold: 0.85,
+      exp_clamp_max: 40.0,
+      exp_clamp_min: -40.0,
+      max_built_fraction: 0.95,
+      max_iter: 40,
+      min_unbuilt_fraction: 0.05,
+      na_threshold: 0.01,
+      pre1800_density_per_km2: 18250.0,
+      rel_tol: 1e-9,
+      sigma_ln_rural: 0.60,
+      sigma_ln_sub5k: 0.18,
+      sigma_ln_urban: 0.15,
+      sub5k_floor_fraction: 0.55,
+      vis_floor: 0.015
+    },
     area_to_pop_growth_rate_ratio: 1.27,
     stadester_y_offset: 0,
     get uud_domain () {

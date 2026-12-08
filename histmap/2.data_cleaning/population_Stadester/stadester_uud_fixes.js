@@ -58,6 +58,47 @@
 
 
   /**
+   * Propagates granular citation lists and chapter references from `arg1_source_city` onto `arg0_target_city`.
+   * @alias population_Stadester_uud.mergeCityCitationMetadata
+   *
+   * @param {Object} arg0_target_city
+   * @param {Object} arg1_source_city
+   *
+   * @returns {Object}
+   */
+  population_Stadester_uud.mergeCityCitationMetadata = function (arg0_target_city, arg1_source_city) {
+    //Convert from parameters
+    let target_city = arg0_target_city;
+    let source_city = arg1_source_city;
+
+    //Guard clauses
+    if (!target_city || typeof target_city !== "object" || !source_city || typeof source_city !== "object")
+      return target_city;
+
+    //Function body
+    if (Array.isArray(source_city._granular_sources) && source_city._granular_sources.length > 0) {
+      if (!Array.isArray(target_city._granular_sources)) target_city._granular_sources = [];
+      for (let i = 0; i < source_city._granular_sources.length; i++) {
+        let g = source_city._granular_sources[i];
+        if (typeof g === "string" && g.trim() && !target_city._granular_sources.includes(g.trim()))
+          target_city._granular_sources.push(g.trim());
+      }
+    }
+    if (Array.isArray(source_city._chapter_refs) && source_city._chapter_refs.length > 0) {
+      if (!Array.isArray(target_city._chapter_refs)) target_city._chapter_refs = [];
+      for (let i = 0; i < source_city._chapter_refs.length; i++) {
+        let cr = source_city._chapter_refs[i];
+        if (typeof cr === "string" && cr.trim() && !target_city._chapter_refs.includes(cr.trim()))
+          target_city._chapter_refs.push(cr.trim());
+      }
+    }
+
+    //Return statement
+    return target_city;
+  };
+
+
+  /**
    * Applies manual clerical and geolocation error fixes.
    * @alias population_Stadester_uud.fixStadesterErrors
    *
@@ -1597,6 +1638,86 @@
       ) {
         delete stadester_obj[k];
         continue;
+      }
+
+      //Enforce authoritative post-Roman British, Germania Magna, and Continental priors (Rome, Silchester, etc.)
+      let priors_eu = (typeof population_Stadester_uud.loadEuropePostRomanPriors === "function") ?
+        population_Stadester_uud.loadEuropePostRomanPriors() : null;
+      if (priors_eu && c.population && typeof c.population === "object") {
+        let nm_eu = (typeof population_Stadester_uud.normalisePriorSettlementName === "function") ?
+          population_Stadester_uud.normalisePriorSettlementName(c.name || k.split("-")[0]) :
+          String(c.name || "").trim().toLowerCase();
+        let ctry_eu = (typeof population_Stadester_uud.normalisePriorSettlementName === "function") ?
+          population_Stadester_uud.normalisePriorSettlementName(c.country || "") :
+          String(c.country || "").trim().toLowerCase();
+
+        //Rome Late Antique & Mediaeval collapse curve + 1900 city-proper cap
+        if (ctry_eu === "italy" && (nm_eu === "rome" || nm_eu === "roma") && c.population_scope !== "metro") {
+          let r_cfg = priors_eu.continental_repairs && priors_eu.continental_repairs.rome;
+          if (r_cfg && r_cfg.anchors) {
+            let r_yrs = Object.keys(r_cfg.anchors);
+            for (let ry = 0; ry < r_yrs.length; ry++)
+              c.population[r_yrs[ry]] = r_cfg.anchors[r_yrs[ry]];
+            let cur_keys = Object.keys(c.population);
+            for (let ry = 0; ry < cur_keys.length; ry++) {
+              let y_n = parseInt(cur_keys[ry], 10);
+              if (Number.isFinite(y_n) && y_n >= 450 && y_n <= 1050 && r_cfg.anchors[String(y_n)] === undefined)
+                delete c.population[cur_keys[ry]];
+              if (Number.isFinite(y_n) && y_n === 1900 && Number(c.population[cur_keys[ry]]) > 700000)
+                c.population[cur_keys[ry]] = Number(r_cfg.cap_1900_city_proper || 462783);
+            }
+          }
+        }
+
+        //Post-Roman Britain (410..899 AD)
+        if (ctry_eu === "united kingdom" || ctry_eu === "uk" || ctry_eu === "great britain") {
+          let uk = priors_eu.britain_post_roman || {};
+          let is_civ = Boolean(uk.civitates && uk.civitates[nm_eu]);
+          let is_wic = Boolean(uk.middle_saxon_wics && uk.middle_saxon_wics[nm_eu]);
+          let is_aband = Boolean(uk.abandoned_civitates && uk.abandoned_civitates[nm_eu]);
+          let uk_keys = Object.keys(c.population);
+
+          for (let uy = 0; uy < uk_keys.length; uy++) {
+            let uyn = parseInt(uk_keys[uy], 10);
+            if (!Number.isFinite(uyn)) continue;
+            if (uyn >= 410 && uyn <= 899 && !is_civ && !is_wic && !is_aband)
+              delete c.population[uk_keys[uy]];
+          }
+          if (is_civ) {
+            let civ_map = uk.civitates[nm_eu];
+            let c_yrs = Object.keys(civ_map);
+            for (let uy = 0; uy < c_yrs.length; uy++) c.population[c_yrs[uy]] = civ_map[c_yrs[uy]];
+          } else if (is_aband) {
+            let ab_yr = Number(uk.abandoned_civitates[nm_eu].abandon_year || 500);
+            for (let uy = 0; uy < uk_keys.length; uy++) {
+              let uyn = parseInt(uk_keys[uy], 10);
+              if (Number.isFinite(uyn) && uyn >= ab_yr) delete c.population[uk_keys[uy]];
+            }
+            c.population[String(ab_yr)] = 0;
+            c._raw_lapsed = true;
+          } else if (is_wic) {
+            let w_map = uk.middle_saxon_wics[nm_eu];
+            let w_yrs = Object.keys(w_map);
+            for (let uy = 0; uy < w_yrs.length; uy++) c.population[w_yrs[uy]] = w_map[w_yrs[uy]];
+          }
+        }
+
+        //Germania Magna pre-foundation truncation (respects Limes civitates & decoupled _prehistoric sites)
+        let auth_spec = (typeof population_Stadester_uud.resolveAuthoritativeEuropeFoundationSpec === "function") ?
+          population_Stadester_uud.resolveAuthoritativeEuropeFoundationSpec(c) : null;
+        if (auth_spec && Number.isFinite(auth_spec.year)) {
+          let auth_de = auth_spec.year;
+          let cur_f = Number(c["found.yr"]);
+          if (auth_spec.exact || !Number.isFinite(cur_f) || cur_f < auth_de) c["found.yr"] = auth_de;
+          if (c.foundation_year !== undefined && (auth_spec.exact || !Number.isFinite(Number(c.foundation_year)) || Number(c.foundation_year) < auth_de))
+            c.foundation_year = auth_de;
+          let de_keys = Object.keys(c.population);
+          for (let dy = 0; dy < de_keys.length; dy++) {
+            let dyn = parseInt(de_keys[dy], 10);
+            if (Number.isFinite(dyn) && dyn < auth_de && dyn !== -999)
+              delete c.population[de_keys[dy]];
+          }
+        }
       }
 
       //Enforce empirical island settlement chronology (Iceland >=870, Faroes >=400, Late Polynesia)

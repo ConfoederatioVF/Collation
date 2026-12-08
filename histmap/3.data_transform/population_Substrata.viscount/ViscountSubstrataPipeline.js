@@ -155,6 +155,7 @@
         contexts: contexts,
         lock_stats: lock_result.stats,
         owner_z_grid: lock_result.owner_z_grid,
+        owner_z_grid_pre1ad: lock_result.owner_z_grid_pre1ad || lock_result.owner_z_grid,
         root_dir: root_dir
       };
     }
@@ -277,7 +278,9 @@
 
           for (let i = 0; i < discovery.contexts.length; i++) {
             let ctx = discovery.contexts[i];
+            let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
             for (let x = 0; x < ctx.valid_indices.length; x++) {
+              if (active_v_mask && active_v_mask[x] === 0) continue;
               let idx = ctx.valid_indices[x];
               let val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, idx*4);
               let p4 = idx*4;

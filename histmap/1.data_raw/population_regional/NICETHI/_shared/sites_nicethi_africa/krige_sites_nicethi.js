@@ -221,10 +221,37 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
      */
     static run () {
       //Declare local instance variables
+      let { PNG } = require("pngjs");
+      let mrt_mask_p = path.resolve(this.PROJECT_ROOT, "histmap/2.data_cleaning/population_Stadester/config/temporal_masks/mrt_iso3_mask.png");
       let orig_build = ViscountBiophysicalCovariates.buildStaticCovariates;
+      let orig_write_png = ViscountHUResidualHelpers.writeFloat32GeoPNG;
+      let sdn_mask_p = path.resolve(this.PROJECT_ROOT, "histmap/2.data_cleaning/population_Stadester/config/temporal_masks/sdn_iso3_mask.png");
       let self_cls = this;
       let surface = null;
       let t0 = Date.now();
+      let temp_post1ad_exclude = null;
+
+      let buildExcludeMask = function (arg0_mask_data) {
+        if (temp_post1ad_exclude || !arg0_mask_data) return temp_post1ad_exclude;
+        let v_idx = arg0_mask_data.valid_indices;
+        let out = new Uint8Array(v_idx.length);
+        let g_ex = new Uint8Array(arg0_mask_data.grid_width*arg0_mask_data.grid_height);
+        let paths = [sdn_mask_p, mrt_mask_p];
+
+        for (let p_i = 0; p_i < paths.length; p_i++) {
+          if (!fs.existsSync(paths[p_i])) continue;
+          let m_png = PNG.sync.read(fs.readFileSync(paths[p_i]));
+          for (let idx = 0; idx < g_ex.length; idx++) {
+            let p4 = idx*4;
+            if (m_png.data[p4 + 3] > 0 && (m_png.data[p4] | m_png.data[p4 + 1] | m_png.data[p4 + 2]) !== 0)
+              g_ex[idx] = 1;
+          }
+        }
+        for (let i = 0; i < v_idx.length; i++)
+          if (g_ex[v_idx[i]] === 1) out[i] = 1;
+        temp_post1ad_exclude = out;
+        return out;
+      };
 
       //Function body
       let domain = ViscountMaternKriging.A_loadDomainConfigAndSites(this.CONFIG_REL, { project_root: this.PROJECT_ROOT });
@@ -237,6 +264,37 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
 
         self_cls.applyAfricaAgroEcologicalCalibration(arg0_m, covs);
         return covs;
+      };
+
+      //For yr >= 1, SDN and MRT return to HANDBOOK: zero them on NICETHI post-1 AD benchmark rasters and conserve total
+      ViscountHUResidualHelpers.writeFloat32GeoPNG = function (arg0_mask_data, arg1_field, arg2_out_path) {
+        let bn = path.basename(String(arg2_out_path || ""));
+        let m = bn.match(/^popc_(-?\d+)\.png$/);
+
+        if (m && arg0_mask_data && arg1_field && parseInt(m[1], 10) >= 1) {
+          let ex_mask = buildExcludeMask(arg0_mask_data);
+          let work_field = new Float32Array(arg1_field);
+          let sum_all = 0;
+          let sum_keep = 0;
+
+          for (let i = 0; i < work_field.length; i++) {
+            let v = work_field[i];
+            if (!(v > 0)) continue;
+            sum_all += v;
+            if (ex_mask && ex_mask[i] === 1) {
+              work_field[i] = 0;
+            } else {
+              sum_keep += v;
+            }
+          }
+          if (sum_keep > 0 && sum_all > sum_keep) {
+            let sc = sum_all/sum_keep;
+            for (let i = 0; i < work_field.length; i++)
+              if (work_field[i] > 0) work_field[i] *= sc;
+          }
+          return orig_write_png.call(ViscountHUResidualHelpers, arg0_mask_data, work_field, arg2_out_path);
+        }
+        return orig_write_png.call(ViscountHUResidualHelpers, arg0_mask_data, arg1_field, arg2_out_path);
       };
       try {
         surface = ViscountMaternKriging.E_fitCarryCapacityResidualSurface(krig);
@@ -277,6 +335,7 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         };
       } finally {
         ViscountBiophysicalCovariates.buildStaticCovariates = orig_build;
+        ViscountHUResidualHelpers.writeFloat32GeoPNG = orig_write_png;
       }
     }
   };

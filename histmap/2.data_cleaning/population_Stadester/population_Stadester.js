@@ -9,6 +9,8 @@
         require(path.join(cur_dir, "config", "stadester_config.js"));
       if (!global.StadesterPartitionIO && fs.existsSync(path.join(cur_dir, "StadesterPartitionIO.js")))
         require(path.join(cur_dir, "StadesterPartitionIO.js"));
+      if (!global.StadesterSourceMap && fs.existsSync(path.join(cur_dir, "StadesterSourceMap.js")))
+        require(path.join(cur_dir, "StadesterSourceMap.js"));
       if (!global.stadester_name_normaliser && fs.existsSync(path.join(cur_dir, "stadester_name_normaliser.js")))
         require(path.join(cur_dir, "stadester_name_normaliser.js"));
       if (!global.ViscountGazetteerLoader && fs.existsSync(path.join(cur_dir, "ViscountGazetteerLoader.js")))
@@ -203,7 +205,14 @@
       console.log(`- Saved processed Stadestér dataset to ${this.file_processed_stadester}.`);
       
       if (!options.do_not_sync_vis && this.file_stadester_vis && fs.existsSync(path.dirname(path.resolve(this.file_stadester_vis)))) {
-        StadesterPartitionIO.writePartitionedStadester(this.file_stadester_vis, stadester_obj, { version: "2.0" });
+        let vis_src_map = (global.StadesterSourceMap) ?
+          global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
+            existing_source_map: global.StadesterSourceMap.readSourceMap(this.file_stadester_vis)
+          }) : null;
+        StadesterPartitionIO.writePartitionedStadester(this.file_stadester_vis, stadester_obj, {
+          source_map: vis_src_map,
+          version: "2.0"
+        });
         console.log(`- Synchronised processed Stadestér visualisation shards to ${this.file_stadester_vis}.`);
       }
       
@@ -235,7 +244,15 @@
       });
       if (typeof population_Stadester_ghs_pop !== "undefined" && typeof population_Stadester_ghs_pop.cleanTransientMetadata === "function")
         population_Stadester_ghs_pop.cleanTransientMetadata(stadester_obj);
-      StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, { version: "2.0" });
+      let d_src_map = (global.StadesterSourceMap) ?
+        global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
+          existing_source_map: global.StadesterSourceMap.readSourceMap(this.file_stadester_final) ||
+            global.StadesterSourceMap.readSourceMap(this.file_stadester_vis)
+        }) : null;
+      StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, {
+        source_map: d_src_map,
+        version: "2.0"
+      });
       console.log(`- Saved partitioned Stadestér dataset to ${this.file_stadester_final}.`);
       
       //Return statement
@@ -264,13 +281,24 @@
         let mask_audit = population_Stadester_rasters.detectOutOfMaskSettlements(stadester_obj);
         console.log(`- [Stadestér Land Mask] Actionable out-of-mask settlements: ${mask_audit.actionable.length} (${mask_audit.subpixel_islands.length} sub-pixel remote islands).`);
       }
-      StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, { version: "2.0" });
+      let e_src_map = (global.StadesterSourceMap) ?
+        global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
+          existing_source_map: global.StadesterSourceMap.readSourceMap(this.file_stadester_final) ||
+            global.StadesterSourceMap.readSourceMap(this.file_stadester_vis)
+        }) : null;
+      StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, {
+        source_map: e_src_map,
+        version: "2.0"
+      });
       console.log(`- Saved final partitioned Stadestér dataset to ${this.file_stadester_final}.`);
       
       if (this.file_stadester_vis) {
         let vis_dir = path.dirname(path.resolve(this.file_stadester_vis));
         if (!fs.existsSync(vis_dir)) fs.mkdirSync(vis_dir, { recursive: true });
-        StadesterPartitionIO.writePartitionedStadester(this.file_stadester_vis, stadester_obj, { version: "2.0" });
+        StadesterPartitionIO.writePartitionedStadester(this.file_stadester_vis, stadester_obj, {
+          source_map: e_src_map,
+          version: "2.0"
+        });
         console.log(`- Synchronised final partitioned Stadestér dataset to ${this.file_stadester_vis}.`);
       }
       
@@ -282,7 +310,10 @@
         let dv_target = dataview_targets[i];
         let dv_dir = path.dirname(dv_target);
         if (fs.existsSync(dv_dir)) {
-          StadesterPartitionIO.writePartitionedStadester(dv_target, stadester_obj, { version: "2.0" });
+          StadesterPartitionIO.writePartitionedStadester(dv_target, stadester_obj, {
+            source_map: e_src_map,
+            version: "2.0"
+          });
           let dv_cache = path.join(dv_dir, "cache", "stadester_2.0_lite.json");
           let dv_indexed_cache = path.join(dv_dir, "cache", "stadester_2.0_indexed.json");
           let dv_city_cache = path.join(dv_dir, "cache", "stadester_city_cache.json");
@@ -903,9 +934,12 @@
       if (!options.exclude.includes("C")) {
         local_stadester_obj = this.C_processUUDToStadester({ ...options, uud_obj: local_uud_obj });
         local_uud_obj = null;
+        if (typeof global.gc === "function") global.gc();
       }
       if (!options.exclude.includes("D")) local_stadester_obj = this.D_processCitiesAreas({ ...options, stadester_obj: local_stadester_obj });
       if (!options.exclude.includes("E")) local_stadester_obj = this.E_cacheRadialBuffers({ ...options, stadester_obj: local_stadester_obj });
+      local_stadester_obj = null;
+      if (typeof global.gc === "function") global.gc();
       
       if (!options.exclude.includes("F")) await this.F_generateBaseRasters(options);
       if (!options.exclude.includes("G")) await this.G_generateUrbanRasters(options);

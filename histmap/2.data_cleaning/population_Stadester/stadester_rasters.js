@@ -190,7 +190,7 @@
         nearest_px: nearest_px,
         nearest_px_dist: nearest_px_dist,
         px: [px, py],
-        sources: Array.isArray(city.sources) ? city.sources.slice() : []
+        sources: Array.isArray(city.sources) ? city.sources.slice() : (city.source ? [String(city.source)] : [])
       };
       all_out_of_mask.push(entry);
       if (is_subpixel) {
@@ -461,6 +461,8 @@
       if (gap <= max_gap && gap > 0) {
         let v0 = pv[lo] || 0;
         let v1 = pv[lo + 1] || 0;
+        if (v0 <= 0 || v1 <= 0) return 0;
+        if (city._is_eu && y0 <= 410 && y1 >= 750) return 0;
         return v0 + ((year - y0)/gap)*(v1 - v0);
       }
       return 0;
@@ -504,6 +506,9 @@
         if (gap <= max_gap && gap > 0) {
           let v0 = parseFloat(city.population[y0]) || 0;
           let v1 = parseFloat(city.population[y1]) || 0;
+          let is_eu = Boolean(Array.isArray(city.coords) && city.coords[0] >= 36 && city.coords[0] <= 61 && city.coords[1] >= -11 && city.coords[1] <= 22);
+          if (v0 <= 0 || v1 <= 0) return 0;
+          if (is_eu && y0 <= 410 && y1 >= 750) return 0;
           return v0 + ((year - y0)/gap)*(v1 - v0);
         }
         return 0;
@@ -598,7 +603,8 @@
                 py_arr[k] = pairs[k][0];
                 pv_arr[k] = pairs[k][1];
               }
-              lite_list.push({ _px: px, _pv: pv_arr, _py: py_arr });
+              let is_eu = Boolean(Array.isArray(city.coords) && Number(city.coords[0]) >= 36 && Number(city.coords[0]) <= 61 && Number(city.coords[1]) >= -11 && Number(city.coords[1]) <= 22);
+              lite_list.push({ _is_eu: is_eu, _px: px, _pv: pv_arr, _py: py_arr });
             }
             shard_obj = null;
           }
@@ -713,6 +719,104 @@
 
 
   /**
+   * Computes a `Float32Array(4320*2160)` of physical built-up urban footprint areas (km^2) per pixel
+   * for a given year from Clark-Angel `city.area` or pre-1800 compactness `city_pop / 18250`.
+   * @alias population_Stadester_rasters.getUrbanBuiltupAreaData
+   *
+   * @param {number} arg0_year
+   * @param {Object} [arg1_options]
+   *
+   * @returns {Float32Array}
+   */
+  population_Stadester_rasters.getUrbanBuiltupAreaData = function (arg0_year, arg1_options) {
+    //Convert from parameters
+    let year = parseInt(arg0_year);
+    let options = (arg1_options) ? arg1_options : {};
+
+    //Declare local instance variables
+    let built_area_data = new Float32Array(4320*2160);
+    let cfg = global.population_Stadester_config;
+    let kl_cfg = (cfg && cfg.reconciliation_kl_config) ? cfg.reconciliation_kl_config : {};
+    let min_urban_population = (options.min_urban_raster_population !== undefined) ?
+      options.min_urban_raster_population :
+      ((cfg && cfg.min_urban_raster_population !== undefined) ? cfg.min_urban_raster_population : 5000);
+    let pre1800_density_km2 = Number(kl_cfg.pre1800_density_per_km2) || 18250.0;
+    let urban_list;
+
+    //Guard clauses
+    if (year < -10000) return built_area_data;
+
+    //Function body
+    urban_list = population_Stadester_rasters.loadStadesterUrbanList(options);
+    for (let i = 0; i < urban_list.length; i++) {
+      let city = urban_list[i];
+      let city_pop = population_Stadester_rasters.getCityPopulationAtYear(city, year);
+      if (city_pop < min_urban_population) continue;
+
+      let area_km2 = 0;
+      if (city.area && typeof city.area === "object") {
+        if (city.area[year] !== undefined) {
+          area_km2 = parseFloat(city.area[year]) || 0;
+        } else {
+          let a_keys = city._area_keys_sorted || (city._area_keys_sorted = Object.keys(city.area).map(Number).filter(Number.isFinite).sort((a, b) => a - b));
+          if (a_keys.length > 0) {
+            let best_y = a_keys[0];
+            let best_d = Math.abs(year - best_y);
+            for (let k = 1; k < a_keys.length; k++) {
+              let d = Math.abs(year - a_keys[k]);
+              if (d < best_d) { best_d = d; best_y = a_keys[k]; }
+            }
+            if (best_d <= 200) {
+              let ref_pop = population_Stadester_rasters.getCityPopulationAtYear(city, best_y);
+              let ref_area = parseFloat(city.area[best_y]) || 0;
+              if (ref_area > 0 && ref_pop > 0) area_km2 = ref_area*(city_pop/ref_pop);
+            }
+          }
+        }
+      }
+      if (!(area_km2 > 0)) area_km2 = city_pop/pre1800_density_km2;
+
+      let center_coords = city._px;
+      let center_idx = center_coords[1]*4320 + center_coords[0];
+      let radial_buffers = null;
+      if (city.radial_buffers) {
+        if (city.radial_buffers[year] !== undefined) {
+          radial_buffers = city.radial_buffers[year];
+        } else {
+          let b_keys = city._buffer_keys_sorted || (city._buffer_keys_sorted = Object.keys(city.radial_buffers).map(Number).sort((a, b) => a - b));
+          for (let y = 0; y < b_keys.length; y++) {
+            if (b_keys[y] <= year && (year - b_keys[y]) <= ((year <= 0 || b_keys[y] < 0) ? 1000 : 200))
+              radial_buffers = city.radial_buffers[b_keys[y]];
+          }
+        }
+      }
+
+      if (Array.isArray(radial_buffers) && radial_buffers.length > 1) {
+        let total_buf = 0;
+        for (let r = 0; r < radial_buffers.length; r++) total_buf += Math.max(0, Number(radial_buffers[r]) || 0);
+        if (total_buf > 0) {
+          built_area_data[center_idx] += area_km2*(Math.max(0, Number(radial_buffers[0]) || 0)/total_buf);
+          for (let ring = 1; ring < radial_buffers.length; ring++) {
+            let ring_share = Math.max(0, Number(radial_buffers[ring]) || 0)/total_buf;
+            if (ring_share <= 0) continue;
+            let annular_pixels = population_Stadester_rasters.getPixelsInAnnulus(center_coords, ring);
+            if (annular_pixels.length === 0) continue;
+            let per_px_area = (area_km2*ring_share)/annular_pixels.length;
+            for (let z = 0; z < annular_pixels.length; z++)
+              built_area_data[annular_pixels[z][1]*4320 + annular_pixels[z][0]] += per_px_area;
+          }
+          continue;
+        }
+      }
+      built_area_data[center_idx] += area_km2;
+    }
+
+    //Return statement
+    return built_area_data;
+  };
+
+
+  /**
    * Streams partitioned Stadestér shards one file at a time, retaining only cities whose peak population reaches
    * `min_urban_raster_population` alongside lightweight `{ _px, _min_yr, _max_yr, coords, population, radial_buffers }`.
    * Avoids multi-gigabyte V8 heap exhaustion when global Viscount gazetteers exceed 250k settlements.
@@ -759,6 +863,7 @@
           _max_yr: Math.max(...pop_keys),
           _min_yr: Math.min(...pop_keys),
           _px: px,
+          area: city.area || null,
           coords: city.coords,
           population: city.population,
           radial_buffers: city.radial_buffers
@@ -842,6 +947,7 @@
           _max_yr: Math.max(...pop_keys),
           _min_yr: Math.min(...pop_keys),
           _px: px,
+          area: city.area || null,
           coords: city.coords,
           population: city.population,
           radial_buffers: city.radial_buffers

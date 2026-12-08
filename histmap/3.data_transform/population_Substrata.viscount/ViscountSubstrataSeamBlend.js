@@ -31,22 +31,24 @@
       let options = (arg3_options) ? arg3_options : {};
 
       //Guard clauses
-      if (!context || !context.z_seam_blend || !png_data || !png_dv) return 0;
+      let seam_obj = (options.year !== undefined && Number(options.year) <= 0 && context && context.z_seam_blend_pre1ad) ?
+        context.z_seam_blend_pre1ad : (context ? context.z_seam_blend : null);
+      if (!context || !seam_obj || !png_data || !png_dv) return 0;
 
       //Declare local instance variables
-      let belt_v = context.z_seam_blend.belt_v_indices;
+      let belt_v = seam_obj.belt_v_indices;
       let blended_count = 0;
-      let border_v = context.z_seam_blend.border_v_indices;
-      let dist_px = context.z_seam_blend.dist_px;
+      let border_v = seam_obj.border_v_indices;
+      let dist_px = seam_obj.dist_px;
       let grid_h = context.height || 2160;
       let grid_w = context.width || 4320;
       let log_max = Math.log(Number(options.max_seam_ratio) || 4.0);
       let log_min = Math.log(Number(options.min_seam_ratio) || 0.25);
       let n_valid = context.valid_indices.length;
-      let owner_z = context.z_seam_blend.owner_z_grid;
+      let owner_z = seam_obj.owner_z_grid;
       let p2v = context.pixel_to_valid;
-      let proj_z = Number(context.z_seam_blend.proj_z || context.z_priority || 1);
-      let seam_px = Number(context.z_seam_blend.seam_px || context.seam_feather_px || 24);
+      let proj_z = Number(seam_obj.proj_z || context.z_priority || 1);
+      let seam_px = Number(seam_obj.seam_px || context.seam_feather_px || 24);
       let valid_indices = context.valid_indices;
 
       if (!belt_v || belt_v.length === 0 || !border_v || border_v.length === 0 || !owner_z || !p2v)
@@ -244,6 +246,7 @@
 
       for (let x = 0; x < kept_valid.length; x++) {
         let idx = kept_valid[x];
+        if (owner_z_grid[idx] !== proj_z) continue;
         let r = Math.floor(idx/width);
         let c = idx % width;
         let touches_higher = false;
@@ -290,7 +293,7 @@
               let nc = (c + dx + width) % width;
               let nv = p2v ? p2v[nr*width + nc] : -1;
 
-              if (nv < 0) continue;
+              if (nv < 0 || owner_z_grid[nr*width + nc] !== proj_z) continue;
               let nd = d + ((dx === 0 || dy === 0) ? 3 : 4);
 
               if (nd <= d_max_cham && nd < cham_dist[nv]) {

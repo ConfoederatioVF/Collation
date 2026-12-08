@@ -420,6 +420,7 @@
         projects: projects,
         projects_by_key: projects_by_key,
         resolution_order: raw_registry.resolution_order || "z_priority_desc",
+        temporal_iso3_overrides: Array.isArray(raw_registry.temporal_iso3_overrides) ? raw_registry.temporal_iso3_overrides : [],
         version: raw_registry.version || "1.0"
       };
       this._cached_registry_path = resolved_path;
@@ -750,7 +751,7 @@
       //Declare local instance variables
       let all_keys = (stadester_obj && typeof stadester_obj === "object") ? Object.keys(stadester_obj) : [];
       let buckets = new Map();
-      let expected_files = new Set(["stadester_manifest.json", "city_metadata.json"]);
+      let expected_files = new Set(["stadester_manifest.json", "city_metadata.json", "stadester_sources.json"]);
       let manifest_obj;
       let max_shard_bytes;
       let region_summaries = [];
@@ -815,6 +816,8 @@
         version: version
       };
       fs.writeFileSync(path.join(target_dir, "stadester_manifest.json"), JSON.stringify(manifest_obj, null, 2), "utf8");
+      if (options.source_map && global.StadesterSourceMap && typeof global.StadesterSourceMap.writeSourceMapAtomic === "function")
+        global.StadesterSourceMap.writeSourceMapAtomic(target_dir, options.source_map);
 
       //Return statement
       return manifest_obj;

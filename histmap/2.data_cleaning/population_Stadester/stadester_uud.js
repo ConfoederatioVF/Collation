@@ -108,6 +108,159 @@
   };
   
   /**
+   * Loads and caches `config/europe_post_roman_priors.json5` for Britain, Germania Magna, and Continental repairs.
+   * @alias population_Stadester_uud.loadEuropePostRomanPriors
+   *
+   * @returns {Object|null}
+   */
+  population_Stadester_uud.loadEuropePostRomanPriors = function () {
+    if (global._cached_europe_post_roman_priors !== undefined)
+      return global._cached_europe_post_roman_priors;
+
+    let fs_lib = global.fs || (typeof require !== "undefined" ? require("fs") : null);
+    let path_lib = global.path || (typeof require !== "undefined" ? require("path") : null);
+    let priors_obj = null;
+
+    if (fs_lib && path_lib) {
+      let candidates = [
+        (typeof __dirname !== "undefined") ? path_lib.join(__dirname, "config", "europe_post_roman_priors.json5") : "",
+        path_lib.resolve("./histmap/2.data_cleaning/population_Stadester/config/europe_post_roman_priors.json5")
+      ];
+      for (let i = 0; i < candidates.length; i++) {
+        if (candidates[i] && fs_lib.existsSync(candidates[i])) {
+          try {
+            let txt = fs_lib.readFileSync(candidates[i], "utf8");
+            priors_obj = (global.JSON5 && typeof global.JSON5.parse === "function") ?
+              global.JSON5.parse(txt) : JSON.parse(txt);
+            break;
+          } catch (e) {}
+        }
+      }
+    }
+
+    global._cached_europe_post_roman_priors = priors_obj;
+    return priors_obj;
+  };
+
+
+  /**
+   * Normalises European settlement names for post-Roman prior lookups.
+   * @alias population_Stadester_uud.normalisePriorSettlementName
+   *
+   * @param {string} arg0_name
+   *
+   * @returns {string}
+   */
+  population_Stadester_uud.normalisePriorSettlementName = function (arg0_name) {
+    return String(arg0_name || "")
+      .replace(/ß/gi, "ss")
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+  };
+
+
+  /**
+   * Checks whether `[lat, lng]` coordinates fall inside Germania Magna (East of Rhine & North of Danube Limes),
+   * strictly guarded to Germany so Czechia, Austria, and Poland never trigger Germania Magna clamping.
+   * @alias population_Stadester_uud.isInGermaniaMagna
+   *
+   * @param {Array<number>} arg0_coords
+   * @param {Object} [arg1_priors]
+   * @param {string} [arg2_country]
+   *
+   * @returns {boolean}
+   */
+  population_Stadester_uud.isInGermaniaMagna = function (arg0_coords, arg1_priors, arg2_country) {
+    let ctry = population_Stadester_uud.normalisePriorSettlementName(arg2_country || "");
+    if (ctry && ctry !== "germany" && ctry !== "deutschland" && ctry !== "deu" && ctry !== "german empire" && ctry !== "holy roman empire")
+      return false;
+    if (!Array.isArray(arg0_coords) || arg0_coords.length < 2) return false;
+    let lat = Number(arg0_coords[0]);
+    let lng = Number(arg0_coords[1]);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return false;
+
+    let priors = arg1_priors || population_Stadester_uud.loadEuropePostRomanPriors();
+    let gm = (priors && priors.germania_magna) ? priors.germania_magna : null;
+    if (!gm || !gm.bbox_germany_outer || !Array.isArray(gm.limes_western_roman_boundary_polyline)) return false;
+
+    let bb = gm.bbox_germany_outer;
+    if (lat < bb.min_lat || lat > bb.max_lat || lng < bb.min_lng || lng > bb.max_lng) return false;
+
+    let pts = gm.limes_western_roman_boundary_polyline.slice().sort((a, b) => a[1] - b[1]);
+    let limes_lng = pts[0][0];
+    if (lat >= pts[pts.length - 1][1]) {
+      limes_lng = pts[pts.length - 1][0];
+    } else if (lat > pts[0][1]) {
+      for (let i = 0; i < pts.length - 1; i++) {
+        if (pts[i][1] <= lat && lat <= pts[i + 1][1]) {
+          let t = (lat - pts[i][1])/Math.max(1e-9, pts[i + 1][1] - pts[i][1]);
+          limes_lng = pts[i][0] + t*(pts[i + 1][0] - pts[i][0]);
+          break;
+        }
+      }
+    }
+    return (lng > limes_lng + 0.08) && (lat >= 48.6 || (lat >= 47.8 && lng >= 13.5));
+  };
+
+
+  /**
+   * Returns an authoritative foundation specification (`{ year, exact }`) if the settlement falls under post-Roman priors.
+   * @alias population_Stadester_uud.resolveAuthoritativeEuropeFoundationSpec
+   *
+   * @param {Object} arg0_city
+   *
+   * @returns {Object|null}
+   */
+  population_Stadester_uud.resolveAuthoritativeEuropeFoundationSpec = function (arg0_city) {
+    let city = arg0_city;
+    if (!city || String(city.key || "").endsWith("_prehistoric")) return null;
+    let priors = population_Stadester_uud.loadEuropePostRomanPriors();
+    if (!priors) return null;
+
+    let nm = population_Stadester_uud.normalisePriorSettlementName(city.name || String(city.key || "").split("-")[0]);
+    let ctry = population_Stadester_uud.normalisePriorSettlementName(city.country || "");
+    let coords = Array.isArray(city.coords) ? city.coords : null;
+    let gm = priors.germania_magna || {};
+
+    if (population_Stadester_uud.isInGermaniaMagna(coords, priors, city.country)) {
+      let limes = Array.isArray(gm.roman_limes_civitates) ? gm.roman_limes_civitates : [];
+      if (limes.includes(nm)) return null;
+      if (gm.attested_emporia_ranges && gm.attested_emporia_ranges[nm])
+        return { exact: true, year: Number(gm.attested_emporia_ranges[nm].found) };
+      if (gm.attested_foundations && gm.attested_foundations[nm] !== undefined)
+        return { exact: true, year: Number(gm.attested_foundations[nm]) };
+      return { exact: false, year: Number(gm.default_min_foundation_year || 750) };
+    }
+
+    let is_uk = (ctry === "united kingdom" || ctry === "uk" || ctry === "great britain" || ctry === "england" || ctry === "scotland" || ctry === "wales");
+    if (is_uk) {
+      let uk = priors.britain_post_roman || {};
+      if (uk.middle_saxon_wics && uk.middle_saxon_wics[nm]) return { exact: true, year: 650 };
+      if (Array.isArray(uk.alfredian_burhs_900ad) && uk.alfredian_burhs_900ad.includes(nm)) return { exact: false, year: 890 };
+    }
+
+    return null;
+  };
+
+
+  /**
+   * Returns an authoritative foundation year floor (`found.yr`) if the settlement falls under post-Roman priors.
+   * @alias population_Stadester_uud.resolveAuthoritativeEuropeFoundationYear
+   *
+   * @param {Object} arg0_city
+   *
+   * @returns {number|null}
+   */
+  population_Stadester_uud.resolveAuthoritativeEuropeFoundationYear = function (arg0_city) {
+    let spec = population_Stadester_uud.resolveAuthoritativeEuropeFoundationSpec(arg0_city);
+    return (spec && Number.isFinite(spec.year)) ? spec.year : null;
+  };
+
+
+  /**
    * Returns the maximum allowed temporal proximity gap between two benchmark years: +/-200 years or the HYDE interval at that time period, whichever is greater.
    * @alias population_Stadester_uud.getMaxTemporalProximityGap
    * 
@@ -202,7 +355,8 @@
         let y0 = values[left_idx], y1 = values[left_idx + 1];
         let gap = x1 - x0;
         let max_gap = population_Stadester_uud.getMaxTemporalProximityGap(x0, x1);
-        let is_hiatus = (gap > max_gap || y0 <= 0 || y1 <= 0);
+        let is_post_roman_gap = Boolean(options.is_europe && x0 <= 410 && x1 >= 750);
+        let is_hiatus = (gap > max_gap || y0 <= 0 || y1 <= 0 || is_post_roman_gap);
         if (cur_year === x0) {
           object[cur_year] = y0;
         } else if (cur_year === x1) {
@@ -266,7 +420,8 @@
         let y0 = values[left_idx], y1 = values[left_idx + 1];
         let gap = x1 - x0;
         let max_gap = population_Stadester_uud.getMaxTemporalProximityGap(x0, x1);
-        let is_hiatus = (gap > max_gap || y0 <= 0 || y1 <= 0);
+        let is_post_roman_gap = Boolean(options.is_europe && x0 <= 410 && x1 >= 750);
+        let is_hiatus = (gap > max_gap || y0 <= 0 || y1 <= 0 || is_post_roman_gap);
         if (cur_year === x0) {
           object[cur_year] = y0;
         } else if (cur_year === x1) {
@@ -968,6 +1123,8 @@
           let merged_sources = local_db.is_polaris ?
             (local_city.sources || local_city.viscount_project) :
             (local_city.sources || all_db_keys[i]);
+          if (typeof population_Stadester_uud.mergeCityCitationMetadata === "function")
+            population_Stadester_uud.mergeCityCitationMetadata(actual_city, local_city);
           population_Stadester_uud.appendCitySources(actual_city, merged_sources);
           return_obj[actual_city.key] = actual_city;
         } else if (has_valid_coords) {
@@ -1123,10 +1280,18 @@
           return true;
         });
         if (missing_years.length > 0) {
+          let coords = Array.isArray(local_city.coords) ? local_city.coords : null;
+          let is_eur = Boolean(coords && Number(coords[0]) >= 36 && Number(coords[0]) <= 61 && Number(coords[1]) >= -11 && Number(coords[1]) <= 22);
           if (options.mode === "cubic") {
-            local_city.population = population_Stadester_uud.cubicSplineInterpolationObject(local_city.population, { years: missing_years });
+            local_city.population = population_Stadester_uud.cubicSplineInterpolationObject(local_city.population, {
+              is_europe: is_eur,
+              years: missing_years
+            });
           } else {
-            local_city.population = population_Stadester_uud.linearInterpolationObject(local_city.population, { years: missing_years });
+            local_city.population = population_Stadester_uud.linearInterpolationObject(local_city.population, {
+              is_europe: is_eur,
+              years: missing_years
+            });
           }
         }
         if (Number.isFinite(found_yr)) {

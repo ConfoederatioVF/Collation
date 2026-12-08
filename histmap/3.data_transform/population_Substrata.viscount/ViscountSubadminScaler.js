@@ -63,8 +63,14 @@
             let yr = Number(m[1]);
             let meta_path = path.join(ldir, `subadmin_adm${lvl}_meta_${yr}.json`);
             let png_path = path.join(ldir, l_files[i]);
+            let frac_path = path.join(ldir, `subadmin_adm${lvl}_frac_${yr}.bin`);
             if (fs.existsSync(meta_path)) {
-              let ent = { adm_level: lvl, meta_path: meta_path, png_path: png_path };
+              let ent = {
+                adm_level: lvl,
+                frac_path: fs.existsSync(frac_path) ? frac_path : null,
+                meta_path: meta_path,
+                png_path: png_path
+              };
               level_years_map[lvl].set(yr, ent);
               if (!years_map.has(yr)) years_map.set(yr, ent);
             }
@@ -217,12 +223,49 @@
         }
       }
 
+      let unit_fracs = new Map();
+      let has_frac_weights = false;
+      if (entry.frac_path && fs.existsSync(entry.frac_path)) {
+        try {
+          let fbuf = fs.readFileSync(entry.frac_path);
+          if (fbuf.length >= 16 && fbuf.toString("ascii", 0, 4) === "VSFR") {
+            let num_rec = fbuf.readUInt32LE(12);
+            let cnt_by_uid = new Map();
+            let max_off = Math.min(fbuf.length, 16 + num_rec*10);
+            for (let off = 16; off + 10 <= max_off; off += 10) {
+              let uid = fbuf.readUInt32LE(off + 4);
+              if (!unit_by_id.has(uid)) continue;
+              cnt_by_uid.set(uid, (cnt_by_uid.get(uid) || 0) + 1);
+            }
+            let pos_by_uid = new Map();
+            cnt_by_uid.forEach(function (arg0_cnt, arg1_uid) {
+              unit_fracs.set(arg1_uid, { fracs: new Float32Array(arg0_cnt), pixels: new Uint32Array(arg0_cnt) });
+              pos_by_uid.set(arg1_uid, 0);
+            });
+            for (let off = 16; off + 10 <= max_off; off += 10) {
+              let uid = fbuf.readUInt32LE(off + 4);
+              let dst = unit_fracs.get(uid);
+              if (!dst) continue;
+              let idx_k = pos_by_uid.get(uid);
+              dst.pixels[idx_k] = fbuf.readUInt32LE(off);
+              dst.fracs[idx_k] = fbuf.readUInt16LE(off + 8)/65535.0;
+              pos_by_uid.set(uid, idx_k + 1);
+            }
+            has_frac_weights = (unit_fracs.size > 0);
+          }
+        } catch (e) {
+          console.error(`[ViscountSubadminScaler] Failed reading ${entry.frac_path}:`, e);
+        }
+      }
+
       let snap = {
         adm_level: level_key,
+        has_frac_weights: has_frac_weights,
         height: h,
         id_grid: id_grid,
         meta: meta,
         unit_by_id: unit_by_id,
+        unit_fracs: unit_fracs,
         unit_pixels: unit_pixels,
         width: w,
         year: year
@@ -284,6 +327,7 @@
 
       //Function body
       let base_rural = options.base_rural || null;
+      let init_rural = base_rural || Float32Array.from(rural_valid);
       let bnd_max = 0.85;
       let bnd_min = 0.15;
       let ccf_cfg = (options.ccf_cfg && options.ccf_cfg.enabled) ? options.ccf_cfg : null;
@@ -296,11 +340,12 @@
         bnd_max = Number(ccf_cfg.boundary_maturity_max) || 0.85;
         bnd_min = Number(ccf_cfg.boundary_maturity_min) || 0.15;
       }
-      let claimed_by_finer = new Uint8Array(context.n_valid);
       let dy_km = (Math.PI/180)*(1/12)*6371.0088;
       let final_yr = ccf_active ? (Number(ccf_cfg.final_boundary_reference_year) || Number(ccf_cfg.end_year) || 1870) : year;
       let grid_h = Number(context.height) || 2160;
       let grid_w = Number(context.width) || 4320;
+      let locked_frac = new Float32Array(context.n_valid);
+      let locked_mass = new Float64Array(context.n_valid);
       let max_err_by_level = { adm1: 0, adm2: 0, adm3: 0, legacy: 0 };
       let max_unit_rel_err = 0;
       let orig_len = Array.isArray(zone_targets_by_id) ? zone_targets_by_id.length : 0;
@@ -316,7 +361,7 @@
 
       if (year < 1800) {
         for (let v = 0; v < context.n_valid; v++)
-          if (rural_valid[v] > 0) sum_project_total += rural_valid[v];
+          if (init_rural[v] > 0) sum_project_total += init_rural[v];
       }
 
       for (let s_i = 0; s_i < snaps.length; s_i++) {
@@ -328,74 +373,91 @@
         let final_snap = (ccf_active && year < final_yr) ?
           (this.B_loadSubadminSnapshotForYear(project_dir, final_yr, snap.adm_level) || this.B_loadSubadminSnapshotForYear(project_dir, final_yr)) :
           null;
+        let prev_locked_frac = Float32Array.from(locked_frac);
+        let prev_locked_mass = Float64Array.from(locked_mass);
         let sum_chapter_cov = 0;
         let sum_sub_raw = 0;
         let unit_recs = [];
 
-        snap.unit_pixels.forEach(function (arg0_pixels, arg1_uid) {
-          let u = snap.unit_by_id.get(arg1_uid);
-          if (!u || arg0_pixels.length === 0) return;
+        snap.unit_by_id.forEach(function (arg0_u, arg1_uid) {
+          let u = arg0_u;
+          let frac_ent = (snap.has_frac_weights && snap.unit_fracs) ? snap.unit_fracs.get(arg1_uid) : null;
+          let dom_px = snap.unit_pixels.get(arg1_uid) || [];
+          let use_frac = Boolean(frac_ent && frac_ent.pixels && frac_ent.pixels.length > 0);
+          let raw_len = use_frac ? frac_ent.pixels.length : dom_px.length;
+          if (!u || raw_len === 0) return;
           if (!ViscountSubadminScaler.isUnitPopulationScalable(u)) return;
+
           let pop_raw = (u.population !== undefined) ? u.population : u.pop;
           let raw_target = Number(pop_raw);
-
-          let dom_v = [];
+          let f_total_raw = 0;
+          let f_total_valid = 0;
           let free_v = [];
-          let locked_v = [];
-          for (let i = 0; i < arg0_pixels.length; i++) {
-            let v_idx = context.pixel_to_valid[arg0_pixels[i]];
-            if (v_idx < 0) continue;
-            dom_v.push(v_idx);
-            if (claimed_by_finer[v_idx]) locked_v.push(v_idx);
-            else free_v.push(v_idx);
-          }
-          if (dom_v.length === 0) return;
-
-          //Proportional fraction keeps frontier-straddling divisions mass-consistent across z-priority boundaries
-          let dom_frac = dom_v.length/arg0_pixels.length;
-          let unit_target = raw_target*dom_frac;
-          let area_km2 = 0;
-          let f_counts = null;
+          let free_f = [];
+          let all_valid_v = [];
+          let all_valid_f = [];
+          let locked_child_mass = 0;
+          let locked_v_count = 0;
           let free_base_sum = 0;
           let free_curr_sum = 0;
-          let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(String(u.source || "")));
-          let locked_mass = 0;
           let total_base_sum = 0;
-          let total_curr_sum = 0;
           let total_settled_sum = 0;
+          let area_km2 = 0;
+          let f_counts = null;
+          let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(String(u.source || "")));
 
           if (is_settler_census && final_snap) f_counts = new Map();
-          for (let i = 0; i < locked_v.length; i++) {
-            let v_idx = locked_v[i];
-            if (rural_valid[v_idx] > 0) locked_mass += rural_valid[v_idx];
-            if (base_rural && base_rural[v_idx] > 0) total_base_sum += base_rural[v_idx];
-            if (urban_valid && urban_valid[v_idx] > 0) total_settled_sum += urban_valid[v_idx];
-          }
-          for (let i = 0; i < free_v.length; i++) {
-            let v_idx = free_v[i];
-            if (rural_valid[v_idx] > 0) free_curr_sum += rural_valid[v_idx];
-            if (base_rural && base_rural[v_idx] > 0) {
-              free_base_sum += base_rural[v_idx];
-              total_base_sum += base_rural[v_idx];
-            }
-            if (urban_valid && urban_valid[v_idx] > 0) total_settled_sum += urban_valid[v_idx];
-          }
-          total_curr_sum = locked_mass + free_curr_sum;
 
-          if (is_settler_census) {
-            for (let i = 0; i < dom_v.length; i++) {
-              let v_idx = dom_v[i];
-              let px = context.valid_indices[v_idx];
+          for (let i = 0; i < raw_len; i++) {
+            let px = use_frac ? frac_ent.pixels[i] : dom_px[i];
+            let f = use_frac ? frac_ent.fracs[i] : 1.0;
+            if (!(f > 0)) continue;
+            f_total_raw += f;
+
+            let v_idx = context.pixel_to_valid[px];
+            if (v_idx < 0) continue;
+            f_total_valid += f;
+            all_valid_v.push(v_idx);
+            all_valid_f.push(f);
+
+            let prev_lf = prev_locked_frac[v_idx];
+            let f_avail = Math.max(0, Math.min(f, 1.0 - prev_lf));
+            let f_child = Math.max(0, f - f_avail);
+
+            if (f_child > 1e-7) {
+              locked_v_count++;
+              if (prev_lf > 1e-7) locked_child_mass += prev_locked_mass[v_idx]*(f_child/prev_lf);
+            }
+
+            let base_v = (init_rural[v_idx] > 0) ? init_rural[v_idx] : 0;
+            if (base_v > 0) total_base_sum += f*base_v;
+            if (urban_valid && urban_valid[v_idx] > 0) total_settled_sum += f*urban_valid[v_idx];
+
+            if (f_avail > 1e-7) {
+              free_v.push(v_idx);
+              free_f.push(f_avail);
+              if (base_v > 0) {
+                free_base_sum += f_avail*base_v;
+                free_curr_sum += f_avail*base_v;
+              }
+            }
+
+            if (is_settler_census) {
               let r = Math.floor(px/grid_w);
               let lat_rad = (90 - (r + 0.5)*(180/grid_h))*(Math.PI/180);
-
-              area_km2 += dy_km*dy_km*Math.max(0.05, Math.cos(lat_rad));
+              area_km2 += f*dy_km*dy_km*Math.max(0.05, Math.cos(lat_rad));
               if (f_counts) {
                 let fid = final_snap.id_grid[px];
-                if (fid > 0) f_counts.set(fid, (f_counts.get(fid) || 0) + 1);
+                if (fid > 0) f_counts.set(fid, (f_counts.get(fid) || 0) + f);
               }
             }
           }
+          if (all_valid_v.length === 0 || f_total_raw <= 0) return;
+
+          //Proportional fraction keeps frontier-straddling divisions mass-consistent across z-priority boundaries
+          let dom_frac = Math.min(1.0, f_total_valid/f_total_raw);
+          let unit_target = raw_target*dom_frac;
+          let total_curr_sum = locked_child_mass + free_curr_sum;
 
           let u_c = 1.0;
           if (is_settler_census) {
@@ -403,7 +465,7 @@
             if (f_counts) {
               let hhi = 0;
               f_counts.forEach(function (arg0_cnt) {
-                let frac = arg0_cnt/Math.max(1, dom_v.length);
+                let frac = arg0_cnt/Math.max(1e-6, f_total_valid);
                 hhi += frac*frac;
               });
               let m_bnd = Math.sqrt(Math.max(0, Math.min(1, hhi)));
@@ -425,9 +487,10 @@
           unit_recs.push({
             free_base_sum: free_base_sum,
             free_curr_sum: free_curr_sum,
+            free_f: free_f,
             free_v: free_v,
-            locked_count: locked_v.length,
-            locked_mass: locked_mass,
+            locked_count: locked_v_count,
+            locked_mass: locked_child_mass,
             target_pop: unit_target,
             total_base_sum: total_base_sum,
             total_curr_sum: total_curr_sum,
@@ -441,6 +504,7 @@
 
         for (let r = 0; r < unit_recs.length; r++) {
           let rec = unit_recs[r];
+          let free_f = rec.free_f;
           let free_v = rec.free_v;
           let free_curr_sum = rec.free_curr_sum;
           let target_pop = rec.target_pop*fiscal_mult;
@@ -452,7 +516,7 @@
 
           let residual_target = target_pop - rec.locked_mass;
 
-          //Strict adm3 > adm2 > adm1: finer level totals NEVER get reduced or uncovered free pixels zeroed
+          //Strict adm3 > adm2 > adm1: finer level locked fractions NEVER get reduced
           if (rec.locked_count > 0 && residual_target <= 0) {
             residual_exhausted++;
             continue;
@@ -477,44 +541,51 @@
             }
           }
 
-          for (let i = 0; i < free_v.length; i++) claimed_by_finer[free_v[i]] = 1;
-
+          let free_actual = 0;
           if (rural_target_pop === 0 && rec.locked_count === 0) {
             for (let i = 0; i < free_v.length; i++) {
-              rural_valid[free_v[i]] = 0;
-              if (touched) touched[free_v[i]] = 0;
+              let v_idx = free_v[i];
+              locked_frac[v_idx] = Math.min(1.0, locked_frac[v_idx] + free_f[i]);
+              if (touched) touched[v_idx] = 0;
             }
           } else if (free_curr_sum > 0 && rural_target_pop > 0) {
             let scalar = rural_target_pop/free_curr_sum;
             for (let i = 0; i < free_v.length; i++) {
               let v_idx = free_v[i];
-              if (rural_valid[v_idx] > 0) {
-                rural_valid[v_idx] = Math.max(1e-8, rural_valid[v_idx]*scalar);
-                if (touched) touched[v_idx] = 1;
-              }
+              let base_v = (init_rural[v_idx] > 0) ? init_rural[v_idx] : 0;
+              let add_m = free_f[i]*base_v*scalar;
+              locked_mass[v_idx] += add_m;
+              locked_frac[v_idx] = Math.min(1.0, locked_frac[v_idx] + free_f[i]);
+              free_actual += add_m;
+              if (touched && add_m > 0) touched[v_idx] = 1;
             }
           } else if (free_curr_sum === 0 && rural_target_pop > 0) {
-            let seed_v = [];
+            let seed_idx = [];
             if (free_v.length > 25 && context.fallback_hab_mask) {
               for (let i = 0; i < free_v.length; i++) {
                 let v_idx = free_v[i];
-                if (context.fallback_hab_mask[context.valid_indices[v_idx]] === 1) seed_v.push(v_idx);
+                if (context.fallback_hab_mask[context.valid_indices[v_idx]] === 1) seed_idx.push(i);
               }
             }
-            if (seed_v.length === 0) seed_v = free_v;
-            let per_px = rural_target_pop/seed_v.length;
-            for (let i = 0; i < seed_v.length; i++) {
-              rural_valid[seed_v[i]] = Math.max(1e-8, per_px);
-              if (options.base_rural) options.base_rural[seed_v[i]] = rural_valid[seed_v[i]];
-              if (touched) touched[seed_v[i]] = 1;
+            if (seed_idx.length === 0) {
+              for (let i = 0; i < free_v.length; i++) seed_idx.push(i);
             }
+            let sum_seed_f = 0;
+            for (let i = 0; i < seed_idx.length; i++) sum_seed_f += free_f[seed_idx[i]];
+            let per_f = (sum_seed_f > 0) ? (rural_target_pop/sum_seed_f) : 0;
+            for (let i = 0; i < seed_idx.length; i++) {
+              let k = seed_idx[i];
+              let v_idx = free_v[k];
+              let add_m = free_f[k]*per_f;
+              locked_mass[v_idx] += add_m;
+              if (init_rural[v_idx] <= 0) init_rural[v_idx] = per_f;
+              if (touched) touched[v_idx] = 1;
+              free_actual += add_m;
+            }
+            for (let i = 0; i < free_v.length; i++)
+              locked_frac[free_v[i]] = Math.min(1.0, locked_frac[free_v[i]] + free_f[i]);
           }
 
-          let free_actual = 0;
-          for (let i = 0; i < free_v.length; i++) {
-            let v_idx = free_v[i];
-            if (rural_valid[v_idx] > 0) free_actual += rural_valid[v_idx];
-          }
           let eff_total = rec.locked_mass + rural_target_pop;
           let unit_actual = rec.locked_mass + free_actual;
           let u_err = Math.abs(unit_actual - eff_total)/Math.max(1.0, eff_total);
@@ -525,6 +596,17 @@
           total_target_pop += eff_total;
           scaled_units++;
           scaled_units_by_level[lvl_key] = (scaled_units_by_level[lvl_key] || 0) + 1;
+        }
+      }
+
+      //Finalise pixel densities by blending fractional locked mass with remaining uncovered unenumerated fraction
+      for (let v = 0; v < context.n_valid; v++) {
+        let lf = locked_frac[v];
+        if (lf > 0) {
+          let rem_f = Math.max(0.0, 1.0 - lf);
+          let base_v = (init_rural[v] > 0) ? init_rural[v] : 0;
+          let final_v = locked_mass[v] + rem_f*base_v;
+          rural_valid[v] = (final_v > 0) ? Math.max(1e-8, final_v) : 0;
         }
       }
 

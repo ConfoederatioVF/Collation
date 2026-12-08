@@ -239,14 +239,31 @@
       let do_not_erase_borders = Boolean(options.do_not_erase_borders);
       let glaciated_basins = this._getGlaciatedOutlierBasins(options);
       let keys = ["crop", "graz", "conv", "stadester_pop"];
-      let land_area_raster = GeoPNG.loadNumberRasterImage(this.input_land_area_raster, { format: "int32" });
+      let land_area_raster = population_c14bazAAR_watersheds.loadHollingerLandAreaForYear(0, options);
       let model_path = path.join(this.config_folder, "c14_wls_disaggregation_models.json");
       let rural_targets;
       let total_pixels = 4320*2160;
       let uopp_raster = (fs.existsSync(this.input_hyde_uopp_raster)) ?
         GeoPNG.loadNumberRasterImage(this.input_hyde_uopp_raster, { format: "float32" }) : null;
       let urban_mask = new Uint8Array(total_pixels);
-      let wmobb_raster = population_c14bazAAR_watersheds.loadBufferedWMOBBRaster(this.input_wmobb_raster);
+      let wmobb_raster = population_c14bazAAR_watersheds.loadDynamicWMOBBForYear(0, { ...options, wmobb_path: this.input_wmobb_raster });
+      let chunk_index_by_epoch = new Map();
+      let getChunkIndexForYear = (arg0_yr) => {
+        let ep_wmo = population_c14bazAAR_watersheds.loadDynamicWMOBBForYear(arg0_yr, { ...options, wmobb_path: this.input_wmobb_raster });
+        let ep_la = population_c14bazAAR_watersheds.loadHollingerLandAreaForYear(arg0_yr, options);
+        if (do_not_erase_borders || typeof population_c14bazAAR_binning === "undefined")
+          return { chunk_index: null, land_area: ep_la, wmobb: ep_wmo };
+        let ek = String(ep_wmo.epoch !== undefined ? ep_wmo.epoch : arg0_yr);
+        if (!chunk_index_by_epoch.has(ek)) {
+          let ci = population_c14bazAAR_binning.buildWatershedISO3ChunkIndex({
+            land_area_data: ep_la.data,
+            wmobb_data: ep_wmo.data,
+            year: arg0_yr
+          });
+          chunk_index_by_epoch.set(ek, ci);
+        }
+        return { chunk_index: chunk_index_by_epoch.get(ek), land_area: ep_la, wmobb: ep_wmo };
+      };
 
       if (!fs.existsSync(this.intermediate_wls_folder))
         fs.mkdirSync(this.intermediate_wls_folder, { recursive: true });
@@ -313,6 +330,9 @@
         let kk = (fs.existsSync(kk_path)) ? GeoPNG.loadNumberRasterImage(kk_path, { format: "float32" }) : null;
         let pop = (fs.existsSync(pop_path)) ? GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" }) : null;
         let urb = (fs.existsSync(urb_path)) ? GeoPNG.loadNumberRasterImage(urb_path, { format: "float32" }) : null;
+        let dyn_ctx = getChunkIndexForYear(yr);
+        land_area_raster = dyn_ctx.land_area;
+        wmobb_raster = dyn_ctx.wmobb;
 
         //Isolate Stadestér rural component on urban pixels prior to modern urban sprawl inpainting
         if (pop && urb)
@@ -440,10 +460,11 @@
             local_inter_data[y] = local_w;
           }
 
-          if (chunk_index && local_yr < this.base_year)
+          let bet_ctx = getChunkIndexForYear(local_yr);
+          if (bet_ctx.chunk_index && local_yr < this.base_year)
             population_c14bazAAR_binning.reconcileWatershedISO3Chunks(local_inter_data, {
-              chunk_index: chunk_index,
-              land_area_data: land_area_raster.data,
+              chunk_index: bet_ctx.chunk_index,
+              land_area_data: bet_ctx.land_area.data,
               urban_data: (local_u_r) ? local_u_r.data : null
             });
 
@@ -452,7 +473,8 @@
           local_u_r = null;
         }
 
-        if (chunk_index && local_y0 <= this.base_year) {
+        let y0_ctx = getChunkIndexForYear(local_y0);
+        if (y0_ctx.chunk_index && local_y0 <= this.base_year) {
           let local_u0_out = path.join(this.output_urban_folder, `urbc_${local_y0}.png`);
           let local_u0_sta = path.join(this.input_stadester_urban_folder, `stadester_urban_${local_y0}.png`);
           let local_u0_path = (fs.existsSync(local_u0_out)) ? local_u0_out : local_u0_sta;
@@ -460,15 +482,16 @@
             GeoPNG.loadNumberRasterImage(local_u0_path, { format: "float32" }) : null;
 
           population_c14bazAAR_binning.reconcileWatershedISO3Chunks(local_r0.data, {
-            chunk_index: chunk_index,
-            land_area_data: land_area_raster.data,
+            chunk_index: y0_ctx.chunk_index,
+            land_area_data: y0_ctx.land_area.data,
             urban_data: (local_u0_r) ? local_u0_r.data : null
           });
           GeoPNG.saveNumberRasterImage({ file_path: local_p0, format: "float32", function: function (idx) { return local_r0.data[idx]; }, height: 2160, width: 4320 });
           local_u0_r = null;
         }
 
-        if (chunk_index && i === anchor_years.length - 2 && local_y1 <= this.base_year) {
+        let y1_ctx = getChunkIndexForYear(local_y1);
+        if (y1_ctx.chunk_index && i === anchor_years.length - 2 && local_y1 <= this.base_year) {
           let local_u1_out = path.join(this.output_urban_folder, `urbc_${local_y1}.png`);
           let local_u1_sta = path.join(this.input_stadester_urban_folder, `stadester_urban_${local_y1}.png`);
           let local_u1_path = (fs.existsSync(local_u1_out)) ? local_u1_out : local_u1_sta;
@@ -476,8 +499,8 @@
             GeoPNG.loadNumberRasterImage(local_u1_path, { format: "float32" }) : null;
 
           population_c14bazAAR_binning.reconcileWatershedISO3Chunks(local_r1.data, {
-            chunk_index: chunk_index,
-            land_area_data: land_area_raster.data,
+            chunk_index: y1_ctx.chunk_index,
+            land_area_data: y1_ctx.land_area.data,
             urban_data: (local_u1_r) ? local_u1_r.data : null
           });
           GeoPNG.saveNumberRasterImage({ file_path: local_p1, format: "float32", function: function (idx) { return local_r1.data[idx]; }, height: 2160, width: 4320 });
@@ -541,6 +564,7 @@
 
       for (let y = 0; y < target_years.length; y++) {
         let yr = target_years[y];
+        wmobb_raster = population_c14bazAAR_watersheds.loadDynamicWMOBBForYear(yr, { ...options, wmobb_path: this.input_wmobb_raster });
         watershed_rurals[yr] = {};
         let urban_out_path = path.join(this.output_urban_folder, `urbc_${yr}.png`);
         let sub_urb_data = (global.population_Stadester_rasters && global.population_Stadester_rasters.getSubUrbanSettlementsData) ?
@@ -689,10 +713,67 @@
         ((options.years) ? options.years.filter((y) => y >= -10000 && y <= 0).sort((a, b) => a - b) : this.target_years);
       if (target_years.length === 0) return {};
 
-      let land_area_raster = GeoPNG.loadNumberRasterImage(this.input_land_area_raster, { format: "int32" });
       let total_pixels = 4320*2160;
       let watershed_rurals = JSON.parse(fs.readFileSync(path.join(this.config_folder, "watershed_rural_targets.json"), "utf8"));
-      let wmobb_raster = population_c14bazAAR_watersheds.loadBufferedWMOBBRaster(this.input_wmobb_raster);
+      let basin_index_cache = new Map();
+      let getWatershedIndexForYear = (arg0_yr) => {
+        let wmo = population_c14bazAAR_watersheds.loadDynamicWMOBBForYear(arg0_yr, { ...options, wmobb_path: this.input_wmobb_raster });
+        let ep_k = String(wmo.epoch !== undefined ? wmo.epoch : arg0_yr);
+        if (basin_index_cache.has(ep_k)) return basin_index_cache.get(ep_k);
+
+        let basin_pixels = {};
+        let wmo_seam_dist = new Uint8Array(total_pixels).fill(255);
+        let wmo_seam_q = [];
+        let wmo_seam_pixels = [];
+        for (let p = 0; p < total_pixels; p++) {
+          let b = wmo.data[p];
+          if (b > 0) {
+            if (!basin_pixels[b]) basin_pixels[b] = [];
+            basin_pixels[b].push(p);
+            let r = Math.floor(p/4320);
+            let c = p % 4320;
+            if (
+              (r > 0 && wmo.data[p - 4320] > 0 && wmo.data[p - 4320] !== b) ||
+              (r + 1 < 2160 && wmo.data[p + 4320] > 0 && wmo.data[p + 4320] !== b) ||
+              (c > 0 && wmo.data[p - 1] > 0 && wmo.data[p - 1] !== b) ||
+              (c + 1 < 4320 && wmo.data[p + 1] > 0 && wmo.data[p + 1] !== b)
+            ) {
+              wmo_seam_dist[p] = 1;
+              wmo_seam_q.push(p);
+              wmo_seam_pixels.push(p);
+            }
+          }
+        }
+        let ws_head = 0;
+        while (ws_head < wmo_seam_q.length) {
+          let curr_p = wmo_seam_q[ws_head++];
+          let d = wmo_seam_dist[curr_p];
+          if (d >= 4) continue;
+          let r = Math.floor(curr_p/4320);
+          let c = curr_p % 4320;
+          let nbrs = [
+            (r > 0) ? curr_p - 4320 : -1,
+            (r + 1 < 2160) ? curr_p + 4320 : -1,
+            (c > 0) ? curr_p - 1 : -1,
+            (c + 1 < 4320) ? curr_p + 1 : -1
+          ];
+          for (let x = 0; x < 4; x++) {
+            let np = nbrs[x];
+            if (np >= 0 && wmo.data[np] > 0 && wmo_seam_dist[np] > d + 1) {
+              wmo_seam_dist[np] = d + 1;
+              wmo_seam_q.push(np);
+              wmo_seam_pixels.push(np);
+            }
+          }
+        }
+        let out_idx = { basin_pixels: basin_pixels, wmobb_raster: wmo, wmo_seam_dist: wmo_seam_dist, wmo_seam_pixels: wmo_seam_pixels };
+        if (basin_index_cache.size >= 4) {
+          let fk = basin_index_cache.keys().next().value;
+          basin_index_cache.delete(fk);
+        }
+        basin_index_cache.set(ep_k, out_idx);
+        return out_idx;
+      };
 
       if (!global.population_Stadester_rasters && typeof require !== "undefined") {
         let rasters_file = path.join(global.h2 || "./histmap/2.data_cleaning/", "population_Stadester/stadester_rasters.js");
@@ -713,58 +794,14 @@
       if (!fs.existsSync(this.output_rasters_scaled_to_global))
         fs.mkdirSync(this.output_rasters_scaled_to_global, { recursive: true });
 
-      //Pre-index watershed pixel indices and watershed-boundary seam pixels to ensure high-performance downscaling
-      console.log("- Pre-indexing watershed pixel indices ...");
-      let basin_pixels = {};
-      let wmo_seam_dist = new Uint8Array(total_pixels).fill(255);
-      let wmo_seam_q = [];
-      let wmo_seam_pixels = [];
-      for (let p = 0; p < total_pixels; p++) {
-        let b = wmobb_raster.data[p];
-        if (b > 0) {
-          if (!basin_pixels[b]) basin_pixels[b] = [];
-          basin_pixels[b].push(p);
-          let r = Math.floor(p/4320);
-          let c = p % 4320;
-          if (
-            (r > 0 && wmobb_raster.data[p - 4320] > 0 && wmobb_raster.data[p - 4320] !== b) ||
-            (r + 1 < 2160 && wmobb_raster.data[p + 4320] > 0 && wmobb_raster.data[p + 4320] !== b) ||
-            (c > 0 && wmobb_raster.data[p - 1] > 0 && wmobb_raster.data[p - 1] !== b) ||
-            (c + 1 < 4320 && wmobb_raster.data[p + 1] > 0 && wmobb_raster.data[p + 1] !== b)
-          ) {
-            wmo_seam_dist[p] = 1;
-            wmo_seam_q.push(p);
-            wmo_seam_pixels.push(p);
-          }
-        }
-      }
-      let ws_head = 0;
-      while (ws_head < wmo_seam_q.length) {
-        let curr_p = wmo_seam_q[ws_head++];
-        let d = wmo_seam_dist[curr_p];
-        if (d >= 4) continue;
-        let r = Math.floor(curr_p/4320);
-        let c = curr_p % 4320;
-        let nbrs = [
-          (r > 0) ? curr_p - 4320 : -1,
-          (r + 1 < 2160) ? curr_p + 4320 : -1,
-          (c > 0) ? curr_p - 1 : -1,
-          (c + 1 < 4320) ? curr_p + 1 : -1
-        ];
-        for (let x = 0; x < 4; x++) {
-          let np = nbrs[x];
-          if (np >= 0 && wmobb_raster.data[np] > 0 && wmo_seam_dist[np] > d + 1) {
-            wmo_seam_dist[np] = d + 1;
-            wmo_seam_q.push(np);
-            wmo_seam_pixels.push(np);
-          }
-        }
-      }
-
-      console.log("- Downscaling and generating final population rasters (popc, rurc, urbc) ...");
-
       for (let y = 0; y < target_years.length; y++) {
         let yr = target_years[y];
+        let land_area_raster = population_c14bazAAR_watersheds.loadHollingerLandAreaForYear(yr, options);
+        let ws_idx = getWatershedIndexForYear(yr);
+        let basin_pixels = ws_idx.basin_pixels;
+        let wmobb_raster = ws_idx.wmobb_raster;
+        let wmo_seam_dist = ws_idx.wmo_seam_dist;
+        let wmo_seam_pixels = ws_idx.wmo_seam_pixels;
         let popc_out_path = path.join(this.output_rasters_scaled_to_global, `popc_${yr}.png`);
         let rurc_out_path = path.join(this.output_rural_folder, `rurc_${yr}.png`);
         let urbc_out_path = path.join(this.output_urban_folder, `urbc_${yr}.png`);
@@ -885,9 +922,14 @@
           }
         }
 
-        //Combine Urban + Rural into Total popc (guaranteeing rurc >= sub_urb_data everywhere, including island/coastal cells)
+        //Combine Urban + Rural into Total popc (guaranteeing 0 population on submerged/glaciated/mega-lake Hollinger cells)
         for (let p = 0; p < total_pixels; p++) {
           let u_val = (urban_raster) ? urban_raster.data[p] : 0;
+          if (land_area_raster.data[p] <= 0 && u_val <= 0 && sub_urb_data[p] <= 0) {
+            rurc_data[p] = 0;
+            popc_data[p] = 0;
+            continue;
+          }
           if (rurc_data[p] < sub_urb_data[p])
             rurc_data[p] = sub_urb_data[p];
           let r_val = rurc_data[p];
@@ -1009,6 +1051,8 @@
       await this.D_fitWLSDisaggregation(options);
       await this.F_generateDownscaledRasters(options);
       this.G_validateOutputs(options);
+      if (global._c14_dyn_wmobb_lru) global._c14_dyn_wmobb_lru.clear();
+      if (global._c14_hollinger_la_lru) global._c14_hollinger_la_lru.clear();
 
       console.log(`=== Pipeline completed successfully in ${((Date.now() - start_time)/1000).toFixed(1)}s ===`);
     }

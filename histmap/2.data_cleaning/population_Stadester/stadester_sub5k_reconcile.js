@@ -475,6 +475,7 @@
     compact_mask = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
     mask_ids = (compact_mask && compact_mask.id_grid) ? compact_mask.id_grid : null;
     num_masks = (compact_mask && compact_mask.num_masks) ? compact_mask.num_masks : 1;
+    let parent_id = (compact_mask && compact_mask.parent_id) ? compact_mask.parent_id : null;
 
     let island_arrival = global.ViscountIslandChronology ?
       global.ViscountIslandChronology.getPixelArrivalYearGrid(width, height) : null;
@@ -491,43 +492,71 @@
       }
     }
 
-    m_bg = new Float64Array(num_masks);
+    let built_visc = population_Stadester_rasters.getUrbanBuiltupAreaData(year, options);
+    let eff_land_visc = hollinger_land_area || land_area || population_Stadester_rasters.buildLandAreaGridForYear(year, options);
+    let kl_visc = population_Stadester_rasters.prepareMinimumKLPriorsAndFloors(
+      pop_f32, u5_visc, subu_visc, built_visc, eff_land_visc, viscount_pixels, options
+    );
+    let b0_visc = kl_visc.b0_arr;
+    let rmin_visc = kl_visc.rmin_arr;
+    let umin_visc = kl_visc.umin_arr;
+    let vmin_visc = kl_visc.vmin_arr;
+
+    let g_b0 = 0;
+    let g_rmin = 0;
+    let g_umin = 0;
+    let g_vmin = 0;
+    let m_b0 = new Float64Array(num_masks);
+    let m_rmin = new Float64Array(num_masks);
     m_sub = new Float64Array(num_masks);
-    m_subu = new Float64Array(num_masks);
     m_u5 = new Float64Array(num_masks);
+    let m_umin = new Float64Array(num_masks);
+    m_subu = new Float64Array(num_masks);
+    let m_vmin = new Float64Array(num_masks);
 
     for (let k = 0; k < viscount_pixels.length; k++) {
       let idx = viscount_pixels[k];
       let s = pop_f32[idx];
       let su = subu_visc[idx];
       let u = u5_visc[idx];
-      let bg = (s > u + su) ? (s - u - su) : 0;
+      let b0 = b0_visc[k];
+      let rm = rmin_visc[k];
+      let um = umin_visc[k];
+      let vm = vmin_visc[k];
       let mid = (mask_ids) ? mask_ids[idx] : -1;
 
       g_sub += s;
       g_u5 += u;
       g_subu += su;
-      g_bg += bg;
+      g_b0 += b0;
+      g_umin += um;
+      g_vmin += vm;
+      g_rmin += rm;
 
       if (mid >= 0 && mid < num_masks) {
         m_sub[mid] += s;
         m_u5[mid] += u;
         m_subu[mid] += su;
-        m_bg[mid] += bg;
+        m_b0[mid] += b0;
+        m_umin[mid] += um;
+        m_vmin[mid] += vm;
+        m_rmin[mid] += rm;
       }
     }
 
-    fb_sc = population_Stadester_rasters.solveThreeTierScalars(g_sub, g_u5, g_subu, g_bg);
-    sc_bg_arr = new Float64Array(num_masks);
-    sc_sub_arr = new Float64Array(num_masks);
-    sc_u5_arr = new Float64Array(num_masks);
-
+    let root_of = population_Stadester_rasters.resolveMinimumKLEnvelopes(
+      num_masks, parent_id, m_sub, m_u5, m_subu, m_b0, m_umin, m_vmin, m_rmin, options
+    );
+    fb_sc = population_Stadester_rasters.solveBoxConstrainedMinimumKLScalars(
+      g_sub, g_u5, g_subu, g_b0, g_umin, g_vmin, g_rmin, options
+    );
+    let env_sols = new Array(num_masks);
     for (let m = 0; m < num_masks; m++) {
-      let sc = population_Stadester_rasters.solveThreeTierScalars(m_sub[m], m_u5[m], m_subu[m], m_bg[m]);
-
-      sc_bg_arr[m] = sc.sc_bg;
-      sc_sub_arr[m] = sc.sc_sub;
-      sc_u5_arr[m] = sc.sc_u5;
+      if (root_of[m] === m) {
+        env_sols[m] = population_Stadester_rasters.solveBoxConstrainedMinimumKLScalars(
+          m_sub[m], m_u5[m], m_subu[m], m_b0[m], m_umin[m], m_vmin[m], m_rmin[m], options
+        );
+      }
     }
 
     for (let k = 0; k < viscount_pixels.length; k++) {
@@ -542,19 +571,23 @@
         continue;
       }
 
-      let bg = (s > u + su) ? (s - u - su) : 0;
       let mid = (mask_ids) ? mask_ids[idx] : -1;
-      let sc_b = (mid >= 0 && mid < num_masks) ? sc_bg_arr[mid] : fb_sc.sc_bg;
-      let sc_s = (mid >= 0 && mid < num_masks) ? sc_sub_arr[mid] : fb_sc.sc_sub;
-      let sc_u = (mid >= 0 && mid < num_masks) ? sc_u5_arr[mid] : fb_sc.sc_u5;
-      let r = su*sc_s + bg*sc_b;
-      let uo = u*sc_u;
+      let sol = (mid >= 0 && mid < num_masks) ? env_sols[root_of[mid]] : fb_sc;
+      let um = umin_visc[k];
+      let vm = vmin_visc[k];
+      let rm = rmin_visc[k];
+
+      let f_uv = (sol.floor_scale_uv !== undefined) ? sol.floor_scale_uv : 1.0;
+      let uo = um*f_uv + Math.max(0, u - um)*sol.sc_u_res;
+      let vo = vm*f_uv + Math.max(0, su - vm)*sol.sc_v_res;
+      let bo = rm + Math.max(0, b0_visc[k] - rm)*sol.sc_b_res;
+      let r = vo + bo;
 
       if (uo > 0 && uo < 0.01) {
         r += uo;
         uo = 0;
       }
-      rur_f32[idx] = (r >= 1e-6) ? r : 0;
+      rur_f32[idx] = r;
       urb_f32[idx] = uo;
     }
 
@@ -606,10 +639,17 @@
       }
     }
 
-    for (let k = 0; k < viscount_pixels.length; k++)
-      changed_set.add(viscount_pixels[k]);
+    for (let k = 0; k < viscount_pixels.length; k++) {
+      let idx = viscount_pixels[k];
+      pop_f32[idx] = rur_f32[idx] + urb_f32[idx];
+      changed_set.add(idx);
+    }
     for (let k = 0; k < pre_urban_indices.length; k++)
       changed_set.add(pre_urban_indices[k]);
+
+    population_Stadester_rasters.assertZeroReconciliationNAPixels(
+      rur_f32, urb_f32, pop_f32, kl_visc.had_support, year, viscount_pixels
+    );
 
     let nominal_row_area = new Float32Array(height);
     let dy_km = (Math.PI/180)*(180/height)*6371.0088;
