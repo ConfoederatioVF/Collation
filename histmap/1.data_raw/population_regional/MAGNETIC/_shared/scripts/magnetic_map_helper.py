@@ -23,12 +23,19 @@ from shapely.ops import transform as shp_transform
 
 SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 MAG_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "MAGNETIC")
-GIS_CACHE = os.path.join(MAG_DIR, "_shared", "_gis_cache")
+GIS_CACHE = os.path.join(MAG_DIR, "_shared", "gis")
 SHARED_UTILS = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
-PARENT_GIS_CACHE = os.path.join(SHARED_UTILS, "_gis_cache")
+PARENT_GIS_CACHE = os.path.join(SHARED_UTILS, "gis")
 if SHARED_UTILS not in sys.path:
   sys.path.insert(0, SHARED_UTILS)
 
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 from viscount_plot_utils import (
   apply_human_colorbar_ticks,
   apply_human_log_ticks,

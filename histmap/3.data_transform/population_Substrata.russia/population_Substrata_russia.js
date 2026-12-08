@@ -18,7 +18,7 @@
   }
 
   /**
-   * Mosaics, dasymetrically calibrates, and spatiotemporally smooths the Russian (`sites_IA_RAS`, -10000 to 1900 AD)
+   * Mosaics, dasymetrically calibrates, and spatiotemporally smooths the Russian (`sites_ia_ras`, -10000 to 1900 AD)
    * and Kievan Rus (`sites_belarus_ukraine`, -10000 to 1900 AD) kriged population substrata and modern GHSL/HYDE
    * settlement priors (1910 to 2025 AD) across all 14 regional literature-review areal masks and 8 national epoch
    * areal masks (`histmap/1.data_raw/population_regional/POLARIS/`) before compositing into
@@ -26,7 +26,7 @@
    *
    * Logical flow is prefixed with step letters (`A_` through `E_`):
    * - `A_loadManifestAndMasks`: Delegates to `population_Substrata_russia_masks.A_loadManifestAndMasks`.
-   * - `B_mosaicKrigedSubstrataForYear`: Loads the kriged `sites_IA_RAS` and `sites_belarus_ukraine` rasters (`-10000..1900`)
+   * - `B_mosaicKrigedSubstrataForYear`: Loads the kriged `sites_ia_ras` and `sites_belarus_ukraine` rasters (`-10000..1900`)
    *   and modern GHSL/HYDE spatial priors (`1910..2025`) for a given benchmark year and mosaics them over their domains.
    * - `C_computeCalibratedFieldForYear`: Computes dasymetric calibration multipliers per sub-region (Priority 2 + Priority 1
    *   for `-10000..1900`, reconciled with Priority 3 `national_epoch_masks` for `1400..2025`), smooths the log-multiplier
@@ -46,17 +46,17 @@
       ((fs.existsSync("./histmap/3.data_transform/population_Substrata.russia")) ?
         path.resolve("./histmap/3.data_transform/population_Substrata.russia") + path.sep :
         path.join(__dirname, "/"));
-    static config_path = (typeof h1 !== "undefined" && fs.existsSync(`${h1}population_regional/POLARIS/russia_areal_masks.json5`)) ?
-      path.resolve(`${h1}population_regional/POLARIS/russia_areal_masks.json5`) :
-      ((fs.existsSync("./histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5")) ?
-        path.resolve("./histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5") :
-        path.resolve(__dirname, "../../1.data_raw/population_regional/POLARIS/russia_areal_masks.json5"));
+    static config_path = (typeof h1 !== "undefined" && fs.existsSync(`${h1}population_regional/POLARIS/manifests/polaris_areal_masks.json5`)) ?
+      path.resolve(`${h1}population_regional/POLARIS/manifests/polaris_areal_masks.json5`) :
+      ((fs.existsSync("./histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5")) ?
+        path.resolve("./histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5") :
+        path.resolve(__dirname, "../../1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5"));
     static project_root = (fs.existsSync("./histmap/1.data_raw")) ?
       path.resolve(".") :
       path.resolve(__dirname, "../../..");
 
     /**
-     * Step A: Loads `histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5`, indexes all specialist (Priority 2),
+     * Step A: Loads `histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5`, indexes all specialist (Priority 2),
      * macro (Priority 1), and national epoch (Priority 3) `4320x2160` RGB PNG areal masks, closes western frontier mask gaps,
      * and builds pixel-level domain, cross-domain seam, and exterior foreign-feathering tables.
      * @alias population_Substrata_russia.A_loadManifestAndMasks
@@ -79,7 +79,7 @@
 
 
     /**
-     * Step B: Loads and mosaics the `sites_IA_RAS` and `sites_belarus_ukraine` kriged population rasters (`-10000..1900`)
+     * Step B: Loads and mosaics the `sites_ia_ras` and `sites_belarus_ukraine` kriged population rasters (`-10000..1900`)
      * or blended 1900-kriged / GHSL spatial priors (`1910..2025`) for `arg1_year`.
      * @alias population_Substrata_russia.B_mosaicKrigedSubstrataForYear
      *
@@ -533,6 +533,17 @@
           calibrated[i] = 0;
       }
 
+      if (year <= 0 && mosaic_mod && typeof mosaic_mod.propagateHarmonicPaleoshelfCalibration === "function") {
+        mosaic_mod.propagateHarmonicPaleoshelfCalibration(
+          context,
+          calibrated,
+          base_cal,
+          active_zone_of_v,
+          null,
+          mosaic_mod.loadModernLandMask(context.root_dir)
+        );
+      }
+
       if (year < 1975) {
         //5. Cross-domain (`dom 1 <-> dom 2`) smooth multiplicative log-ratio seam blend within 8 pixels of internal borders
         {
@@ -828,6 +839,8 @@
         global.ViscountSubadminScaler.clearCaches();
       let active_zones_series = [];
       let calibrated_series = [];
+      let pre_subadmin_series = [];
+      let subadmin_applied_flags = [];
       let context = this.A_loadManifestAndMasks(options);
       let hyde_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
         landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
@@ -855,38 +868,64 @@
         let yr = hyde_years[i];
         let urban_valid = (yr >= 1975) ? new Float32Array(n_valid) : this.loadUrbanValidForYear(context, yr);
         let mosaic_valid = this.B_mosaicKrigedSubstrataForYear(context, yr, urban_valid);
-        let sub_az = new Int32Array(n_valid).fill(-1);
-        let sub_zt = [];
-        if (global.ViscountSubadminScaler && mosaic_valid) {
-          let sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+        if (yr >= 1975) {
+          //1975-2020: verbatim GHS-POP override; 2021-2026: UN WPP 2024 country-adjusted GHS-POP
+          active_zones_series.push(new Int32Array(n_valid).fill(-1));
+          calibrated_series.push(mosaic_valid);
+          pre_subadmin_series.push(null);
+          subadmin_applied_flags.push(0);
+          urban_series.push(urban_valid);
+          zone_targets_series.push([]);
+          continue;
+        }
+        let cal_obj = this.C_computeCalibratedFieldForYear(context, mosaic_valid, yr, urban_valid);
+        let pre_sub_copy = (yr >= 1800 && yr < 1975 && cal_obj && cal_obj.calibrated_rural) ?
+          Float32Array.from(cal_obj.calibrated_rural) : null;
+        let sub_res = null;
+        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {
+          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
             context,
             yr,
-            mosaic_valid,
+            cal_obj.calibrated_rural,
             urban_valid,
-            sub_az,
+            cal_obj.active_zone_of_v,
             null,
-            sub_zt,
-            { base_rural: Float32Array.from(mosaic_valid), is_ghsl_era: yr >= 1975 }
+            cal_obj.zone_targets,
+            { base_rural: pre_sub_copy || Float32Array.from(cal_obj.calibrated_rural), is_ghsl_era: false }
           );
           if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
             subadmin_year_stats[yr] = sub_res;
         }
-        let cal_obj = this.C_computeCalibratedFieldForYear(context, mosaic_valid, yr, urban_valid);
-        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural && sub_zt.length > 0) {
-          global.ViscountSubadminScaler.G_mergeResidualSubadminZones(
-            cal_obj.active_zone_of_v,
-            cal_obj.zone_targets,
-            cal_obj.calibrated_rural,
-            sub_az,
-            sub_zt
-          );
-        }
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);
+        pre_subadmin_series.push(pre_sub_copy);
+        subadmin_applied_flags.push((sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1);
         urban_series.push(urban_valid);
         zone_targets_series.push(cal_obj.zone_targets);
       }
       context._kriged_png_cache = null;
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
+        global.ViscountSubadminScaler.C3_despikeSubadminTransients(
+          context,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zones_series,
+          zone_targets_series,
+          subadmin_applied_flags
+        );
+      }
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
+        global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
+          context,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zones_series,
+          subadmin_applied_flags
+        );
+      }
+      pre_subadmin_series = null;
 
       let temporally_smoothed = calibrated_series;
 

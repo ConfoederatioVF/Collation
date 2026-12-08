@@ -41,11 +41,12 @@
     static input_c14_summary = `${this.config_folder}c14_dates_summary.json`;
     static input_hyde_landuse_folder = `${h1}/landuse_Hollinger/landuse/3.rasters/`;
     static input_hyde_popc_folder = `${h2}/landuse_HYDE/rasters_scaled_to_global/`;
-    static input_hyde_uopp_raster = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-      landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
+    static input_hyde_uopp_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+      landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
     static input_intcal_json = `${this.config_folder}intcal20.json`;
     static input_kk10luh2_global_folder = `${h2}/population_KK10LUH2/rasters_KK10LUH2_2._global_scaling/`;
-    static input_land_area_raster = `${h1}/metadata_HYDE/general_rasters/land_area.png`;
+    static input_land_area_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+      landuse_Hollinger.getLandAreaRasterPath(0) : `${h1}/landuse_Hollinger/landarea/3.rasters/land_area_0.png`;
     static input_outlier_rasters = `${h3}/population_Substrata.outlier_removal/rasters_outliers/`;
     static input_shcal_json = `${this.config_folder}shcal20.json`;
 
@@ -303,21 +304,24 @@
 
       for (let y = 0; y < anchor_years.length; y++) {
         let yr = anchor_years[y];
-        let yr_name = landuse_HYDE._getHYDEYearName(yr);
+        let yr_name = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.formatYearName === "function") ?
+          landuse_Hollinger.formatYearName(yr) : landuse_HYDE._getHYDEYearName(yr);
         let out_weights_path = path.join(this.intermediate_wls_folder, `c14_wls_weights_${yr}.png`);
 
-        let cr_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-          landuse_HYDE.getLandUseRasterPath("cropland", yr) : path.join(this.input_hyde_landuse_folder, `cropland/cropland${yr_name}.png`);
-        let cv_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-          landuse_HYDE.getLandUseRasterPath("conv_rangeland", yr) : path.join(this.input_hyde_landuse_folder, `conv_rangeland/conv_rangeland${yr_name}.png`);
-        let gr_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-          landuse_HYDE.getLandUseRasterPath("grazing", yr) : path.join(this.input_hyde_landuse_folder, `grazing/grazing${yr_name}.png`);
+        let cr_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+          landuse_Hollinger.getLandUseRasterPath("cropland", yr) : path.join(this.input_hyde_landuse_folder, `cropland/cropland${yr_name}.png`);
+        let cv_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+          landuse_Hollinger.getLandUseRasterPath("conv_rangeland", yr) : path.join(this.input_hyde_landuse_folder, `conv_rangeland/conv_rangeland${yr_name}.png`);
+        let gr_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+          landuse_Hollinger.getLandUseRasterPath("grazing", yr) : path.join(this.input_hyde_landuse_folder, `grazing/grazing${yr_name}.png`);
         let kk_path = path.join(this.input_kk10luh2_global_folder, `popc_${yr}.png`);
         let pop_path = path.join(this.input_stadester_population_folder, `stadester_population_${yr}.png`);
         let urb_path = path.join(this.input_stadester_urban_folder, `stadester_urban_${yr}.png`);
+        let use_mcevedy = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.isMcEvedyEnabled === "function") ?
+          landuse_HYDE.isMcEvedyEnabled(options) : Boolean(options.use_mcevedy_jones);
         let urbc_mcevedy_path = path.join(h2, "landuse_HYDE/rasters_mcevedy", `urbc_${yr}.png`);
         let urbc_raw_path = path.join(h2, "landuse_HYDE/rasters", `urbc_${yr_name}.png`);
-        let urbc_mask_path = (fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
+        let urbc_mask_path = (use_mcevedy && fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
         let yr_urban_mask = GeoPNG.createBufferedThresholdMask(uopp_raster || this.input_hyde_uopp_raster, {
           buffer_radius: 1,
           threshold: 10.0,

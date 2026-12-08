@@ -12,13 +12,13 @@ Image.MAX_IMAGE_PIXELS = None
 
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
+SHARED_LIB_DIR = os.path.join(SHARED_DIR, "lib")
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
-if SHARED_DIR not in sys.path:
-  sys.path.insert(0, SHARED_DIR)
-if TRACE_DIR not in sys.path:
-  sys.path.insert(0, TRACE_DIR)
+for _d in (SHARED_LIB_DIR, SHARED_DIR, TRACE_DIR):
+  if _d not in sys.path:
+    sys.path.insert(0, _d)
 
-import viscount_subadmin_utils as vs_u  # noqa: E402
+import viscount_plot_utils as vpu  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import verify_georef_env as vge  # noqa: E402
 
@@ -590,7 +590,7 @@ def render_three_panel_overlay(
     meta = json.load(fh)
   units = meta.get("units", [])
 
-  dom_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, str(arg0_region).upper())
+  dom_mask = vpu.load_project_macro_domain_mask(SVEA_ROOT, str(arg0_region).upper())
   land_eval = tsc.load_hr_ne_land_mask(SVEA_ROOT, [r0, r1, c0, c1], scale, arg3_domain_mask=dom_mask)
   if land_eval.shape != (target_h, target_w):
     land_eval = cv2.resize(land_eval.astype(np.uint8), (target_w, target_h), interpolation=cv2.INTER_NEAREST) > 0
@@ -687,7 +687,7 @@ def main():
   parser.add_argument("--strict", action="store_true", default=False)
   args = parser.parse_args()
 
-  qa_res = vs_u.render_subadmin_qa_visual(args.region, args.year, args.raster, args.meta, args.out_qa)
+  qa_res = vpu.render_subadmin_qa_visual(args.region, args.year, args.raster, args.meta, args.out_qa)
   ov_res = None
   qa_met = {"ok": True, "fail_reasons": [], "qa_png": qa_res}
   if args.warped_plate and args.warped_meta and args.out_overlay:

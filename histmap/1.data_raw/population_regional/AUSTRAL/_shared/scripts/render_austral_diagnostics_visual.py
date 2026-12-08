@@ -26,6 +26,13 @@ SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 _SHARED_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
 if _SHARED_DIR not in sys.path:
   sys.path.insert(0, _SHARED_DIR)
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 import viscount_plot_utils as vpu
 AUSTRAL_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "AUSTRAL")
 DOMAIN_DIR = os.path.join(AUSTRAL_DIR, "_shared", "sites_austral_oceania")
@@ -177,8 +184,8 @@ def extract_pacific_lines (arg0_geojson_path):
 def load_pacific_basemap_lines ():
   """Loads Pacific-shifted coastline and river segments from shared Natural Earth caches."""
   gis_cands = [
-    os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared", "_gis_cache"),
-    os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "_gis_cache"),
+    os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared", "gis_cache"),
+    os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "gis"),
   ]
   gcache = next((d for d in gis_cands if os.path.isdir(d)), None)
   if not gcache:

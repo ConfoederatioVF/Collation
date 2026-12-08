@@ -290,10 +290,18 @@ global.population_GHSL = class { //[WIP] - Finish class body
 		let options = (arg0_options) ? arg0_options : {};
 		
 		//Declare local instance variables
-		let script_path = path.join(__dirname, "adjust_modern_substrata_2020_2025.py");
+		let script_js = path.join(__dirname, "adjust_modern_substrata.js");
+		let script_py = path.join(__dirname, "adjust_modern_substrata_2020_2025.py");
 		
-		console.log(`- Running modern substrata adjustment (2020-2025) via WorldPop & Worldometer ..`);
-		child_process.execSync(`python "${script_path}"`, { stdio: "inherit" });
+		if (fs.existsSync(script_js)) {
+			console.log(`- Running modern substrata adjustment (2020-2026) via WorldPop & UN WPP 2024 ..`);
+			let { adjustModernSubstrata } = require(script_js);
+			return adjustModernSubstrata(Object.assign({ write_substrata: true }, options));
+		}
+		if (fs.existsSync(script_py)) {
+			console.log(`- Running modern substrata adjustment (2020-2025) via WorldPop & Worldometer ..`);
+			child_process.execSync(`python "${script_py}"`, { stdio: "inherit" });
+		}
 	}
 	
 	static async processRasters (arg0_options) {

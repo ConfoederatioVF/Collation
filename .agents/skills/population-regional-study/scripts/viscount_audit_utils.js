@@ -30,7 +30,7 @@ let { PNG } = require("pngjs");
 
       //Declare local instance variables
       let by_name = new Map();
-      let ne_path = path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/_gis_cache/ne_10m_admin_0_countries.geojson");
+      let ne_path = path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_admin_0_countries.geojson");
       let union_bboxes = (profiles && profiles.polygon_union_bboxes) ? profiles.polygon_union_bboxes : {};
 
       if (!fs.existsSync(ne_path)) return null;
@@ -287,7 +287,7 @@ let { PNG } = require("pngjs");
     },
 
     /**
-     * Decodes a big-endian uint32 RGBA GeoPNG (e.g. `land_area.png`) into a `Float64Array`.
+     * Decodes a big-endian uint32 RGBA GeoPNG (e.g. categorical ID or mask PNGs) into a `Float64Array`.
      * @alias viscount_audit_utils.decodeUint32Png
      *
      * @param {string} arg0_png_path

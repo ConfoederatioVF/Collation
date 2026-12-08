@@ -660,6 +660,7 @@
 	 *  @param {number} [arg2_options.concurrency] - Worker thread count.
 	 *  @param {string} [arg2_options.name="OLS Model Training"]
 	 *  @param {boolean} [arg2_options.overwrite=true] - Whether to overwrite existing valid models.
+	 *  @param {boolean} [arg2_options.use_workers=true] - Whether to dispatch tasks to worker threads.
 	 *
 	 * @returns {Promise<Array<Object>>}
 	 */
@@ -688,6 +689,7 @@
 			concurrency: options.concurrency,
 			items: items,
 			name: name,
+			use_workers: options.use_workers,
 			task_generator: (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;
@@ -756,6 +758,7 @@
 	 *  @param {number} [arg2_options.concurrency]
 	 *  @param {string} [arg2_options.name="OLS Raster Generation"]
 	 *  @param {boolean} [arg2_options.overwrite=true] - Whether to overwrite existing valid PNG rasters.
+	 *  @param {boolean} [arg2_options.use_workers=true] - Whether to dispatch tasks to worker threads.
 	 *
 	 * @returns {Promise<Array<Object>>}
 	 */
@@ -794,6 +797,7 @@
 			concurrency: options.concurrency,
 			items: items,
 			name: name,
+			use_workers: options.use_workers,
 			task_generator: (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;

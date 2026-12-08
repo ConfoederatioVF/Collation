@@ -225,7 +225,7 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
       let config = JSON5.parse(fs.readFileSync(config_path, "utf8"));
       let project_root = (options.project_root) ? options.project_root : path.resolve(this.BASE_DIR, "../../../../../..");
       let mask_abs = path.join(project_root, config.kriging_config.domain_mask_png);
-      let land_abs = path.join(project_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let land_abs = path.join(project_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
       let mask_png = PNG.sync.read(fs.readFileSync(mask_abs));
       let land_png = PNG.sync.read(fs.readFileSync(land_abs));
       let width = mask_png.width;
@@ -244,7 +244,8 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
           mask_png.data[base + 1] > 0 ||
           mask_png.data[base + 2] > 0
         ) domain_mask[i] = 1;
-        land_area[i] = land_buf.readUInt32BE(base);
+        let raw_area = land_buf.readFloatBE(base);
+        land_area[i] = (Number.isFinite(raw_area) && raw_area > 0) ? raw_area : 0;
       }
 
       if (config.kriging_config.bermuda_pixel) {
@@ -319,7 +320,7 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
       let state = arg0_state;
 
       //Declare local instance variables
-      let census_raw_dir = path.join(state.project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/census_ingest/raw_sources");
+      let census_raw_dir = path.join(state.project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/censuses/ingest/raw_sources");
       let domestic = [];
       let dom_mask = state.domain_mask;
       let frontier = [];
@@ -462,7 +463,7 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
       }
 
       //3b. Seed HydroBASINS subbasin centroids strictly within HYDE habitable belts (ADM2 x HydroBASINS)
-      let hb_path = path.join(state.project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/_gis_cache/hydrobasins_centroids_na_ar_gr.json");
+      let hb_path = path.join(state.project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/gis/hydrobasins_centroids_na_ar_gr.json");
 
       if (fs.existsSync(hb_path)) {
         let hb_pts = JSON.parse(fs.readFileSync(hb_path, "utf8"));
@@ -682,7 +683,7 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
       let final_hash = state.final_hash;
       let frontier = state.frontier_catchments;
       let hash_deg = state.hash_deg || 2.0;
-      let ia_ras_dir = path.join(state.project_root, "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_IA_RAS/geojson");
+      let ia_ras_dir = path.join(state.project_root, "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_ia_ras/geojson");
       let n_periods = state.config.periods.length;
       let periods = state.config.periods;
       let raw_c14_dir = path.join(state.project_root, "histmap/1.data_raw/population_c14bazAAR");
@@ -957,7 +958,7 @@ let { NorthernAmericaSiteSources } = require("./NorthernAmericaSiteSources.js");
           "Milner et al. (2023) Midwest & Southeast Cultural Index Settlement Database",
           "NPS National Register of Historic Places (NRHP) Indigenous Mound & Pueblo Monuments",
           "Kohler & Reese (2014) Neolithic Demographic Transition Settlement Series",
-          "POLARIS sites_IA_RAS Russian Far East GeoJSON Conditioning Frontier"
+          "POLARIS sites_ia_ras Russian Far East GeoJSON Conditioning Frontier"
         ],
         total_domestic_area_km2: state.domestic_catchments.reduce((a, b) => a + b.area_km2, 0),
         total_unique_site_periods: state.total_unique_site_periods

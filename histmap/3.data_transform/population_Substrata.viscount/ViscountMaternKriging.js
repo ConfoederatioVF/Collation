@@ -18,7 +18,7 @@
     require(path.join(viscount_dir, "ViscountRuralSuitability.js"));
   /**
    * Config-driven Non-Stationary Empirical Paciorek-Schervish Matérn (nu = 3/2) Log-Linear Residual Kriging
-   * engine generalised from `POLARIS/_shared/sites_IA_RAS/krige_sites_ia_ras.js` for all 14 Operation Viscount regions.
+   * engine generalised from `POLARIS/_shared/sites_ia_ras/krige_sites_ia_ras.js` for all 14 Operation Viscount regions.
    *
    * Logical flow is prefixed with step letters (`A_` through `F_`):
    * - `A_loadDomainConfigAndSites`: Loads domain mask (`4320x2160`), regional observation GeoJSONs and 250 km cross-frontier buffers.
@@ -90,8 +90,12 @@
       let pixel_to_valid_idx = new Int32Array(total_pixels).fill(-1);
       let valid_indices = [];
 
-      land_area_path = path.resolve(root_dir, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      land_area_path = (global.landuse_Hollinger && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+        landuse_Hollinger.getLandAreaRasterPath(2026) :
+        path.resolve(root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
       let land_area_png = fs.existsSync(land_area_path) ? PNG.sync.read(fs.readFileSync(land_area_path)) : null;
+      let land_area_dv = land_area_png ?
+        new DataView(land_area_png.data.buffer, land_area_png.data.byteOffset, land_area_png.data.byteLength) : null;
 
       mask_png_path = (k_cfg.domain_mask_png) ? path.resolve(root_dir, k_cfg.domain_mask_png) : "";
       if (mask_png_path && fs.existsSync(mask_png_path)) {
@@ -174,17 +178,18 @@
         }
       }
 
+      let wgs84_row_area = (global.landuse_Hollinger && typeof landuse_Hollinger.getCellAreaByRowKm2 === "function") ?
+        landuse_Hollinger.getCellAreaByRowKm2({ height: grid_h, width: grid_w }) : null;
       for (let i = 0; i < total_pixels; i++) {
         let row = Math.floor(i/grid_w);
         let col = i % grid_w;
         let lat = 90 - (row + 0.5)*(180/grid_h);
         let lon = -180 + (col + 0.5)*(360/grid_w);
-        let area_val = 85.4*Math.cos(lat*Math.PI/180);
+        let area_val = wgs84_row_area ? wgs84_row_area[row] : (85.4*Math.cos(lat*Math.PI/180));
 
-        if (land_area_png) {
-          let p4 = i*4;
-          let dv_a = ((land_area_png.data[p4] << 24) | (land_area_png.data[p4 + 1] << 16) | (land_area_png.data[p4 + 2] << 8) | land_area_png.data[p4 + 3]) >>> 0;
-          area_val = dv_a;
+        if (land_area_dv) {
+          let dv_a = land_area_dv.getFloat32(i*4, false);
+          area_val = (Number.isFinite(dv_a) && dv_a > 0) ? dv_a : 0;
         }
         let modern_la = Math.max(0, area_val);
         let hmax_la = (paleoshelf_max_grid && paleoshelf_max_grid[i] > 0) ? paleoshelf_max_grid[i] : 0;

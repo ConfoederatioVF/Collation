@@ -3,9 +3,9 @@
 Reads live outputs from:
   - `1.kriged_rasters/`
   - `2.population_rasters/`
-  - `_shared/subadmin_hgis/rasters/` & `subadmin_mass_conservation_audit.json`
+  - `_shared/subadmin/rasters/` & `subadmin_mass_conservation_audit.json`
   - `config/kriging_diagnostics.json`
-  - `_shared/_gis_cache/ne_50m_coastline.geojson`
+  - `_shared/gis/ne_50m_coastline.geojson`
 """
 
 import json
@@ -28,15 +28,22 @@ DOMAIN_DIR = os.path.join(SHARED_DIR, "sites_magnetic_europe")
 KRIG_DIR = os.path.join(DOMAIN_DIR, "1.kriged_rasters")
 POP_DIR = os.path.join(DOMAIN_DIR, "2.population_rasters")
 VIS_DIR = os.path.join(DOMAIN_DIR, "diagnostics_visual")
-HGIS_DIR = os.path.join(SHARED_DIR, "subadmin_hgis")
+HGIS_DIR = os.path.join(SHARED_DIR, "subadmin")
 HGIS_RAS_DIR = os.path.join(HGIS_DIR, "rasters")
 CFG_DIR = os.path.join(DOMAIN_DIR, "config")
 PARENT_SHARED = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
-COAST_PATH = os.path.join(PARENT_SHARED, "_gis_cache", "ne_50m_coastline.geojson")
+COAST_PATH = os.path.join(PARENT_SHARED, "gis_cache", "ne_50m_coastline.geojson")
 
 if PARENT_SHARED not in sys.path:
   sys.path.insert(0, PARENT_SHARED)
 
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 from viscount_plot_utils import (
   apply_human_colorbar_ticks,
   apply_viscount_style,

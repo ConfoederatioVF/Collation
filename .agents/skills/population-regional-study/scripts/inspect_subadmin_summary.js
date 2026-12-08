@@ -19,10 +19,10 @@ let sharp = require("sharp");
       let region_dir = path.resolve(arg0_region_dir || ".");
 
       //Declare local instance variables
-      let qa_dir = path.join(region_dir, "_shared/subadmin_hgis/qa_visuals");
-      let rdir = path.join(region_dir, "_shared/subadmin_hgis/rasters");
-      let skipped_path = path.join(region_dir, "_shared/subadmin_hgis/subadmin_skipped_years.json");
-      let sub_dir = path.join(region_dir, "_shared/subadmin_hgis");
+      let qa_dir = path.join(region_dir, "_shared/subadmin/qa_visuals");
+      let rdir = path.join(region_dir, "_shared/subadmin/rasters");
+      let skipped_path = path.join(region_dir, "_shared/subadmin/subadmin_skipped_years.json");
+      let sub_dir = path.join(region_dir, "_shared/subadmin");
 
       //Guard clauses
       if (!fs.existsSync(sub_dir)) {

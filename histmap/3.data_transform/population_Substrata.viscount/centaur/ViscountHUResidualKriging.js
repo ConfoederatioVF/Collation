@@ -69,7 +69,7 @@
       let hu_profiles = adm_obj.hu_profiles || {};
       let manifest_rel = adm_obj.areal_masks_manifest ||
         (config.kriging_config && config.kriging_config.areal_masks_manifest) ||
-        (adm_cfg_rel.includes("centaur") ? "histmap/1.data_raw/population_regional/CENTAUR/centaur_areal_masks.json5" : "");
+        (adm_cfg_rel.includes("centaur") ? "histmap/1.data_raw/population_regional/CENTAUR/manifests/centaur_areal_masks.json5" : "");
       let manifest_abs = manifest_rel ? path.resolve(mask_data.project_root || ".", manifest_rel) : "";
       let n_valid = mask_data.valid_cell_count;
       let p2v = mask_data.pixel_to_valid_idx;
@@ -296,8 +296,8 @@
 
       //Function body
       let hollinger_root = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters");
-      let resolveLu = (k) => (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-        landuse_HYDE.getLandUseRasterPath(k, year) : path.join(hollinger_root, k, `${k}${hyde_lbl}.png`);
+      let resolveLu = (k) => (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+        landuse_Hollinger.getLandUseRasterPath(k, year) : path.join(hollinger_root, k, `${k}${hyde_lbl}.png`);
       let crp_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("cropland"), total_px, cache);
       let irr_grid = ViscountHUResidualHelpers.readCachedGlobalFloat(resolveLu("tot_irri"), total_px, cache);
       let rice_path = resolveLu("tot_rice");

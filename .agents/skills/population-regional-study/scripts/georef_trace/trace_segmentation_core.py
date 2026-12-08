@@ -36,10 +36,12 @@ GRID_W = 4320
 GRID_H = 2160
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
-if SHARED_DIR not in sys.path:
-  sys.path.insert(0, SHARED_DIR)
+SHARED_LIB_DIR = os.path.join(SHARED_DIR, "lib")
+for _d in (SHARED_LIB_DIR, SHARED_DIR):
+  if _d not in sys.path:
+    sys.path.insert(0, _d)
 
-import viscount_subadmin_utils as vs_u  # noqa: E402
+import viscount_plot_utils as vpu  # noqa: E402
 
 _NE_VECTOR_CACHE = {}
 _OCR_READERS = {}
@@ -56,7 +58,7 @@ def _load_ne_country_geoms(arg0_svea_root):
 
   gpath = os.path.join(
     svea_root,
-    "histmap/1.data_raw/population_regional/_shared/_gis_cache/ne_10m_admin_0_countries.geojson",
+    "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_admin_0_countries.geojson",
   )
   records = []
   if os.path.exists(gpath):
@@ -130,7 +132,7 @@ def load_hr_ne_land_mask(arg0_svea_root, arg1_bbox_grid, arg2_scale, arg3_domain
     hr_land = land_u8 > 0
   else:
     #Fallback to 1x binary land cache resized to HR
-    ne_path = os.path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/_gis_cache/ne_10m_land_4320x2160.npy")
+    ne_path = os.path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_land_4320x2160.npy")
     full_ne = np.load(ne_path) > 0
     cols = np.arange(c0, c1, dtype=np.int32) % GRID_W
     sub = full_ne[r0:r1][:, cols].astype(np.uint8)
@@ -1221,7 +1223,7 @@ def evaluate_symmetric_trace_qa(
   }
 
   decim = measure_polygon_decimation(geojson_path)
-  ahist_names = [str(u.get("name") or u.get("id")) for u in units if vs_u.is_ahistorical_frontier_unit(u)]
+  ahist_names = [str(u.get("name") or u.get("id")) for u in units if vpu.is_ahistorical_frontier_unit(u)]
 
   max_wobble = 0.0
   worst_pair = ""

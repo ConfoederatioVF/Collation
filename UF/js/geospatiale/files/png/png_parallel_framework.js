@@ -351,6 +351,33 @@
 	};
 
 	/**
+	 * Resolves the png_worker.js file path across possible directory roots.
+	 * @alias GeoPNG._resolveWorkerFilePath
+	 *
+	 * @returns {string|null}
+	 */
+	GeoPNG._resolveWorkerFilePath = function () {
+		//Declare local instance variables
+		let fs_module = (typeof require !== "undefined") ? require("fs") : ((typeof fs !== "undefined") ? fs : null);
+		let path_module = (typeof require !== "undefined") ? require("path") : ((typeof path !== "undefined") ? path : null);
+		let worker_candidates = (path_module) ? [
+			(typeof __dirname !== "undefined") ? path_module.join(__dirname, "UF/js/geospatiale/files/png/png_worker.js") : null,
+			(typeof __dirname !== "undefined") ? path_module.join(__dirname, "png_worker.js") : null,
+			(typeof process !== "undefined" && process.cwd) ? path_module.join(process.cwd(), "UF/js/geospatiale/files/png/png_worker.js") : null,
+			(typeof global !== "undefined" && global.main_dir) ? path_module.join(global.main_dir, "UF/js/geospatiale/files/png/png_worker.js") : null
+		] : [];
+
+		//Function body
+		if (fs_module)
+			for (let i = 0; i < worker_candidates.length; i++)
+				if (worker_candidates[i] && fs_module.existsSync(worker_candidates[i]))
+					return worker_candidates[i];
+
+		//Return statement
+		return null;
+	};
+
+	/**
 	 * Initialises and retrieves the persistent worker thread pool for geoprocessing.
 	 * @alias GeoPNG.getWorkerPool
 	 * 
@@ -373,24 +400,9 @@
 		
 		//Declare local instance variables
 		let child_process = (typeof require !== "undefined") ? require("child_process") : null;
-		let fs_module = (typeof require !== "undefined") ? require("fs") : ((typeof fs !== "undefined") ? fs : null);
 		let is_renderer = (typeof process !== "undefined" && process.type === "renderer");
 		let NodeWorker = (!is_renderer && typeof require !== "undefined") ? require("worker_threads").Worker : null;
-		let path_module = (typeof require !== "undefined") ? require("path") : ((typeof path !== "undefined") ? path : null);
-		let worker_candidates = (path_module) ? [
-			(typeof __dirname !== "undefined") ? path_module.join(__dirname, "UF/js/geospatiale/files/png/png_worker.js") : null,
-			(typeof __dirname !== "undefined") ? path_module.join(__dirname, "png_worker.js") : null,
-			(typeof process !== "undefined" && process.cwd) ? path_module.join(process.cwd(), "UF/js/geospatiale/files/png/png_worker.js") : null,
-			(typeof global !== "undefined" && global.main_dir) ? path_module.join(global.main_dir, "UF/js/geospatiale/files/png/png_worker.js") : null
-		] : [];
-		let worker_file_path = null;
-		
-		if (fs_module)
-			for (let i = 0; i < worker_candidates.length; i++)
-				if (worker_candidates[i] && fs_module.existsSync(worker_candidates[i])) {
-					worker_file_path = worker_candidates[i];
-					break;
-				}
+		let worker_file_path = GeoPNG._resolveWorkerFilePath();
 		
 		if ((!NodeWorker && !child_process) || !worker_file_path) return [];
 		
@@ -508,6 +520,7 @@
 					rejectWorkerPendingTasks(new Error(`[GeoWorker ${i}] Exited with code ${code}`));
 				});
 				
+				if (typeof worker.unref === "function") worker.unref();
 				GeoPNG._worker_pool.push(worker);
 			}
 		
@@ -578,6 +591,8 @@
 				worker.postMessage(task);
 			} catch (err) {
 				GeoPNG._pending_tasks.delete(task_id);
+				if (GeoPNG._pending_tasks.size === 0 && typeof worker.unref === "function")
+					worker.unref();
 				reject(err);
 			}
 		});
@@ -635,12 +650,12 @@
 		
 		if (total_items === 0) return [];
 		
-		//Check whether worker threads are supported and operational
+		//Check whether worker threads are supported and resolved (pool spawns lazily on first non-null task_payload)
 		let can_use_worker_threads = false;
 		if (use_workers && (task_generator || options.allow_eval_handler) && typeof require !== "undefined") {
 			try {
-				let pool = GeoPNG.getWorkerPool({ concurrency: concurrency });
-				if (pool && pool.length > 0) can_use_worker_threads = true;
+				let worker_path = GeoPNG._resolveWorkerFilePath();
+				if (worker_path) can_use_worker_threads = true;
 			} catch (err) {
 				console.warn(`[${task_name}] Worker threads could not be initialised, falling back to local runner:`, err.message);
 			}

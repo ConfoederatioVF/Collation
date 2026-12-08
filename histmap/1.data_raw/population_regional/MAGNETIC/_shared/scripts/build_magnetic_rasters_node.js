@@ -9,13 +9,13 @@ let { Worker } = require("node:worker_threads");
 
 let SCRIPTS_DIR = __dirname;
 let MAG_SHARED = path.resolve(SCRIPTS_DIR, "..");
-let SUBADMIN_HGIS = path.join(MAG_SHARED, "subadmin_hgis");
+let SUBADMIN_HGIS = path.join(MAG_SHARED, "subadmin");
 let RASTERS_DIR = path.join(SUBADMIN_HGIS, "rasters");
 let QA_DIR = path.join(SUBADMIN_HGIS, "qa_visuals");
 let SVEA_ROOT = path.resolve(MAG_SHARED, "..", "..", "..", "..", "..");
 let SHARD_PATH = path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "subadmin_Atlas", "shards", "MAGNETIC.jsonl");
-let SPECS_DIR = path.join(MAG_SHARED, "_gis_cache", "node_specs");
-let CACHE_DIR = path.join(MAG_SHARED, "_gis_cache", "node_raster_cache");
+let SPECS_DIR = path.join(MAG_SHARED, "gis", "node_specs");
+let CACHE_DIR = path.join(MAG_SHARED, "gis", "node_raster_cache");
 let GRIDS_DIR = path.join(CACHE_DIR, "grids");
 let HASHES_PATH = path.join(CACHE_DIR, "year_hashes.json");
 let PYTHON_EXE = "C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe";
@@ -504,10 +504,11 @@ let PYTHON_EXE = "C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe";
 
       if (!opts.skip_export) {
         let t_exp = Date.now();
-        let py_args = [path.join(SCRIPTS_DIR, "export_magnetic_year_specs.py")];
+        let exp_args = [path.join(SCRIPTS_DIR, "export_magnetic_year_specs.js")];
 
-        if (opts.years) py_args.push("--years", opts.years);
-        let res = cp.spawnSync(PYTHON_EXE, py_args, { stdio: "inherit" });
+        if (opts.years) exp_args.push("--years", opts.years);
+        if (opts.force) exp_args.push("--force");
+        let res = cp.spawnSync(process.execPath, exp_args, { stdio: "inherit" });
 
         if (res.status !== 0) process.exit(res.status || 1);
         console.log(`[1/5] Exported specs in ${((Date.now() - t_exp)/1000).toFixed(2)}s`);

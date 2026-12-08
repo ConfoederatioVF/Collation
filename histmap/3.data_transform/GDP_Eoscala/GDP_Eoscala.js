@@ -348,8 +348,8 @@
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_pc_estimates_folder) : this.intermediate_pc_estimates_folder;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
       let thresholds = {};
-      let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-        landuse_HYDE.getOverlappingYears(null, options) :
+      let years = (typeof NWM !== "undefined" && typeof NWM.getOverlappingYears === "function") ?
+        NWM.getOverlappingYears(null, options) :
         ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
       if (years.length === 0) return;
       
@@ -358,9 +358,6 @@
         return (overwrite || !fs.existsSync(out_path));
       });
       if (target_years.length === 0) return;
-      
-      let landarea_file = metadata_HYDE.input_raster_land_area;
-      let landarea_raster = GeoPNG.loadNumberRasterImage(landarea_file, { format: "int32" });
       
       if (!fs.existsSync(out_dir)) fs.mkdirSync(out_dir, { recursive: true });
       
@@ -398,6 +395,7 @@
             return null;
           }
           
+          let landarea_raster = landuse_Hollinger.loadLandAreaGrid(year);
           let second_pass_raster = GeoPNG.loadNumberRasterImage(second_pass_path, { format: "float32" });
           let pop_raster = GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" });
           if (!second_pass_raster || !pop_raster) {
@@ -409,7 +407,7 @@
           let regularised_pc = GeoPNG.regulariseLogTail({
             allow_zero_or_negative: false,
             data: second_pass_raster.data,
-            valid_filter: (x) => landarea_raster.data[x] > 0 && pop_raster.data[x] >= 1.0
+            valid_filter: (x) => (!landarea_raster || landarea_raster.data[x] > 0) && pop_raster.data[x] >= 1.0
           });
           
           GeoPNG.saveNumberRasterImage({
@@ -418,7 +416,7 @@
             height: 2160,
             width: 4320,
             function: (local_index) => {
-              if (landarea_raster.data[local_index] === 0 || pop_raster.data[local_index] < 0.01) return 0;
+              if (!landarea_raster || landarea_raster.data[local_index] <= 0 || pop_raster.data[local_index] < 0.01) return 0;
               let pc_val = regularised_pc[local_index];
               return (isFinite(pc_val) && pc_val > 0 && pc_val < 3.402823466e38) ? pc_val : 0;
             }

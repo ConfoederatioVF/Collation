@@ -49,8 +49,8 @@
       let forest_valid = new Float32Array(mask_data.valid_cell_count);
       let grid_h = mask_data.grid_height;
       let grid_w = mask_data.grid_width;
-      let garea_asc = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/metadata_HYDE/general_files/garea_cr.asc");
-      let garea_grid = fs.existsSync(garea_asc) ? this.readAscGrid(garea_asc, grid_w*grid_h) : null;
+      let row_areas = (global.landuse_Hollinger && typeof landuse_Hollinger.getCellAreaByRowKm2 === "function") ?
+        landuse_Hollinger.getCellAreaByRowKm2(grid_h, grid_w) : null;
       let hyde_hab_dens = new Float32Array(mask_data.valid_cell_count);
       let hyde_rur_1000;
       let hyde_rur_1500;
@@ -79,8 +79,8 @@
       let u_nat = new Float32Array(n_valid);
       let uopp_path = path.resolve(
         mask_data.project_root || ".",
-        cov_paths.hyde_uopp_raster || ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-          landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
+        cov_paths.hyde_uopp_raster || ((typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
       );
       let uopp_raw = this.readGlobalFloat32Raster(uopp_path, grid_w*grid_h);
       let uopp_valid = new Float32Array(n_valid);
@@ -108,7 +108,7 @@
         let gidx = valid_indices[i];
         let r = Math.floor(gidx/grid_w);
         let lat = 90 - (r + 0.5)*180/grid_h;
-        let geom_area = (garea_grid && garea_grid[gidx] > 1.0) ? garea_grid[gidx] : Math.max(1.0, 85.4*Math.cos(lat*Math.PI/180));
+        let geom_area = (row_areas && row_areas[r] > 1.0) ? row_areas[r] : Math.max(1.0, 85.4*Math.cos(lat*Math.PI/180));
         let f_val = (forest_grid && forest_grid[gidx] > 0) ? 1 : 0;
         let max_v_km2 = (maxln_grid && maxln_grid[gidx] > 0) ? maxln_grid[gidx] : 0;
         let max_frac = Math.max(0.0, Math.min(1.0, max_v_km2/geom_area));
@@ -397,8 +397,10 @@
       let forest_asc = cov_paths.forest_asc ? path.resolve(mask_data.project_root, cov_paths.forest_asc) : "";
       let forest_grid = (forest_asc && fs.existsSync(forest_asc)) ?
         this.readAscGrid(forest_asc, mask_data.grid_width*mask_data.grid_height) : null;
-      let garea_asc = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/metadata_HYDE/general_files/garea_cr.asc");
-      let garea_grid = fs.existsSync(garea_asc) ? this.readAscGrid(garea_asc, mask_data.grid_width*mask_data.grid_height) : null;
+      let grid_h = mask_data.grid_height;
+      let grid_w = mask_data.grid_width;
+      let row_areas = (global.landuse_Hollinger && typeof landuse_Hollinger.getCellAreaByRowKm2 === "function") ?
+        landuse_Hollinger.getCellAreaByRowKm2(grid_h, grid_w) : null;
       let maxln_asc = cov_paths.maxln_asc ? path.resolve(mask_data.project_root, cov_paths.maxln_asc) : "";
       let maxln_grid = (maxln_asc && fs.existsSync(maxln_asc)) ?
         this.readAscGrid(maxln_asc, mask_data.grid_width*mask_data.grid_height) : null;
@@ -411,8 +413,8 @@
       let total_pixels = mask_data.grid_width*mask_data.grid_height;
       let uopp_path = path.resolve(
         mask_data.project_root || ".",
-        cov_paths.hyde_uopp_raster || ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-          landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
+        cov_paths.hyde_uopp_raster || ((typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
       );
       let uopp_grid = fs.existsSync(uopp_path) ? this.readGlobalFloat32Raster(uopp_path, total_pixels) : null;
       let valid_indices = mask_data.valid_indices;
@@ -426,7 +428,7 @@
         let gidx = valid_indices[i];
         let r = Math.floor(gidx/mask_data.grid_width);
         let lat = 90 - (r + 0.5)*180/mask_data.grid_height;
-        let geom_a = (garea_grid && garea_grid[gidx] > 1.0) ? garea_grid[gidx] : Math.max(1.0, 85.4*Math.cos(lat*Math.PI/180));
+        let geom_a = (row_areas && row_areas[r] > 1.0) ? row_areas[r] : Math.max(1.0, 85.4*Math.cos(lat*Math.PI/180));
 
         o_area[o] += a;
         if (forest_grid && forest_grid[gidx] > 0) o_for[o] += a;

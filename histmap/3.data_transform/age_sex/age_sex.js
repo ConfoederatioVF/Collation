@@ -12,26 +12,26 @@ if (typeof require !== "undefined") {
 
 global.age_sex = class {
 	static cf = `${h3}/age_sex/`;
-	static hf = () => `${landuse_HYDE.bf}/rasters/`;
-	static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
+	static hf = () => landuse_Hollinger.getRawRoot();
+	static hf1 = (y) => landuse_Hollinger.formatYearName(y);
 	static sf = () => population_Velkscala;
 	
 	static covariates_obj = {
 		//LU (Land Use - Hollinger)
-		"conv_rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("conv_rangeland", y), "float32"],
-		"cropland": (y) => [landuse_HYDE.getLandUseRasterPath("cropland", y), "float32"],
-		"grazing": (y) => [landuse_HYDE.getLandUseRasterPath("grazing", y), "float32"],
-		"ir_norice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_norice", y), "float32"],
-		"ir_rice": (y) => [landuse_HYDE.getLandUseRasterPath("ir_rice", y), "float32"],
-		"pasture": (y) => [landuse_HYDE.getLandUseRasterPath("pasture", y), "float32"],
-		"rangeland": (y) => [landuse_HYDE.getLandUseRasterPath("rangeland", y), "float32"],
-		"rf_norice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_norice", y), "float32"],
-		"rf_rice": (y) => [landuse_HYDE.getLandUseRasterPath("rf_rice", y), "float32"],
-		"shifting": (y) => [landuse_HYDE.getLandUseRasterPath("shifting", y), "float32"],
-		"tot_irri": (y) => [landuse_HYDE.getLandUseRasterPath("tot_irri", y), "float32"],
-		"tot_rainfed": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rainfed", y), "float32"],
-		"tot_rice": (y) => [landuse_HYDE.getLandUseRasterPath("tot_rice", y), "float32"],
-		"uopp_": (y) => [landuse_HYDE.getLandUseRasterPath("uopp_", y), "float32"],
+		"conv_rangeland": (y) => [landuse_Hollinger.getLandUseRasterPath("conv_rangeland", y), "float32"],
+		"cropland": (y) => [landuse_Hollinger.getLandUseRasterPath("cropland", y), "float32"],
+		"grazing": (y) => [landuse_Hollinger.getLandUseRasterPath("grazing", y), "float32"],
+		"ir_norice": (y) => [landuse_Hollinger.getLandUseRasterPath("ir_norice", y), "float32"],
+		"ir_rice": (y) => [landuse_Hollinger.getLandUseRasterPath("ir_rice", y), "float32"],
+		"pasture": (y) => [landuse_Hollinger.getLandUseRasterPath("pasture", y), "float32"],
+		"rangeland": (y) => [landuse_Hollinger.getLandUseRasterPath("rangeland", y), "float32"],
+		"rf_norice": (y) => [landuse_Hollinger.getLandUseRasterPath("rf_norice", y), "float32"],
+		"rf_rice": (y) => [landuse_Hollinger.getLandUseRasterPath("rf_rice", y), "float32"],
+		"shifting": (y) => [landuse_Hollinger.getLandUseRasterPath("shifting", y), "float32"],
+		"tot_irri": (y) => [landuse_Hollinger.getLandUseRasterPath("tot_irri", y), "float32"],
+		"tot_rainfed": (y) => [landuse_Hollinger.getLandUseRasterPath("tot_rainfed", y), "float32"],
+		"tot_rice": (y) => [landuse_Hollinger.getLandUseRasterPath("tot_rice", y), "float32"],
+		"uopp_": (y) => [landuse_Hollinger.getLandUseRasterPath("uopp_", y), "float32"],
 		
 		//POP (Demographics)
 		"popc_": (y) => [`${this.sf().input_popc_folder}population_${y}.png`, "float32"],

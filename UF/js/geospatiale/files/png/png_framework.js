@@ -162,12 +162,13 @@
 	
 	/**
 	 * Generates or retrieves from cache a boolean mask of continental coastal water cells.
-	 * Water cells (land_area === 0) within buffer_distance of continental land (land_area > 0)
+	 * Water/non-habitable cells (land_area <= 0) within buffer_distance of continental land (land_area > 0)
 	 * are marked as 1, while open ocean island nations and interior water remain 0.
 	 * 
 	 * @param {Object|string} arg0_land_area - Land area raster object or file path.
 	 * @param {number} [arg1_buffer_distance=5] - Coastal buffer radius in pixels.
 	 * @param {Object} [arg2_options]
+	 *  @param {string} [arg2_options.format="float32"] - Land area format ("float32" signed Hollinger or "int32").
 	 * 
 	 * @returns {Uint8Array}
 	 */
@@ -189,6 +190,7 @@
 		let coastal_water_mask;
 		let height;
 		let land_data;
+		let land_format = options.land_area_format || options.format || "float32";
 		let land_raster;
 		let total_pixels;
 		let width;
@@ -197,7 +199,7 @@
 			return GeoPNG._coastal_water_cache.get(cache_key);
 		
 		land_raster = (typeof land_area === "string") ?
-			GeoPNG.loadNumberRasterImage(land_area, { format: "int32" }) : land_area;
+			GeoPNG.loadNumberRasterImage(land_area, { format: land_format }) : land_area;
 		height = land_raster.height;
 		land_data = land_raster.data;
 		total_pixels = land_raster.width*height;
@@ -207,7 +209,7 @@
 		coastal_water_mask = new Uint8Array(total_pixels);
 		
 		//Function body
-		//1. Identify all coastal land cells (land_data > 0 touching land_data === 0)
+		//1. Identify all coastal land cells (land_data > 0 touching land_data <= 0)
 		for (let i = 0; i < height; i++) {
 			let row_offset = i*width;
 			
@@ -217,10 +219,10 @@
 				if (land_data[local_index] > 0) {
 					let touches_water = false;
 					
-					if (i > 0 && land_data[row_offset - width + x] === 0) touches_water = true;
-					else if (i < height - 1 && land_data[row_offset + width + x] === 0) touches_water = true;
-					else if (x > 0 && land_data[row_offset + x - 1] === 0) touches_water = true;
-					else if (x < width - 1 && land_data[row_offset + x + 1] === 0) touches_water = true;
+					if (i > 0 && land_data[row_offset - width + x] <= 0) touches_water = true;
+					else if (i < height - 1 && land_data[row_offset + width + x] <= 0) touches_water = true;
+					else if (x > 0 && land_data[row_offset + x - 1] <= 0) touches_water = true;
+					else if (x < width - 1 && land_data[row_offset + x + 1] <= 0) touches_water = true;
 					
 					if (touches_water) {
 						coastal_land_indices.push(local_index);
@@ -230,7 +232,7 @@
 			}
 		}
 		
-		//2. Dilate coastal land boundary into water by buffer_distance
+		//2. Dilate coastal land boundary into non-habitable water/ice by buffer_distance
 		for (let i = 0; i < coastal_land_indices.length; i++) {
 			let c_idx = coastal_land_indices[i];
 			let cx = c_idx % width;
@@ -248,7 +250,7 @@
 						if (neighbour_x >= 0 && neighbour_x < width) {
 							let n_idx = n_row + neighbour_x;
 							
-							if (land_data[n_idx] === 0)
+							if (land_data[n_idx] <= 0)
 								coastal_water_mask[n_idx] = 1;
 						}
 					}
@@ -347,10 +349,11 @@
 			let land_input = (options.land_area_file) ? options.land_area_file : options.land_area_raster;
 			let cache_key = (typeof land_input === "string") ? `${land_input}_${buffer_distance}` : null;
 			
-			coastal_water_mask = GeoPNG.getCoastalWaterMask(land_input, buffer_distance, options);
+			let land_format = options.land_area_format || options.format || "float32";
+			coastal_water_mask = GeoPNG.getCoastalWaterMask(land_input, buffer_distance, { ...options, format: land_format });
 			
 			land_raster = (typeof land_input === "string") ?
-				GeoPNG.loadNumberRasterImage(land_input, { format: "int32" }) : land_input;
+				GeoPNG.loadNumberRasterImage(land_input, { format: land_format }) : land_input;
 			land_data = land_raster.data;
 			
 			if (cache_key && GeoPNG._coastal_land_cache)
@@ -424,10 +427,13 @@
 					if (coastal_water_mask[index] === 1)
 						return from_val;
 				
-				//2. Oceanic island nations (land_data === 0, not in coastal water buffer): interpolate without exception
-				if (land_data)
-					if (land_data[index] === 0)
+				//2. Glaciated ice sheets (< 0) yield 0; pelagic open-water cells (=== 0, outside coastal buffer) interpolate fallback
+				if (land_data) {
+					if (land_data[index] < 0)
+						return 0;
+					if (land_data[index] <= 0)
 						return from_val + (to_val - from_val)*options.fraction;
+				}
 				
 				//3. Continental land settlement centres (capped to historical baseline)
 				if (is_settlement) {
@@ -821,5 +827,40 @@
 		
 		//Return statement
 		return rgba;
-	}
+	};
+
+	/**
+	 * Verifies that an output PNG file exists on disk, exceeds header length (`> 24` bytes), and starts with a valid PNG magic signature.
+	 *
+	 * @param {string} arg0_file_path
+	 * @returns {boolean}
+	 */
+	GeoPNG.isValidOutputRaster = function (arg0_file_path) {
+		//Convert from parameters
+		let file_path = arg0_file_path;
+
+		//Guard clauses
+		if (!file_path || typeof file_path !== "string") return false;
+		if (!fs.existsSync(file_path)) return false;
+
+		//Declare local instance variables
+		let st = fs.statSync(file_path);
+		if (!st.isFile() || st.size <= 24) return false;
+
+		let fd = fs.openSync(file_path, "r");
+		let hdr = Buffer.alloc(8);
+		let bytes_read = 0;
+		try {
+			bytes_read = fs.readSync(fd, hdr, 0, 8, 0);
+		} finally {
+			fs.closeSync(fd);
+		}
+		if (bytes_read < 8) return false;
+
+		//Return statement (`\x89PNG\r\n\x1a\n`)
+		return (
+			hdr[0] === 0x89 && hdr[1] === 0x50 && hdr[2] === 0x4E && hdr[3] === 0x47 &&
+			hdr[4] === 0x0D && hdr[5] === 0x0A && hdr[6] === 0x1A && hdr[7] === 0x0A
+		);
+	};
 }

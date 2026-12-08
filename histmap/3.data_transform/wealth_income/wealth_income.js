@@ -44,21 +44,14 @@ global.wealth_income = class {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let variables = (options.variables) ? options.variables : wealth_income_WID.options.variables;
-		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears(null, options) :
+		let years = (typeof NWM !== "undefined" && typeof NWM.getOverlappingYears === "function") ?
+			NWM.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
 		let src_dir = wealth_income_OLS.intermediate_ols_rasters_folder;
 		
 		let dest_dir = this.intermediate_normalised_rasters;
 		if (!fs.existsSync(dest_dir)) fs.mkdirSync(dest_dir, { recursive: true });
-		
-		let landarea_raster = (fs.existsSync(metadata_HYDE.input_raster_land_area)) ?
-			GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" }) : null;
-		if (!landarea_raster) {
-			console.error(`[wealth_income] Missing landarea raster: ${metadata_HYDE.input_raster_land_area}`);
-			return;
-		}
 		
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
@@ -74,6 +67,7 @@ global.wealth_income = class {
 				if (!fs.existsSync(source_path)) continue;
 				if (!overwrite && fs.existsSync(output_path)) continue;
 				
+				let landarea_raster = landuse_Hollinger.loadLandAreaGrid(year);
 				let raw_raster = GeoPNG.loadNumberRasterImage(source_path, { format: "float32" });
 				let popc_info = wealth_income_OLS.covariates_obj["popc_"](year);
 				let popc_path = popc_info[0];
@@ -90,7 +84,7 @@ global.wealth_income = class {
 					}
 				}
 				let popc_raster = (fs.existsSync(popc_path)) ? GeoPNG.loadNumberRasterImage(popc_path, { format: popc_info[1] }) : null;
-				if (!raw_raster || !popc_raster) continue;
+				if (!raw_raster || !popc_raster || !landarea_raster) continue;
 				
 				// 1. Gather valid data & calculate robust statistics
 				let valid_pixels = [];

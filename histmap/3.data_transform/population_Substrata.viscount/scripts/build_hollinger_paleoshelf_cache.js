@@ -10,7 +10,7 @@ let N = W*H;
 let DOMAINS = [
   { code: 1, key: "CENTAUR_NA", mask: "histmap/1.data_raw/population_regional/CENTAUR/_shared/sites_northern_america/config/centaur_na_domain_mask.png" },
   { code: 2, key: "CENTAUR_HP", mask: "histmap/1.data_raw/population_regional/CENTAUR/_shared/sites_hawaii_polynesia/config/centaur_hp_domain_mask.png" },
-  { code: 3, key: "POLARIS_RU", mask: "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_IA_RAS/config/polaris_russia_domain_mask.png" },
+  { code: 3, key: "POLARIS_RU", mask: "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_ia_ras/config/polaris_russia_domain_mask.png" },
   { code: 4, key: "POLARIS_BU", mask: "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_belarus_ukraine/config/polaris_bu_domain_mask.png" },
   { code: 5, key: "PRETA", mask: "histmap/1.data_raw/population_regional/PRETA/_shared/sites_preta_amazon_brazil/config/preta_domain_mask.png" },
   { code: 6, key: "JADE", mask: "histmap/1.data_raw/population_regional/JADE/_shared/sites_east_asia/config/jade_domain_mask.png" },

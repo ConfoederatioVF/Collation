@@ -2,8 +2,8 @@
   // Operation Viscount — AUSTRAL Subadministrative HGIS Metadata
   "version": "1.0",
   "region": "AUSTRAL",
-  "raw_sources_dir": "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin_hgis/raw_sources",
-  "parsed_sources_dir": "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin_hgis/parsed",
+  "raw_sources_dir": "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin/raw_sources",
+  "parsed_sources_dir": "histmap/1.data_raw/population_regional/AUSTRAL/_shared/subadmin/parsed",
 
   // Geographic exclusion bounds (excludes Indian Ocean external territories in MANDALA)
   "australia_min_lon": 110.0,

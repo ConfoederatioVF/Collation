@@ -589,17 +589,23 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       //Function body
       for (let step = 0; step < 4; step++) {
         if (!fs.existsSync(cur)) break;
-        let files = fs.readdirSync(cur).sort();
-        let itin_cands = files.filter(function (arg0_f) {
-          return /_itinerary\.json5?$/i.test(arg0_f);
-        });
-        let gaz_cands = files.filter(function (arg0_f) {
-          return /_gazetteers\.json5$/i.test(arg0_f);
-        });
-        let cands = itin_cands.concat(gaz_cands);
+        let search_dirs = [cur];
+        let man_sub = path.join(cur, "manifests");
+        if (fs.existsSync(man_sub) && fs.statSync(man_sub).isDirectory()) search_dirs.unshift(man_sub);
+        let cands = [];
+        for (let s = 0; s < search_dirs.length; s++) {
+          let files = fs.readdirSync(search_dirs[s]).sort();
+          let itin_cands = files.filter(function (arg0_f) {
+            return /_itinerary\.json5?$/i.test(arg0_f);
+          }).map(function (arg0_f) { return path.join(search_dirs[s], arg0_f); });
+          let gaz_cands = files.filter(function (arg0_f) {
+            return /_gazetteers\.json5$/i.test(arg0_f);
+          }).map(function (arg0_f) { return path.join(search_dirs[s], arg0_f); });
+          cands = cands.concat(itin_cands, gaz_cands);
+        }
 
         for (let i = 0; i < cands.length; i++) {
-          let full = path.join(cur, cands[i]);
+          let full = cands[i];
           let data = null;
           try {
             data = viscount_audit_utils.loadJsonOrJson5(full);

@@ -18,6 +18,13 @@ from matplotlib.collections import LineCollection
 _SHARED_DIR = str(pathlib.Path(__file__).resolve().parents[2] / "_shared")
 if _SHARED_DIR not in sys.path:
   sys.path.insert(0, _SHARED_DIR)
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 import viscount_plot_utils as vpu
 
 
@@ -29,7 +36,7 @@ DOMAIN_DIR = os.path.join(
 VELK_DIR = os.path.join(SVEA_ROOT, "histmap", "2.data_cleaning", "population_Velkscala")
 SHARED_GIS_CACHE = os.path.join(
   SVEA_ROOT,
-  "histmap", "1.data_raw", "population_regional", "_shared", "_gis_cache"
+  "histmap", "1.data_raw", "population_regional", "_shared", "gis_cache"
 )
 OUT_PNG = os.path.join(DOMAIN_DIR, "diagnostics_visual", "06_velkscala_saray_verification.png")
 

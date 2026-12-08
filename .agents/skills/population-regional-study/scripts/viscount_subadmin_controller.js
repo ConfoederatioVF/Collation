@@ -45,7 +45,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
       let reg_dir = options.region_dir || path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional", region);
-      let sub_dir = path.join(reg_dir, "_shared/subadmin_hgis");
+      let sub_dir = path.join(reg_dir, "_shared/subadmin");
 
       //Guard clauses
       if (!CANONICAL_REGIONS.includes(region)) {
@@ -387,7 +387,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
       let reg_dir = options.region_dir || path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional", region);
-      let signoff_path = path.join(reg_dir, "_shared/subadmin_hgis/subadmin_audit_signoff.json");
+      let signoff_path = path.join(reg_dir, "_shared/subadmin/subadmin_audit_signoff.json");
 
       //Guard clauses
       if (!CANONICAL_REGIONS.includes(region)) {
@@ -1293,16 +1293,16 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       //Declare local instance variables
       let tmp_hooks = path.join(DEFAULT_HOOKS_DIR, "_selftest_hooks");
       let tmp_reg = path.join(DEFAULT_HOOKS_DIR, "_selftest_region");
-        let qa_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/test_1700.png");
-        let ov_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/test_calib_1700.png");
-        let blind_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/test_calib_1700_blind_blend.png");
-        let zoom_png = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/test_calib_1700_zoom_crops.png");
-        let blind_p2 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p2_blind_blend.png");
-        let zoom_p2 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p2_zoom_crops.png");
-        let blind_p3 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p3_blind_blend.png");
-        let zoom_p3 = path.join(tmp_reg, "_shared/subadmin_hgis/qa_visuals/overlay_checks/p3_zoom_crops.png");
-        let bad_man_path = path.join(tmp_reg, "_shared/subadmin_hgis/bad_plate_manifest.json5");
-        let man_path = path.join(tmp_reg, "_shared/subadmin_hgis/plate_manifest.json5");
+        let qa_png = path.join(tmp_reg, "_shared/subadmin/qa_visuals/test_1700.png");
+        let ov_png = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/test_calib_1700.png");
+        let blind_png = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/test_calib_1700_blind_blend.png");
+        let zoom_png = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/test_calib_1700_zoom_crops.png");
+        let blind_p2 = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/p2_blind_blend.png");
+        let zoom_p2 = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/p2_zoom_crops.png");
+        let blind_p3 = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/p3_blind_blend.png");
+        let zoom_p3 = path.join(tmp_reg, "_shared/subadmin/qa_visuals/overlay_checks/p3_zoom_crops.png");
+        let bad_man_path = path.join(tmp_reg, "_shared/subadmin/bad_plate_manifest.json5");
+        let man_path = path.join(tmp_reg, "_shared/subadmin/plate_manifest.json5");
 
         //Function body
         try {
@@ -1465,7 +1465,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
             region_dir: tmp_reg,
             skip_external_audit: true
           });
-          let signoff_written = this.readJson(path.join(tmp_reg, "_shared/subadmin_hgis/subadmin_audit_signoff.json"));
+          let signoff_written = this.readJson(path.join(tmp_reg, "_shared/subadmin/subadmin_audit_signoff.json"));
           let orch_app = this.recordOrchestratorApprove("CENTAUR", "Verified seamless border and QA overlay.", { hooks_dir: tmp_hooks });
           let early_lift = this.liftMasterHook({ hooks_dir: tmp_hooks });
 

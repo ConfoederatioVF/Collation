@@ -56,13 +56,18 @@
       width = wmobb_raster.width || 4320;
     }
     if (!land_area_data) {
+      let target_yr = (options.year !== undefined) ? options.year : 0;
       if (typeof population_c14bazAAR_watersheds !== "undefined" && typeof population_c14bazAAR_watersheds.loadHollingerLandAreaForYear === "function") {
-        land_area_raster = population_c14bazAAR_watersheds.loadHollingerLandAreaForYear(options.year !== undefined ? options.year : 0, options);
+        land_area_raster = population_c14bazAAR_watersheds.loadHollingerLandAreaForYear(target_yr, options);
         land_area_data = land_area_raster.data;
+      } else if (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") {
+        land_area_raster = landuse_Hollinger.loadLandAreaGrid(target_yr);
+        land_area_data = land_area_raster ? land_area_raster.data : null;
       } else if (land_area_path && fs.existsSync(land_area_path)) {
-        land_area_raster = GeoPNG.loadNumberRasterImage(land_area_path, { format: "int32" });
+        land_area_raster = GeoPNG.loadNumberRasterImage(land_area_path, { format: "float32" });
         land_area_data = land_area_raster.data;
-      } else {
+      }
+      if (!land_area_data) {
         console.error("- [population_c14bazAAR_binning.buildWatershedISO3ChunkIndex] Missing land_area_raster.");
         return { basins_obj: {}, multi_basin_keys: [], total_chunks: 0, total_multi_basins: 0 };
       }

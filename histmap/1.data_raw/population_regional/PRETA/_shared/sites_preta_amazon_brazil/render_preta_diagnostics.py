@@ -23,9 +23,16 @@ SVEA_ROOT = PRETA_DIR.parents[3]
 SHARED_DIR = SVEA_ROOT / "histmap" / "1.data_raw" / "population_regional" / "_shared"
 if str(SHARED_DIR) not in sys.path:
   sys.path.insert(0, str(SHARED_DIR))
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 import viscount_plot_utils as vpu
 
-GIS_SHARED = SHARED_DIR / "_gis_cache"
+GIS_SHARED = SHARED_DIR / "gis"
 OUT_DIR = DOMAIN_DIR / "diagnostics_visual"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 

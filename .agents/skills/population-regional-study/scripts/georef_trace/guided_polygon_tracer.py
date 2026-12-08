@@ -13,14 +13,17 @@ import argparse
 import json
 import math
 import os
+import re
+import subprocess
 import sys
+import tempfile
 
 import cv2
 import numpy as np
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
 from scipy import ndimage
-from shapely.geometry import MultiPolygon, Polygon, box, shape
+from shapely.geometry import GeometryCollection, MultiPolygon, Polygon, box, shape
 from shapely.ops import unary_union
 from shapely.validation import make_valid
 from skimage.segmentation import random_walker, watershed
@@ -28,16 +31,71 @@ from skimage.segmentation import random_walker, watershed
 GRID_W = 4320
 GRID_H = 2160
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
-SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
-if SHARED_DIR not in sys.path:
-  sys.path.insert(0, SHARED_DIR)
 if TRACE_DIR not in sys.path:
   sys.path.insert(0, TRACE_DIR)
 
-import viscount_subadmin_utils as vs_u  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import verify_georef_env as vge  # noqa: E402
+
+
+def _repair_polygon_geometry(arg0_geom):
+  """Repairs self-intersections and strips non-polygonal GeometryCollection artefacts."""
+  if arg0_geom is None or arg0_geom.is_empty:
+    return None
+  g = arg0_geom
+  if not g.is_valid:
+    g = make_valid(g)
+  if isinstance(g, (Polygon, MultiPolygon)):
+    return g if not g.is_empty else None
+  if isinstance(g, GeometryCollection):
+    polys = [m for m in g.geoms if isinstance(m, (Polygon, MultiPolygon)) and not m.is_empty]
+    return unary_union(polys) if polys else None
+  return None
+
+
+def _load_domain_land_mask(arg0_svea_root):
+  """Loads cached NE 10m 2160x4320 land mask or Hollinger 2026 float32 land area (>0)."""
+  npy_p = os.path.join(arg0_svea_root, "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_land_4320x2160.npy")
+  if os.path.exists(npy_p):
+    return np.load(npy_p).astype(bool)
+  hol_p = os.path.join(arg0_svea_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png")
+  if os.path.exists(hol_p):
+    raw = np.asarray(Image.open(hol_p).convert("RGBA"), dtype=np.uint8)
+    f32 = raw.view(">f4").reshape(raw.shape[:2])
+    return np.isfinite(f32) & (f32 > 0.0)
+  return np.zeros((GRID_H, GRID_W), dtype=bool)
+
+
+def _load_project_macro_domain_mask(arg0_svea_root, arg1_region):
+  """Loads unioned 2160x4320 domain mask from a macroregion's `*_areal_masks.json5`."""
+  reg = str(arg1_region or "").strip().upper()
+  reg_dir = os.path.join(arg0_svea_root, "histmap/1.data_raw/population_regional", reg)
+  if not os.path.isdir(reg_dir):
+    return None
+  manifest_path = None
+  for scan_d in (os.path.join(reg_dir, "manifests"), reg_dir):
+    if not os.path.isdir(scan_d):
+      continue
+    for fn in sorted(os.listdir(scan_d)):
+      if re.search(r"areal_masks.*\.json5?$", fn, re.I):
+        manifest_path = os.path.join(scan_d, fn)
+        break
+    if manifest_path:
+      break
+  if not manifest_path:
+    return None
+  with open(manifest_path, "r", encoding="utf-8") as fh:
+    raw_txt = fh.read()
+  mask_paths = [os.path.join(arg0_svea_root, m) for m in re.findall(r'domain_mask_png["\']?\s*:\s*["\']([^"\']+)["\']', raw_txt)]
+  union_dom = None
+  for mp in mask_paths:
+    if not os.path.exists(mp):
+      continue
+    arr = np.asarray(Image.open(mp).convert("RGBA"))
+    dom = (arr[:, :, 3] > 0) & ((arr[:, :, 0].astype(np.int32) + arr[:, :, 1] + arr[:, :, 2]) > 0)
+    union_dom = dom if union_dom is None else (union_dom | dom)
+  return union_dom
 
 
 def lonlat_to_crop_rc(arg0_lon, arg1_lat, arg2_bbox_grid, arg3_scale=1):
@@ -198,9 +256,9 @@ def snap_polygon_to_survey_lines(arg0_geom, arg1_survey_lines):
     return Polygon(ext, holes)
 
   if arg0_geom.geom_type == "Polygon":
-    return vs_u.repair_polygon_geometry(_snap_poly(arg0_geom))
+    return _repair_polygon_geometry(_snap_poly(arg0_geom))
   if arg0_geom.geom_type == "MultiPolygon":
-    return vs_u.repair_polygon_geometry(MultiPolygon([_snap_poly(p) for p in arg0_geom.geoms]))
+    return _repair_polygon_geometry(MultiPolygon([_snap_poly(p) for p in arg0_geom.geoms]))
   return arg0_geom
 
 
@@ -267,7 +325,7 @@ def _mask_to_shapely_polygon(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
       if len(hring) >= 4:
         holes.append(hring)
       child = int(hier[child][0])
-    p = vs_u.repair_polygon_geometry(Polygon(ext, holes))
+    p = _repair_polygon_geometry(Polygon(ext, holes))
     if p is not None and not p.is_empty:
       polys.append(p)
 
@@ -275,13 +333,13 @@ def _mask_to_shapely_polygon(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
     #Return statement
     return None
 
-  merged = vs_u.repair_polygon_geometry(unary_union(polys))
+  merged = _repair_polygon_geometry(unary_union(polys))
   if merged is None or merged.is_empty:
     #Return statement
     return None
 
   if simp_deg > 0.0:
-    merged = vs_u.repair_polygon_geometry(merged.simplify(min(0.015, simp_deg), preserve_topology=True))
+    merged = _repair_polygon_geometry(merged.simplify(min(0.015, simp_deg), preserve_topology=True))
     if merged is None or merged.is_empty:
       #Return statement
       return None
@@ -291,15 +349,15 @@ def _mask_to_shapely_polygon(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
     w_box = box(-180.0, -90.0, 180.0, 90.0)
     e_box = box(180.0, -90.0, 540.0, 90.0)
     parts = []
-    pw = vs_u.repair_polygon_geometry(merged.intersection(w_box))
-    pe = vs_u.repair_polygon_geometry(merged.intersection(e_box))
+    pw = _repair_polygon_geometry(merged.intersection(w_box))
+    pe = _repair_polygon_geometry(merged.intersection(e_box))
     if pw is not None and not pw.is_empty:
       parts.append(pw)
     if pe is not None and not pe.is_empty:
       from shapely.affinity import translate
       parts.append(translate(pe, xoff=-360.0))
     if parts:
-      merged = vs_u.repair_polygon_geometry(unary_union(parts))
+      merged = _repair_polygon_geometry(unary_union(parts))
 
   #Return statement
   return merged
@@ -491,7 +549,7 @@ def load_geometry_for_unit(arg0_unit, arg1_geojson_cache, arg2_atlas_defacto_cac
   if mode == "explicit_polygon":
     coords = arg0_unit.get("coordinates")
     gtype = str(arg0_unit.get("geometry_type") or ("MultiPolygon" if coords and isinstance(coords[0][0][0], list) else "Polygon"))
-    return vs_u.repair_polygon_geometry(shape({"type": gtype, "coordinates": coords}))
+    return _repair_polygon_geometry(shape({"type": gtype, "coordinates": coords}))
 
   if mode == "lat_parallel_band":
     b = box(
@@ -500,7 +558,7 @@ def load_geometry_for_unit(arg0_unit, arg1_geojson_cache, arg2_atlas_defacto_cac
       float(arg0_unit["lon_east"]),
       float(arg0_unit["lat_north"]),
     )
-    return vs_u.repair_polygon_geometry(b)
+    return _repair_polygon_geometry(b)
 
   if mode == "geojson_file":
     gpath = arg0_unit["geojson_path"]
@@ -515,17 +573,17 @@ def load_geometry_for_unit(arg0_unit, arg1_geojson_cache, arg2_atlas_defacto_cac
     fidx = arg0_unit.get("feature_index")
     matched = []
     if fidx is not None and 0 <= int(fidx) < len(feats):
-      g = vs_u.repair_polygon_geometry(shape(feats[int(fidx)]["geometry"]))
+      g = _repair_polygon_geometry(shape(feats[int(fidx)]["geometry"]))
       if g is not None:
         matched.append(g)
     else:
       for ft in feats:
         props = ft.get("properties") or {}
         if all(str(props.get(k, "")).lower() == str(v).lower() for k, v in flt.items()):
-          g = vs_u.repair_polygon_geometry(shape(ft["geometry"]))
+          g = _repair_polygon_geometry(shape(ft["geometry"]))
           if g is not None:
             matched.append(g)
-    return vs_u.repair_polygon_geometry(unary_union(matched)) if matched else None
+    return _repair_polygon_geometry(unary_union(matched)) if matched else None
 
   return None
 
@@ -624,13 +682,13 @@ def main():
       trace_params = json.load(fh)
 
   region = str(args.region).upper()
-  land_mask = vs_u.load_domain_land_mask(SVEA_ROOT)
+  land_mask = _load_domain_land_mask(SVEA_ROOT)
   domain_mask = None
   if spec.get("clip_to_domain_mask", True):
-    dom_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, region)
+    dom_mask = _load_project_macro_domain_mask(SVEA_ROOT, region)
     peer_reg = spec.get("allow_peer_domain")
     if peer_reg:
-      peer_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, peer_reg)
+      peer_mask = _load_project_macro_domain_mask(SVEA_ROOT, peer_reg)
       if peer_mask is not None:
         dom_mask = peer_mask if dom_mask is None else (dom_mask | peer_mask)
     if dom_mask is not None:
@@ -688,7 +746,7 @@ def main():
       continue
     c_bounds = u.get("clip_bounds_lonlat")
     if isinstance(c_bounds, (list, tuple)) and len(c_bounds) == 4:
-      g_u = vs_u.repair_polygon_geometry(g_u.intersection(box(float(c_bounds[0]), float(c_bounds[1]), float(c_bounds[2]), float(c_bounds[3]))))
+      g_u = _repair_polygon_geometry(g_u.intersection(box(float(c_bounds[0]), float(c_bounds[1]), float(c_bounds[2]), float(c_bounds[3]))))
     if g_u is None or g_u.is_empty:
       continue
     if survey_lines and unit_touches_survey_line(g_u, survey_lines):
@@ -767,7 +825,6 @@ def main():
     })
 
   if args.out_raster and args.out_meta:
-    id_grid = vs_u.rasterise_geometries_vectorised(final_units, land_mask, arg4_survey_lines=survey_lines)
     sources = spec.get("sources") or sorted({str(u.get("source") or "plate_traced") for u in final_units})
     extra_meta = {}
     for k_ex in ("has_unadministered_interior", "unadministered_interior_note", "unadministered_regions"):
@@ -775,17 +832,26 @@ def main():
         extra_meta[k_ex] = spec[k_ex]
     if survey_lines:
       extra_meta["canonical_survey_lines"] = survey_lines
-    meta = vs_u.write_subadmin_raster_and_meta(
-      id_grid,
-      final_units,
-      args.out_raster,
-      args.out_meta,
-      region,
-      args.year,
-      sources,
-      arg7_extra=extra_meta if extra_meta else None,
-    )
-    out_summary["unit_count"] = meta.get("unit_count", 0)
+    with tempfile.TemporaryDirectory() as tmpd:
+      sl_p = os.path.join(tmpd, "survey_lines.json")
+      sr_p = os.path.join(tmpd, "sources.json")
+      ex_p = os.path.join(tmpd, "extra_meta.json")
+      with open(sl_p, "w", encoding="utf-8") as fh:
+        json.dump(survey_lines, fh)
+      with open(sr_p, "w", encoding="utf-8") as fh:
+        json.dump(sources, fh)
+      with open(ex_p, "w", encoding="utf-8") as fh:
+        json.dump(extra_meta, fh)
+      cmd = [
+        "node", os.path.join(TRACE_DIR, "guided_polygon_postproc.js"),
+        "--in-geojson", args.out_geojson, "--raster-only",
+        "--out-raster", args.out_raster, "--out-meta", args.out_meta,
+        "--region", region, "--year", str(args.year),
+        "--survey-lines-json", sl_p, "--sources-json", sr_p, "--extra-meta-json", ex_p,
+      ]
+      res_js = subprocess.run(cmd, capture_output=True, text=True, check=True)
+      js_out = json.loads(res_js.stdout.strip().splitlines()[-1])
+      out_summary["unit_count"] = js_out.get("unit_count", 0)
 
   print(json.dumps(out_summary))
   if args.strict and qa_met is not None and not qa_met.get("ok", True):

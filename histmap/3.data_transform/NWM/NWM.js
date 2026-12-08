@@ -83,9 +83,6 @@
       let options = (arg1_options) ? arg1_options : {};
 
       //Declare local instance variables
-      if (global.landuse_HYDE && typeof landuse_HYDE.getOverlappingYears === "function")
-        return landuse_HYDE.getOverlappingYears(domain, options);
-
       let nwm_years = this.getYears();
       let nwm_set = new Set(nwm_years);
       let requested = Array.isArray(options.years) ?
@@ -142,9 +139,6 @@
       let options = (arg2_options) ? arg2_options : {};
 
       //Declare local instance variables
-      if (global.landuse_HYDE && typeof landuse_HYDE.resolveFallbackRasterPath === "function")
-        return landuse_HYDE.resolveFallbackRasterPath(year, path_fn, options);
-
       let yr = parseInt(year);
       let fallback_year = (options.fallback_year !== undefined) ? options.fallback_year : 2025;
       let max_empirical_year = (options.max_empirical_year !== undefined) ? options.max_empirical_year : fallback_year;
@@ -219,6 +213,7 @@
           bootstrap_modules: [
             "common/.config_backend.js",
             "histmap/2.data_cleaning/metadata_HYDE/metadata_HYDE.js",
+            "histmap/2.data_cleaning/landuse_Hollinger/landuse_Hollinger.js",
             "histmap/2.data_cleaning/landuse_HYDE/landuse_HYDE.js",
             "histmap/2.data_cleaning/population_Global/population_Global.js",
             "histmap/2.data_cleaning/population_Stadester/config/stadester_config.js",
@@ -274,6 +269,7 @@
       let dep_map = {
         admin_modern: (global.h2) ? path.join(h2, "admin_modern", "admin_modern.js") : "",
         metadata_HYDE: (global.h2) ? path.join(h2, "metadata_HYDE", "metadata_HYDE.js") : "",
+        landuse_Hollinger: (global.h2) ? path.join(h2, "landuse_Hollinger", "landuse_Hollinger.js") : "",
         landuse_HYDE: (global.h2) ? path.join(h2, "landuse_HYDE", "landuse_HYDE.js") : "",
         population_Global: (global.h2) ? path.join(h2, "population_Global", "population_Global.js") : "",
         population_KK10LUH2: (global.h2) ? path.join(h2, "population_KK10LUH2", "population_KK10LUH2.js") : "",
@@ -352,10 +348,11 @@
       let skip_primary = (options.skip_primary || options.skip_raw || options.skip_primary_data || options.skip_raw_data || options.skip_databases);
       
       let concurrency = options.concurrency || options.concurrecy;
+      let mcevedy_opt = (typeof options.use_mcevedy_jones === "boolean") ? { use_mcevedy_jones: options.use_mcevedy_jones } : {};
       let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
-      let hyde_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, exclude: ["A"], overwrite: overwrite, ...(options.hyde || {}) };
-      let kk10luh2_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.kk10luh2 || {}) };
-      let substrata_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.substrata || {}) };
+      let hyde_options = { ...(concurrency ? { concurrency } : {}), ...mcevedy_opt, ...years_opt, exclude: ["A"], overwrite: overwrite, ...(options.hyde || {}) };
+      let kk10luh2_options = { ...(concurrency ? { concurrency } : {}), ...mcevedy_opt, ...years_opt, overwrite: overwrite, ...(options.kk10luh2 || {}) };
+      let substrata_options = { ...(concurrency ? { concurrency } : {}), ...mcevedy_opt, ...years_opt, overwrite: overwrite, ...(options.substrata || {}) };
       
       //Function body
       global._cached_stadester_viscount_masks = null;
@@ -412,8 +409,9 @@
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
       let concurrency = options.concurrency || options.concurrecy;
+      let mcevedy_opt = (typeof options.use_mcevedy_jones === "boolean") ? { use_mcevedy_jones: options.use_mcevedy_jones } : {};
       let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
-      let c14_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.c14bazAAR || options.c14 || {}) };
+      let c14_options = { ...(concurrency ? { concurrency } : {}), ...mcevedy_opt, ...years_opt, overwrite: overwrite, ...(options.c14bazAAR || options.c14 || {}) };
       let stadester_options = {
         ...(concurrency ? { concurrency } : {}),
         ...years_opt,

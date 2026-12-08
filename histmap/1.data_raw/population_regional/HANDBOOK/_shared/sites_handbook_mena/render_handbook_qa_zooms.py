@@ -35,12 +35,19 @@ SVEA_ROOT = r"f:\Active Projects\Project 1509 - SVEA"
 SHARED_PLOT_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared")
 if SHARED_PLOT_DIR not in sys.path:
   sys.path.insert(0, SHARED_PLOT_DIR)
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 import viscount_plot_utils as vpu
 HB_DIR = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "HANDBOOK")
 DOMAIN_DIR = os.path.join(HB_DIR, "_shared", "sites_handbook_mena")
 VIS_DIR = os.path.join(DOMAIN_DIR, "diagnostics_visual")
 SUBADMIN_DIR = os.path.join(HB_DIR, "_shared", "subadmin_censuses")
-GIS_SHARED = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared", "_gis_cache")
+GIS_SHARED = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "_shared", "gis_cache")
 os.makedirs(VIS_DIR, exist_ok=True)
 
 
@@ -115,9 +122,9 @@ def render_zoom_sheet():
   coast_p = os.path.join(GIS_SHARED, "ne_50m_coastline.geojson")
   river_p = os.path.join(GIS_SHARED, "ne_50m_rivers_lake_centerlines.geojson")
   if not os.path.isfile(coast_p):
-    coast_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "_gis_cache", "ne_50m_coastline.geojson")
+    coast_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "gis", "ne_50m_coastline.geojson")
   if not os.path.isfile(river_p):
-    river_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "_gis_cache", "ne_50m_rivers_lake_centerlines.geojson")
+    river_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "gis", "ne_50m_rivers_lake_centerlines.geojson")
 
   windows = [
     ("(A) Nile Basin: Delta, Upper Egypt & Nubia (Kriged AD 135)", k_f, k_v, (24.0, 38.5), (12.0, 32.5), "viridis"),
@@ -321,7 +328,7 @@ def render_historical_epochs_sheet():
 
   coast_p = os.path.join(GIS_SHARED, "ne_50m_coastline.geojson")
   if not os.path.isfile(coast_p):
-    coast_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "_gis_cache", "ne_50m_coastline.geojson")
+    coast_p = os.path.join(SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "gis", "ne_50m_coastline.geojson")
   c_segs = load_lines(coast_p, lon_b, lat_b)
 
   epochs = [

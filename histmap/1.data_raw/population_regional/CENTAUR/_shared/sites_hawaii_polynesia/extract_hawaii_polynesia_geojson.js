@@ -148,9 +148,9 @@ let { PNG } = require("pngjs");
       let config_path = (options.config_path) ? options.config_path : this.CONFIG_PATH;
       let config = JSON5.parse(fs.readFileSync(config_path, "utf8"));
       let project_root = (options.project_root) ? options.project_root : path.resolve(this.BASE_DIR, "../../../../../..");
-      let ahu_path = path.join(project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/_gis_cache/hawaii_ahupuaa.geojson");
+      let ahu_path = path.join(project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/gis/hawaii_ahupuaa.geojson");
       let mask_abs = path.join(project_root, config.kriging_config.domain_mask_png);
-      let land_abs = path.join(project_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let land_abs = path.join(project_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
       let ahu_gj = JSON.parse(fs.readFileSync(ahu_path, "utf8"));
       let mask_png = PNG.sync.read(fs.readFileSync(mask_abs));
       let land_png = PNG.sync.read(fs.readFileSync(land_abs));
@@ -164,7 +164,8 @@ let { PNG } = require("pngjs");
 
       for (let i = 0; i < n_px; i++) {
         let base = i*4;
-        let area_val = land_buf.readUInt32BE(base);
+        let raw_area = land_buf.readFloatBE(base);
+        let area_val = (Number.isFinite(raw_area) && raw_area > 0) ? raw_area : 0;
 
         land_area[i] = area_val;
         if (
@@ -345,7 +346,7 @@ let { PNG } = require("pngjs");
       let gnis_path = path.join(this.BASE_DIR, "raw_sources", "hawaii_place_names.geojson");
       let inc_gnis = /\b(heiau|loko|fishpond|holua|petroglyph|menehune|koʻa|koa\b|kuula|pohaku|ala loa)\b/i;
       let inc_nrhp = /\b(heiau|loko|fishpond|holua|petroglyph|archaeolog\w*|complex|village|habitation|quarry|field system|lo.?i|star mound|fortification|cave|shelter|platform|terrace|ala loa)\b/i;
-      let nrhp_path = path.join(state.project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/sites_northern_america/raw_sources/nps_nrhp_locations.geojson");
+      let nrhp_path = path.join(state.project_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/sites_northern_america/0.raw_data/nps_nrhp_locations.geojson");
       let regime_curves = {
         dryland:    [0.25, 0.70, 2.20, 3.10, 1.05, 0.55],
         mixed:      [0.65, 1.45, 2.35, 3.00, 1.40, 1.50],

@@ -433,7 +433,7 @@
 
 
     /**
-     * Step D: Adapter bridging POLARIS (`sites_IA_RAS` & `sites_belarus_ukraine`) raion bundles directly
+     * Step D: Adapter bridging POLARIS (`sites_ia_ras` & `sites_belarus_ukraine`) raion bundles directly
      * onto the unified Operation Viscount dasymetric residual kriging engine (`ViscountBiophysicalCovariates`
      * + `ViscountHUResidualKriging`), enforcing elevation/slope step bands, tightened terrain-gated rivers,
      * Wild Fields steppe suppression, and the strict Stadestér + HYDE 3.5 union habitability mask.

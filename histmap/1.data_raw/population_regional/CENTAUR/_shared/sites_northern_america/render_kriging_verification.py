@@ -24,11 +24,18 @@ SVEA_ROOT = CENTAUR_DIR.parents[3]
 HI_DIR = CENTAUR_DIR / "_shared" / "sites_hawaii_polynesia"
 if str(CENTAUR_DIR.parent / "_shared") not in sys.path:
     sys.path.insert(0, str(CENTAUR_DIR.parent / "_shared"))
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 import viscount_plot_utils as vpu
 IMG_DIR = NA_DIR / "images"
 IMG_DIR.mkdir(parents=True, exist_ok=True)
 
-LAND_AREA_PNG = SVEA_ROOT / "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png"
+LAND_AREA_PNG = SVEA_ROOT / "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png"
 NA_MASK_PNG = NA_DIR / "config" / "centaur_na_domain_mask.png"
 HI_MASK_PNG = HI_DIR / "config" / "centaur_hp_domain_mask.png"
 
@@ -38,9 +45,7 @@ def load_rgba(path):
 
 
 def load_land_area():
-    rgba = load_rgba(LAND_AREA_PNG)
-    u32 = (rgba[:, :, 0].astype(np.uint32) << 24) | (rgba[:, :, 1].astype(np.uint32) << 16) | (rgba[:, :, 2].astype(np.uint32) << 8) | rgba[:, :, 3].astype(np.uint32)
-    return u32.astype(np.float32)
+    return load_float32_geopng(LAND_AREA_PNG)
 
 
 def load_mask(path):

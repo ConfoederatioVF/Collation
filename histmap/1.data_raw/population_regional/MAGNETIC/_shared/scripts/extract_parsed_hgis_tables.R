@@ -2,8 +2,8 @@
 library(sf)
 library(dplyr)
 
-raw_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin_hgis/raw_sources"
-parsed_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin_hgis/parsed"
+raw_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin/raw_sources"
+parsed_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin/parsed"
 
 cat("=== 1. Extracting France SGF 1801-1925 Department Total Population ===\n")
 e_sgf <- new.env()

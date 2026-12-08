@@ -19,11 +19,11 @@ except Exception:
 
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
+SHARED_LIB_DIR = os.path.join(SHARED_DIR, "lib")
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
-if SHARED_DIR not in sys.path:
-  sys.path.insert(0, SHARED_DIR)
-if TRACE_DIR not in sys.path:
-  sys.path.insert(0, TRACE_DIR)
+for _d in (SHARED_LIB_DIR, SHARED_DIR, TRACE_DIR):
+  if _d not in sys.path:
+    sys.path.insert(0, _d)
 
 import harbinger_config as hc  # noqa: E402
 import harbinger_denoising as hd  # noqa: E402
@@ -33,7 +33,7 @@ import harbinger_line_ensemble as hle  # noqa: E402
 import harbinger_stroke_pathway as hsp  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import verify_georef_env as vge  # noqa: E402
-import viscount_subadmin_utils as vs_u  # noqa: E402
+import viscount_plot_utils as vpu  # noqa: E402
 
 build_atomic_catalog = hdiag.build_atomic_catalog
 encode_id_png = hdiag.encode_id_png
@@ -237,10 +237,10 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
   ch, cw = hr_rgb_raw.shape[:2]
 
   #Function body
-  dom_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, region)
+  dom_mask = vpu.load_project_macro_domain_mask(SVEA_ROOT, region)
   peer_reg = params.get("allow_peer_domain")
   if peer_reg:
-    pm = vs_u.load_project_macro_domain_mask(SVEA_ROOT, str(peer_reg).upper())
+    pm = vpu.load_project_macro_domain_mask(SVEA_ROOT, str(peer_reg).upper())
     if pm is not None:
       dom_mask = pm if dom_mask is None else (dom_mask | pm)
   if not params.get("clip_to_domain_mask", False):
@@ -414,7 +414,7 @@ def main():
     img_used = hr_path if (hr_path and os.path.exists(hr_path)) else args.warped_plate
     hr_rgb_raw = np.array(Image.open(img_used).convert("RGB"), dtype=np.uint8)
     ch, cw = hr_rgb_raw.shape[:2]
-    dom_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, str(args.region).upper()) if params.get("clip_to_domain_mask", False) else None
+    dom_mask = vpu.load_project_macro_domain_mask(SVEA_ROOT, str(args.region).upper()) if params.get("clip_to_domain_mask", False) else None
     land_hr = tsc.load_hr_ne_land_mask(SVEA_ROOT, [r0, r1, c0, c1], scale, arg3_domain_mask=dom_mask)
     if land_hr.shape != (ch, cw):
       land_hr = cv2.resize(land_hr.astype(np.uint8), (cw, ch), interpolation=cv2.INTER_NEAREST) > 0

@@ -26,6 +26,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       //Declare local instance variables
       let errors = [];
       let manifest_dir = path.dirname(manifest_path);
+      let project_dir = (path.basename(manifest_dir).toLowerCase() === "manifests") ? path.dirname(manifest_dir) : manifest_dir;
       let per_mask = [];
       let svea_root = viscount_audit_utils.findSveaRoot(manifest_path);
       let profiles = viscount_audit_utils.loadSkillProfiles(svea_root);
@@ -57,7 +58,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       }
 
       if (raw_items.length === 0) {
-        let found = viscount_audit_utils.walkFiles(manifest_dir, function (arg0_p, arg1_n) {
+        let found = viscount_audit_utils.walkFiles(project_dir, function (arg0_p, arg1_n) {
           return /_areal_mask\.png$/i.test(arg1_n);
         });
         for (let i = 0; i < found.length; i++)
@@ -74,8 +75,9 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         let rel_p = item.mask_png || item.mask_path || item.path || item.file || "";
         if (!rel_p) continue;
         let abs_p = path.isAbsolute(rel_p) ? rel_p :
-          (fs.existsSync(path.join(manifest_dir, rel_p)) ? path.join(manifest_dir, rel_p) :
-            (svea_root ? path.join(svea_root, rel_p) : path.resolve(manifest_dir, rel_p)));
+          (fs.existsSync(path.join(project_dir, rel_p)) ? path.join(project_dir, rel_p) :
+            (fs.existsSync(path.join(manifest_dir, rel_p)) ? path.join(manifest_dir, rel_p) :
+              (svea_root ? path.join(svea_root, rel_p) : path.resolve(project_dir, rel_p))));
         if (seen_paths.has(abs_p)) continue;
         seen_paths.add(abs_p);
 
@@ -98,13 +100,13 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       }
 
       //1. Scan project _shared scripts & manifests for banned HGIS sources (EU4/Vic2/aourednik)
-      this.auditBannedHgisSources(manifest_dir, hgis_policy, errors);
+      this.auditBannedHgisSources(project_dir, hgis_policy, errors);
 
-      //2. Audit subadmin_hgis HYDE overlapping window coverage & historical validity
-      let subadmin_stats = await this.auditSubadminHgisWindows(manifest_dir, hgis_policy, errors, warnings, options, ne_edge_grid);
+      //2. Audit subadmin HYDE overlapping window coverage & historical validity
+      let subadmin_stats = await this.auditSubadminHgisWindows(project_dir, hgis_policy, errors, warnings, options, ne_edge_grid);
 
       //3. Enforce Pass-2 separate mask_auditor sign-off when required
-      let signoff_ok = this.auditSeparateAuditorSignoff(manifest_dir, per_mask, Boolean(options.require_auditor_signoff), errors, warnings);
+      let signoff_ok = this.auditSeparateAuditorSignoff(project_dir, per_mask, Boolean(options.require_auditor_signoff), errors, warnings);
 
       //Return statement
       return {
@@ -190,7 +192,8 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let warnings = arg4_warnings;
 
       //Declare local instance variables
-      let signoff_path = path.join(project_dir, "_shared/mask_audit_signoff.json");
+      let man_signoff = path.join(project_dir, "manifests/mask_audit_signoff.json");
+      let signoff_path = fs.existsSync(man_signoff) ? man_signoff : path.join(project_dir, "_shared/mask_audit_signoff.json");
 
       //Guard clauses
       if (!fs.existsSync(signoff_path)) {
@@ -502,7 +505,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       let banned_sources = Array.isArray(policy.banned_hgis_sources) ? policy.banned_hgis_sources :
         ["eu4", "vic2", "victoria2", "ck2", "ck3", "hoi4", "paradox", "aourednik", "historical-basemaps", "nunn_murdock", "hydrobasins_l6"];
       let proj_key = path.basename(project_dir).toUpperCase();
-      let sub_dir = path.join(project_dir, "_shared/subadmin_hgis");
+      let sub_dir = path.join(project_dir, "_shared/subadmin");
       let rdir = path.join(sub_dir, "rasters");
 
       //Guard clauses
@@ -1724,15 +1727,18 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       if (!svea_root) return null;
 
       //Declare local instance variables
-      let land_path = path.join(svea_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let land_path = path.join(svea_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
       if (!fs.existsSync(land_path)) return null;
 
       //Function body
-      let raw = await sharp(land_path).greyscale().raw().toBuffer({ resolveWithObject: true });
+      let raw = await sharp(land_path).ensureAlpha().raw().toBuffer({ resolveWithObject: true });
       if (raw.info.width !== 4320 || raw.info.height !== 2160) return null;
+      let dv = new DataView(raw.data.buffer, raw.data.byteOffset, raw.data.byteLength);
       let grid = new Uint8Array(4320*2160);
-      for (let i = 0; i < grid.length; i++)
-        if (raw.data[i] > 0) grid[i] = 1;
+      for (let i = 0; i < grid.length; i++) {
+        let val = dv.getFloat32(i*4, false);
+        if (Number.isFinite(val) && val > 0) grid[i] = 1;
+      }
 
       //Return statement
       return grid;
@@ -1810,7 +1816,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
     buildModernBorderEdgeGrid (arg0_svea_root) {
       //Guard clauses
       if (!arg0_svea_root) return null;
-      let ne_path = path.join(arg0_svea_root, "histmap/1.data_raw/population_regional/_shared/_gis_cache/ne_10m_admin_0_countries.geojson");
+      let ne_path = path.join(arg0_svea_root, "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_admin_0_countries.geojson");
       if (!fs.existsSync(ne_path)) return null;
 
       //Declare local instance variables
@@ -1969,6 +1975,13 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       for (let i = 0; i < files.length; i++)
         if (/areal_masks.*\.json5?$/i.test(files[i]))
           return { mode: "manifest", path: path.join(abs_p, files[i]) };
+      let man_dir = path.join(abs_p, "manifests");
+      if (fs.existsSync(man_dir) && fs.statSync(man_dir).isDirectory()) {
+        let m_files = fs.readdirSync(man_dir).sort();
+        for (let i = 0; i < m_files.length; i++)
+          if (/areal_masks.*\.json5?$/i.test(m_files[i]))
+            return { mode: "manifest", path: path.join(man_dir, m_files[i]) };
+      }
       for (let i = 0; i < files.length; i++)
         if (/_areal_mask\.png$/i.test(files[i]))
           return { mode: "single", path: path.join(abs_p, files[i]) };

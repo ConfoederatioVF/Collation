@@ -80,7 +80,7 @@ let { PNG } = global.pngjs || require("pngjs");
       let mos = global.ViscountSubstrataMosaic;
       let rus = global.population_Substrata_russia;
       let pol_ctx = rus.A_loadManifestAndMasks({
-        config_path: path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5"),
+        config_path: path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5"),
         project_root: root_dir
       });
       let sar_cfg = JSON5.parse(fs.readFileSync(path.join(root_dir, "histmap/3.data_transform/population_Substrata.viscount/config/saray.json5"), "utf8"));

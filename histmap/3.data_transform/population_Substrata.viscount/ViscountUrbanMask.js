@@ -53,8 +53,8 @@
       let uopp_grid;
       let uopp_path = path.resolve(
         root,
-        cov_paths.hyde_uopp_raster || ((typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-          landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
+        cov_paths.hyde_uopp_raster || ((typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
       );
       let uopp_threshold = (cov_paths.urban_uopp_threshold !== undefined) ?
         Number(cov_paths.urban_uopp_threshold) : 22.0;
@@ -531,26 +531,32 @@
       modern_urban_mask = this.getModernUrbanMask(mask_data, config, cache);
       year_urban_mask = new Uint8Array(modern_urban_mask);
 
+      let use_mcevedy = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.isMcEvedyEnabled === "function") ?
+        global.landuse_HYDE.isMcEvedyEnabled(config) :
+        Boolean(global.config && global.config.defines && global.config.defines.NWM && global.config.defines.NWM.use_mcevedy_jones === true);
+
       urbc_path = path.resolve(
         root,
-        cov_paths.hyde_mcevedy_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters_mcevedy",
-        `urbc_${year}.png`
+        cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters",
+        `urbc_${year_label}.png`
       );
-      if (!fs.existsSync(urbc_path))
-        urbc_path = path.resolve(
+      if (use_mcevedy) {
+        let mc_urbc_path = path.resolve(
           root,
-          cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters",
-          `urbc_${year_label}.png`
+          cov_paths.hyde_mcevedy_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters_mcevedy",
+          `urbc_${year}.png`
         );
+        if (fs.existsSync(mc_urbc_path)) urbc_path = mc_urbc_path;
+      }
 
       let urbc_grid = fs.existsSync(urbc_path) ?
         this.readGlobalFloat32Raster(urbc_path, total_pixels) :
-        (loadBracketedFloat32Raster(
+        ((use_mcevedy ? loadBracketedFloat32Raster(
           path.resolve(root, cov_paths.hyde_mcevedy_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters_mcevedy"),
           /^urbc_(-?\d+)\.png$/,
           year,
           false
-        ) || loadBracketedFloat32Raster(
+        ) : null) || loadBracketedFloat32Raster(
           path.resolve(root, cov_paths.hyde_raw_rasters_folder || "histmap/2.data_cleaning/landuse_HYDE/rasters"),
           /^urbc_(\d+)(BC|AD)\.png$/,
           year,

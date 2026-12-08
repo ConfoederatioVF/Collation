@@ -15,6 +15,7 @@
     },
     min_urban_raster_population: 5000,
     pixel_deg: 5/60,
+    reconciliation_mode: "additive_divide",
     reconciliation_kl_config: {
       envelope_promote_threshold: 0.85,
       exp_clamp_max: 40.0,

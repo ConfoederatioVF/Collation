@@ -43,10 +43,10 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       if (!svea_root || !fs.existsSync(all_gj_path)) return { checked: 0 };
 
       //Function body
-      let la_path = path.join(svea_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let la_path = path.join(svea_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
       let hyde_1500 = path.join(svea_root, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1500AD.png");
       let kk10_1500 = path.join(svea_root, "histmap/1.data_raw/population_KK10LUH2/KK10/KK10_1500.png");
-      let la = fs.existsSync(la_path) ? viscount_audit_utils.decodeUint32Png(la_path) : null;
+      let la = fs.existsSync(la_path) ? viscount_audit_utils.decodeFloat32Png(la_path) : null;
       let hyde = fs.existsSync(hyde_1500) ? viscount_audit_utils.decodeFloat32Png(hyde_1500) : null;
       let kk10 = fs.existsSync(kk10_1500) ? viscount_audit_utils.decodeFloat32Png(kk10_1500) : null;
       let gj = JSON.parse(fs.readFileSync(all_gj_path, "utf8"));
@@ -138,7 +138,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 
       //Declare local instance variables
       let k_dir = path.join(domain_dir, "1.kriged_rasters");
-      let la_path = svea_root ? path.join(svea_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png") : "";
+      let la_path = svea_root ? path.join(svea_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png") : "";
       let p15_path = svea_root ? path.join(svea_root, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1500AD.png") : "";
       let p10_path = svea_root ? path.join(svea_root, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1000AD.png") : "";
       let p19_path = svea_root ? path.join(svea_root, "histmap/2.data_cleaning/landuse_HYDE/rasters/popc_1900AD.png") : "";
@@ -152,7 +152,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
 
       //Function body
       let rep_idxs = Array.from(new Set([0, Math.floor(k_files.length/2), k_files.length - 1]));
-      let la = (la_path && fs.existsSync(la_path)) ? viscount_audit_utils.decodeUint32Png(la_path) : null;
+      let la = (la_path && fs.existsSync(la_path)) ? viscount_audit_utils.decodeFloat32Png(la_path) : null;
       let p15 = (p15_path && fs.existsSync(p15_path)) ? viscount_audit_utils.decodeFloat32Png(p15_path) : null;
       let p10 = (p10_path && fs.existsSync(p10_path)) ? viscount_audit_utils.decodeFloat32Png(p10_path) : null;
       let p19 = (p19_path && fs.existsSync(p19_path)) ? viscount_audit_utils.decodeFloat32Png(p19_path) : null;
@@ -412,7 +412,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       //4. Subadmin pycnophylactic mass conservation audit if present
       let mass_cands = [
         path.join(domain_dir, "config/subadmin_mass_conservation_audit.json"),
-        path.resolve(domain_dir, "../subadmin_hgis/subadmin_mass_conservation_audit.json")
+        path.resolve(domain_dir, "../subadmin/subadmin_mass_conservation_audit.json")
       ];
       for (let i = 0; i < mass_cands.length; i++) {
         if (fs.existsSync(mass_cands[i])) {

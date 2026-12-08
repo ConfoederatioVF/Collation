@@ -188,8 +188,9 @@
       let anchor_cache = new Map();
       let avail_anchors = [];
       let height = 2160;
-      let land_area_path = (typeof metadata_HYDE !== "undefined" && metadata_HYDE.file_land_area) ?
-        metadata_HYDE.file_land_area : path.join(discovery.root_dir, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let land_area_path = (global.landuse_Hollinger && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+        landuse_Hollinger.getLandAreaRasterPath(0) :
+        path.join(discovery.root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_0.png");
       let owner_grid = discovery.owner_z_grid_pre1ad || discovery.owner_z_grid;
       let png_cls = (global.pngjs && global.pngjs.PNG) ? global.pngjs.PNG : (global.PNG || require("pngjs").PNG);
       let r2_dir = path.join(discovery.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
@@ -256,11 +257,11 @@
 
       if (fs.existsSync(land_area_path)) {
         let la_png = png_cls.sync.read(fs.readFileSync(land_area_path));
+        let la_dv = new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength);
 
         for (let i = 0; i < total_px; i++) {
-          let p4 = i*4;
-
-          land_area[i] = ((la_png.data[p4] << 24) | (la_png.data[p4 + 1] << 16) | (la_png.data[p4 + 2] << 8) | la_png.data[p4 + 3]) >>> 0;
+          let v = la_dv.getFloat32(i*4, false);
+          land_area[i] = (Number.isFinite(v) && v > 0) ? v : 0;
         }
       }
 
@@ -614,8 +615,10 @@
 
         let h_la_cache = global._velkscala_hollinger_la_cache || (global._velkscala_hollinger_la_cache = new Map());
         let h_helpers = global.ViscountHUResidualHelpers;
-        let h_la_yr = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
-          h_helpers.loadHollingerLandAreaGlobal(discovery.root_dir, yr, h_la_cache) : null;
+        let h_la_yr = (global.landuse_Hollinger && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
+          landuse_Hollinger.loadLandAreaGrid(yr)?.data : null;
+        if (!h_la_yr && h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function")
+          h_la_yr = h_helpers.loadHollingerLandAreaGlobal(discovery.root_dir, yr, h_la_cache);
 
         if (h_la_cache.size > 6) h_la_cache.clear();
 
@@ -636,7 +639,7 @@
           let u_val = urbc_arr[px] || 0;
           let p_val = Math.max(0, v_vis);
           let u_eff = Math.min(u_val, p_val);
-          let eff_la = (h_la_yr && h_la_yr[px] > 0) ? h_la_yr[px] : land_area[px];
+          let eff_la = h_la_yr ? (h_la_yr[px] > 0 ? h_la_yr[px] : 0) : land_area[px];
 
           urbc_arr[px] = u_eff;
           popc_arr[px] = p_val;

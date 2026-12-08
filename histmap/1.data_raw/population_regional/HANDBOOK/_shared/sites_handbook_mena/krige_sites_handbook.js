@@ -292,8 +292,9 @@ let { ViscountUrbanMask } = require(path.resolve(__dirname, "../../../../../3.da
         let n_valid = arg0_mask_data.valid_cell_count;
         let total_px = arg0_mask_data.grid_width*arg0_mask_data.grid_height;
 
-        if (!irr_1500_global) irr_1500_global = ViscountUrbanMask.readGlobalFloat32Raster(path.join(hyde_raw_dir, "tot_irri1500AD.png"), total_px);
-        if (!uopp_global) uopp_global = ViscountUrbanMask.readGlobalFloat32Raster(path.join(hyde_raw_dir, "uopp_2023AD.png"), total_px);
+        let hollinger_lu_dir = path.resolve(this.PROJECT_ROOT, "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters");
+        if (!irr_1500_global) irr_1500_global = ViscountUrbanMask.readGlobalFloat32Raster(path.join(hollinger_lu_dir, "tot_irri/tot_irri1500AD.png"), total_px);
+        if (!uopp_global) uopp_global = ViscountUrbanMask.readGlobalFloat32Raster(path.join(hollinger_lu_dir, "uopp/uopp_2026AD.png"), total_px);
         let hyde_lbl = ViscountHUResidualHelpers.resolveHYDEYearLabel(yr);
         let rurc_path = path.join(hyde_raw_dir, `rurc_${hyde_lbl}.png`);
         let rurc_grid = fs.existsSync(rurc_path) ? ViscountHUResidualHelpers.readCachedGlobalFloat(rurc_path, total_px, arg2_cache) : null;

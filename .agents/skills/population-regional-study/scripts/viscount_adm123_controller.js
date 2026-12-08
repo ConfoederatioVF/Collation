@@ -15,7 +15,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
   let PYTHON_EXE = fs.existsSync("C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe") ?
     "C:\\Users\\htmlp\\anaconda3\\envs\\sam_env\\python.exe" : "python";
   let { viscount_adm123_qa_check } = require(path.join(__dirname, "viscount_adm123_qa_check.js"));
-  let SPOTCHECK_SCRIPT = path.join(SVEA_ROOT, "histmap/2.data_cleaning/subadmin_Atlas/E_audit_and_spotcheck.py");
+  let SPOTCHECK_SCRIPT = path.join(SVEA_ROOT, "histmap/2.data_cleaning/subadmin_Atlas/E_audit_and_spotcheck.js");
 
   let viscount_adm123_controller = {
     /**
@@ -38,7 +38,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
       let reg_dir = options.region_dir || path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional", region);
-      let sub_dir = path.join(reg_dir, "_shared/subadmin_hgis");
+      let sub_dir = path.join(reg_dir, "_shared/subadmin");
 
       //Guard clauses
       if (!CANONICAL_REGIONS.includes(region)) {
@@ -115,7 +115,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
 
       if (!options.skip_external_audit) {
         try {
-          execFileSync(PYTHON_EXE, [SPOTCHECK_SCRIPT, "--audit-shard", region], {
+          execFileSync(process.execPath, [SPOTCHECK_SCRIPT, "--audit-shard", region], {
             cwd: SVEA_ROOT,
             encoding: "utf8",
             stdio: ["ignore", "pipe", "pipe"]
@@ -841,7 +841,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
       let hooks_dir = options.hooks_dir || DEFAULT_HOOKS_DIR;
       let lock_path = path.join(hooks_dir, `${region}.lock.json`);
       let shard_path = path.join(SVEA_ROOT, "histmap/2.data_cleaning/subadmin_Atlas/shards", `${region}.jsonl`);
-      let sub_dir = path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional", region, "_shared/subadmin_hgis");
+      let sub_dir = path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional", region, "_shared/subadmin");
 
       //Guard clauses
       if (!fs.existsSync(lock_path)) return { error: "MISSING_LOCK", ok: false };
@@ -867,7 +867,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../../..");
         if (!lvl_qa.ok) {
           console.error(
             `[viscount_adm123_controller] Per-level visual QA incomplete for ${region}: ${lvl_qa.errors.join("; ")} | ` +
-            `Run viscount_adm123_raster_builder.py --render-level-qa --region ${region} and H_render_labelled_adm_qa.py --region ${region} --levels 1,2,3`
+            `Run node histmap/1.data_raw/population_regional/_shared/lib/viscount_adm123_raster_builder.js --render-level-qa --region ${region} and H_render_labelled_adm_qa.py --region ${region} --levels 1,2,3`
           );
           return { details: lvl_qa.errors, error: "MISSING_PER_LEVEL_QA_PLOTS", ok: false };
         }

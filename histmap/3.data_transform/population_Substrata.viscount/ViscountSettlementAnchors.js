@@ -41,8 +41,12 @@
       let valid_mask = new Uint8Array(total_px);
 
       //Function body
-      let la_path = path.resolve(root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let target_yr = (options.year !== undefined) ? parseInt(options.year, 10) : 2026;
+      let la_path = (global.landuse_Hollinger && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+        landuse_Hollinger.getLandAreaRasterPath(target_yr) :
+        path.resolve(root, `histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_${target_yr}.png`);
       let la_png = fs.existsSync(la_path) ? PNG.sync.read(fs.readFileSync(la_path)) : null;
+      let la_dv = la_png ? new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength) : null;
 
       if (options.domain_mask_png) {
         let abs_m = path.resolve(root, options.domain_mask_png);
@@ -52,9 +56,7 @@
 
           for (let i = 0; i < total_px; i++) {
             let p4 = i*4;
-            let has_la = (!la_png) || (
-              (la_png.data[p4] | la_png.data[p4 + 1] | la_png.data[p4 + 2] | la_png.data[p4 + 3]) !== 0
-            );
+            let has_la = (!la_dv) || (la_dv.getFloat32(p4, false) > 0);
 
             if (has_la && m_png.data[p4 + 3] > 0 && (m_png.data[p4] | m_png.data[p4 + 1] | m_png.data[p4 + 2]) !== 0)
               valid_mask[i] = 1;
@@ -71,9 +73,7 @@
 
           for (let i = 0; i < total_px; i++) {
             let p4 = i*4;
-            let has_la = (!la_png) || (
-              (la_png.data[p4] | la_png.data[p4 + 1] | la_png.data[p4 + 2] | la_png.data[p4 + 3]) !== 0
-            );
+            let has_la = (!la_dv) || (la_dv.getFloat32(p4, false) > 0);
 
             if (!has_la) continue;
             let row = Math.floor(i/grid_w);
@@ -331,7 +331,7 @@
 
 
     /**
-     * Generates documented Stadestér settlement anchors for JADE, PRETA, and POLARIS (`sites_IA_RAS` & `sites_belarus_ukraine`).
+     * Generates documented Stadestér settlement anchors for JADE, PRETA, and POLARIS (`sites_ia_ras` & `sites_belarus_ukraine`).
      * @alias ViscountSettlementAnchors.buildAllRegionalAnchors
      *
      * @param {string} [arg0_project_root]
@@ -349,7 +349,7 @@
           config_dir: "histmap/1.data_raw/population_regional/JADE/_shared/sites_east_asia/config",
           domain_mask_png: "histmap/1.data_raw/population_regional/JADE/_shared/sites_east_asia/config/jade_domain_mask.png",
           key: "JADE",
-          manifest: "histmap/1.data_raw/population_regional/JADE/jade_gazetteers.json5",
+          manifest: "histmap/1.data_raw/population_regional/JADE/manifests/jade_gazetteers.json5",
           max_year: 1911,
           preindustrial_max_year: 1850
         },
@@ -357,17 +357,17 @@
           config_dir: "histmap/1.data_raw/population_regional/PRETA/_shared/sites_preta_amazon_brazil/config",
           domain_mask_png: "histmap/1.data_raw/population_regional/PRETA/_shared/sites_preta_amazon_brazil/config/preta_domain_mask.png",
           key: "PRETA",
-          manifest: "histmap/1.data_raw/population_regional/PRETA/preta_gazetteers.json5",
+          manifest: "histmap/1.data_raw/population_regional/PRETA/manifests/preta_gazetteers.json5",
           max_year: 1900,
           preindustrial_max_year: 1825
         },
         {
-          config_dir: "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_IA_RAS/config",
+          config_dir: "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_ia_ras/config",
           domain_geocode_rgbs: [[20, 114, 30]],
           exclude_bbox: { max_lat: 56.5, max_lon: 25.0, min_lat: 53.0, min_lon: 18.0 },
           include_bbox: { max_lat: 46.23, max_lon: 36.66, min_lat: 44.35, min_lon: 32.45 },
           key: "POLARIS_IA_RAS",
-          manifest: "histmap/1.data_raw/population_regional/POLARIS/polaris_gazetteers.json5",
+          manifest: "histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_gazetteers.json5",
           max_year: 1900,
           preindustrial_max_year: 1850
         },
@@ -376,7 +376,7 @@
           domain_geocode_rgbs: [[169, 201, 169], [97, 150, 175]],
           exclude_bbox: { max_lat: 46.23, max_lon: 36.66, min_lat: 44.35, min_lon: 32.45 },
           key: "POLARIS_BY_UA",
-          manifest: "histmap/1.data_raw/population_regional/POLARIS/polaris_gazetteers.json5",
+          manifest: "histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_gazetteers.json5",
           max_year: 1900,
           preindustrial_max_year: 1850
         }

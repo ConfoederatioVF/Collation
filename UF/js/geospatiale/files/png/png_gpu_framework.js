@@ -76,7 +76,7 @@
       }
     } catch (e) {}
 
-    if (GeoPNG.native && GeoPNG.native.isAvailable() && GeoPNG.native._fn && typeof GeoPNG.native._fn.geopng_set_process_below_normal === "function") {
+    if (!applied && GeoPNG.native && GeoPNG.native._ready && GeoPNG.native._fn && typeof GeoPNG.native._fn.geopng_set_process_below_normal === "function") {
       try {
         GeoPNG.native._fn.geopng_set_process_below_normal();
         applied = true;

@@ -252,7 +252,7 @@ def load_ne_land_sub(arg0_svea_root, arg1_r0, arg2_r1, arg3_c0, arg4_c1, arg5_un
   coast_mask = np.zeros((ch, cw), dtype=bool)
   land_npy = os.path.join(
     arg0_svea_root,
-    "histmap/1.data_raw/population_regional/_shared/_gis_cache/ne_10m_land_4320x2160.npy",
+    "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_land_4320x2160.npy",
   )
   if os.path.exists(land_npy):
     land = np.load(land_npy)
@@ -278,7 +278,7 @@ def load_ne_land_sub(arg0_svea_root, arg1_r0, arg2_r1, arg3_c0, arg4_c1, arg5_un
   river_segments = []
   riv_path = os.path.join(
     arg0_svea_root,
-    "histmap/1.data_raw/population_regional/_shared/_gis_cache/ne_10m_rivers_lake_centerlines.geojson",
+    "histmap/1.data_raw/population_regional/_shared/gis_cache/ne_10m_rivers_lake_centerlines.geojson",
   )
   if os.path.exists(riv_path):
     lon_min = -180.0 + arg3_c0 * (360.0 / GRID_W)

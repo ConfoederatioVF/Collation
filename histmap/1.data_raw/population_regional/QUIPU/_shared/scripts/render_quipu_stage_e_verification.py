@@ -26,13 +26,20 @@ from shapely.geometry import shape
 SVEA_ROOT = pathlib.Path(__file__).resolve().parents[6]
 QUIPU_DIR = SVEA_ROOT / "histmap/1.data_raw/population_regional/QUIPU"
 SHARED_DIR = SVEA_ROOT / "histmap/1.data_raw/population_regional/_shared"
-GIS_SHARED = SHARED_DIR / "_gis_cache"
+GIS_SHARED = SHARED_DIR / "gis"
 VELK_DIR = SVEA_ROOT / "histmap/2.data_cleaning/population_Velkscala/population_rasters"
 OUT_PNG = QUIPU_DIR / "_shared/sites_quipu_andes_cone/diagnostics_visual/06_velkscala_quipu_verification.png"
 
 if str(SHARED_DIR) not in sys.path:
   sys.path.insert(0, str(SHARED_DIR))
 
+_vpu_lib = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..")
+while _vpu_lib and not os.path.isdir(os.path.join(_vpu_lib, "_shared", "lib")):
+  _p = os.path.dirname(_vpu_lib)
+  if _p == _vpu_lib: break
+  _vpu_lib = _p
+_vpu_lib = os.path.join(_vpu_lib, "_shared", "lib")
+if os.path.isdir(_vpu_lib) and _vpu_lib not in sys.path: sys.path.insert(0, _vpu_lib)
 import viscount_plot_utils as vpu
 
 

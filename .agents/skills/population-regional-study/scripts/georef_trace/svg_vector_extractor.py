@@ -17,13 +17,13 @@ from svgpathtools import parse_path
 
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
 SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
+SHARED_LIB_DIR = os.path.join(SHARED_DIR, "lib")
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
-if SHARED_DIR not in sys.path:
-  sys.path.insert(0, SHARED_DIR)
-if TRACE_DIR not in sys.path:
-  sys.path.insert(0, TRACE_DIR)
+for _d in (SHARED_LIB_DIR, SHARED_DIR, TRACE_DIR):
+  if _d not in sys.path:
+    sys.path.insert(0, _d)
 
-import viscount_subadmin_utils as vs_u  # noqa: E402
+import viscount_plot_utils as vpu  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import harbinger_denoising as hd  # noqa: E402
 import harbinger_segmenter as hseg  # noqa: E402
@@ -544,7 +544,7 @@ def extract_and_fuzz_svg(
     warped_barrier = cv2.morphologyEx(bar_w.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
     warped_barrier = cv2.dilate(warped_barrier.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0
 
-  dom_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, region) if opts.get("clip_to_domain", False) else None
+  dom_mask = vpu.load_project_macro_domain_mask(SVEA_ROOT, region) if opts.get("clip_to_domain", False) else None
   land_hr = tsc.load_hr_ne_land_mask(SVEA_ROOT, [r0, r1, c0, c1], scale, arg3_domain_mask=dom_mask)
   if land_hr.shape != (ch, cw):
     land_hr = cv2.resize(land_hr.astype(np.uint8), (cw, ch), interpolation=cv2.INTER_NEAREST) > 0

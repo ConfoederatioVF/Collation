@@ -1,4 +1,7 @@
 {
+  //Whether optional McEvedy & Jones regional scaling is enabled (disabled by default to avoid modern border seams)
+  use_mcevedy_jones: false,
+
   //Single source of truth for all modelled NWM timestep years:
   //- Every 100 years from 10000BC (-10000) to 1700AD (1700), where 0 = 1AD
   //- Every 10 years from 1700AD to 1950AD

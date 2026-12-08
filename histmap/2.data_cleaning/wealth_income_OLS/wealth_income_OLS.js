@@ -157,12 +157,11 @@ global.wealth_income_OLS = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let landarea_file = metadata_HYDE.input_raster_land_area;
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let target_tasks = [];
 		let variables = wealth_income_WID.options.variables;
-		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears(null, options) :
+		let years = (typeof NWM !== "undefined" && typeof NWM.getOverlappingYears === "function") ?
+			NWM.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return [];
 
@@ -211,7 +210,8 @@ global.wealth_income_OLS = class {
 				options: {
 					format: "float32",
 					formatting_parameters: [current_year],
-					landarea_raster_path: landarea_file,
+					landarea_format: "float32",
+					landarea_raster_path: landuse_Hollinger.getLandAreaRasterPath(current_year),
 					mask_uninhabited: true
 				},
 				output_file_path: local_output_path

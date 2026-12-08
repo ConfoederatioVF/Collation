@@ -505,8 +505,10 @@
 			sub_weights[m] = s_weights;
 		}
 
-		if (options.landarea_raster_path && fs.existsSync(options.landarea_raster_path))
-			land_raster_data = GeoPNG.loadNumberRasterImage(options.landarea_raster_path, { format: "int32" })?.data;
+		if (options.landarea_raster_path && fs.existsSync(options.landarea_raster_path)) {
+			let land_fmt = options.landarea_format || "float32";
+			land_raster_data = GeoPNG.loadNumberRasterImage(options.landarea_raster_path, { format: land_fmt })?.data;
+		}
 
 		let mask_keys = (Array.isArray(options.mask_keys) && options.mask_keys.length > 0) ? options.mask_keys : ["popd_", "popc_"];
 		let mask_threshold = (options.mask_threshold !== undefined) ? Number(options.mask_threshold) : 0;
@@ -524,7 +526,7 @@
 					}
 				}
 				if (local_mask <= mask_threshold) return false;
-				if (land_raster_data && land_raster_data[local_index] === 0) return false;
+				if (land_raster_data && land_raster_data[local_index] <= 0) return false;
 			}
 			return true;
 		};

@@ -1,9 +1,10 @@
 global.population_Substrata_outlier_removal = class {
 	static bf = `${h3}/population_Substrata.outlier_removal/`;
 	static input_GHSL_rasters = `${h2}/population_GHSL/cleaned_rasters/`;
-	static input_hyde_uopp_raster = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-		landuse_HYDE.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
-	static input_land_area_raster = `${h1}/metadata_HYDE/general_rasters/land_area.png`;
+	static input_hyde_uopp_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+		landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
+	static input_land_area_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+		landuse_Hollinger.getLandAreaRasterPath(2026) : `${h1}/landuse_Hollinger/landarea/3.rasters/land_area_2026.png`;
 	static input_outlier_rasters = `${this.bf}rasters_outliers/`;
 	static input_outlier_rasters_to_scale = `${this.bf}rasters_outliers_to_scale/`;
 	static intermediate_outliers_removed_rasters = `${this.bf}rasters_outliers_removed/`;
@@ -123,9 +124,8 @@ global.population_Substrata_outlier_removal = class {
       options.output_file_path : `${this.intermediate_outliers_removed_rasters}popc_${year}.png`;
     let hyde_pixel_outliers = new Set();
     let hyde_raster = GeoPNG.loadNumberRasterImage(hyde_input_file_path, { format: "float32" });
-    let land_area_path = (typeof metadata_HYDE !== "undefined" && metadata_HYDE.input_raster_land_area) ?
-      metadata_HYDE.input_raster_land_area : this.input_land_area_raster;
-    let land_area_raster = null;
+    let land_area_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
+      landuse_Hollinger.loadLandAreaGrid(year) : null;
     let total_pixels = 0;
     let urban_mask_end_year = (options.urban_mask_end_year !== undefined) ?
       options.urban_mask_end_year : this.options.urban_mask_end_year;
@@ -133,9 +133,8 @@ global.population_Substrata_outlier_removal = class {
     //Guard clauses
     if (!hyde_raster || !hyde_raster.data) return;
 
-    if (!this._cached_land_area_raster && fs.existsSync(land_area_path))
-      this._cached_land_area_raster = GeoPNG.loadNumberRasterImage(land_area_path, { format: "int32" });
-    land_area_raster = this._cached_land_area_raster;
+    if (!land_area_raster && fs.existsSync(this.input_land_area_raster))
+      land_area_raster = GeoPNG.loadNumberRasterImage(this.input_land_area_raster, { format: "float32" });
 
     //Iterate over all_hyde_outlier_masks; load hyde_outlier_rasters
     Object.iterate(hyde_outlier_masks, (local_key, local_value) => {
@@ -184,9 +183,11 @@ global.population_Substrata_outlier_removal = class {
 
     //3. Mask out and inpaint HYDE urban areas for years < 1800 AD (same IDW boundary scheme as c14bazAAR + HYDE urbc_<yr> > 0)
     if (year < urban_mask_end_year && typeof GeoPNG.createBufferedThresholdMask === "function" && typeof GeoPNG.inpaintMaskedPixels === "function") {
+      let use_mcevedy = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.isMcEvedyEnabled === "function") ?
+        landuse_HYDE.isMcEvedyEnabled(options) : Boolean(options.use_mcevedy_jones);
       let urbc_mcevedy_path = `${landuse_HYDE.intermediate_rasters_mcevedy}urbc_${year}.png`;
       let urbc_raw_path = `${landuse_HYDE.intermediate_rasters_equirectangular}urbc_${landuse_HYDE._getHYDEYearName(year)}.png`;
-      let urbc_path = (fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
+      let urbc_path = (use_mcevedy && fs.existsSync(urbc_mcevedy_path)) ? urbc_mcevedy_path : urbc_raw_path;
       let urban_mask = GeoPNG.createBufferedThresholdMask(this.input_hyde_uopp_raster, {
         buffer_radius: this.options.urban_mask_buffer_radius,
         height: hyde_raster.height,
@@ -520,7 +521,7 @@ global.population_Substrata_outlier_removal = class {
 		let GHSL2_domain = this.options.interpolate_to_GHSL2_domain;
 		let hyde_years = landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years });
 		let land_area_path = (typeof metadata_HYDE !== "undefined" && metadata_HYDE.input_raster_land_area) ?
-			metadata_HYDE.input_raster_land_area : `${h1}/metadata_HYDE/general_rasters/land_area.png`;
+			metadata_HYDE.input_raster_land_area : `${h1}/landuse_Hollinger/landarea/3.rasters/land_area_2026.png`;
 		let target_years = hyde_years.filter((y) => y >= GHSL_domain[0]);
 		if (target_years.length === 0) return;
 		let to_path = `${this.input_GHSL_rasters}GHS_POP_${GHSL_domain[1]}.png`;

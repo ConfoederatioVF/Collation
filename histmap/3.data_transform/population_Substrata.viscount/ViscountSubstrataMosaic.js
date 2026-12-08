@@ -77,6 +77,7 @@
       if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
       let island_arrival = (global.ViscountIslandChronology) ?
         global.ViscountIslandChronology.getPixelArrivalYearGrid(context.width, context.height) : null;
+      let modern_land_mask = this.loadModernLandMask(context.root_dir);
       let n_valid = context.n_valid;
       let out_folder = (options.output_folder) ? options.output_folder :
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
@@ -93,7 +94,9 @@
       let active_zone_series = [];
       let calibrated_series = [];
       let is_pre1ad_series = [];
+      let pre_subadmin_series = [];
       let source_keys = Object.keys((context.manifest && context.manifest.substrata_sources) ? context.manifest.substrata_sources : {});
+      let subadmin_applied_flags = [];
       let subadmin_disc = (global.ViscountSubadminScaler) ?
         global.ViscountSubadminScaler.A_discoverSubadminRasters(global.ViscountSubadminScaler.resolveProjectDirFromContext(context)) : null;
       let urban_series = [];
@@ -275,6 +278,17 @@
             }
           }
         }
+        if (is_ghsl_era && loaded_ghsl) {
+          //1975-2020: verbatim GHS-POP override; 2021-2026: UN WPP 2024 country-adjusted GHS-POP (no Viscount/subadmin border rescaling)
+          active_zone_series.push(new Int32Array(n_valid).fill(-1));
+          calibrated_series.push(rural_valid);
+          is_pre1ad_series.push(false);
+          pre_subadmin_series.push(null);
+          subadmin_applied_flags.push(0);
+          urban_series.push(urban_valid);
+          zone_targets_series.push([]);
+          continue;
+        }
         if (!is_ghsl_era && yr <= 1500 && island_arrival) {
           for (let x = 0; x < n_valid; x++) {
             let ay = island_arrival[context.valid_indices[x]];
@@ -291,32 +305,9 @@
         let county_mask = ccf_active ? ccf_cls.D_loadMosaicCountyMaskForYear(context, yr, ccf_cfg) : null;
         let touched = new Uint8Array(n_valid);
         let zone_targets_by_id = [];
-        let sub_res = null;
-        if (global.ViscountSubadminScaler) {
-          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
-            context,
-            yr,
-            rural_valid,
-            urban_valid,
-            active_zone_of_v,
-            touched,
-            zone_targets_by_id,
-            { base_rural: base_rural, ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: is_ghsl_era }
-          );
-          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
-            subadmin_year_stats[yr] = sub_res;
-        }
 
-        //Bottom-up hierarchy: higher-level chapter/national masks scale ON TOP of subadmin-scaled rural_valid
-        let pre_higher_rural = Float32Array.from(rural_valid);
-        let sub_orig_len = zone_targets_by_id.length;
-        let sub_init_cnt = new Int32Array(sub_orig_len);
-        if (sub_orig_len > 0) {
-          for (let v = 0; v < n_valid; v++) {
-            let sz = active_zone_of_v[v];
-            if (sz >= 0 && sz < sub_orig_len) sub_init_cnt[sz]++;
-          }
-        }
+        //Top-down hierarchy: higher-level chapter/national masks scale first, then strict adm3 > adm2 > adm1 subadmin scalars apply on top
+        let pre_higher_rural = base_rural;
         let target_groups = [
           context.macro_entry ? [context.macro_entry] : [],
           context.specialist_entries || [],
@@ -325,9 +316,9 @@
         let ccf_cls_cached = ccf_active ? ccf_cls : null;
         let cand_list = [];
         let hi_cand_of_v = new Int32Array(n_valid).fill(-1);
-        let zero_urban = need_urban ? new Float32Array(n_valid) : urban_valid;
+        let zero_urban = new Float32Array(n_valid);
 
-        //Pass 1: Stamp higher-level zone ownership separately so non-covered/sliver pixels retain subadmin ownership
+        //Pass 1: Stamp higher-level zone ownership separately
         for (let g = 0; g < target_groups.length; g++) {
           let group = target_groups[g];
           for (let x = 0; x < group.length; x++) {
@@ -363,6 +354,7 @@
             }
           }
         }
+        this.snapThinUncoveredFringeToActiveZones(context, hi_cand_of_v, cand_list, pre_higher_rural, active_v_mask, modern_land_mask);
 
         //Pass 2: Count surviving pixels per higher-level candidate, drop <10% slivers, and scale pre_higher_rural
         let kept_base_sum = new Float64Array(cand_list.length);
@@ -473,35 +465,69 @@
             }
           }
         }
-        if (sub_orig_len > 0) {
-          let sub_rem_cnt = new Int32Array(sub_orig_len);
-          let sub_rem_sum = new Float64Array(sub_orig_len);
 
-          for (let v = 0; v < n_valid; v++) {
-            let sz = active_zone_of_v[v];
-            if (sz >= 0 && sz < sub_orig_len) {
-              sub_rem_cnt[sz]++;
-              if (rural_valid[v] > 0) sub_rem_sum[sz] += rural_valid[v];
-            }
-          }
-          for (let sz = 0; sz < sub_orig_len; sz++) {
-            if (sub_rem_cnt[sz] > 0 && sub_rem_cnt[sz] < sub_init_cnt[sz]) {
-              let zt = zone_targets_by_id[sz];
-              if (!zt) continue;
-              zt.rural_target_pop = (sub_rem_sum[sz] > 0) ? sub_rem_sum[sz] : -1;
-              zt.target_pop = zt.rural_target_pop;
-            }
-          }
+        //Harmonic Laplace log-scalar propagation onto exposed Hollinger palaeoshelves (`modern_land === 0 && active_zone < 0`)
+        if (!is_ghsl_era && yr <= 0 && modern_land_mask) {
+          this.propagateHarmonicPaleoshelfCalibration(
+            context,
+            rural_valid,
+            base_rural,
+            active_zone_of_v,
+            active_v_mask,
+            modern_land_mask
+          );
+        }
+
+        //Apply top-down normalised subadmin scalars strictly ON TOP of chapter-calibrated rural_valid
+        let pre_sub_copy = (yr >= 1800 && yr < 1975) ? Float32Array.from(rural_valid) : null;
+        let sub_res = null;
+        if (global.ViscountSubadminScaler) {
+          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+            context,
+            yr,
+            rural_valid,
+            urban_valid,
+            active_zone_of_v,
+            touched,
+            zone_targets_by_id,
+            { base_rural: pre_sub_copy || Float32Array.from(rural_valid), ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: is_ghsl_era }
+          );
+          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
+            subadmin_year_stats[yr] = sub_res;
         }
 
         //Discrete scanline areal scaling preserves 100% of within-unit spatial texture and 0-px boundary fidelity
         active_zone_series.push(active_zone_of_v);
         calibrated_series.push(rural_valid);
         is_pre1ad_series.push(yr <= 0);
+        pre_subadmin_series.push(pre_sub_copy);
+        subadmin_applied_flags.push((sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1);
         urban_series.push(urban_valid);
         zone_targets_series.push(zone_targets_by_id);
       }
       context._visc_png_cache = null;
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
+        global.ViscountSubadminScaler.C3_despikeSubadminTransients(
+          context,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zone_series,
+          zone_targets_series,
+          subadmin_applied_flags
+        );
+      }
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
+        global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
+          context,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zone_series,
+          subadmin_applied_flags
+        );
+      }
+      pre_subadmin_series = null;
 
       for (let t = 0; t < hyde_years.length; t++) {
         let yr = hyde_years[t];
@@ -555,8 +581,6 @@
               }
               if (cnt8_pos === 8)
                 ph_updates.push([i, 0.85*(acc8/8.0)]);
-              else if (cnt4 >= 4 && context.fallback_hab_mask && context.fallback_hab_mask[g] === 1)
-                ph_updates.push([i, 0.85*(acc4/cnt4)]);
             }
             for (let p = 0; p < ph_updates.length; p++) {
               let p_v = ph_updates[p][0];
@@ -745,8 +769,10 @@
         if (touched_zones && !touched_zones.has(z)) continue;
         let tgt = z_targets[z] ? Number(z_targets[z].rural_target_pop) : -1;
 
-        if (tgt > 0 && curr_sums[z] > 1e-6)
-          scalars[z] = tgt/curr_sums[z];
+        if (tgt > 0 && curr_sums[z] > 1e-6) {
+          let sc = tgt/curr_sums[z];
+          if (sc >= 0.80 && sc <= 1.25) scalars[z] = sc;
+        }
       }
       for (let i = 0; i < field.length; i++) {
         let zid = active_zones[i];
@@ -1024,6 +1050,294 @@
 
 
     /**
+     * Loads and caches the modern (`2026 AD`) Hollinger land-area binary mask (`1 = modern land`, `0 = modern sea / exposed palaeoshelf`)
+     * so exposed Hollinger palaeoshelf pixels can be identified without touching inland unmasked regions.
+     * @alias ViscountSubstrataMosaic.loadModernLandMask
+     *
+     * @param {string} [arg0_root_dir]
+     *
+     * @returns {Uint8Array|null}
+     */
+    static loadModernLandMask (arg0_root_dir) {
+      //Convert from parameters
+      let root_dir = (arg0_root_dir) ? arg0_root_dir : ((fs.existsSync("./histmap/1.data_raw")) ?
+        path.resolve(".") : ((typeof __dirname !== "undefined") ? path.resolve(__dirname, "../../..") : path.resolve(".")));
+
+      //Guard clauses
+      if (global._viscount_modern_land_mask_2026) return global._viscount_modern_land_mask_2026;
+
+      //Declare local instance variables
+      let height = 2160;
+      let la_path = path.join(root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
+      let n_pixels = 4320*2160;
+      let width = 4320;
+
+      if (!fs.existsSync(la_path)) return null;
+
+      //Function body
+      let la_png = PNG.sync.read(fs.readFileSync(la_path));
+      let la_dv = new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength);
+      let mask = new Uint8Array(n_pixels);
+
+      if (la_png.width === width && la_png.height === height) {
+        for (let idx = 0; idx < n_pixels; idx++) {
+          if (this.readPositiveFloat32(la_png.data, la_dv, idx*4) > 0) mask[idx] = 1;
+        }
+      }
+      global._viscount_modern_land_mask_2026 = mask;
+
+      //Return statement
+      return mask;
+    }
+
+
+    /**
+     * Smoothly propagates calibrated coastal log-scalars outward onto exposed Hollinger palaeoshelf pixels
+     * (`modern_land_mask === 0 && active_zone_of_v < 0 && base_rural > 0`) via multi-source BFS seeding
+     * followed by 50 iterations of 2D isotropic Gauss-Seidel harmonic Laplace relaxation, preserving all
+     * modern-land zone targets and 5-arcmin palaeoriver kriging micro-detail with zero coastline cliffs.
+     * @alias ViscountSubstrataMosaic.propagateHarmonicPaleoshelfCalibration
+     *
+     * @param {Object} arg0_context
+     * @param {Float32Array} arg1_rural_valid
+     * @param {Float32Array} arg2_base_rural
+     * @param {Int32Array} arg3_active_zone_of_v
+     * @param {Uint8Array|null} [arg4_active_v_mask]
+     * @param {Uint8Array|null} [arg5_modern_land_mask]
+     *
+     * @returns {number} Count of exposed palaeoshelf pixels harmonically calibrated
+     */
+    static propagateHarmonicPaleoshelfCalibration (
+      arg0_context,
+      arg1_rural_valid,
+      arg2_base_rural,
+      arg3_active_zone_of_v,
+      arg4_active_v_mask,
+      arg5_modern_land_mask
+    ) {
+      //Convert from parameters
+      let context = arg0_context;
+      let rural_valid = arg1_rural_valid;
+      let base_rural = arg2_base_rural;
+      let active_zone_of_v = arg3_active_zone_of_v;
+      let active_v_mask = arg4_active_v_mask || null;
+      let modern_land_mask = arg5_modern_land_mask || this.loadModernLandMask(context && context.root_dir);
+
+      //Guard clauses
+      if (!context || !rural_valid || !base_rural || !active_zone_of_v || !modern_land_mask) return 0;
+
+      //Declare local instance variables
+      let dirs = [
+        [-1, 0, 1.0], [1, 0, 1.0], [0, -1, 1.0], [0, 1, 1.0],
+        [-1, -1, 0.5], [-1, 1, 0.5], [1, -1, 0.5], [1, 1, 0.5]
+      ];
+      let height = context.height || 2160;
+      let n_valid = context.n_valid;
+      let p2v = context.pixel_to_valid;
+      let shelf_list = [];
+      let v_idx = context.valid_indices;
+      let width = context.width || 4320;
+
+      //Function body
+      for (let v = 0; v < n_valid; v++) {
+        if (active_v_mask && active_v_mask[v] === 0) continue;
+        if (active_zone_of_v[v] < 0 && base_rural[v] > 0 && modern_land_mask[v_idx[v]] === 0)
+          shelf_list.push(v);
+      }
+      if (shelf_list.length === 0) return 0;
+
+      //1. Identify Dirichlet seeds (calibrated modern-land pixels) & shelf pixels
+      let is_shelf = new Uint8Array(n_valid);
+      let log_s = new Float32Array(n_valid);
+      let state = new Uint8Array(n_valid); //0 = untouched, 1 = shelf_unseeded, 2 = shelf_seeded, 3 = coastal_dirichlet
+      let queue = [];
+
+      for (let i = 0; i < shelf_list.length; i++) {
+        let v = shelf_list[i];
+
+        is_shelf[v] = 1;
+        state[v] = 1;
+      }
+
+      for (let v = 0; v < n_valid; v++) {
+        if (active_v_mask && active_v_mask[v] === 0) continue;
+        if (active_zone_of_v[v] >= 0 && base_rural[v] > 0 && rural_valid[v] > 0) {
+          let ratio = rural_valid[v]/base_rural[v];
+
+          log_s[v] = Math.log(Math.max(1e-4, Math.min(1e4, ratio)));
+          state[v] = 3;
+        }
+      }
+
+      //Seed multi-source BFS from every coastal Dirichlet pixel adjacent (8-connected) to a shelf pixel
+      for (let i = 0; i < shelf_list.length; i++) {
+        let v = shelf_list[i];
+        let g = v_idx[v];
+        let c = g % width;
+        let r = Math.floor(g/width);
+        let acc = 0;
+        let wsum = 0;
+
+        for (let d = 0; d < 8; d++) {
+          let nr = r + dirs[d][0];
+
+          if (nr < 0 || nr >= height) continue;
+          let nv = p2v[nr*width + ((c + dirs[d][1] + width) % width)];
+
+          if (nv >= 0 && state[nv] === 3) {
+            let wt = dirs[d][2];
+
+            acc += wt*log_s[nv];
+            wsum += wt;
+          }
+        }
+        if (wsum > 0) {
+          log_s[v] = acc/wsum;
+          state[v] = 2;
+          queue.push(v);
+        }
+      }
+
+      //Expand multi-source BFS across all connected shelf pixels
+      let head = 0;
+      while (head < queue.length) {
+        let cur = queue[head++];
+        let g = v_idx[cur];
+        let c = g % width;
+        let r = Math.floor(g/width);
+        let cur_ls = log_s[cur];
+
+        for (let d = 0; d < 8; d++) {
+          let nr = r + dirs[d][0];
+
+          if (nr < 0 || nr >= height) continue;
+          let nv = p2v[nr*width + ((c + dirs[d][1] + width) % width)];
+
+          if (nv >= 0 && state[nv] === 1) {
+            log_s[nv] = cur_ls;
+            state[nv] = 2;
+            queue.push(nv);
+          }
+        }
+      }
+
+      //Bridge detached palaeo-banks separated by narrow 1-4 px water channels from calibrated modern coasts
+      let unseeded = [];
+      for (let i = 0; i < shelf_list.length; i++) {
+        let v = shelf_list[i];
+        if (state[v] === 1) unseeded.push(v);
+      }
+      if (unseeded.length > 0) {
+        let bridge_q = [];
+        for (let i = 0; i < unseeded.length; i++) {
+          let v = unseeded[i];
+          let g = v_idx[v];
+          let c = g % width;
+          let r = Math.floor(g/width);
+          let best_d2 = 999;
+          let best_ls = 0;
+          let found = false;
+
+          for (let dy = -6; dy <= 6; dy++) {
+            let nr = r + dy;
+
+            if (nr < 0 || nr >= height) continue;
+            let row_off = nr*width;
+
+            for (let dx = -6; dx <= 6; dx++) {
+              let d2 = dy*dy + dx*dx;
+
+              if (d2 === 0 || d2 >= best_d2) continue;
+              let nv = p2v[row_off + ((c + dx + width) % width)];
+
+              if (nv >= 0 && state[nv] >= 2) {
+                best_d2 = d2;
+                best_ls = log_s[nv];
+                found = true;
+              }
+            }
+          }
+          if (found) {
+            log_s[v] = best_ls;
+            state[v] = 2;
+            bridge_q.push(v);
+          }
+        }
+        let b_head = 0;
+        while (b_head < bridge_q.length) {
+          let cur = bridge_q[b_head++];
+          let g = v_idx[cur];
+          let c = g % width;
+          let r = Math.floor(g/width);
+          let cur_ls = log_s[cur];
+
+          for (let d = 0; d < 8; d++) {
+            let nr = r + dirs[d][0];
+
+            if (nr < 0 || nr >= height) continue;
+            let nv = p2v[nr*width + ((c + dirs[d][1] + width) % width)];
+
+            if (nv >= 0 && state[nv] === 1) {
+              log_s[nv] = cur_ls;
+              state[nv] = 2;
+              bridge_q.push(nv);
+            }
+          }
+        }
+      }
+
+      //2. 50 iterations of 2D isotropic Gauss-Seidel harmonic Laplace relaxation on seeded shelf pixels
+      let active_shelf = [];
+      for (let i = 0; i < shelf_list.length; i++) {
+        let v = shelf_list[i];
+        if (state[v] === 2) active_shelf.push(v);
+      }
+      if (active_shelf.length === 0) return 0;
+
+      let n_iter = 50;
+      for (let it = 0; it < n_iter; it++) {
+        let forward = (it % 2 === 0);
+        let start_i = forward ? 0 : (active_shelf.length - 1);
+        let end_i = forward ? active_shelf.length : -1;
+        let step_i = forward ? 1 : -1;
+
+        for (let i = start_i; i !== end_i; i += step_i) {
+          let v = active_shelf[i];
+          let g = v_idx[v];
+          let c = g % width;
+          let r = Math.floor(g/width);
+          let acc = 0;
+          let wsum = 0;
+
+          for (let d = 0; d < 8; d++) {
+            let nr = r + dirs[d][0];
+
+            if (nr < 0 || nr >= height) continue;
+            let nv = p2v[nr*width + ((c + dirs[d][1] + width) % width)];
+
+            if (nv >= 0 && state[nv] >= 2) {
+              let wt = dirs[d][2];
+
+              acc += wt*log_s[nv];
+              wsum += wt;
+            }
+          }
+          if (wsum > 0) log_s[v] = acc/wsum;
+        }
+      }
+
+      //3. Apply harmonic scalar to exposed palaeoshelf pixels
+      for (let i = 0; i < active_shelf.length; i++) {
+        let v = active_shelf[i];
+        rural_valid[v] = Math.max(1e-8, base_rural[v]*Math.exp(log_s[v]));
+      }
+
+      //Return statement
+      return active_shelf.length;
+    }
+
+
+    /**
      * Safely reads a positive big-endian IEEE-754 `float32` value from a PNG RGBA buffer.
      * @alias ViscountSubstrataMosaic.readPositiveFloat32
      *
@@ -1263,6 +1577,157 @@
 
       //Return statement
       return -1;
+    }
+
+
+    /**
+     * Snaps thin (`1–3 px`) uncovered frontier slivers onto adjacent active zone candidates before
+     * Pass 2 mass conservation so perimeter mismatches between kriged rasters and domain/areal masks
+     * never remain uncalibrated along sovereign Viscount borders or coastlines whilst preserving bulk
+     * unmasked interiors (`>= 5x5` uncovered cores plus their `3 px` margins).
+     * @alias ViscountSubstrataMosaic.snapThinUncoveredFringeToActiveZones
+     *
+     * @param {Object} arg0_context
+     * @param {Int32Array} arg1_hi_cand_of_v
+     * @param {Array<Object>} arg2_cand_list
+     * @param {Float32Array} arg3_pre_higher_rural
+     * @param {Uint8Array|null} [arg4_active_v_mask]
+     *
+     * @returns {number} Count of snapped fringe pixels
+     */
+    static snapThinUncoveredFringeToActiveZones (arg0_context, arg1_hi_cand_of_v, arg2_cand_list, arg3_pre_higher_rural, arg4_active_v_mask, arg5_modern_land_mask) {
+      //Convert from parameters
+      let context = arg0_context;
+      let hi_cand_of_v = arg1_hi_cand_of_v;
+      let cand_list = arg2_cand_list;
+      let pre_higher_rural = arg3_pre_higher_rural;
+      let active_v_mask = arg4_active_v_mask || null;
+      let modern_land_mask = arg5_modern_land_mask || null;
+
+      //Guard clauses
+      if (!context || !hi_cand_of_v || !Array.isArray(cand_list) || cand_list.length === 0) return 0;
+
+      //Declare local instance variables
+      let core_list = [];
+      let dirs4 = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+      let dirs8 = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+      let height = context.height || 2160;
+      let is_bulk = new Uint8Array(context.n_valid);
+      let is_uncov = new Uint8Array(context.n_valid);
+      let n_valid = context.n_valid;
+      let p2v = context.pixel_to_valid;
+      let snapped_count = 0;
+      let uncov_list = [];
+      let v_idx = context.valid_indices;
+      let width = context.width || 4320;
+
+      //Function body
+      for (let v = 0; v < n_valid; v++) {
+        if (modern_land_mask && modern_land_mask[v_idx[v]] === 0) continue;
+        if ((!active_v_mask || active_v_mask[v] !== 0) && hi_cand_of_v[v] < 0) {
+          is_uncov[v] = 1;
+          uncov_list.push(v);
+        }
+      }
+      if (uncov_list.length === 0) return 0;
+
+      for (let i = 0; i < uncov_list.length; i++) {
+        let v = uncov_list[i];
+        let g = v_idx[v];
+        let c = g % width;
+        let r = Math.floor(g/width);
+
+        if (r < 2 || r >= height - 2) continue;
+        let all_uncov = true;
+
+        for (let dy = -2; dy <= 2 && all_uncov; dy++) {
+          let row_off = (r + dy)*width;
+
+          for (let dx = -2; dx <= 2; dx++) {
+            let nv = p2v[row_off + ((c + dx + width) % width)];
+
+            if (nv < 0 || is_uncov[nv] === 0) {
+              all_uncov = false;
+              break;
+            }
+          }
+        }
+        if (all_uncov) core_list.push(v);
+      }
+
+      for (let i = 0; i < core_list.length; i++) {
+        let v = core_list[i];
+        let g = v_idx[v];
+        let c = g % width;
+        let r = Math.floor(g/width);
+
+        for (let dy = -3; dy <= 3; dy++) {
+          let nr = r + dy;
+
+          if (nr < 0 || nr >= height) continue;
+          let row_off = nr*width;
+
+          for (let dx = -3; dx <= 3; dx++) {
+            let nv = p2v[row_off + ((c + dx + width) % width)];
+
+            if (nv >= 0 && is_uncov[nv] === 1) is_bulk[nv] = 1;
+          }
+        }
+      }
+
+      for (let step = 0; step < 3; step++) {
+        let updates = [];
+
+        for (let i = 0; i < uncov_list.length; i++) {
+          let v = uncov_list[i];
+
+          if (hi_cand_of_v[v] >= 0 || is_bulk[v] === 1) continue;
+          let g = v_idx[v];
+          let c = g % width;
+          let found_cid = -1;
+          let r = Math.floor(g/width);
+
+          for (let d = 0; d < 4; d++) {
+            let nr = r + dirs4[d][0];
+
+            if (nr < 0 || nr >= height) continue;
+            let nv = p2v[nr*width + ((c + dirs4[d][1] + width) % width)];
+
+            if (nv >= 0 && hi_cand_of_v[nv] >= 0) {
+              found_cid = hi_cand_of_v[nv];
+              break;
+            }
+          }
+          if (found_cid < 0) {
+            for (let d = 0; d < 4; d++) {
+              let nr = r + dirs8[d][0];
+
+              if (nr < 0 || nr >= height) continue;
+              let nv = p2v[nr*width + ((c + dirs8[d][1] + width) % width)];
+
+              if (nv >= 0 && hi_cand_of_v[nv] >= 0) {
+                found_cid = hi_cand_of_v[nv];
+                break;
+              }
+            }
+          }
+          if (found_cid >= 0) updates.push([v, found_cid]);
+        }
+        if (updates.length === 0) break;
+        for (let u = 0; u < updates.length; u++) {
+          let cid = updates[u][1];
+          let v = updates[u][0];
+
+          hi_cand_of_v[v] = cid;
+          cand_list[cid].orig_v++;
+          if (pre_higher_rural && pre_higher_rural[v] > 0)
+            cand_list[cid].orig_base_sum += pre_higher_rural[v];
+          snapped_count++;
+        }
+      }
+
+      //Return statement
+      return snapped_count;
     }
   };
 }

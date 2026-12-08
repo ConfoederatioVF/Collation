@@ -552,7 +552,7 @@ let { viscount_entity_audit } = require("./viscount_entity_and_continuity_audit"
         path.join(svea_root, "tests/toponymy_batches", project_slug, "pass2", "residuals.json");
       let out_file = (options.out_file) ? path.resolve(options.out_file) :
         path.join(path.dirname(in_file), "resolved_pass2_whg_geohack.json");
-      let cache_path = path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/_gis_cache/whg_geohack_cache.json");
+      let cache_path = path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/gis_cache/whg_geohack_cache.json");
 
       //Guard clauses
       if (!fs.existsSync(in_file)) {

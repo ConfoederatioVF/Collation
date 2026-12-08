@@ -120,9 +120,6 @@ global.gini_Eoscala = class {
 		let gapminder_data = gini_OLS.getGapminderGiniObject();
 		let subngini_data = gini_OLS.getSubNGiniObject();
 		
-		let landarea_file = metadata_HYDE.input_raster_land_area;
-		let landarea_raster = GeoPNG.loadNumberRasterImage(landarea_file, { format: "int32" });
-		
 		let gapminder_domain = this.options.gapminder_domain;
 		let subngini_domain = this.options.subngini_domain;
 
@@ -185,6 +182,7 @@ global.gini_Eoscala = class {
 					if (best_yr > -Infinity) popc_file = `${pop_folder}population_${best_yr}.png`;
 				}
 			}
+			let landarea_raster = landuse_Hollinger.loadLandAreaGrid(local_year);
 			let popc_raster = (fs.existsSync(popc_file)) ? GeoPNG.loadNumberRasterImage(popc_file, { format: popc_info[1] }) : null;
 			if (!raw_raster || !popc_raster) {
 				console.error(`[gini_Eoscala] Missing OLS or population raster for ${local_year}, skipping normalisation.`);
@@ -250,7 +248,7 @@ global.gini_Eoscala = class {
 				data: raw_raster.data,
 				target_max: target_max,
 				target_min: target_min,
-				valid_filter: (j) => landarea_raster.data[j] > 0 && popc_raster.data[j] > 0
+				valid_filter: (j) => (!landarea_raster || landarea_raster.data[j] > 0) && popc_raster.data[j] > 0
 			});
 			
 			console.log(`Normalising year ${local_year} (${domain_name}) using Log-Tail Regularisation. Un-bunched limits mapped to [${target_min.toFixed(3)}, ${target_max.toFixed(3)}].`);

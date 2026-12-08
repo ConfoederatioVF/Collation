@@ -49,7 +49,7 @@ let { PNG } = global.pngjs || require("pngjs");
 
       let root_dir = options.project_root || mask_data.project_root || path.resolve(__dirname, "../../../../../..");
       let pol_mask_path = path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/1.entire_country/8.post_soviet_space/post_soviet_space_areal_mask.png");
-      let pol_ia_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_IA_RAS/2.population_rasters");
+      let pol_ia_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/POLARIS/_shared/sites_ia_ras/2.population_rasters");
       let r2_dir = path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
       let mag_pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
       if (!fs.existsSync(pol_mask_path) || (!fs.existsSync(pol_ia_dir) && !fs.existsSync(r2_dir)) || !fs.existsSync(mag_pop_dir))

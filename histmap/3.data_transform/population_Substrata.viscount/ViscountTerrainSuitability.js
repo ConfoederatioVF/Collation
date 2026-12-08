@@ -473,12 +473,12 @@
 
       //Load Hollinger (replaces HYDE 3.5) 1500 AD agricultural land use to distinguish real oases/farms from diffuse numerical smear
       let hollinger_root = path.resolve(mask_data.project_root || ".", "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters");
-      let crp_1500_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-        landuse_HYDE.getLandUseRasterPath("cropland", 1500) : path.join(hollinger_root, "cropland/cropland1500AD.png");
-      let irr_1500_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-        landuse_HYDE.getLandUseRasterPath("tot_irri", 1500) : path.join(hollinger_root, "tot_irri/tot_irri1500AD.png");
-      let grz_1500_path = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getLandUseRasterPath === "function") ?
-        landuse_HYDE.getLandUseRasterPath("grazing", 1500) : path.join(hollinger_root, "grazing/grazing1500AD.png");
+      let crp_1500_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+        landuse_Hollinger.getLandUseRasterPath("cropland", 1500) : path.join(hollinger_root, "cropland/cropland1500AD.png");
+      let irr_1500_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+        landuse_Hollinger.getLandUseRasterPath("tot_irri", 1500) : path.join(hollinger_root, "tot_irri/tot_irri1500AD.png");
+      let grz_1500_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
+        landuse_Hollinger.getLandUseRasterPath("grazing", 1500) : path.join(hollinger_root, "grazing/grazing1500AD.png");
       let crp_1500 = ViscountUrbanMask.readGlobalFloat32Raster(crp_1500_path, total_px);
       let irr_1500 = ViscountUrbanMask.readGlobalFloat32Raster(irr_1500_path, total_px);
       let grz_1500 = ViscountUrbanMask.readGlobalFloat32Raster(grz_1500_path, total_px);

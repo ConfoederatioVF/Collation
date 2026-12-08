@@ -309,13 +309,13 @@
       for (let i = 0; i < count; i++)
         ratio_weights[i] = Math.max(1e-6, raw_totals[i]);
 
-      let smoothed_shares = Statistics.whittakerHendersonRobust(raw_male_shares, {
+      let smoothed_shares = Statistics.whittakerHendersonRobust(raw_male_shares, ratio_weights, 0, {
         huber_delta: 0.03,
         lambda: sex_ratio_lambda,
         max_iterations: 200,
+        min_value: 0.01,
         mu: 0,
-        tolerance: 1e-6,
-        weights: ratio_weights
+        tolerance: 1e-6
       });
 
       if (smoothed_shares && smoothed_shares.length === count) {
@@ -352,14 +352,13 @@
         suffix_weights[i - k_start] = effective_weights[i];
       }
 
-      let wh_density = Statistics.whittakerHendersonRobust(normalised_density, {
+      let wh_density = Statistics.whittakerHendersonRobust(normalised_density, suffix_weights, 0, {
         huber_delta: options.huber_delta,
         lambda: options.lambda,
         max_iterations: options.max_iterations,
+        min_value: 0,
         mu: options.mu,
-        non_negative: true,
-        tolerance: options.tolerance,
-        weights: suffix_weights
+        tolerance: options.tolerance
       });
 
       smoothed_density = new Float32Array(total_density);

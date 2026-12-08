@@ -448,12 +448,12 @@ let { viscount_audit_utils } = require(path.resolve(__dirname, "../../../../../.
 
         if (!bio_covs || !bio_covs.hab_mask || !mask_data) return bio_covs;
         let kk_path = path.join(self.PROJECT_ROOT, "histmap/1.data_raw/population_KK10LUH2/KK10/KK10_1500.png");
-        let la_path = path.join(self.PROJECT_ROOT, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+        let la_path = path.join(self.PROJECT_ROOT, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
         let gj_dir = path.join(mask_data.domain_dir || "", "geojson");
         let w = mask_data.grid_width;
         let h = mask_data.grid_height;
         let kk = fs.existsSync(kk_path) ? viscount_audit_utils.decodeFloat32Png(kk_path) : null;
-        let la = fs.existsSync(la_path) ? viscount_audit_utils.decodeUint32Png(la_path) : null;
+        let la = fs.existsSync(la_path) ? viscount_audit_utils.decodeFloat32Png(la_path) : null;
         let edt = null;
 
         if (fs.existsSync(gj_dir)) {

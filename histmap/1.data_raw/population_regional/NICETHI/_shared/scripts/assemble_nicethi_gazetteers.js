@@ -276,7 +276,7 @@ let { viscount_entity_audit } = require("../../../../../../.agents/skills/popula
       let base_dir = path.resolve(options.base_dir || "histmap/1.data_raw/population_regional/NICETHI");
       let svea_root = viscount_audit_utils.findSveaRoot(base_dir);
       let profiles = viscount_audit_utils.loadSkillProfiles(svea_root);
-      let gaz_man = viscount_audit_utils.loadJsonOrJson5(path.join(base_dir, "nicethi_gazetteers.json5"));
+      let gaz_man = viscount_audit_utils.loadJsonOrJson5(path.join(base_dir, "manifests/nicethi_gazetteers.json5"));
       let ne_idx = viscount_audit_utils.buildCountryPolygonIndex(svea_root, profiles);
       let overrides = profiles.adm0_canonical_overrides || {};
       let w2_man_path = path.join(base_dir, "_shared/wave2_papers_manifest.json");
@@ -429,7 +429,7 @@ let { viscount_entity_audit } = require("../../../../../../.agents/skills/popula
       // STEP 1: LOAD WAVE-3 HISTORICAL EVIDENCE + AFRICA RESEARCH FILES
       // =========================================================================
       let w3_raw = [];
-      let w3_dir = path.join(base_dir, "_shared/settlement_sources/wave3_historical_evidence");
+      let w3_dir = path.join(base_dir, "_shared/settlements/sources/wave3_historical_evidence");
       //Order specialist files so regional Zambezi/Great Zimbabwe (Chirikure/Newitt) takes precedence over overlapping general entries
       let w3_order = [
         "wave3_prehistoric_nubia_horn.json",
@@ -492,7 +492,7 @@ let { viscount_entity_audit } = require("../../../../../../.agents/skills/popula
       }
 
       //Ingest verified quantitative archival observations from Africa Research Files (non-banned only)
-      let af_path = path.join(base_dir, "_shared/settlement_sources/africa_research_files_extracted_evidence.json");
+      let af_path = path.join(base_dir, "_shared/settlements/sources/africa_research_files_extracted_evidence.json");
       let af_added = 0;
       if (fs.existsSync(af_path)) {
         let af = JSON.parse(fs.readFileSync(af_path, "utf8"));
@@ -545,8 +545,8 @@ let { viscount_entity_audit } = require("../../../../../../.agents/skills/popula
       //Ingest Wave-4 pre-modern (<1950AD) literature/census swarm packs AND primary archaeological/PDF corpora
       //Strict precedence: curated Wave-3 > Wave-4C scraped colonial/early-modern swarms > Wave-4B expanded PDFs > Wave-4A primary archaeology
       let w4_dirs = [
-        { dir: path.join(base_dir, "_shared/settlement_sources/wave4_premodern_swarms"), wave_id: 3 },
-        { dir: path.join(base_dir, "_shared/settlement_sources/wave4_premodern_arch"), wave_id: 2 }
+        { dir: path.join(base_dir, "_shared/settlements/sources/wave4_premodern_swarms"), wave_id: 3 },
+        { dir: path.join(base_dir, "_shared/settlements/sources/wave4_premodern_arch"), wave_id: 2 }
       ];
       let w4_loaded = 0;
       for (let di = 0; di < w4_dirs.length; di++) {
@@ -669,7 +669,7 @@ let { viscount_entity_audit } = require("../../../../../../.agents/skills/popula
       // =========================================================================
       // STEP 2: LOAD WAVE-1 OFFICIAL CENSUSES (54 COUNTRIES) + CONSOLIDATION
       // =========================================================================
-      let w1_dir = path.join(base_dir, "_shared/settlement_sources/wave1_official_censuses");
+      let w1_dir = path.join(base_dir, "_shared/settlements/sources/wave1_official_censuses");
       let w1_files = fs.readdirSync(w1_dir).filter(function (arg0_f) { return arg0_f.endsWith(".json"); }).sort();
       let w1_city_proper = [];
       let w1_metro = [];
@@ -1548,7 +1548,7 @@ let { viscount_entity_audit } = require("../../../../../../.agents/skills/popula
         waves_completed: 4
       }, null, 2), "utf8");
 
-      let summary_path = path.join(base_dir, "_shared/nicethi_gazetteer_summary.json");
+      let summary_path = path.join(base_dir, "manifests/nicethi_gazetteer_summary.json");
       let summary_obj = {
         chapters: chapter_summaries,
         generated_utc: new Date().toISOString(),

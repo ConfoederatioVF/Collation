@@ -271,21 +271,19 @@ global.population_KK10LUH2 = class {
 		}, options);
 		if (hyde_years.length === 0) return;
 
-		let land_area_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, {
-			format: "int32"
-		});
-		
-		//Iterate over all overlapping hyde_years in KK10LUH2 domain
+		//Iterate over all overlapping years in KK10LUH2 domain using epoch-dynamic Hollinger land area (float32 > 0)
 		for (let i = 0; i < hyde_years.length; i++) try {
-			let input_file_path = `${this.intermediate_kk10_luh2_greyscale_rasters}KK10LUH2_${hyde_years[i]}.png`;
-			let output_file_path = `${this.intermediate_kk10_luh2_alcc_rasters}KK10LUH2_${hyde_years[i]}.png`;
+			let year = hyde_years[i];
+			let land_area_raster = landuse_Hollinger.loadLandAreaGrid(year);
+			let input_file_path = `${this.intermediate_kk10_luh2_greyscale_rasters}KK10LUH2_${year}.png`;
+			let output_file_path = `${this.intermediate_kk10_luh2_alcc_rasters}KK10LUH2_${year}.png`;
 			
-			if (fs.existsSync(input_file_path)) {
+			if (fs.existsSync(input_file_path) && land_area_raster) {
 				let fraction_raster = GeoPNG.loadNumberRasterImage(input_file_path, {
 					format: "float32"
 				});
 				
-				console.log(`- Computing ALCC km^2/cell for ${hyde_years[i]} ..`);
+				console.log(`- Computing ALCC km^2/cell for ${year} ..`);
 				GeoPNG.saveNumberRasterImage({
 					file_path: output_file_path,
 					filterType: 4,
@@ -342,7 +340,8 @@ global.population_KK10LUH2 = class {
 					let hyde_file_path = `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${hyde_years[i]}.png`;
 					
 					if (fs.existsSync(hyde_file_path)) {
-						console.log(`- Copying HYDE-McEvedy for GeoPNG for ${hyde_years[i]} ..`);
+						let mcevedy_tag = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.isMcEvedyEnabled === "function" && landuse_HYDE.isMcEvedyEnabled(options)) ? "HYDE-McEvedy" : "HYDE";
+						console.log(`- Copying ${mcevedy_tag} for GeoPNG for ${hyde_years[i]} ..`);
 						fs.copyFileSync(hyde_file_path, output_file_path);
 					} else {
 						console.warn(`[population_KK10LUH2] Missing fallback HYDE raster for ${hyde_years[i]}: ${hyde_file_path}`);
@@ -858,10 +857,15 @@ global.population_KK10LUH2 = class {
 		
 		//0. Extract raw NetCDF files to 5-arcmin float32 GeoPNGs if requested
 		if (options.extract_raw || options.reextract) {
-			let extractor_script = path.join(this.input_kk10_folder, "..", "extract_kk10luh2.py");
-			if (fs.existsSync(extractor_script)) {
+			let extractor_js = path.join(this.input_kk10_folder, "..", "extract_kk10luh2.js");
+			let extractor_py = path.join(this.input_kk10_folder, "..", "extract_kk10luh2.py");
+			if (fs.existsSync(extractor_js)) {
+				console.log(`[population_KK10LUH2] Extracting KK10 & LUH2 (Hollinger masked) via Node ...`);
+				let { extractKK10LUH2 } = require(extractor_js);
+				await extractKK10LUH2({ force: Boolean(options.force || options.overwrite), years: options.years });
+			} else if (fs.existsSync(extractor_py)) {
 				console.log(`[population_KK10LUH2] Extracting KK10 & LUH2 from NetCDF to float32 GeoPNGs ...`);
-				await Blacktraffic.Python_run(extractor_script);
+				await Blacktraffic.Python_run(extractor_py);
 			}
 		}
 		

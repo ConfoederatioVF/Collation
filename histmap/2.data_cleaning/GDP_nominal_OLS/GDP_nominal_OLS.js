@@ -5,8 +5,8 @@ global.GDP_nominal_OLS = class {
 	static output_ols_folder = `${this.bf}rasters/`;
 	
 	//Hollinger; Stadestér formatters
-	static hf = () => landuse_HYDE.hollinger_landuse_folder;
-	static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
+	static hf = () => landuse_Hollinger.getRawRoot();
+	static hf1 = (y) => landuse_Hollinger.formatYearName(y);
 	static sf = () => population_Stadester;
 	
 	static async A_generateOLS_GDPRaster (arg0_year) {
@@ -14,9 +14,7 @@ global.GDP_nominal_OLS = class {
 		let year = arg0_year;
 		
 		//Declare local instance variables
-		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, {
-			format: "int32"
-		});
+		let landarea_raster = landuse_Hollinger.loadLandAreaGrid(year);
 		let output_file_path = `${this.output_ols_folder}OLS_GDP_${year}.png`;
 		
 		//Return statement
@@ -30,8 +28,8 @@ global.GDP_nominal_OLS = class {
 				//Declare local instance variables
 				let local_population = Math.returnSafeNumber(rasters_obj["popd_"]?.data[local_index], 0);
 				
-				//Return statement; guard clause for uninhabited pixels and HYDE clamping
-				return !(local_population === 0 || landarea_raster.data[local_index] === 0);
+				//Return statement; guard clause for uninhabited pixels, water, and Hollinger glaciers (<= 0)
+				return !(local_population === 0 || !landarea_raster || landarea_raster.data[local_index] <= 0);
 			}
 		});
 	}

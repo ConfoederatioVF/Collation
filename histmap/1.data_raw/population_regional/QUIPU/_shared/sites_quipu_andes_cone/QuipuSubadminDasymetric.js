@@ -14,7 +14,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
    * Strictly Mass-Conserving (Pycnophylactic) Historical GIS Sub-Administrative Dasymetric
    * Disaggregation & Areal Scaling Engine for Operation Viscount Project QUIPU.
    *
-   * Reads `QUIPU/_shared/subadmin_hgis/rasters/subadmin_id_<yr>.png` (24-bit RGB integer IDs:
+   * Reads `QUIPU/_shared/subadmin/rasters/subadmin_id_<yr>.png` (24-bit RGB integer IDs:
    * `(R << 16) | (G << 8) | B`) and `subadmin_meta_<yr>.json`, disaggregates verified colonial
    * and republican sub-administrative enumerations (`1600..2025 AD`) onto the sharpened
    * 5-arcminute Andean/Southern Cone suitability surface `w(x, t)` via Tobler pycnophylactic
@@ -26,7 +26,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
     /**
      * Applies strictly mass-conserving pycnophylactic sub-administrative dasymetric disaggregation
      * across `1600..2025` onto `2.population_rasters/popc_<yr>.png` and writes
-     * `QUIPU/_shared/subadmin_hgis/subadmin_mass_conservation_audit.json`.
+     * `QUIPU/_shared/subadmin/subadmin_mass_conservation_audit.json`.
      * @alias QuipuSubadminDasymetric.applyAllYears
      *
      * @param {Object} arg0_surface
@@ -48,7 +48,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
       let root_dir = options.project_root || mask_data.project_root || path.resolve(__dirname, "../../../../../..");
       let proj_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/QUIPU");
-      let hgis_dir = path.join(proj_dir, "_shared/subadmin_hgis");
+      let hgis_dir = path.join(proj_dir, "_shared/subadmin");
       let raster_dir = path.join(hgis_dir, "rasters");
       let pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
 

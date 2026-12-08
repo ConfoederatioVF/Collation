@@ -127,6 +127,10 @@ global.landuse_HYDE = class {
 		let domain = arg0_domain;
 		let options = (arg1_options) ? arg1_options : {};
 
+		//Delegate to NWM when loaded
+		if (global.NWM && typeof NWM.getOverlappingYears === "function")
+			return NWM.getOverlappingYears(domain, options);
+
 		//Declare local instance variables
 		let nwm_raw = this._ensureNWMDefines();
 		let nwm_years = (nwm_raw.length > 0 ? nwm_raw : this.hyde_original_years).slice().sort((a, b) => a - b);
@@ -190,6 +194,10 @@ global.landuse_HYDE = class {
 		let year = parseInt(arg0_year);
 		let path_fn = arg1_path_fn;
 		let options = (arg2_options) ? arg2_options : {};
+
+		//Delegate to NWM when loaded
+		if (global.NWM && typeof NWM.resolveFallbackRasterPath === "function")
+			return NWM.resolveFallbackRasterPath(year, path_fn, options);
 
 		//Initialise options
 		let allow_past_fallback = Boolean(options.allow_past_fallback);
@@ -319,11 +327,18 @@ global.landuse_HYDE = class {
 		if (!options.format) options.format = "float32";
 		
 		//Declare local instance variables
-		let extractor_script = path.join(input_folder, "extract_hyde35.py");
+		let extractor_js = path.join(input_folder, "extract_hyde35.js");
+		let extractor_py = path.join(input_folder, "extract_hyde35.py");
 		
-		if (fs.existsSync(extractor_script)) {
-			console.log(`[landuse_HYDE] Executing NetCDF-4 extractor: ${extractor_script} ...`);
-			await Blacktraffic.Python_run(extractor_script);
+		if (fs.existsSync(extractor_js)) {
+			console.log(`[landuse_HYDE] Executing Node NetCDF-4 extractor (population-only): ${extractor_js} ...`);
+			let { extractAllHyde } = require(extractor_js);
+			await extractAllHyde(input_folder, output_folder, options);
+			return;
+		}
+		if (fs.existsSync(extractor_py)) {
+			console.log(`[landuse_HYDE] Executing legacy NetCDF-4 extractor: ${extractor_py} ...`);
+			await Blacktraffic.Python_run(extractor_py);
 			return;
 		}
 		
@@ -389,6 +404,10 @@ global.landuse_HYDE = class {
 		//Convert from parameters
 		let key = arg0_indicator_key;
 
+		//Delegate to landuse_Hollinger when loaded
+		if (global.landuse_Hollinger && typeof landuse_Hollinger.getAvailableLandUseYears === "function")
+			return landuse_Hollinger.getAvailableLandUseYears(key);
+
 		//Guard clauses
 		let folder_name = this.hollinger_indicator_map[key];
 		if (!folder_name) return [];
@@ -439,7 +458,10 @@ global.landuse_HYDE = class {
 		let folder_name = this.hollinger_indicator_map[key];
 
 		//Function body
-		if (folder_name) {
+		if (folder_name || key === "uopp") {
+			if (global.landuse_Hollinger && typeof landuse_Hollinger.getLandUseRasterPath === "function")
+				return landuse_Hollinger.getLandUseRasterPath(key, year);
+			if (!folder_name) folder_name = "uopp";
 			let folder_path = `${this.hollinger_landuse_folder}${folder_name}/`;
 			let exact_path = `${folder_path}${key}${this._getHYDEYearName(year)}.png`;
 
@@ -505,12 +527,13 @@ global.landuse_HYDE = class {
 		let options = (arg2_options) ? arg2_options : {};
 		
 		//Declare local instance variables
-		let is_hollinger = Boolean(this.hollinger_indicator_map[key]);
-		let folder_name = this.hollinger_indicator_map[key];
+		let has_hollinger = (global.landuse_Hollinger && typeof landuse_Hollinger.getLandUseRasterPath === "function");
+		let is_hollinger = Boolean(this.hollinger_indicator_map[key] || key === "uopp");
+		let folder_name = this.hollinger_indicator_map[key] || ((key === "uopp") ? "uopp" : undefined);
 		let actual_years = (is_hollinger) ?
 			this._getHollingerAvailableYears(key) : this.hyde_original_years.slice().sort((a, b) => a - b);
 		let getFilePath = (y) => (is_hollinger) ?
-			`${this.hollinger_landuse_folder}${folder_name}/${key}${this._getHYDEYearName(y)}.png` :
+			((has_hollinger) ? landuse_Hollinger.getLandUseRasterPath(key, y) : `${this.hollinger_landuse_folder}${folder_name}/${key}${this._getHYDEYearName(y)}.png`) :
 			`${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(y)}.png`;
 		let exact_file = getFilePath(year);
 		
@@ -942,16 +965,48 @@ global.landuse_HYDE = class {
 	}
 	
 	/**
+	 * Resolves whether McEvedy & Jones country clamping is enabled (`false` by default in `common/defines/nwm_defines.json5`).
+	 * @alias landuse_HYDE.isMcEvedyEnabled
+	 *
+	 * @param {Object} [arg0_options]
+	 *  @param {boolean} [arg0_options.enable_mcevedy_jones]
+	 *  @param {boolean} [arg0_options.use_mcevedy_jones]
+	 *
+	 * @returns {boolean}
+	 */
+	static isMcEvedyEnabled (arg0_options) {
+		//Convert from parameters
+		let options = (arg0_options) ? arg0_options : {};
+
+		//Guard clauses
+		if (typeof options.use_mcevedy_jones === "boolean")
+			return options.use_mcevedy_jones;
+		if (typeof options.enable_mcevedy_jones === "boolean")
+			return options.enable_mcevedy_jones;
+
+		this._ensureNWMDefines();
+
+		//Return statement
+		return Boolean(global.config && global.config.defines && global.config.defines.NWM && global.config.defines.NWM.use_mcevedy_jones === true);
+	}
+
+	/**
 	 * Clamps HYDE population rasters to McEvedy country totals.
 	 * @alias landuse_HYDE.C_clampHYDERastersToMcEvedy
 	 * 
 	 * @param {Object} [arg0_options]
+	 *  @param {boolean} [arg0_options.force_mcevedy=false]
 	 *  @param {Object} [arg0_options.mcevedy_obj]
+	 *  @param {boolean} [arg0_options.use_mcevedy_jones]
 	 *  @param {Array<number>} [arg0_options.years]
 	 */
 	static async C_clampHYDERastersToMcEvedy (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
+		if (!this.isMcEvedyEnabled(options) && options.force_mcevedy !== true) {
+			console.log("[landuse_HYDE] Skipping McEvedy & Jones clamping (use_mcevedy_jones=false).");
+			return;
+		}
 
 		//Declare local instance variables
 		let hyde_years = this.getOverlappingYears({ min: -10000, max: 1500 }, options);
@@ -988,6 +1043,7 @@ global.landuse_HYDE = class {
 		//Declare local instance variables
 		let hyde_years = this.getOverlappingYears(null, options);
 		if (hyde_years.length === 0) return;
+		let use_mcevedy = this.isMcEvedyEnabled(options);
 		let world_pop_obj = (options.world_pop_obj) ?
 			options.world_pop_obj : population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
 		
@@ -996,11 +1052,13 @@ global.landuse_HYDE = class {
 			concurrency: options.concurrency || 4,
 			name: "landuse_HYDE D_scaleRastersToGlobalEstimates",
 			handler: async (year) => {
-				let local_input_raster = `${this.intermediate_rasters_mcevedy}/popc_${year}.png`;
+				let local_input_raster = `${this.intermediate_rasters_equirectangular}/popc_${this._getHYDEYearName(year)}.png`;
 				let local_scalar = 1;
 				
-				if (!fs.existsSync(local_input_raster))
-					local_input_raster = `${this.intermediate_rasters_equirectangular}/popc_${this._getHYDEYearName(year)}.png`;
+				if (use_mcevedy) {
+					let mc_raster = `${this.intermediate_rasters_mcevedy}/popc_${year}.png`;
+					if (fs.existsSync(mc_raster)) local_input_raster = mc_raster;
+				}
 				if (!fs.existsSync(local_input_raster)) {
 					console.warn(`[landuse_HYDE] Skipping global scaling for ${year}: missing input raster ${local_input_raster}`);
 					return;
@@ -1039,8 +1097,8 @@ global.landuse_HYDE = class {
 			});
 		//2. Interpolate missing years
 		if (!options.exclude.includes("B")) await this.B_interpolateHYDEYearRasters(options);
-		//3. Clamp to McEvedy
-		if (!options.exclude.includes("C")) await this.C_clampHYDERastersToMcEvedy(options);
+		//3. Clamp to McEvedy (only when enabled)
+		if (!options.exclude.includes("C") && this.isMcEvedyEnabled(options)) await this.C_clampHYDERastersToMcEvedy(options);
 		//4. Clamp to global population estimates
 		if (!options.exclude.includes("D")) await this.D_scaleRastersToGlobalEstimates(options);
 	}

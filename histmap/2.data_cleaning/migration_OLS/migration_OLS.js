@@ -222,17 +222,17 @@ global.migration_OLS = class {
 	static async D_normaliseOLSRasters (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears(null, options) :
+		let years = (typeof NWM !== "undefined" && typeof NWM.getOverlappingYears === "function") ?
+			NWM.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
-		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
 			concurrency: options.concurrency || 4,
 			name: `migration_OLS D_normaliseOLSRasters`,
 			handler: async (year) => {
+				let landarea_raster = landuse_Hollinger.loadLandAreaGrid(year);
 				let popc_path = `${age_sex.sf().input_popc_folder}population_${year}.png`;
 				if (!fs.existsSync(popc_path) && typeof population_Stadester !== "undefined")
 					popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
@@ -306,7 +306,7 @@ global.migration_OLS = class {
 				
 				let valid_pixels = [];
 				for (let i = 0; i < ols_raster.data.length; i++) {
-					if (landarea_raster.data[i] > 0 && popc_raster.data[i] > 0) {
+					if ((!landarea_raster || landarea_raster.data[i] > 0) && popc_raster.data[i] > 0) {
 						let v = ols_raster.data[i];
 						if (!isNaN(v)) valid_pixels.push(v);
 					}

@@ -513,12 +513,11 @@ global.births_deaths_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		let variables_obj = this._getVariablesObj();
-		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears(null, options) :
+		let years = (typeof NWM !== "undefined" && typeof NWM.getOverlappingYears === "function") ?
+			NWM.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
 		let sf = age_sex.sf();
-		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		
 		let variable_keys = Object.keys(variables_obj);
 		for (let v = 0; v < variable_keys.length; v++) {
@@ -584,6 +583,7 @@ global.births_deaths_OLS = class {
 					if (!fs.existsSync(ols_path)) return;
 					if (!overwrite && fs.existsSync(normalised_path) && fs.existsSync(bounds_path)) return;
 					
+					let landarea_raster = landuse_Hollinger.loadLandAreaGrid(year);
 					let popc_raster = GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" });
 					let ols_raster = GeoPNG.loadNumberRasterImage(ols_path, { format: "float32" });
 					if (!popc_raster || !ols_raster || !popc_raster.data || !ols_raster.data) return;
@@ -601,7 +601,7 @@ global.births_deaths_OLS = class {
 					let valid_pixels = [];
 					let sum = 0;
 					for (let i = 0; i < ols_raster.data.length; i++) {
-						if (landarea_raster.data[i] > 0 && popc_raster.data[i] > 0) {
+						if ((!landarea_raster || landarea_raster.data[i] > 0) && popc_raster.data[i] > 0) {
 							let local_value = ols_raster.data[i];
 							if (!isNaN(local_value)) {
 								valid_pixels.push(local_value);
@@ -639,7 +639,7 @@ global.births_deaths_OLS = class {
 					
 					let normalised_map = new Float32Array(ols_raster.data.length);
 					for (let i = 0; i < ols_raster.data.length; i++) {
-						if (landarea_raster.data[i] > 0 && popc_raster.data[i] > 0) {
+						if ((!landarea_raster || landarea_raster.data[i] > 0) && popc_raster.data[i] > 0) {
 							let local_value = ols_raster.data[i];
 							if (isNaN(local_value)) continue;
 							

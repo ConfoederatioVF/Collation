@@ -67,10 +67,10 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       // 2. 3-Phase metro reconciliation & 1974->1975 DEGURBA continuity already streamed per shard to avoid OOM
       let metro_stats = shard_data.metro_stats || this.auditMetroContinuity(cities, errors, warnings);
 
-      let land_p = path.join(svea_root, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+      let land_p = path.join(svea_root, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
       let land_valid = null;
       if (fs.existsSync(land_p) && !opts.velkscala_dir) {
-        let land_dec = viscount_audit_utils.decodeUint32Png(land_p);
+        let land_dec = viscount_audit_utils.decodeFloat32Png(land_p);
         land_valid = new Uint8Array(land_dec.width*land_dec.height);
         for (let i = 0; i < land_valid.length; i++)
           land_valid[i] = land_dec.data[i] > 0 ? 1 : 0;

@@ -37,7 +37,7 @@
 
 
   /**
-   * Step A: Loads `histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5`, indexes all specialist (Priority 2),
+   * Step A: Loads `histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5`, indexes all specialist (Priority 2),
    * macro (Priority 1), and national epoch (Priority 3) `4320x2160` RGB PNG areal masks, closes western frontier mask gaps via BFS,
    * identifies foreign border spillover pixels from Russian macro outlier masks, and builds pixel-level domain, cross-domain seam,
    * and exterior foreign-feathering tables.
@@ -56,11 +56,11 @@
     let bu_pop_sample_path;
     let cross_dom_anchor_idx;
     let cross_dom_dist;
-    let default_config_path = (typeof h1 !== "undefined" && fs.existsSync(`${h1}population_regional/POLARIS/russia_areal_masks.json5`)) ?
-      path.resolve(`${h1}population_regional/POLARIS/russia_areal_masks.json5`) :
-      ((fs.existsSync("./histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5")) ?
-        path.resolve("./histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5") :
-        path.resolve(__dirname, "../../1.data_raw/population_regional/POLARIS/russia_areal_masks.json5"));
+    let default_config_path = (typeof h1 !== "undefined" && fs.existsSync(`${h1}population_regional/POLARIS/manifests/polaris_areal_masks.json5`)) ?
+      path.resolve(`${h1}population_regional/POLARIS/manifests/polaris_areal_masks.json5`) :
+      ((fs.existsSync("./histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5")) ?
+        path.resolve("./histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5") :
+        path.resolve(__dirname, "../../1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5"));
     let default_root = (fs.existsSync("./histmap/1.data_raw")) ?
       path.resolve(".") :
       path.resolve(__dirname, "../../..");
@@ -101,7 +101,7 @@
           rus_png.data[p4 + 1] !== 0 ||
           rus_png.data[p4 + 2] !== 0 ||
           rus_png.data[p4 + 3] !== 0
-        ) pixel_domain[idx] = 1; //Russia + Crimea (`sites_IA_RAS`)
+        ) pixel_domain[idx] = 1; //Russia + Crimea (`sites_ia_ras`)
       }
     }
 
@@ -116,6 +116,29 @@
           bu_png.data[p4 + 2] !== 0 ||
           bu_png.data[p4 + 3] !== 0
         ) pixel_domain[idx] = 2; //Belarus + Mainland Ukraine (`sites_belarus_ukraine`)
+      }
+    }
+
+    //1b. Include exposed Hollinger palaeoshelf pixels (`popc_-10000.png`) in POLARIS domains (Arctic / Azov / Black Sea shelves)
+    let rus_paleo_path = path.join(root_dir, manifest_obj.substrata_sources.russia_ia_ras.rasters_folder, "popc_-10000.png");
+    let bu_paleo_path = path.join(root_dir, manifest_obj.substrata_sources.belarus_ukraine.rasters_folder, "popc_-10000.png");
+
+    if (fs.existsSync(rus_paleo_path)) {
+      let rp_png = PNG.sync.read(fs.readFileSync(rus_paleo_path));
+      for (let idx = 0; idx < n_pixels; idx++) {
+        if (pixel_domain[idx] !== 0) continue;
+        let p4 = idx*4;
+        if ((rp_png.data[p4] | rp_png.data[p4 + 1] | rp_png.data[p4 + 2] | rp_png.data[p4 + 3]) !== 0)
+          pixel_domain[idx] = 1;
+      }
+    }
+    if (fs.existsSync(bu_paleo_path)) {
+      let bp_png = PNG.sync.read(fs.readFileSync(bu_paleo_path));
+      for (let idx = 0; idx < n_pixels; idx++) {
+        if (pixel_domain[idx] !== 0) continue;
+        let p4 = idx*4;
+        if ((bp_png.data[p4] | bp_png.data[p4 + 1] | bp_png.data[p4 + 2] | bp_png.data[p4 + 3]) !== 0)
+          pixel_domain[idx] = 2;
       }
     }
 
@@ -344,14 +367,17 @@
     feather_weights = new Float32Array(n_valid).fill(1.0);
     foreign_anchor_idx = new Int32Array(n_valid).fill(-1);
 
-    let land_png_path = path.join(root_dir, "histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png");
+    let land_png_path = (global.landuse_Hollinger && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+      landuse_Hollinger.getLandAreaRasterPath(2026) :
+      path.join(root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
     let is_foreign_land = new Uint8Array(n_pixels);
     if (fs.existsSync(land_png_path)) {
       let l_png = PNG.sync.read(fs.readFileSync(land_png_path));
       let l_dv = new DataView(l_png.data.buffer, l_png.data.byteOffset, l_png.data.byteLength);
       for (let idx = 0; idx < n_pixels; idx++) {
         if (pixel_domain[idx] > 0) continue;
-        if (this.readPositiveFloat32(l_png.data, l_dv, idx*4) > 0)
+        let la_val = l_dv.getFloat32(idx*4, false);
+        if (Number.isFinite(la_val) && la_val > 0)
           is_foreign_land[idx] = 1;
       }
     }

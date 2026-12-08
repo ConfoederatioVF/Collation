@@ -1,7 +1,7 @@
 # Extract 1801-1866 France SGF department population tables from data_SGF.rda
 library(dplyr)
-raw_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin_hgis/raw_sources"
-parsed_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin_hgis/parsed"
+raw_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin/raw_sources"
+parsed_dir <- "f:/Active Projects/Project 1509 - SVEA/histmap/1.data_raw/population_regional/MAGNETIC/_shared/subadmin/parsed"
 
 e <- new.env()
 load(file.path(raw_dir, "sgf_france/data_SGF.rda"), envir = e)

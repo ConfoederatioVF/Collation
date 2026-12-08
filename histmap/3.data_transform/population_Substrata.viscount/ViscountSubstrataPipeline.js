@@ -200,7 +200,7 @@
             project_summaries[ctx.key] = rus_res;
           } else {
             project_summaries[ctx.key] = await rus.processRasters({
-              config_path: path.resolve(discovery.root_dir, "histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5"),
+              config_path: path.resolve(discovery.root_dir, "histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5"),
               project_root: discovery.root_dir,
               ...options
             });
@@ -243,7 +243,7 @@
       let first_ctx = discovery.contexts[0];
       if (discovery.contexts.length === 1 && first_ctx.key === "POLARIS" && typeof global.population_Substrata_russia !== "undefined") {
         global.population_Substrata_russia.E_preserveDomainInGHSLInterpolatedRasters({
-          config_path: path.resolve(root_dir, "histmap/1.data_raw/population_regional/POLARIS/russia_areal_masks.json5"),
+          config_path: path.resolve(root_dir, "histmap/1.data_raw/population_regional/POLARIS/manifests/polaris_areal_masks.json5"),
           project_root: root_dir,
           ...options
         });
@@ -267,6 +267,7 @@
         for (let f = 0; f < files.length; f++) {
           let fm = files[f].match(/^popc_(-?\d+)\.png$/);
           let yr = fm ? parseInt(fm[1], 10) : 0;
+          if (t_dir === r4_dir && yr >= 1975) continue; //1975-2026 r4 is authoritative verbatim/UN-WPP-adjusted GHS-POP
           let r2_path = path.join(r2_dir, files[f]);
           let dst_path = path.join(t_dir, files[f]);
           if (!fs.existsSync(r2_path)) continue;
@@ -365,6 +366,8 @@
       //Declare local instance variables
       let active_zones_series = [];
       let calibrated_series = [];
+      let pre_subadmin_series = [];
+      let subadmin_applied_flags = [];
       let hyde_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
         global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : ctx.hyde_years)).slice().sort((a, b) => a - b));
@@ -380,38 +383,64 @@
         let yr = hyde_years[i];
         let urban_valid = (yr >= 1975) ? new Float32Array(ctx.n_valid) : rus.loadUrbanValidForYear(ctx, yr);
         let mosaic_valid = rus.B_mosaicKrigedSubstrataForYear(ctx, yr, urban_valid);
-        let sub_az = new Int32Array(ctx.n_valid).fill(-1);
-        let sub_zt = [];
-        if (global.ViscountSubadminScaler && mosaic_valid) {
-          let sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
+        if (yr >= 1975) {
+          //1975-2020: verbatim GHS-POP override; 2021-2026: UN WPP 2024 country-adjusted GHS-POP
+          active_zones_series.push(new Int32Array(ctx.n_valid).fill(-1));
+          calibrated_series.push(mosaic_valid);
+          pre_subadmin_series.push(null);
+          subadmin_applied_flags.push(0);
+          urban_series.push(urban_valid);
+          zone_targets_series.push([]);
+          continue;
+        }
+        let cal_obj = rus.C_computeCalibratedFieldForYear(ctx, mosaic_valid, yr, urban_valid);
+        let pre_sub_copy = (yr >= 1800 && yr < 1975 && cal_obj && cal_obj.calibrated_rural) ?
+          Float32Array.from(cal_obj.calibrated_rural) : null;
+        let sub_res = null;
+        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {
+          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
             ctx,
             yr,
-            mosaic_valid,
+            cal_obj.calibrated_rural,
             urban_valid,
-            sub_az,
+            cal_obj.active_zone_of_v,
             null,
-            sub_zt,
-            { base_rural: Float32Array.from(mosaic_valid), is_ghsl_era: yr >= 1975 }
+            cal_obj.zone_targets,
+            { base_rural: pre_sub_copy || Float32Array.from(cal_obj.calibrated_rural), is_ghsl_era: false }
           );
           if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
             subadmin_year_stats[yr] = sub_res;
         }
-        let cal_obj = rus.C_computeCalibratedFieldForYear(ctx, mosaic_valid, yr, urban_valid);
-        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural && sub_zt.length > 0) {
-          global.ViscountSubadminScaler.G_mergeResidualSubadminZones(
-            cal_obj.active_zone_of_v,
-            cal_obj.zone_targets,
-            cal_obj.calibrated_rural,
-            sub_az,
-            sub_zt
-          );
-        }
 
         active_zones_series.push(cal_obj.active_zone_of_v || null);
         calibrated_series.push(cal_obj.calibrated_rural);
+        pre_subadmin_series.push(pre_sub_copy);
+        subadmin_applied_flags.push((sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1);
         urban_series.push(urban_valid);
         zone_targets_series.push(cal_obj.zone_targets || []);
       }
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
+        global.ViscountSubadminScaler.C3_despikeSubadminTransients(
+          ctx,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zones_series,
+          zone_targets_series,
+          subadmin_applied_flags
+        );
+      }
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
+        global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
+          ctx,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zones_series,
+          subadmin_applied_flags
+        );
+      }
+      pre_subadmin_series = null;
 
       //Discrete scanline areal scaling preserves 100% of within-unit spatial variance (zero temporal/interior blur)
       let temporally_smoothed = calibrated_series;
@@ -506,7 +535,7 @@
         }
 
         if (yr < 1975)
-          global.ViscountSubstrataMosaic.applyOneSidedSeamBlend(ctx, base_png.data, base_dv, options);
+          global.ViscountSubstrataMosaic.applyOneSidedSeamBlend(ctx, base_png.data, base_dv, { ...options, year: yr });
         fs.writeFileSync(dst_path, PNG.sync.write(base_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
         year_summaries[yr] = { combined: Math.round(sum_val) };
       }

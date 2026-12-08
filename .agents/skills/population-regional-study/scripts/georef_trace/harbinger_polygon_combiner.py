@@ -6,7 +6,9 @@ import json
 import math
 import os
 import re
+import subprocess
 import sys
+import tempfile
 
 import cv2
 import matplotlib
@@ -25,18 +27,30 @@ SOVEREIGN_UMBRELLA_RE = re.compile(
   re.I,
 )
 SVEA_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../../../../.."))
-SHARED_DIR = os.path.join(SVEA_ROOT, "histmap/1.data_raw/population_regional/_shared")
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
-if SHARED_DIR not in sys.path:
-  sys.path.insert(0, SHARED_DIR)
 if TRACE_DIR not in sys.path:
   sys.path.insert(0, TRACE_DIR)
 
-import viscount_subadmin_utils as vs_u  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import guided_polygon_tracer as gpt  # noqa: E402
 import render_side_by_side_qa as rqa  # noqa: E402
 import verify_georef_env as vge  # noqa: E402
+
+_AHIST_RE = re.compile(
+  r"\b(unadministered|sertoes\s+interiores|terra\s+das\s+amazonas|wild\s+coast|epi-jomon|ezochi|jurchen\s+frontier|tupi-tapuia\s+frontier|frontier\s+sphere|tribal\s+interior|no\s+man'?s\s+land|terras\s+nao\s+distribuidas|terra\s+incognita)\b",
+  re.I,
+)
+
+
+def _is_ahistorical_frontier_unit(arg0_unit):
+  """Returns True iff unit is an unadministered frontier placeholder rather than an attested polity."""
+  if not isinstance(arg0_unit, dict):
+    return False
+  if arg0_unit.get("is_unadministered") or arg0_unit.get("is_ahistorical") or arg0_unit.get("is_unadministered_frontier"):
+    return True
+  if arg0_unit.get("is_recognised_tribal_polity") or arg0_unit.get("is_attested_frontier_province"):
+    return False
+  return bool(_AHIST_RE.search(str(arg0_unit.get("name") or arg0_unit.get("id") or "")))
 
 
 def _vectorise_mask_lossless(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplify_tol_deg=0.0):
@@ -88,7 +102,7 @@ def _vectorise_mask_lossless(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
       if len(hring) >= 4:
         holes.append(hring)
       child = int(hier[child][0])
-    p = vs_u.repair_polygon_geometry(Polygon(ext, holes))
+    p = gpt._repair_polygon_geometry(Polygon(ext, holes))
     if p is not None and not p.is_empty:
       polys.append(p)
 
@@ -96,13 +110,13 @@ def _vectorise_mask_lossless(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
     #Return statement
     return None
 
-  merged = vs_u.repair_polygon_geometry(unary_union(polys))
+  merged = gpt._repair_polygon_geometry(unary_union(polys))
   if merged is None or merged.is_empty:
     #Return statement
     return None
 
   if simp_deg > 0.0:
-    merged = vs_u.repair_polygon_geometry(merged.simplify(simp_deg, preserve_topology=True))
+    merged = gpt._repair_polygon_geometry(merged.simplify(simp_deg, preserve_topology=True))
     if merged is None or merged.is_empty:
       #Return statement
       return None
@@ -112,14 +126,14 @@ def _vectorise_mask_lossless(arg0_mask, arg1_bbox_grid, arg2_scale, arg3_simplif
     w_box = box(-180.0, -90.0, 180.0, 90.0)
     e_box = box(180.0, -90.0, 540.0, 90.0)
     parts = []
-    pw = vs_u.repair_polygon_geometry(merged.intersection(w_box))
-    pe = vs_u.repair_polygon_geometry(merged.intersection(e_box))
+    pw = gpt._repair_polygon_geometry(merged.intersection(w_box))
+    pe = gpt._repair_polygon_geometry(merged.intersection(e_box))
     if pw is not None and not pw.is_empty:
       parts.append(pw)
     if pe is not None and not pe.is_empty:
       parts.append(translate(pe, xoff=-360.0))
     if parts:
-      merged = vs_u.repair_polygon_geometry(unary_union(parts))
+      merged = gpt._repair_polygon_geometry(unary_union(parts))
 
   #Return statement
   return merged
@@ -385,10 +399,10 @@ def combine_atomic_polygons(
     hr_rgb = cv2.resize(hr_rgb, (cw, ch), interpolation=cv2.INTER_LINEAR)
 
   #Function body
-  dom_mask = vs_u.load_project_macro_domain_mask(SVEA_ROOT, region)
+  dom_mask = gpt._load_project_macro_domain_mask(SVEA_ROOT, region)
   peer_reg = mmap.get("allow_peer_domain")
   if peer_reg:
-    pm = vs_u.load_project_macro_domain_mask(SVEA_ROOT, str(peer_reg).upper())
+    pm = gpt._load_project_macro_domain_mask(SVEA_ROOT, str(peer_reg).upper())
     if pm is not None:
       dom_mask = pm if dom_mask is None else (dom_mask | pm)
   if not mmap.get("clip_to_domain_mask", False):
@@ -490,7 +504,7 @@ def combine_atomic_polygons(
   if opts.get("out_zoom_crops"):
     zoom_abs = render_zoom_crops(hr_rgb, unit_grid, final_units, land_hr, bbox_lonlat, opts["out_zoom_crops"], arg6_n_crops=int(opts.get("n_zoom_crops", 4)))
 
-  land_1x = vs_u.load_domain_land_mask(SVEA_ROOT)
+  land_1x = gpt._load_domain_land_mask(SVEA_ROOT)
   if dom_mask is not None:
     land_1x = land_1x & dom_mask
   full_1x, crop_1x = _downsample_hr_to_svea_grid(unit_grid, [r0, r1, c0, c1], scale, land_1x)
@@ -505,12 +519,30 @@ def combine_atomic_polygons(
         extra_meta[k_ex] = mmap[k_ex]
     if survey_lines:
       extra_meta["canonical_survey_lines"] = survey_lines
-    vs_u.write_subadmin_raster_and_meta(
-      full_1x, final_units, out_raster, out_meta, region, year, sources, arg7_extra=extra_meta if extra_meta else None
-    )
+    serial_units = [{k: v for k, v in u.items() if k != "geometry"} for u in final_units]
+    with tempfile.TemporaryDirectory() as tmpd:
+      gb_p = os.path.join(tmpd, "grid.bin")
+      un_p = os.path.join(tmpd, "units.json")
+      sr_p = os.path.join(tmpd, "sources.json")
+      ex_p = os.path.join(tmpd, "extra_meta.json")
+      with open(gb_p, "wb") as fh:
+        fh.write(np.ascontiguousarray(full_1x.astype(np.uint32)).tobytes())
+      with open(un_p, "w", encoding="utf-8") as fh:
+        json.dump(serial_units, fh)
+      with open(sr_p, "w", encoding="utf-8") as fh:
+        json.dump(sources, fh)
+      with open(ex_p, "w", encoding="utf-8") as fh:
+        json.dump(extra_meta, fh)
+      subprocess.run([
+        "node", os.path.join(TRACE_DIR, "harbinger_polygon_combiner.js"),
+        "--grid-bin", gb_p, "--units-json", un_p,
+        "--out-raster", out_raster, "--out-meta", out_meta,
+        "--region", str(region), "--year", str(year),
+        "--sources-json", sr_p, "--extra-meta-json", ex_p,
+      ], check=True)
 
   decim = tsc.measure_polygon_decimation(out_geojson) if out_geojson else {"heavy_decimation_count": 0, "min_verts_per_deg": 99.0, "worst_p75_chord_deg": 0.0, "flagged_units": []}
-  ahist_names = [str(u.get("name") or u.get("id")) for u in final_units if vs_u.is_ahistorical_frontier_unit(u)]
+  ahist_names = [str(u.get("name") or u.get("id")) for u in final_units if _is_ahistorical_frontier_unit(u)]
   collapsed_units = _audit_sovereign_collapse(units, atomic_id, land_hr)
   pre_overview_png = _find_pre_merge_overview(atomic_npy, merge_map_path)
   wobble_px, worst_pair = rqa._compute_survey_wobble(crop_1x, final_units, survey_lines, [r0, r1, c0, c1], (GRID_H, GRID_W))

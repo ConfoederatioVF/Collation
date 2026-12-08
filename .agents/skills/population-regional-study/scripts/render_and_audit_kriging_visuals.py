@@ -1,7 +1,6 @@
-"""Gatekeeper C3: Renders 300 DPI 4-panel cartographic verification PNGs for kriged substrata
-domains (`1.kriged_rasters` + `2.population_rasters` + Natural Earth rivers/coastlines),
-audits fluvial/topographic spatial detail against blurry Voronoi blobs, and enforces a signed
-optical inspection manifest (`visual_verification_manifest.json`).
+"""Renders 300 DPI 4-panel cartographic verification PNGs for kriged substrata domains
+(`1.kriged_rasters` + `2.population_rasters` + Natural Earth rivers/coastlines).
+Quantitative spatial sharpness and manifest auditing live in `audit_kriging_sharpness.js`.
 """
 
 import argparse
@@ -17,7 +16,6 @@ import matplotlib.ticker as mticker
 from matplotlib.collections import LineCollection
 import numpy as np
 from PIL import Image
-from scipy.ndimage import uniform_filter
 
 
 def format_plain_linear_tick(arg0_value, arg1_pos=None):
@@ -78,38 +76,6 @@ def decode_float32_png(arg0_png_path):
   f32 = raw.reshape(-1, 4).copy().view(">f4").reshape(raw.shape[:2])
   valid = np.isfinite(f32) & (f32 > 0.0)
   return np.where(valid, f32, 0.0), valid
-
-
-def compute_spatial_detail_metrics(arg0_png_path):
-  """Computes high-pass 15x15 residual variance & 1px gradient metrics on log10 density."""
-  field, valid = decode_float32_png(arg0_png_path)
-  n_valid = int(valid.sum())
-  if n_valid == 0:
-    return {"n_valid": 0, "hp15_mean": 0.0, "dx_mean": 0.0, "p99_p50_ratio": 0.0}
-
-  rs, cs = np.where(valid)
-  r0, r1 = int(rs.min()), int(rs.max()) + 1
-  c0, c1 = int(cs.min()), int(cs.max()) + 1
-  sub_v = valid[r0:r1, c0:c1]
-  sub_f = field[r0:r1, c0:c1]
-  vals = sub_f[sub_v]
-  log_f = np.where(sub_v, np.log10(np.maximum(1e-7, sub_f)), 0.0)
-  w_m = sub_v.astype(float)
-  lp_num = uniform_filter(log_f, size=15)
-  lp_den = uniform_filter(w_m, size=15)
-  lp = np.where(sub_v & (lp_den > 0.1), lp_num / np.maximum(1e-6, lp_den), log_f)
-  hp = np.abs(log_f - lp)[sub_v]
-
-  pair_h = sub_v[:, :-1] & sub_v[:, 1:]
-  dx = np.abs(log_f[:, 1:] - log_f[:, :-1])[pair_h]
-
-  return {
-    "n_valid": n_valid,
-    "bbox_rc": (r0, r1, c0, c1),
-    "p99_p50_ratio": float(np.percentile(vals, 99) / max(1e-9, np.percentile(vals, 50))),
-    "hp15_mean": float(np.mean(hp)) if hp.size > 0 else 0.0,
-    "dx_mean": float(np.mean(dx)) if dx.size > 0 else 0.0,
-  }
 
 
 def extract_lines_from_geojson(arg0_path, arg1_lon_bounds, arg2_lat_bounds):
@@ -219,9 +185,9 @@ def render_overview_sheet(arg0_domain_dir, arg1_krig_path, arg2_pop_path, arg3_o
   coast_segs = []
   if svea_root:
     gis_cands = [
-      os.path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/_gis_cache"),
-      os.path.join(svea_root, "histmap/1.data_raw/population_regional/POLARIS/_shared/_gis_cache"),
-      os.path.join(svea_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/_gis_cache"),
+      os.path.join(svea_root, "histmap/1.data_raw/population_regional/_shared/gis_cache"),
+      os.path.join(svea_root, "histmap/1.data_raw/population_regional/POLARIS/_shared/gis"),
+      os.path.join(svea_root, "histmap/1.data_raw/population_regional/CENTAUR/_shared/gis"),
     ]
     gcache = next((d for d in gis_cands if os.path.isdir(d)), None)
     if gcache:
@@ -320,23 +286,20 @@ def render_overview_sheet(arg0_domain_dir, arg1_krig_path, arg2_pop_path, arg3_o
   return arg3_out_png
 
 
-def audit_domain_visuals(arg0_domain_dir, arg1_render=False, arg2_require_manifest=True):
-  """Renders (if requested), quantitatively audits, and validates optical verification manifest."""
+def render_domain_visuals(arg0_domain_dir, arg1_render=True):
+  """Renders 300 DPI diagnostic sheets in `<domain_dir>/diagnostics_visual/`."""
   errors = []
-  warnings = []
   domain_dir = os.path.abspath(arg0_domain_dir)
   k_dir = os.path.join(domain_dir, "1.kriged_rasters")
   p_dir = os.path.join(domain_dir, "2.population_rasters")
   vis_dir = os.path.join(domain_dir, "diagnostics_visual")
-  manifest_path = os.path.join(domain_dir, "config", "visual_verification_manifest.json")
 
   k_files = sorted(os.path.join(k_dir, f) for f in os.listdir(k_dir) if f.lower().endswith(".png")) if os.path.isdir(k_dir) else []
   p_files = sorted(os.path.join(p_dir, f) for f in os.listdir(p_dir) if f.lower().endswith(".png")) if os.path.isdir(p_dir) else []
   if not k_files:
     errors.append(f"No GeoPNG rasters found in {k_dir}")
-    return errors, warnings, {}
+    return errors, [], {}
 
-  # Pick representative files
   k_mid = k_files[len(k_files) // 2]
   k_peak = k_files[-2] if len(k_files) >= 2 else k_files[0]
   p_1000 = os.path.join(p_dir, "popc_1000.png")
@@ -355,78 +318,22 @@ def audit_domain_visuals(arg0_domain_dir, arg1_render=False, arg2_require_manife
     if r2:
       rendered.append(r2)
 
-  k_metrics = compute_spatial_detail_metrics(k_mid)
-  p_metrics = compute_spatial_detail_metrics(p_1000) if p_1000 and os.path.isfile(p_1000) else {}
-  if k_metrics["n_valid"] >= 2000:
-    if k_metrics["hp15_mean"] < 0.08 or k_metrics["dx_mean"] < 0.04:
-      errors.append(
-        f"[VISUAL_SHARPNESS] Kriged surface {os.path.basename(k_mid)} exhibits blurry isotropic halos without fine fluvial/topographic detail "
-        f"(hp15_mean={k_metrics['hp15_mean']:.3f} < 0.08, dx_mean={k_metrics['dx_mean']:.3f} < 0.04; POLARIS baseline >= 0.18 / 0.10)."
-      )
-  if p_metrics and p_metrics.get("n_valid", 0) >= 2000:
-    if p_metrics["hp15_mean"] < 0.06 or p_metrics["dx_mean"] < 0.03:
-      errors.append(
-        f"[VISUAL_SHARPNESS] Interpolated population raster {os.path.basename(p_1000)} is over-smoothed "
-        f"(hp15_mean={p_metrics['hp15_mean']:.3f} < 0.06, dx_mean={p_metrics['dx_mean']:.3f} < 0.03)."
-      )
-
-  manifest_ok = False
-  if arg2_require_manifest:
-    png_list = [os.path.join(vis_dir, f) for f in sorted(os.listdir(vis_dir)) if f.lower().endswith(".png")] if os.path.isdir(vis_dir) else []
-    if not png_list:
-      errors.append(f"[VISUAL_GATE] No diagnostic PNGs exist in {vis_dir}; run with --render first.")
-    elif not os.path.isfile(manifest_path):
-      errors.append(
-        f"[VISUAL_GATE] Mandatory optical inspection manifest missing: {manifest_path}. "
-        "Inspect every PNG in diagnostics_visual/ with read_file and sign visual_verification_manifest.json."
-      )
-    else:
-      max_png_mtime = max(os.path.getmtime(p) for p in png_list)
-      man_mtime = os.path.getmtime(manifest_path)
-      if man_mtime + 0.5 < max_png_mtime:
-        errors.append(
-          f"[VISUAL_GATE] visual_verification_manifest.json predates newest rendered PNG ({os.path.basename(vis_dir)}); re-inspect updated PNGs via read_file."
-        )
-      else:
-        man = json.loads(open(manifest_path, "r", encoding="utf-8").read())
-        inspected = man.get("inspected_sheets") if isinstance(man, dict) else None
-        if not isinstance(inspected, list) or len(inspected) < len(png_list):
-          errors.append("[VISUAL_GATE] visual_verification_manifest.json does not cover all rendered PNGs in diagnostics_visual/.")
-        else:
-          by_name = {os.path.basename(str(item.get("file", ""))): item for item in inspected if isinstance(item, dict)}
-          all_valid = True
-          for p in png_list:
-            bn = os.path.basename(p)
-            rec = by_name.get(bn)
-            if not rec or not rec.get("inspected_via_read_file") or not rec.get("river_coastal_alignment_verified") or not rec.get("zero_isotropic_voronoi_blobs") or not rec.get("zero_modern_border_cliffs"):
-              errors.append(f"[VISUAL_GATE] Manifest lacks verified boolean checkboxes for {bn}.")
-              all_valid = False
-            elif len(str(rec.get("cartographic_notes", "")).strip()) < 80:
-              errors.append(f"[VISUAL_GATE] Manifest cartographic_notes for {bn} too brief (< 80 chars).")
-              all_valid = False
-          manifest_ok = all_valid
-
-  return errors, warnings, {
+  return errors, [], {
     "domain": os.path.basename(domain_dir),
-    "rendered_files": rendered,
-    "kriged_hp15_mean": round(k_metrics.get("hp15_mean", 0.0), 4),
-    "kriged_dx_mean": round(k_metrics.get("dx_mean", 0.0), 4),
-    "pop_hp15_mean": round(p_metrics.get("hp15_mean", 0.0), 4) if p_metrics else None,
-    "visual_manifest_verified": manifest_ok,
+    "rendered_files": rendered
   }
 
 
 def main():
-  parser = argparse.ArgumentParser(description="Render 300 DPI 4-panel cartographic kriging diagnostic PNGs (quantitative/manifest auditing now runs in audit_kriging_sharpness.js).")
-  parser.add_argument("domain_dir", help="Path to archaeological kriging domain (e.g. _shared/sites_IA_RAS)")
+  parser = argparse.ArgumentParser(description="Render 300 DPI 4-panel cartographic kriging diagnostic PNGs (auditing runs in audit_kriging_sharpness.js).")
+  parser.add_argument("domain_dir", help="Path to archaeological kriging domain (e.g. _shared/sites_ia_ras)")
   parser.add_argument("--render", action="store_true", help="Render/refresh 300 DPI 4-panel audit PNGs in diagnostics_visual/")
-  parser.add_argument("--render-only", action="store_true", help="Render PNGs only (recommended; run audit_kriging_sharpness.js for Stage B1/B3 gatekeeping)")
-  parser.add_argument("--require-visual-manifest", action="store_true", help="Legacy flag kept for CLI compatibility")
+  parser.add_argument("--render-only", action="store_true", help="Render PNGs only (run audit_kriging_sharpness.js for Stage B1/B3 gatekeeping)")
+  parser.add_argument("--require-visual-manifest", action="store_true", help="No-op compatibility flag; manifest checks run in audit_kriging_sharpness.js")
   parsed = parser.parse_args()
 
-  require_man = parsed.require_visual_manifest and not parsed.render_only
-  do_render = parsed.render or parsed.render_only
-  errors, warnings, summary = audit_domain_visuals(parsed.domain_dir, do_render, require_man)
+  do_render = parsed.render or parsed.render_only or not parsed.require_visual_manifest
+  errors, warnings, summary = render_domain_visuals(parsed.domain_dir, do_render)
   for w in warnings:
     print(f"[WARN] {w}")
   for e in errors:

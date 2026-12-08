@@ -50,7 +50,7 @@ if (!global.ViscountSubadminScaler && typeof require !== "undefined") {
 
       let root_dir = options.project_root || mask_data.project_root || path.resolve(__dirname, "../../../../../..");
       let proj_dir = path.join(root_dir, "histmap/1.data_raw/population_regional/JAGUAR");
-      let hgis_dir = path.join(proj_dir, "_shared/subadmin_hgis");
+      let hgis_dir = path.join(proj_dir, "_shared/subadmin");
       let raster_dir = path.join(hgis_dir, "rasters");
       let pop_dir = path.join(mask_data.domain_dir, "2.population_rasters");
 

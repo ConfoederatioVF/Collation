@@ -176,10 +176,9 @@ global.LFPR_OLS = class {
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
 		//Declare local instance variables
-		let landarea_raster = GeoPNG.loadNumberRasterImage(metadata_HYDE.input_raster_land_area, { format: "int32" });
 		let sf = age_sex.sf();
-		let years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears(null, options) :
+		let years = (typeof NWM !== "undefined" && typeof NWM.getOverlappingYears === "function") ?
+			NWM.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
 		
@@ -372,12 +371,13 @@ global.LFPR_OLS = class {
 					if (!fs.existsSync(popc_path) || !fs.existsSync(ols_path)) return;
 					if (!overwrite && fs.existsSync(normalised_path)) return;
 					
+					let landarea_raster = landuse_Hollinger.loadLandAreaGrid(year);
 					let popc_raster = GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" });
 					let ols_raster = GeoPNG.loadNumberRasterImage(ols_path, { format: "float32" });
 					
 					let has_valid_pixels = false;
 					for (let i = 0; i < ols_raster.data.length; i++) {
-						if (landarea_raster.data[i] > 0 && popc_raster.data[i] > 0 && !isNaN(ols_raster.data[i])) {
+						if ((!landarea_raster || landarea_raster.data[i] > 0) && popc_raster.data[i] > 0 && !isNaN(ols_raster.data[i])) {
 							has_valid_pixels = true;
 							break;
 						}
@@ -388,7 +388,7 @@ global.LFPR_OLS = class {
 					// Robust Statistics for Z-Score Normalisation
 					let valid_values = [];
 					for (let i = 0; i < ols_raster.data.length; i++) {
-						if (landarea_raster.data[i] > 0 && popc_raster.data[i] > 0 && !isNaN(ols_raster.data[i])) {
+						if ((!landarea_raster || landarea_raster.data[i] > 0) && popc_raster.data[i] > 0 && !isNaN(ols_raster.data[i])) {
 							valid_values.push(ols_raster.data[i]);
 						}
 					}

@@ -20,7 +20,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
     ],
     CROWD_BIB_RE: /wikidata\.org|openstreetmap\.org|overpass-api|geonames\.org|wikipedia\.org/i,
     PUBLISHER_FIELD_RE: /\b(?:journal|publisher|institution|booktitle)\s*=\s*[{"]([^}"]+)/i,
-    SKIP_DIRS: new Set(["_shared", "archive", "diagnostics_visual", "papers", ".git", ".Rproj.user", "figures", "node_modules"]),
+    SKIP_DIRS: new Set(["_intellte", "_references", "_shared", "archive", "diagnostics_visual", "manifests", "papers", ".git", ".Rproj.user", "figures", "node_modules"]),
     URL_HOST_RE: /https?:\/\/(?:www\.)?([A-Za-z0-9.-]+\.[A-Za-z]{2,})/i,
     ZENODO_BIB_RE: /zenodo\.org|10\.5281\/zenodo|\bzenodo\b/i,
 
@@ -327,7 +327,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         return arg0_f.toLowerCase().endsWith("_areal_mask.png");
       }).map(function (arg0_f) { return path.join(dir, arg0_f); });
 
-      let subreg_dir = path.join(root_dir, "_shared", "_gis_cache", "chapter_subregions");
+      let subreg_dir = path.join(root_dir, "_shared", "gis", "chapter_subregions");
       let base_len = source_paths.length;
       for (let i = 0; i < base_len; i++) {
         let stem = path.basename(source_paths[i]).replace(/_areal_mask\.png$/i, "");
@@ -335,7 +335,7 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
         if (fs.existsSync(vec_p)) source_paths.push(vec_p);
       }
       if (dir === root_dir) {
-        let gcache = path.join(root_dir, "_shared", "_gis_cache");
+        let gcache = path.join(root_dir, "_shared", "gis");
         if (fs.existsSync(gcache)) {
           let gf = fs.readdirSync(gcache).filter(function (arg0_f) { return arg0_f.endsWith("_polygons.geojson"); });
           for (let i = 0; i < gf.length; i++) source_paths.push(path.join(gcache, gf[i]));
@@ -1112,38 +1112,28 @@ let { viscount_audit_utils } = require("./viscount_audit_utils");
       if (pdf_paths.length === 0) return {};
 
       //Declare local instance variables
-      let probe_script = path.join(__dirname, "pdf_geometry_probe.py");
+      let probe_script = path.join(__dirname, "pdf_geometry_probe.js");
       let tmp_manifest = path.join(os.tmpdir(), `viscount_pdf_probe_${process.pid}_${Date.now()}.json`);
 
       if (!fs.existsSync(probe_script)) {
-        warnings.push(`[pdf_probe] Missing batched PyMuPDF probe script: ${probe_script}`);
+        warnings.push(`[pdf_probe] Missing batched MuPDF probe script: ${probe_script}`);
         return {};
       }
 
       //Function body
       try {
-        let python_cmd = "python";
-        let runtime_cfg_path = path.resolve(__dirname, "../config/georef_runtime.json5");
-        if (fs.existsSync(runtime_cfg_path)) {
-          try {
-            let rt_cfg = viscount_audit_utils.loadJsonOrJson5(runtime_cfg_path);
-            if (rt_cfg && rt_cfg.python_exe && fs.existsSync(rt_cfg.python_exe))
-              python_cmd = rt_cfg.python_exe;
-          } catch (e) {}
-        }
-
         fs.writeFileSync(tmp_manifest, JSON.stringify(pdf_paths.map(function (arg0_p) { return path.resolve(arg0_p); })), "utf8");
-        let res = child_process.spawnSync(python_cmd, [probe_script, "--manifest", tmp_manifest], {
+        let res = child_process.spawnSync(process.execPath, [probe_script, "--manifest", tmp_manifest], {
           encoding: "utf8",
           maxBuffer: 32*1024*1024
         });
         if (res.status !== 0 || !res.stdout) {
-          warnings.push(`[pdf_probe] PyMuPDF probe exited with status ${res.status}: ${(res.stderr || "").slice(0, 300)}`);
+          warnings.push(`[pdf_probe] MuPDF probe exited with status ${res.status}: ${(res.stderr || "").slice(0, 300)}`);
           return {};
         }
         return JSON.parse(res.stdout);
       } catch (e) {
-        warnings.push(`[pdf_probe] Failed to execute batched PyMuPDF probe: ${e.message}`);
+        warnings.push(`[pdf_probe] Failed to execute batched MuPDF probe: ${e.message}`);
         return {};
       } finally {
         try {

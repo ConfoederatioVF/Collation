@@ -16,10 +16,10 @@
    *  @param {string} [arg0_options.ghs_pop_cleaned_folder]
    *  @param {string} [arg0_options.ghs_pop_raw_fallback_folder]
    *  @param {number} [arg0_options.height=2160]
-   *  @param {string} [arg0_options.hyde_land_path]
+   *  @param {string} [arg0_options.hyde_land_path] - Optional override path to Hollinger float32 land_area raster.
    *  @param {number} [arg0_options.width=4320]
    * 
-   * @returns {Uint8Array} Binary valid land mask (`1` = land/inhabited, `0` = water)
+   * @returns {Uint8Array} Binary valid land mask (`1` = land/inhabited, `0` = water/glacier)
    */
   population_Stadester_rasters.buildJoinedValidLandMask = function (arg0_options) {
     //Convert from parameters
@@ -31,12 +31,11 @@
       path.join((typeof h2 !== "undefined") ? h2 : "./histmap/2.data_cleaning", "population_GHSL", "cleaned_rasters");
     let force_rebuild = Boolean(options.force_rebuild);
     let height = options.height || 2160;
-    let hyde_land_path = options.hyde_land_path || path.join(
-      (typeof h1 !== "undefined") ? h1 : "./histmap/1.data_raw",
-      "metadata_HYDE",
-      "general_rasters",
-      "land_area.png"
-    );
+    let target_la_yr = (options.year !== undefined) ? parseInt(options.year, 10) : 2026;
+    let hyde_land_path = options.land_area_path || options.hyde_land_path ||
+      ((global.landuse_Hollinger && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+        landuse_Hollinger.getLandAreaRasterPath(target_la_yr) :
+        path.join((typeof h1 !== "undefined") ? h1 : "./histmap/1.data_raw", "landuse_Hollinger", "landarea", "3.rasters", `land_area_${target_la_yr}.png`));
     let hyde_mask;
     let joined_mask;
     let jrc_years = [1975, 1980, 1985, 1990, 1995, 2000, 2005, 2010, 2015, 2020, 2025];
@@ -56,20 +55,21 @@
     hyde_mask = new Uint8Array(total_px);
     joined_mask = new Uint8Array(total_px);
     
-    //1. HYDE land_area (uint32 big-endian > 0, y_offset = 0)
+    //1. Hollinger dynamic land_area (signed float32 big-endian > 0 = habitable land, < 0 = glaciated)
     if (fs.existsSync(hyde_land_path)) {
       let hyde_png = pngjs_lib.PNG.sync.read(fs.readFileSync(hyde_land_path));
       let hyde_dv = new DataView(hyde_png.data.buffer, hyde_png.data.byteOffset, hyde_png.data.byteLength);
       for (let i = 0; i < total_px; i++) {
-        if (hyde_dv.getUint32(i*4, false) > 0) {
+        let la_val = hyde_dv.getFloat32(i*4, false);
+        if (Number.isFinite(la_val) && la_val > 0) {
           hyde_mask[i] = 1;
           joined_mask[i] = 1;
         }
       }
     }
     
-    //2. Cleaned 2020..2025 GHS-POP inhabited pixels (float32 big-endian > 0, y_offset = 0)
-    for (let i = 2020; i <= 2025; i++) {
+    //2. Cleaned 2020..2026 GHS-POP inhabited pixels (float32 big-endian > 0, y_offset = 0)
+    for (let i = 2020; i <= 2026; i++) {
       let cleaned_path = path.join(cleaned_folder, `GHS_POP_${i}.png`);
       if (!fs.existsSync(cleaned_path)) continue;
       let pop_png = pngjs_lib.PNG.sync.read(fs.readFileSync(cleaned_path));

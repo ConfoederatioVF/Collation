@@ -527,9 +527,10 @@
       path.join((typeof h2 !== "undefined") ? h2 : "./histmap/2.data_cleaning", "population_GHSL", "cleaned_rasters");
     let land_candidates = [
       options.land_area_raster_path,
+      (global.landuse_Hollinger && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
+        landuse_Hollinger.getLandAreaRasterPath(options.year ?? 2026) : null,
       cfg && cfg.land_area_raster_path,
-      path.join((typeof h1 !== "undefined") ? h1 : "./histmap/1.data_raw", "metadata_HYDE", "general_rasters", "land_area.png"),
-      "./histmap/1.data_raw/metadata_HYDE/general_rasters/land_area.png"
+      path.join((typeof h1 !== "undefined") ? h1 : "./histmap/1.data_raw", "landuse_Hollinger", "landarea", "3.rasters", "land_area_2026.png")
     ];
     let land_data = null;
     let land_path = null;
@@ -553,9 +554,9 @@
       let land_png = pngjs_lib.PNG.sync.read(fs.readFileSync(land_path));
       let land_dv = new DataView(land_png.data.buffer, land_png.data.byteOffset, land_png.data.byteLength);
       let total_px = land_png.width*land_png.height;
-      land_data = new Uint32Array(total_px);
+      land_data = new Float32Array(total_px);
       for (let i = 0; i < total_px; i++)
-        land_data[i] = land_dv.getUint32(i*4, false);
+        land_data[i] = land_dv.getFloat32(i*4, false);
     }
     
     for (let i = 0; i < ref_candidates.length; i++) {
