@@ -21,6 +21,19 @@ let GC_CAT_NAMES = {
   cat_unemployed: 'Unemployed & Seeking Work',
 }
 
+let EXTENSIVE_HARMONISABLE_INDICATORS = new Set([
+  'b1_active_total',
+  'b2_unemployed',
+  'exports_val',
+  'gdp_fy2000',
+  'gfcf_raw',
+  'gov_expenditure',
+  'gov_revenue',
+  'imports_val',
+  'nni_fy2000',
+  'population_total',
+])
+
 let HARMONISABLE_TABLES = new Set([
   'A_CENSUS_POP',
   'A_MIDYEAR_POP',
@@ -250,8 +263,8 @@ function resolveHumanIndicatorName (arg0_bucket, arg1_ind_id, arg2_cfg, arg3_wid
 
 
 /**
- * Computes ratio-spliced harmonised composite series linking WID, BR Mitchell, and GC across spatial equivalents.
- * Each emitted harmonised point preserves its exact originating areal mask ID `[year, val, src_code, raw_val, raw_unit, mask_id]`.
+ * Computes ratio-spliced harmonised composite series linking WID, BR Mitchell, and GC across spatial equivalents
+ * and composite historical constituent masks, emitting harmonised series directly onto every eligible BRM mask.
  *
  * @param {object} arg0_store
  * @param {Map<string, any>} arg1_reg_by_id
@@ -259,6 +272,12 @@ function resolveHumanIndicatorName (arg0_bucket, arg1_ind_id, arg2_cfg, arg3_wid
  * @returns {void}
  */
 function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
+  let all_brm_polities = []
+  arg1_reg_by_id.forEach((arg0_tr) => {
+    if (arg0_tr.corpus === 'brm' && arg0_tr.is_polity_envelope)
+      all_brm_polities.push(arg0_tr)
+  })
+
   let all_buckets = Object.keys(arg0_store)
   for (let b_idx = 0; b_idx < all_buckets.length; b_idx++) {
     let bk = all_buckets[b_idx]
@@ -268,22 +287,38 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
     for (let i_idx = 0; i_idx < ind_keys.length; i_idx++) {
       let ik = ind_keys[i_idx]
       let tid_map = arg0_store[bk][ik]
-      let tid_list = Object.keys(tid_map)
+      let is_extensive = EXTENSIVE_HARMONISABLE_INDICATORS.has(ik)
 
+      //Ensure BR Mitchell polities with equivalent/constituent WID data receive a harmonised entry
+      if (is_harm) {
+        for (let b = 0; b < all_brm_polities.length; b++) {
+          let tr = all_brm_polities[b]
+          if (tid_map[tr.id])
+            continue
+          let has_equiv = (tr.spatial_equivalents || []).some((arg0_eq) => Boolean(tid_map[arg0_eq.id]))
+          let has_constit = is_extensive && (tr.constituent_wid_ids || []).some((arg0_cid) => Boolean(tid_map[arg0_cid]?.wid?.length))
+          if (has_equiv || has_constit)
+            tid_map[tr.id] = {}
+        }
+      }
+
+      let tid_list = Object.keys(tid_map)
       for (let t_idx = 0; t_idx < tid_list.length; t_idx++) {
         let tid = tid_list[t_idx]
         let src_map = tid_map[tid]
         let reg = arg1_reg_by_id.get(tid)
         let equivs = reg?.spatial_equivalents || []
+        let env = (reg?.is_historical && Array.isArray(reg?.effective_envelope)) ? reg.effective_envelope : null
+        let inEnv = function (arg0_y) {
+          return !env || (arg0_y >= env[0] && arg0_y <= env[1])
+        }
 
-        //Tag raw points cleanly with own tid when not spliced
         let own_pts = new Map()
-        let gc_arr = src_map.global_collaboratory || []
-        let brm_arr = src_map.br_mitchell || []
-        let wid_arr = src_map.wid || []
+        let gc_arr = (src_map.global_collaboratory || []).filter((arg0_p) => inEnv(arg0_p[0]))
+        let brm_arr = (src_map.br_mitchell || []).filter((arg0_p) => inEnv(arg0_p[0]))
+        let wid_arr = (src_map.wid || []).filter((arg0_p) => inEnv(arg0_p[0]))
 
-        if (is_harm && equivs.length > 0) {
-          //Gather peer series from spatially equivalent masks across corpora
+        if (is_harm && (equivs.length > 0 || (reg?.corpus === 'brm' && is_extensive && (reg?.constituent_wid_ids?.length || 0) > 0))) {
           let peer_wid = wid_arr.map((arg0_p) => [...arg0_p, tid])
           let peer_brm = brm_arr.map((arg0_p) => [...arg0_p, tid])
           let peer_gc = gc_arr.map((arg0_p) => [...arg0_p, tid])
@@ -294,13 +329,40 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
             if (!eq_slot)
               continue
             if (peer_wid.length === 0 && eq_slot.wid)
-              peer_wid = eq_slot.wid.map((arg0_p) => [...arg0_p, eq.id])
+              peer_wid = eq_slot.wid.filter((arg0_p) => inEnv(arg0_p[0])).map((arg0_p) => [...arg0_p, eq.id])
             if (peer_brm.length === 0 && eq_slot.br_mitchell)
-              peer_brm = eq_slot.br_mitchell.map((arg0_p) => [...arg0_p, eq.id])
+              peer_brm = eq_slot.br_mitchell.filter((arg0_p) => inEnv(arg0_p[0])).map((arg0_p) => [...arg0_p, eq.id])
             if (peer_gc.length === 0 && eq_slot.global_collaboratory)
-              peer_gc = eq_slot.global_collaboratory.map((arg0_p) => [...arg0_p, eq.id])
+              peer_gc = eq_slot.global_collaboratory.filter((arg0_p) => inEnv(arg0_p[0])).map((arg0_p) => [...arg0_p, eq.id])
           }
 
+          //Constituent WID aggregation for composite historical BR Mitchell polities (e.g. German East Africa, British India)
+          if (peer_wid.length === 0 && reg?.corpus === 'brm' && is_extensive && Array.isArray(reg?.constituent_wid_ids) && reg.constituent_wid_ids.length > 0) {
+            let sum_by_year = new Map()
+            let raw_sum_by_year = new Map()
+            let unit_by_year = new Map()
+            for (let c = 0; c < reg.constituent_wid_ids.length; c++) {
+              let c_id = reg.constituent_wid_ids[c]
+              let c_wid = tid_map[c_id]?.wid
+              if (!c_wid)
+                continue
+              for (let m = 0; m < c_wid.length; m++) {
+                let pt = c_wid[m]
+                if (!inEnv(pt[0]) || !Number.isFinite(pt[1]))
+                  continue
+                sum_by_year.set(pt[0], (sum_by_year.get(pt[0]) || 0) + pt[1])
+                raw_sum_by_year.set(pt[0], (raw_sum_by_year.get(pt[0]) || 0) + (Number.isFinite(pt[2]) ? pt[2] : pt[1]))
+                if (!unit_by_year.has(pt[0]) && pt[3])
+                  unit_by_year.set(pt[0], pt[3])
+              }
+            }
+            sum_by_year.forEach((arg0_v, arg1_y) => {
+              peer_wid.push([arg1_y, arg0_v, raw_sum_by_year.get(arg1_y), unit_by_year.get(arg1_y) || 'harmonised', tid])
+            })
+            peer_wid.sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+          }
+
+          let emit_mask = reg?.corpus === 'brm' ? tid : null
           if (peer_wid.length > 0 && peer_brm.length > 0) {
             let wid_by_y = new Map(peer_wid.map((arg0_p) => [arg0_p[0], arg0_p[1]]))
             let ratios = []
@@ -313,33 +375,33 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
             let splice = ratios.length > 0 ? ratios[Math.floor(ratios.length / 2)] : 1
             for (let m = 0; m < peer_brm.length; m++) {
               let p = peer_brm[m]
-              own_pts.set(p[0], [p[0], p[1] * splice, 'br_mitchell', p[2], p[3], p[4]])
+              own_pts.set(p[0], [p[0], p[1] * splice, 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
             for (let m = 0; m < peer_wid.length; m++) {
               let p = peer_wid[m]
-              own_pts.set(p[0], [p[0], p[1], 'wid', p[2], p[3], p[4]])
+              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
           } else {
             for (let m = 0; m < peer_gc.length; m++) {
               let p = peer_gc[m]
-              own_pts.set(p[0], [p[0], p[1], 'global_collaboratory', p[2], p[3], p[4]])
+              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
             for (let m = 0; m < peer_brm.length; m++) {
               let p = peer_brm[m]
-              own_pts.set(p[0], [p[0], p[1], 'br_mitchell', p[2], p[3], p[4]])
+              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
             for (let m = 0; m < peer_wid.length; m++) {
               let p = peer_wid[m]
-              own_pts.set(p[0], [p[0], p[1], 'wid', p[2], p[3], p[4]])
+              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
           }
         } else {
           for (let m = 0; m < gc_arr.length; m++)
-            own_pts.set(gc_arr[m][0], [gc_arr[m][0], gc_arr[m][1], 'global_collaboratory', gc_arr[m][2], gc_arr[m][3], tid])
+            own_pts.set(gc_arr[m][0], [gc_arr[m][0], gc_arr[m][1], 'harmonised', gc_arr[m][2], gc_arr[m][3], tid])
           for (let m = 0; m < brm_arr.length; m++)
-            own_pts.set(brm_arr[m][0], [brm_arr[m][0], brm_arr[m][1], 'br_mitchell', brm_arr[m][2], brm_arr[m][3], tid])
+            own_pts.set(brm_arr[m][0], [brm_arr[m][0], brm_arr[m][1], 'harmonised', brm_arr[m][2], brm_arr[m][3], tid])
           for (let m = 0; m < wid_arr.length; m++)
-            own_pts.set(wid_arr[m][0], [wid_arr[m][0], wid_arr[m][1], 'wid', wid_arr[m][2], wid_arr[m][3], tid])
+            own_pts.set(wid_arr[m][0], [wid_arr[m][0], wid_arr[m][1], 'harmonised', wid_arr[m][2], wid_arr[m][3], tid])
         }
 
         if (own_pts.size > 0 && is_harm)
@@ -686,33 +748,59 @@ function runStageE () {
   for (let i = 0; i < ledger_ids.length; i++) {
     let tid = ledger_ids[i]
     let buckets_obj = territory_ledgers[tid]
+    let meta_base = territory_meta[tid] || { corpus: '', id: tid, name: tid }
+    let own_src_key = meta_base.corpus === 'brm'
+      ? 'br_mitchell'
+      : (meta_base.corpus === 'gc' ? 'global_collaboratory' : 'wid')
     let min_yr = 9999
     let max_yr = -9999
+    let own_min_yr = 9999
+    let own_max_yr = -9999
+    let brm_min_yr = 9999
+    let brm_max_yr = -9999
     let b_keys = Object.keys(buckets_obj)
     for (let b = 0; b < b_keys.length; b++) {
       let inds = Object.values(buckets_obj[b_keys[b]])
       for (let k = 0; k < inds.length; k++) {
-        let srcs = Object.values(inds[k])
-        for (let s = 0; s < srcs.length; s++) {
-          let pts = srcs[s]
+        let src_entries = Object.entries(inds[k])
+        for (let s = 0; s < src_entries.length; s++) {
+          let [sn, pts] = src_entries[s]
           for (let p = 0; p < pts.length; p++) {
-            if (pts[p][0] < min_yr) min_yr = pts[p][0]
-            if (pts[p][0] > max_yr) max_yr = pts[p][0]
+            let y = pts[p][0]
+            if (y < min_yr) min_yr = y
+            if (y > max_yr) max_yr = y
+            if (sn === own_src_key) {
+              if (y < own_min_yr) own_min_yr = y
+              if (y > own_max_yr) own_max_yr = y
+            }
+            if (sn === 'br_mitchell') {
+              if (y < brm_min_yr) brm_min_yr = y
+              if (y > brm_max_yr) brm_max_yr = y
+            }
           }
         }
       }
     }
-    let domain = min_yr <= max_yr ? [min_yr, max_yr] : [1800, 2025]
+    let own_domain = own_min_yr <= own_max_yr ? [own_min_yr, own_max_yr] : null
+    let domain = own_domain || (min_yr <= max_yr ? [min_yr, max_yr] : [1800, 2025])
+    let has_brm_data = brm_min_yr <= brm_max_yr
+    let brm_span = has_brm_data ? [brm_min_yr, brm_max_yr] : null
     coverage_by_tid[tid] = {
+      brm_year_span: brm_span,
       bucket_count: b_keys.length,
       data_year_domain: domain,
+      has_brm_data: has_brm_data,
       has_data: true,
+      own_year_domain: own_domain,
     }
     let meta_out = {
-      ...(territory_meta[tid] || { id: tid, name: tid }),
+      ...meta_base,
+      brm_year_span: brm_span,
       bucket_count: b_keys.length,
       data_year_domain: domain,
+      has_brm_data: has_brm_data,
       has_data: true,
+      own_year_domain: own_domain,
     }
     fs.writeFileSync(
       path.join(territory_dir, `${tid}.json`),
@@ -726,9 +814,12 @@ function runStageE () {
   for (let i = 0; i < registry.territories.length; i++) {
     let tr = registry.territories[i]
     let cov = coverage_by_tid[tr.id]
+    tr.brm_year_span = cov ? cov.brm_year_span : null
     tr.bucket_count = cov ? cov.bucket_count : 0
     tr.data_year_domain = cov ? cov.data_year_domain : null
+    tr.has_brm_data = cov ? cov.has_brm_data : false
     tr.has_data = Boolean(cov)
+    tr.own_year_domain = cov ? cov.own_year_domain : null
   }
   fs.writeFileSync(path.join(cfg.geom_dir, 'territory_registry.json'), JSON.stringify(registry, null, 2))
 

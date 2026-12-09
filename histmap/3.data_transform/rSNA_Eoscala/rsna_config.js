@@ -20,6 +20,11 @@ function loadRsnaConfigs () {
   let readJson5 = function (arg0_name) {
     return JSON5.parse(fs.readFileSync(path.join(config_dir, arg0_name), 'utf8'))
   }
+  let readOptionalJson5 = function (arg0_path) {
+    if (!arg0_path || !fs.existsSync(arg0_path))
+      return {}
+    return JSON5.parse(fs.readFileSync(arg0_path, 'utf8'))
+  }
 
   let sources = readJson5('rsna_sources.json5')
   let resolveRel = function (arg0_p) {
@@ -28,6 +33,9 @@ function loadRsnaConfigs () {
     return path.resolve(base_dir, arg0_p)
   }
 
+  let admin_modern_root = resolveRel(sources.admin_modern_root)
+  let br_mitchell_root = resolveRel(sources.br_mitchell_root)
+  let gc_root = resolveRel(sources.gc_root)
   let output_root = resolveRel(sources.output_root)
   let staging_dir = path.join(output_root, 'staging')
   let geom_dir = path.join(output_root, 'geometries')
@@ -43,13 +51,15 @@ function loadRsnaConfigs () {
   }
 
   cached_configs = {
-    admin_modern_root: resolveRel(sources.admin_modern_root),
+    admin_modern_root: admin_modern_root,
     base_dir: base_dir,
-    br_mitchell_root: resolveRel(sources.br_mitchell_root),
+    br_mitchell_root: br_mitchell_root,
+    brm_country_rules: readOptionalJson5(path.resolve(br_mitchell_root, '..', 'common', 'areal_masks', 'country_rules.json5')),
     brm_schema: readJson5('br_mitchell_schema.json5'),
     brm_volume_map: readJson5('br_mitchell_volume_map.json5'),
+    gc_country_rules: readOptionalJson5(path.resolve(gc_root, '..', 'common', 'areal_masks', 'country_rules.json5')),
     gc_crosswalk: readJson5('global_collaboratory_crosswalk.json5'),
-    gc_root: resolveRel(sources.gc_root),
+    gc_root: gc_root,
     geom_dir: geom_dir,
     indicator_labels: readJson5('indicator_labels.json5'),
     iou_join_threshold: sources.iou_join_threshold || 0.95,
@@ -61,6 +71,7 @@ function loadRsnaConfigs () {
     slices_dir: slices_dir,
     staging_dir: staging_dir,
     tables_dir: tables_dir,
+    temporal_envelopes: readJson5('temporal_envelopes.json5'),
     unit_rules: readJson5('unit_and_currency_normalisation.json5'),
     wid_crosswalk: readJson5('wid_to_mitchell_crosswalk.json5'),
     wid_root: resolveRel(sources.wid_root),

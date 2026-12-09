@@ -393,10 +393,41 @@ function parseSemanticBrmIndicator (arg0_sem_table, arg1_ind_raw) {
 function runStageA () {
   let cfg = loadRsnaConfigs()
   let masks_path = path.join(cfg.br_mitchell_root, 'areal_masks', 'table_masks.json')
+  let country_masks_path = path.join(cfg.br_mitchell_root, 'areal_masks', 'country_masks.json')
+  let subadmin_masks_path = path.join(cfg.br_mitchell_root, 'areal_masks', 'subadmin_masks.json')
   let table_masks = fs.existsSync(masks_path) ? JSON.parse(fs.readFileSync(masks_path, 'utf8')) : {}
+  let country_mask_set = new Set(Object.keys(fs.existsSync(country_masks_path) ? JSON.parse(fs.readFileSync(country_masks_path, 'utf8')) : {}))
+  let subadmin_mask_set = new Set(Object.keys(fs.existsSync(subadmin_masks_path) ? JSON.parse(fs.readFileSync(subadmin_masks_path, 'utf8')) : {}))
+  let brm_rules = cfg.brm_country_rules?.countries || {}
+  let brm_env_overrides = cfg.temporal_envelopes?.brm_envelope_overrides || {}
   let vols = ['africa_asia_oceania', 'americas', 'europe']
   let vol_map = cfg.brm_volume_map?.volume_tables || {}
   let sem_tables = cfg.brm_volume_map?.tables || {}
+
+  let resolveEraTarget = function (arg0_target, arg1_year) {
+    let tgt = arg0_target
+    if (!tgt.startsWith('country:'))
+      return tgt
+    let slug = tgt.slice('country:'.length)
+    let rule = brm_rules[slug]
+    if (!rule || !Array.isArray(rule.temporal_eras) || rule.temporal_eras.length === 0)
+      return tgt
+    for (let e_idx = 0; e_idx < rule.temporal_eras.length; e_idx++) {
+      let era = rule.temporal_eras[e_idx]
+      let eid = era.entity_id
+      let ov = brm_env_overrides[eid]
+      let sy = ov ? ov[0] : era.start_year
+      let ey = ov ? ov[1] : era.end_year
+      if (arg1_year >= sy && arg1_year <= ey) {
+        if (country_mask_set.has(eid))
+          return `country:${eid}`
+        if (subadmin_mask_set.has(eid))
+          return `subadmin:${eid}`
+        return `country:${eid}`
+      }
+    }
+    return tgt
+  }
 
   let ocr_flags = []
   let records_by_territory = {}
@@ -459,7 +490,10 @@ function runStageA () {
 
           //Per-series mask override (essential for A3 provinces/districts & mixed city entries)
           let series_mask_key = `${vol}/${table_id}:${place_key}.${sk}`
+          let has_explicit_series_mask = Boolean(table_masks[series_mask_key])
           let series_target = table_masks[series_mask_key] || base_target
+          if (!has_explicit_series_mask)
+            series_target = resolveEraTarget(series_target, parsed.year)
 
           let ind_id = parseSemanticBrmIndicator(sem_id, parsed.indicator_raw)
           if (!ind_id) {

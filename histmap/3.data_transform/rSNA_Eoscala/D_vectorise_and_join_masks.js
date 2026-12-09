@@ -704,21 +704,42 @@ function runStageD () {
     gc: 'Global Collaboratory Areal Mask',
     wid: 'WID Areal Mask',
   }
+  let brm_rules = cfg.brm_country_rules?.countries || {}
+  let gc_rules = cfg.gc_country_rules?.countries || {}
+  let temp_cfg = cfg.temporal_envelopes || {}
+  let brm_env_overrides = temp_cfg.brm_envelope_overrides || {}
+  let brm_prio_overrides = temp_cfg.brm_priority_overrides || {}
+  let wid_display_names = temp_cfg.wid_display_names || {}
+  let wid_envelopes = temp_cfg.wid_envelopes || {}
+  let explicit_equiv_set = new Set()
+  let exp_pairs = temp_cfg.explicit_equivalents || []
+  for (let i = 0; i < exp_pairs.length; i++) {
+    let pair = exp_pairs[i]
+    if (Array.isArray(pair) && pair.length >= 2) {
+      explicit_equiv_set.add(`${pair[0]}|${pair[1]}`)
+      explicit_equiv_set.add(`${pair[1]}|${pair[0]}`)
+    }
+  }
 
   wid_masks.forEach((arg0_mask, arg1_key) => {
     let meta = wid_meta.get(arg1_key)
     let id = `wid_${meta.iso2.toLowerCase()}`
+    let display_name = wid_display_names[meta.iso2] || cleanTerritoryDisplayName(meta.name)
     let rec = {
       bbox: arg0_mask.bbox,
+      constituent_wid_ids: [],
       corpus: 'wid',
+      effective_envelope: wid_envelopes[id] || null,
+      envelope_priority: meta.is_historical ? 120 : 100,
       granularity: 'country',
       id: id,
       is_historical: Boolean(meta.is_historical),
+      is_polity_envelope: true,
       iso2: meta.iso2,
       join_key: normaliseCountryJoinKey(meta.name),
       mask: arg0_mask,
       mask_source_label: corpus_label.wid,
-      name: cleanTerritoryDisplayName(meta.name),
+      name: display_name,
       overlaps: [],
       pixel_count: arg0_mask.pixels.length,
       source_key: meta.iso2,
@@ -729,23 +750,48 @@ function runStageD () {
   })
 
   let registerCorpusMasks = function (arg0_masks, arg1_corpus) {
+    let rules_map = arg1_corpus === 'brm' ? brm_rules : gc_rules
     arg0_masks.forEach((arg0_mask, arg1_full_key) => {
       let raw_target = arg1_full_key.slice(arg1_corpus.length + 1)
       let [gran, slug] = raw_target.split(':')
       let clean_gran = gran === 'subadmin' ? 'subadmin' : 'country'
-      let is_hist_slug = isDistinctHistoricalSlug(slug) || clean_gran === 'subadmin'
-      let id = `${arg1_corpus}_${clean_gran}_${normaliseSlug(slug)}`
+      let norm_slug = normaliseSlug(slug)
+      let rule = rules_map[slug] || rules_map[norm_slug] || null
+      let has_brm_override = arg1_corpus === 'brm' && Boolean(brm_env_overrides[norm_slug])
+      let is_standalone_polity = Boolean(!slug.includes('.') && (rule || has_brm_override))
+      let is_hist_slug = Boolean(
+        rule?.era_type === 'historical' ||
+        isDistinctHistoricalSlug(slug) ||
+        (clean_gran === 'subadmin' && !is_standalone_polity)
+      )
+      let is_polity_env = Boolean(clean_gran === 'country' || is_standalone_polity)
+      let eff_env = null
+      if (arg1_corpus === 'brm' && Array.isArray(brm_env_overrides[norm_slug])) {
+        eff_env = brm_env_overrides[norm_slug]
+      } else if (Array.isArray(rule?.valid_years) && rule.valid_years.length === 2) {
+        eff_env = [Number(rule.valid_years[0]), Number(rule.valid_years[1])]
+      }
+      let env_prio = (arg1_corpus === 'brm' && typeof brm_prio_overrides[norm_slug] === 'number')
+        ? brm_prio_overrides[norm_slug]
+        : (is_hist_slug ? 110 : 100)
+      let raw_rule_name = rule?.name && !slug.includes('.') ? String(rule.name).replace(/\u2014/g, '-').trim() : ''
+      let display_name = raw_rule_name || cleanTerritoryDisplayName(slug)
+      let id = `${arg1_corpus}_${clean_gran}_${norm_slug}`
       let rec = {
         bbox: arg0_mask.bbox,
+        constituent_wid_ids: [],
         corpus: arg1_corpus,
+        effective_envelope: eff_env,
+        envelope_priority: env_prio,
         granularity: clean_gran,
         id: id,
         is_historical: is_hist_slug,
+        is_polity_envelope: is_polity_env,
         iso2: null,
         join_key: normaliseCountryJoinKey(slug),
         mask: arg0_mask,
         mask_source_label: corpus_label[arg1_corpus],
-        name: cleanTerritoryDisplayName(slug),
+        name: display_name,
         overlaps: [],
         pixel_count: arg0_mask.pixels.length,
         source_key: raw_target,
@@ -753,7 +799,7 @@ function runStageD () {
       }
       canonical.push(rec)
       by_source_key[arg1_corpus][raw_target] = id
-      by_source_key[arg1_corpus][`${clean_gran}:${normaliseSlug(slug)}`] = id
+      by_source_key[arg1_corpus][`${clean_gran}:${norm_slug}`] = id
     })
   }
 
@@ -762,6 +808,7 @@ function runStageD () {
 
   //Compute bidirectional directional overlaps across all polygon masks & cross-corpus equivalents
   let equiv_count = 0
+  let constituent_accum = new Map()
   for (let i = 0; i < canonical.length; i++) {
     let ra = canonical[i]
     for (let j = i + 1; j < canonical.length; j++) {
@@ -783,11 +830,25 @@ function runStageD () {
           iou: Number(m.iou.toFixed(4)),
         })
       }
+      if (ra.corpus === 'brm' && ra.is_historical && ra.is_polity_envelope && rb.corpus === 'wid' && !rb.is_historical && m.cover_b >= 0.70) {
+        let list = constituent_accum.get(ra.id) || []
+        list.push({ cover_parent: m.cover_a, id: rb.id })
+        constituent_accum.set(ra.id, list)
+      } else if (rb.corpus === 'brm' && rb.is_historical && rb.is_polity_envelope && ra.corpus === 'wid' && !ra.is_historical && m.cover_a >= 0.70) {
+        let list = constituent_accum.get(rb.id) || []
+        list.push({ cover_parent: m.cover_b, id: ra.id })
+        constituent_accum.set(rb.id, list)
+      }
+      let is_explicit_eq = explicit_equiv_set.has(`${ra.id}|${rb.id}`)
+      let is_compatible_eq = ra.is_historical === rb.is_historical && (
+        m.iou >= 0.80 ||
+        (m.iou >= 0.65 && ra.join_key === rb.join_key && !ra.is_historical)
+      )
       if (
         ra.corpus !== rb.corpus &&
-        ra.granularity === 'country' &&
-        rb.granularity === 'country' &&
-        (m.iou >= 0.80 || (m.iou >= 0.65 && ra.join_key === rb.join_key && !ra.is_historical && !rb.is_historical))
+        ra.is_polity_envelope &&
+        rb.is_polity_envelope &&
+        (is_explicit_eq || is_compatible_eq)
       ) {
         ra.spatial_equivalents.push({ corpus: rb.corpus, id: rb.id, iou: Number(m.iou.toFixed(4)) })
         rb.spatial_equivalents.push({ corpus: ra.corpus, id: ra.id, iou: Number(m.iou.toFixed(4)) })
@@ -796,10 +857,16 @@ function runStageD () {
     }
   }
   for (let i = 0; i < canonical.length; i++) {
-    canonical[i].overlaps.sort((arg0_a, arg1_b) =>
+    let rec = canonical[i]
+    rec.overlaps.sort((arg0_a, arg1_b) =>
       Math.max(arg1_b.cover_self, arg1_b.cover_other) - Math.max(arg0_a.cover_self, arg0_a.cover_other)
     )
-    canonical[i].spatial_equivalents.sort((arg0_a, arg1_b) => arg1_b.iou - arg0_a.iou)
+    rec.spatial_equivalents.sort((arg0_a, arg1_b) => arg1_b.iou - arg0_a.iou)
+    let c_list = constituent_accum.get(rec.id)
+    if (c_list && c_list.length > 0) {
+      c_list.sort((arg0_a, arg1_b) => arg1_b.cover_parent - arg0_a.cover_parent)
+      rec.constituent_wid_ids = c_list.map((arg0_c) => arg0_c.id)
+    }
   }
 
   //5. Vectorise every corpus mask directly from its own raster PNG using Chaikin smoothing + RDP
@@ -818,9 +885,12 @@ function runStageD () {
     let props = {
       centroid: centroid,
       corpus: rec.corpus,
+      effective_envelope: rec.effective_envelope,
+      envelope_priority: rec.envelope_priority,
       granularity: rec.granularity,
       id: rec.id,
       is_historical: rec.is_historical,
+      is_polity_envelope: rec.is_polity_envelope,
       is_rsna: true,
       iso2: rec.iso2,
       mask_source_label: rec.mask_source_label,
@@ -841,10 +911,14 @@ function runStageD () {
         Number((90 - (rec.bbox[1] / GRID_H) * 180).toFixed(3)),
       ],
       centroid: centroid,
+      constituent_wid_ids: rec.constituent_wid_ids,
       corpus: rec.corpus,
+      effective_envelope: rec.effective_envelope,
+      envelope_priority: rec.envelope_priority,
       granularity: rec.granularity,
       id: rec.id,
       is_historical: rec.is_historical,
+      is_polity_envelope: rec.is_polity_envelope,
       iso2: rec.iso2,
       mask_source_label: rec.mask_source_label,
       name: rec.name,
