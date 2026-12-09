@@ -299,6 +299,7 @@ global.l4p = "./livemap/4.view/politics/";
 			"!histmap/2.data_cleaning/population_Stadester/config/build_municipal_boundary_index.js",
 			"!histmap/2.data_cleaning/subadmin_Atlas",
 			"!histmap/3.data_transform/age_sex_counterfactuals/archives",
+			"!histmap/3.data_transform/rSNA_Eoscala",
 			"!histmap/**/scripts",
 			"!histmap/**/_rasters",
 			"!histmap/**/stadester_*_rasters",

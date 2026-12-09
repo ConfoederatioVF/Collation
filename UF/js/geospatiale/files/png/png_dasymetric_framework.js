@@ -99,6 +99,30 @@
 		let national_fractions = options.national_fractions || {};
 		let total_pixels = anchor_raster.width*height;
 		let width = anchor_raster.width;
+
+		//Precompute global fallback cohort fractions for unmapped/SJM/coastal anchor pixels
+		let fallback_fractions = {};
+		let nat_keys = Object.keys(national_fractions);
+		let fb_sum = 0;
+		for (let c = 0; c < cohort_keys.length; c++) {
+			let ck = cohort_keys[c];
+			let acc = 0;
+			let cnt = 0;
+			for (let nk = 0; nk < nat_keys.length; nk++) {
+				let v = national_fractions[nat_keys[nk]]?.[ck];
+				if (Number.isFinite(v) && v >= 0) {
+					acc += v;
+					cnt++;
+				}
+			}
+			let val = (cnt > 0) ? (acc / cnt) : (1 / Math.max(1, cohort_keys.length));
+			fallback_fractions[ck] = val;
+			fb_sum += val;
+		}
+		if (fb_sum > 0) {
+			for (let c = 0; c < cohort_keys.length; c++)
+				fallback_fractions[cohort_keys[c]] /= fb_sum;
+		}
 		
 		//1. Aggregate total backcalculated surface across pixel space
 		let total_backcalculated = new Float32Array(total_pixels);
@@ -172,8 +196,9 @@
 						if (injected) continue;
 					}
 				}
-				
-				output_buffer[idx] = 0;
+
+				let fb_frac = fallback_fractions[cohort_key];
+				output_buffer[idx] = (Number.isFinite(fb_frac) && fb_frac > 0) ? (anchor_pop*fb_frac) : 0;
 			}
 			
 			await GeoPNG.saveNumberRasterImageAsync({

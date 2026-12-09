@@ -655,6 +655,7 @@ global.age_sex = class {
 		//Declare local instance variables
 		let cohorts = this.getCohorts();
 		let copy_tasks = [];
+		let empirical_composite_tasks = [];
 		let hmd_composite_tasks = [];
 		let hmd_folder = (options.hmd_folder) ? options.hmd_folder :
 			((typeof age_sex_HMD !== "undefined") ? age_sex_HMD.output_clamped_to_stadester :
@@ -698,6 +699,60 @@ global.age_sex = class {
 						year: year
 					});
 				}
+			} else if (year >= 1950) {
+				let need_composite = overwrite;
+				if (!need_composite) {
+					for (let c = 0; c < cohorts.length; c++) {
+						let out_path = `${this.output_rasters}${cohorts[c]}_${year}.png`;
+						if (!fs.existsSync(out_path)) {
+							need_composite = true;
+							break;
+						}
+					}
+				}
+
+				if (need_composite) {
+					let popc_info = (this.covariates_obj && this.covariates_obj["popc_"]) ? this.covariates_obj["popc_"](year) : null;
+					let popc_path = (popc_info) ? popc_info[0] : (typeof population_Velkscala !== "undefined" ? path.join(population_Velkscala.input_popc_folder, `population_${year}.png`) : (typeof population_Stadester !== "undefined" ? path.join(population_Stadester.input_popc_folder, `stadester_population_${year}.png`) : null));
+					let primary_paths = {};
+
+					for (let c = 0; c < cohorts.length; c++) {
+						let cohort = cohorts[c];
+						let src_path = null;
+
+						if (year < 2015) {
+							if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
+								let unwpp_path = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
+								if (fs.existsSync(unwpp_path)) src_path = unwpp_path;
+							}
+						} else {
+							let wp_resolved = (typeof age_sex_WorldPop !== "undefined" && typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") ?
+								age_sex_WorldPop.resolveWorldPopRasterPath(cohort, year) : null;
+							if (wp_resolved && !wp_resolved.is_fallback) {
+								src_path = wp_resolved.path;
+							} else if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
+								let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
+								if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
+							}
+						}
+
+						if (!src_path) {
+							let clamped_path = `${this.intermediate_clamped_rasters}global_${cohort}_${year}.png`;
+							if (fs.existsSync(clamped_path)) src_path = clamped_path;
+						}
+						if (src_path) primary_paths[cohort] = src_path;
+					}
+
+					empirical_composite_tasks.push({
+						clamped_folder: this.intermediate_clamped_rasters,
+						cohorts: cohorts,
+						output_folder: this.output_rasters,
+						popc_path: popc_path,
+						primary_paths: primary_paths,
+						task_type: "composite_cohorts_empirical",
+						year: year
+					});
+				}
 			} else {
 				for (let c = 0; c < cohorts.length; c++) {
 					let cohort = cohorts[c];
@@ -706,33 +761,8 @@ global.age_sex = class {
 					if (!overwrite && fs.existsSync(out_path)) continue;
 					
 					let src_path = null;
-					
-					//1. UNWPP actuals take precedence for 1950-2014
-					if (year >= 1950 && year < 2015) {
-						if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
-							let unwpp_path = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
-							if (fs.existsSync(unwpp_path)) src_path = unwpp_path;
-						}
-					}
-					
-					//2. WorldPop actuals take precedence for 2015+ only when exact non-fallback raster exists for the year
-					if (year >= 2015) {
-						let wp_resolved = (typeof age_sex_WorldPop !== "undefined" && typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") ?
-							age_sex_WorldPop.resolveWorldPopRasterPath(cohort, year) : null;
-						if (wp_resolved && !wp_resolved.is_fallback) {
-							src_path = wp_resolved.path;
-						} else if (typeof age_sex_UNWPP !== "undefined" && fs.existsSync(age_sex_UNWPP.output_clamped_to_stadester)) {
-							//Fallback to UNWPP clamped raster when present for the exact year (avoids copying 2025 WorldPop unscaled into 2026)
-							let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
-							if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
-						}
-					}
-					
-					//3. Default to the clamped multinomial logit rasters for all other years (pre-1950 without HMD, post-2025, or missing actuals)
-					if (!src_path) {
-						let clamped_path = `${this.intermediate_clamped_rasters}global_${cohort}_${year}.png`;
-						if (fs.existsSync(clamped_path)) src_path = clamped_path;
-					}
+					let clamped_path = `${this.intermediate_clamped_rasters}global_${cohort}_${year}.png`;
+					if (fs.existsSync(clamped_path)) src_path = clamped_path;
 					
 					if (src_path) {
 						copy_tasks.push({
@@ -749,6 +779,15 @@ global.age_sex = class {
 				concurrency: concurrency,
 				items: hmd_composite_tasks,
 				name: "age_sex F_compositeTimeseries (HMD composite)",
+				task_generator: (task_item) => task_item
+			});
+		}
+
+		if (empirical_composite_tasks.length > 0) {
+			await GeoPNG.processTimeseriesParallel({
+				concurrency: concurrency,
+				items: empirical_composite_tasks,
+				name: "age_sex F_compositeTimeseries (Empirical 1950+ composite & conserve)",
 				task_generator: (task_item) => task_item
 			});
 		}

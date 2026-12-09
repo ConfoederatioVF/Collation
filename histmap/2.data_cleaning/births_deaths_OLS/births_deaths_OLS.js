@@ -877,13 +877,15 @@ global.births_deaths_OLS = class {
 				
 				// 2.5. FLUX RECONCILIATION AGAINST MIGRATION RESIDUAL
 				let delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${year}.png`;
+				if (!fs.existsSync(delta_path) && years.length > 1 && year === years[0])
+					delta_path = `${population_Velkscala_transform.delta_total_population_folder}delta_total_population_${years[1]}.png`;
 				let m_female_path = `${this.output_female_migration_folder}female_net_migration_${year}.png`;
 				let m_male_path = `${this.output_male_migration_folder}male_net_migration_${year}.png`;
 				let migration_path = `${this.output_net_migration_folder}net_migration_${year}.png`;
 				
 				let m_raster = null, mf_raster = null, mm_raster = null;
 				
-				if (fs.existsSync(migration_path) && fs.existsSync(m_female_path) && fs.existsSync(m_male_path) && fs.existsSync(delta_path) && raw_data.births && raw_data.male_deaths && raw_data.female_deaths) {
+				if (!has_unwpp && fs.existsSync(migration_path) && fs.existsSync(m_female_path) && fs.existsSync(m_male_path) && fs.existsSync(delta_path) && raw_data.births && raw_data.male_deaths && raw_data.female_deaths) {
 					let d_raster = GeoPNG.loadNumberRasterImage(delta_path, { format: "float32" });
 					m_raster = GeoPNG.loadNumberRasterImage(migration_path, { format: "float32" });
 					mf_raster = GeoPNG.loadNumberRasterImage(m_female_path, { format: "float32" });
