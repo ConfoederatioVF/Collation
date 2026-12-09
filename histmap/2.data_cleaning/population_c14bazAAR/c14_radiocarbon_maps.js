@@ -689,12 +689,24 @@
       path.join(base_dir, "histmap/2.data_cleaning/population_c14bazAAR/config/intcal20.json");
     let max_year = (options.max_year !== undefined) ? options.max_year : 1500;
     let min_year = (options.min_year !== undefined) ? options.min_year : 1;
+    let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
     let png_lib = global.pngjs || require("pngjs");
     let polygons_array = [];
     let regional_counts = { european_russia: 0, northern_caucasus: 0, siberia_and_far_east: 0 };
     let total_russia_all_epochs = 0;
 
+    conical_out_path = path.join(images_dir, "c14_russia_1ad_1500ad_conical.png");
+    equirect_out_path = path.join(images_dir, "c14_russia_1ad_1500ad_equirectangular.png");
+
     //Guard clauses
+    if (!overwrite && GeoPNG.isValidOutputRaster(conical_out_path) && GeoPNG.isValidOutputRaster(equirect_out_path)) {
+      console.log("- [population_c14bazAAR_maps.generateRussiaRadiocarbonMaps] Existing map outputs valid; skipping.");
+      return {
+        conical_path: conical_out_path,
+        equirectangular_path: equirect_out_path,
+        skipped: true
+      };
+    }
     if (!fs.existsSync(c14_csv_path) || !fs.existsSync(intcal_path) || !fs.existsSync(cshapes_path)) {
       console.error("- [population_c14bazAAR_maps.generateRussiaRadiocarbonMaps] Missing required input files.");
       return null;

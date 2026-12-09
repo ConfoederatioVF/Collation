@@ -78,7 +78,7 @@ global.age_sex_WorldPop = class {
 
 		//Declare local instance variables
 		let needs_unwpp_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2023 }, options).length > 0 : true;
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2026 }, options).length > 0 : true;
 		let needs_2025_fallback = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 2026 }, options).length > 0 : true;
 		let anchors = [];

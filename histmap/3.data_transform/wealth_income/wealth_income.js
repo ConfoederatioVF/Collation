@@ -337,8 +337,9 @@ global.wealth_income = class {
 			// Establish the brushed gravity-target for 1800 (or upper domain edge) only when transition years exist
 			let brushed_target_path = `${local_src_dir}clamped_${current_variable}_${interp_domain[1]}_brushed.png`;
 			let clamped_target_path = `${local_src_dir}clamped_${current_variable}_${interp_domain[1]}.png`;
+			let overwrite_brushed = (options.overwrite !== undefined) ? options.overwrite : true;
 
-			if (needs_brushed_target && fs.existsSync(clamped_target_path) && (options.overwrite || !fs.existsSync(brushed_target_path))) {
+			if (needs_brushed_target && fs.existsSync(clamped_target_path) && (overwrite_brushed || !GeoPNG.isValidOutputRaster(brushed_target_path))) {
 				console.log(`Synthesizing Population-Masked Brush for WID Target (${interp_domain[1]}) for ${current_variable}...`);
 				try {
 					let popc_info = wealth_income_OLS.covariates_obj["popc_"](interp_domain[1]);

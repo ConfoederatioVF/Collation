@@ -112,7 +112,7 @@ global.age_sex = class {
 	}
 	
 	/**
-	 * Standardises HMD, UNWPP, and WorldPop datasets into a unified target pool (1750-2025).
+	 * Standardises HMD, UNWPP, and WorldPop datasets into a unified target pool (1750-2026).
 	 */
 	static async A_standardiseTargets (arg0_options) {
 		let options = (arg0_options) ? arg0_options : {};
@@ -123,10 +123,10 @@ global.age_sex = class {
 		let cohorts = this.getCohorts();
 		let copy_tasks = [];
 		let train_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2025 }, options) :
-			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2025);
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2026 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2026);
 		if (train_years.length === 0) {
-			console.log("[age_sex] Step A: No overlapping training years in [1751, 2025]; skipping.");
+			console.log("[age_sex] Step A: No overlapping training years in [1751, 2026]; skipping.");
 			return;
 		}
 		
@@ -144,12 +144,12 @@ global.age_sex = class {
 					src_path = `${age_sex_HMD.output_clamped_to_stadester}global_${cohort}_${year}.png`;
 				} else if (year >= 1950 && year < 2015) {
 					src_path = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
-				} else if (year >= 2015 && year <= 2025) {
+				} else if (year >= 2015 && year <= 2026) {
 					let wp_resolved = (typeof age_sex_WorldPop !== "undefined" && typeof age_sex_WorldPop.resolveWorldPopRasterPath === "function") ?
 						age_sex_WorldPop.resolveWorldPopRasterPath(cohort, year, { allow_past_fallback: false }) : null;
 					if (wp_resolved) {
 						src_path = wp_resolved.path;
-					} else if (year <= 2023) {
+					} else if (year <= 2026) {
 						let unwpp_fallback = `${age_sex_UNWPP.output_clamped_to_stadester}global_${cohort}_${year}.png`;
 						if (fs.existsSync(unwpp_fallback)) src_path = unwpp_fallback;
 					}
@@ -192,8 +192,8 @@ global.age_sex = class {
 		//Declare local instance variables
 		let cohorts = this.getCohorts();
 		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2025 }, options) :
-			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2025);
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2026 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2026);
 		if (target_years.length === 0) return [];
 		
 		if (!fs.existsSync(this.intermediate_logit_folder)) fs.mkdirSync(this.intermediate_logit_folder, { recursive: true });
@@ -266,8 +266,8 @@ global.age_sex = class {
 		let models_loaded = 0;
 		let raw_models = [];
 		let train_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
-			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2025 }, options) :
-			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2025);
+			landuse_HYDE.getOverlappingYears({ min: 1751, max: 2026 }, options) :
+			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1751 && y <= 2026);
 		if (train_years.length === 0) return;
 		let unified_path = `${this.intermediate_logit_folder}multinomial_model_unified.json`;
 		let weights_path = `${this.intermediate_logit_folder}anchor_coverage_weights.json`;

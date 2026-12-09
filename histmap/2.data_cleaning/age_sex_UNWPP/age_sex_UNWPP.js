@@ -4,7 +4,7 @@ global.age_sex_UNWPP = class {
 	static input_male_csv = `${h1}/age_sex_UNWPP/male_age_cohorts.csv`;
 	static intermediate_worldpop_backcalculated = `${this.bf}/1.backcalculated_from_worldpop/`;
 	static output_clamped_to_stadester = `${this.bf}/2.clamped_to_stadester/`;
-	static unwpp_years = Array.getFilledDomain(1950, 2023);
+	static unwpp_years = Array.getFilledDomain(1950, 2026);
 
 	/**
 	 * Resolves the maximum available UNWPP year across parsed country records, bounded to [2023, 2026].
@@ -260,9 +260,9 @@ global.age_sex_UNWPP = class {
 			all_cohort_keys.push(`m_${age_groups[i]}`);
 		}
 
-		//Identify base WorldPop rasters with integrity verification across 2015..2025
+		//Identify base WorldPop rasters with integrity verification across 2015..2026
 		let cohort_base_rasters = {};
-		let anchor_search_years = [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025];
+		let anchor_search_years = [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
 		for (let c = 0; c < all_cohort_keys.length; c++) {
 			let c_key = all_cohort_keys[c];
 			let chosen_file = null;

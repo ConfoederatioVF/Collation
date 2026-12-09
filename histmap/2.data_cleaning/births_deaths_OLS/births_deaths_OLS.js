@@ -398,6 +398,7 @@ global.births_deaths_OLS = class {
 			landuse_HYDE.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		
 		for (let v = 0; v < variable_keys.length; v++) {
 			let variable_obj = variables_obj[variable_keys[v]];
@@ -465,6 +466,7 @@ global.births_deaths_OLS = class {
 			landuse_HYDE.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		
 		for (let v = 0; v < variable_keys.length; v++) {
 			let variable_obj = variables_obj[variable_keys[v]];
@@ -517,6 +519,7 @@ global.births_deaths_OLS = class {
 			NWM.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		let sf = age_sex.sf();
 		
 		let variable_keys = Object.keys(variables_obj);
@@ -685,6 +688,7 @@ global.births_deaths_OLS = class {
 			landuse_HYDE.getOverlappingYears(null, options) :
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
 		if (years.length === 0) return;
+		let max_unwpp_yr = this._getMaxUNWPPYear();
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
@@ -698,7 +702,7 @@ global.births_deaths_OLS = class {
 				
 				let popc_raster = GeoPNG.loadNumberRasterImage(popc_path, { format: "float32" });
 
-				// Check empirical sources (backcalculated UNWPP / Niva et al. 1950-2023)
+				// Check empirical sources (backcalculated UNWPP / Niva et al. 1950-2026)
 				let unwpp_b_folder = (typeof births_deaths_UNWPP !== "undefined") ? births_deaths_UNWPP.output_crude_births_folder : (global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.crude_births/") : null);
 				let unwpp_fd_folder = (typeof births_deaths_UNWPP !== "undefined") ? births_deaths_UNWPP.output_female_crude_deaths_folder : (global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.female_crude_deaths/") : null);
 				let unwpp_md_folder = (typeof births_deaths_UNWPP !== "undefined") ? births_deaths_UNWPP.output_male_crude_deaths_folder : (global.h2 ? path.join(global.h2, "births_deaths_UNWPP/1.male_crude_deaths/") : null);
@@ -706,7 +710,7 @@ global.births_deaths_OLS = class {
 				let unwpp_b_path = (unwpp_b_folder) ? path.join(unwpp_b_folder, `births_${year}.png`) : null;
 				let unwpp_fd_path = (unwpp_fd_folder) ? path.join(unwpp_fd_folder, `female_deaths_${year}.png`) : null;
 				let unwpp_md_path = (unwpp_md_folder) ? path.join(unwpp_md_folder, `male_deaths_${year}.png`) : null;
-				let has_unwpp = (year >= 1950 && year <= 2023 && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
+				let has_unwpp = (year >= 1950 && year <= max_unwpp_yr && unwpp_b_path && unwpp_fd_path && unwpp_md_path && fs.existsSync(unwpp_b_path) && fs.existsSync(unwpp_fd_path) && fs.existsSync(unwpp_md_path));
 
 				let b_out = `${this.output_births_folder}births_${year}.png`;
 				let fd_out = `${this.output_female_deaths_folder}female_deaths_${year}.png`;

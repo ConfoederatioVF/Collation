@@ -57,12 +57,12 @@
       
       return_obj = Object.cubicSplineInterpolation(return_obj, { years: hyde_years });
       
-      //Extrapolate/clamp outside empirical bounds (e.g. 2026+)
+      //Clamp before earliest empirical anchor; fail loudly if any year exceeds max_anchor rather than extrapolating
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
         if (return_obj[yr] === undefined || !Number.isFinite(return_obj[yr])) {
           if (yr > max_anchor) {
-            return_obj[yr] = anchor_obj[max_anchor]*Math.pow(1 + trailing_cagr, yr - max_anchor);
+            console.error(`population_Global: missing empirical global population estimate for ${yr} (max_anchor=${max_anchor}).`);
           } else if (yr < min_anchor) {
             return_obj[yr] = anchor_obj[min_anchor];
           }

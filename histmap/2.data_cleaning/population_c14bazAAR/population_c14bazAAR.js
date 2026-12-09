@@ -219,6 +219,7 @@
     static async D_fitWLSDisaggregation (arg0_options) {
       //Convert from parameters
       let options = (arg0_options) ? arg0_options : {};
+      let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
       //Declare local instance variables
       let all_models = {};
@@ -301,12 +302,19 @@
       });
 
       console.log("- Fitting Weighted Least Squares (WLS) disaggregation over HYDE land use covariates ...");
+      let existing_models = (!overwrite && fs.existsSync(model_path)) ? JSON.parse(fs.readFileSync(model_path, "utf8")) : {};
+      let skipped_anchors = new Set();
 
       for (let y = 0; y < anchor_years.length; y++) {
         let yr = anchor_years[y];
         let yr_name = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.formatYearName === "function") ?
           landuse_Hollinger.formatYearName(yr) : landuse_HYDE._getHYDEYearName(yr);
         let out_weights_path = path.join(this.intermediate_wls_folder, `c14_wls_weights_${yr}.png`);
+        if (!overwrite && existing_models[yr] && GeoPNG.isValidOutputRaster(out_weights_path)) {
+          all_models[yr] = existing_models[yr];
+          skipped_anchors.add(yr);
+          continue;
+        }
 
         let cr_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
           landuse_Hollinger.getLandUseRasterPath("cropland", yr) : path.join(this.input_hyde_landuse_folder, `cropland/cropland${yr_name}.png`);
@@ -448,9 +456,10 @@
         let between_years = target_years.filter(y => y > local_y0 && y < local_y1);
         for (let x = 0; x < between_years.length; x++) {
           let local_yr = between_years[x];
+          let local_out_p = path.join(this.intermediate_wls_folder, `c14_wls_weights_${local_yr}.png`);
+          if (!overwrite && GeoPNG.isValidOutputRaster(local_out_p)) continue;
           let local_f = (local_yr - local_y0)/(local_y1 - local_y0);
           let local_inter_data = new Float32Array(total_pixels);
-          let local_out_p = path.join(this.intermediate_wls_folder, `c14_wls_weights_${local_yr}.png`);
           let local_u_out = path.join(this.output_urban_folder, `urbc_${local_yr}.png`);
           let local_u_sta = path.join(this.input_stadester_urban_folder, `stadester_urban_${local_yr}.png`);
           let local_u_path = (fs.existsSync(local_u_out)) ? local_u_out : local_u_sta;
@@ -478,7 +487,7 @@
         }
 
         let y0_ctx = getChunkIndexForYear(local_y0);
-        if (y0_ctx.chunk_index && local_y0 <= this.base_year) {
+        if (y0_ctx.chunk_index && local_y0 <= this.base_year && !skipped_anchors.has(local_y0)) {
           let local_u0_out = path.join(this.output_urban_folder, `urbc_${local_y0}.png`);
           let local_u0_sta = path.join(this.input_stadester_urban_folder, `stadester_urban_${local_y0}.png`);
           let local_u0_path = (fs.existsSync(local_u0_out)) ? local_u0_out : local_u0_sta;
@@ -495,7 +504,7 @@
         }
 
         let y1_ctx = getChunkIndexForYear(local_y1);
-        if (y1_ctx.chunk_index && i === anchor_years.length - 2 && local_y1 <= this.base_year) {
+        if (y1_ctx.chunk_index && i === anchor_years.length - 2 && local_y1 <= this.base_year && !skipped_anchors.has(local_y1)) {
           let local_u1_out = path.join(this.output_urban_folder, `urbc_${local_y1}.png`);
           let local_u1_sta = path.join(this.input_stadester_urban_folder, `stadester_urban_${local_y1}.png`);
           let local_u1_path = (fs.existsSync(local_u1_out)) ? local_u1_out : local_u1_sta;
@@ -535,6 +544,7 @@
     static E_integrateStadesterUrban (arg0_options) {
       //Convert from parameters
       let options = (arg0_options) ? arg0_options : {};
+      let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
       //Declare local instance variables
       let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
@@ -577,7 +587,8 @@
 
         if (yr < urban_overlay_year) {
           //Pre-overlay regime: Pure rural/forager regime (urbc = 0), still anchoring sub-5k settlements in rural targets
-          GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: function () { return 0; }, height: 2160, width: 4320 });
+          if (overwrite || !GeoPNG.isValidOutputRaster(urban_out_path))
+            GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: function () { return 0; }, height: 2160, width: 4320 });
 
           let watershed_sub_urbans = {};
           for (let p = 0; p < sub_urb_data.length; p++) {
@@ -607,10 +618,13 @@
           if (urban_raster) {
             if (global.population_Stadester_rasters && global.population_Stadester_rasters.demoteSubThresholdUrbanComponents) {
               population_Stadester_rasters.demoteSubThresholdUrbanComponents(urban_raster.data, demote_dummy_rur);
-              GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: (idx) => urban_raster.data[idx], height: 2160, width: 4320 });
-            } else {
+              if (overwrite || !GeoPNG.isValidOutputRaster(urban_out_path))
+                GeoPNG.saveNumberRasterImage({ file_path: urban_out_path, format: "float32", function: (idx) => urban_raster.data[idx], height: 2160, width: 4320 });
+            } else if (overwrite || !GeoPNG.isValidOutputRaster(urban_out_path)) {
               fs.copyFileSync(src_urban_path, urban_out_path);
             }
+          } else if (!overwrite && GeoPNG.isValidOutputRaster(urban_out_path)) {
+            urban_raster = GeoPNG.loadNumberRasterImage(urban_out_path, { format: "float32" });
           } else {
             //Interpolate urban raster between surrounding Stadestér anchors and merge any direct >= 5k settlements at yr
             let direct_urb = (global.population_Stadester_rasters && global.population_Stadester_rasters.getUrbanSettlementsData) ?
@@ -710,6 +724,7 @@
     static async F_generateDownscaledRasters (arg0_options) {
       //Convert from parameters
       let options = (arg0_options) ? arg0_options : {};
+      let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 
       //Declare local instance variables
       let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
@@ -800,14 +815,16 @@
 
       for (let y = 0; y < target_years.length; y++) {
         let yr = target_years[y];
+        let popc_out_path = path.join(this.output_rasters_scaled_to_global, `popc_${yr}.png`);
+        let rurc_out_path = path.join(this.output_rural_folder, `rurc_${yr}.png`);
+        let popd_out_path = path.join(this.output_density_folder, `popd_${yr}.png`);
+        if (!overwrite && GeoPNG.isValidOutputRaster(popc_out_path) && GeoPNG.isValidOutputRaster(rurc_out_path) && GeoPNG.isValidOutputRaster(popd_out_path)) continue;
         let land_area_raster = population_c14bazAAR_watersheds.loadHollingerLandAreaForYear(yr, options);
         let ws_idx = getWatershedIndexForYear(yr);
         let basin_pixels = ws_idx.basin_pixels;
         let wmobb_raster = ws_idx.wmobb_raster;
         let wmo_seam_dist = ws_idx.wmo_seam_dist;
         let wmo_seam_pixels = ws_idx.wmo_seam_pixels;
-        let popc_out_path = path.join(this.output_rasters_scaled_to_global, `popc_${yr}.png`);
-        let rurc_out_path = path.join(this.output_rural_folder, `rurc_${yr}.png`);
         let urbc_out_path = path.join(this.output_urban_folder, `urbc_${yr}.png`);
         let wls_path = path.join(this.intermediate_wls_folder, `c14_wls_weights_${yr}.png`);
 
@@ -946,7 +963,6 @@
 
         //Compute and save density raster
         if (!fs.existsSync(this.output_density_folder)) fs.mkdirSync(this.output_density_folder, { recursive: true });
-        let popd_out_path = path.join(this.output_density_folder, `popd_${yr}.png`);
         let popd_data = new Float32Array(total_pixels);
         let dy_km = (Math.PI/180)*(1/12)*6371.0088;
         for (let p = 0; p < total_pixels; p++) {

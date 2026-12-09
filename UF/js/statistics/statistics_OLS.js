@@ -772,7 +772,10 @@
 		let name = options.name || "OLS Raster Generation";
 		let isExistingValidRaster = (arg0_path, arg1_task_opts) => {
 			let eff_overwrite = (arg1_task_opts && arg1_task_opts.overwrite !== undefined) ? arg1_task_opts.overwrite : options.overwrite;
-			if (eff_overwrite !== false || !arg0_path || !fs.existsSync(arg0_path)) return false;
+			if (eff_overwrite !== false || !arg0_path) return false;
+			if (typeof GeoPNG !== "undefined" && typeof GeoPNG.isValidOutputRaster === "function")
+				return GeoPNG.isValidOutputRaster(arg0_path);
+			if (!fs.existsSync(arg0_path)) return false;
 			let fd = -1;
 			try {
 				let st = fs.statSync(arg0_path);

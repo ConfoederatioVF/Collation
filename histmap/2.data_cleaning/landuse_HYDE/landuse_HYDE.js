@@ -126,6 +126,14 @@ global.landuse_HYDE = class {
 		//Convert from parameters
 		let domain = arg0_domain;
 		let options = (arg1_options) ? arg1_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		if (!overwrite &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}popc_${year}.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}urbc_${year}.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}rurc_${year}.png`)) {
+			return;
+		}
 
 		//Delegate to NWM when loaded
 		if (global.NWM && typeof NWM.getOverlappingYears === "function")
@@ -594,6 +602,14 @@ global.landuse_HYDE = class {
 		//Convert from parameters
 		let year = parseInt(arg0_year);
 		let options = (arg1_options) ? arg1_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		if (!overwrite &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}popc_${year}.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}urbc_${year}.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}rurc_${year}.png`)) {
+			return;
+		}
 		
 		//Declare local instance variables
 		let actual_hyde_years = this.hyde_original_years.slice().sort((a, b) => a - b);
@@ -610,7 +626,7 @@ global.landuse_HYDE = class {
 		
 		for (let i = 0; i < all_hyde_keys.length; i++) {
 			let local_number_output_file_path = `${this.intermediate_rasters_equirectangular}${all_hyde_keys[i]}${this._getHYDEYearName(year)}.png`;
-			let skip_file = (options.skip_file_if_it_exists) ? fs.existsSync(local_number_output_file_path) : false;
+			let skip_file = (options.skip_file_if_it_exists) ? GeoPNG.isValidOutputRaster(local_number_output_file_path) : false;
 			if (skip_file) continue;
 			
 			let local_left_image_path = `${this.intermediate_rasters_equirectangular}${all_hyde_keys[i]}${this._getHYDEYearName(hyde_domain[0])}.png`;
@@ -712,6 +728,14 @@ global.landuse_HYDE = class {
 		//Convert from parameters
 		let year = parseInt(arg0_year);
 		let options = (arg1_options) ? arg1_options : {};
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+
+		if (!overwrite &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}popc_${year}.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}urbc_${year}.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}rurc_${year}.png`)) {
+			return;
+		}
 		
 		//Declare local instance variables
 		let hyde_population_file_path = `${this.intermediate_rasters_equirectangular}popc_${this._getHYDEYearName(year)}.png`;
@@ -1043,6 +1067,7 @@ global.landuse_HYDE = class {
 		//Declare local instance variables
 		let hyde_years = this.getOverlappingYears(null, options);
 		if (hyde_years.length === 0) return;
+		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let use_mcevedy = this.isMcEvedyEnabled(options);
 		let world_pop_obj = (options.world_pop_obj) ?
 			options.world_pop_obj : population_Global.A_getWorldPopulationObject({ ...options, years: hyde_years });
@@ -1052,6 +1077,8 @@ global.landuse_HYDE = class {
 			concurrency: options.concurrency || 4,
 			name: "landuse_HYDE D_scaleRastersToGlobalEstimates",
 			handler: async (year) => {
+				let local_output_raster = `${this.intermediate_rasters_scaled_to_global}/popc_${year}.png`;
+				if (!overwrite && GeoPNG.isValidOutputRaster(local_output_raster)) return;
 				let local_input_raster = `${this.intermediate_rasters_equirectangular}/popc_${this._getHYDEYearName(year)}.png`;
 				let local_scalar = 1;
 				
@@ -1073,7 +1100,7 @@ global.landuse_HYDE = class {
 				local_scalar = world_pop_obj[year]/local_input_sum;
 				
 				GeoPNG.saveNumberRasterImage({
-					file_path: `${this.intermediate_rasters_scaled_to_global}/popc_${year}.png`,
+					file_path: local_output_raster,
 					format: "float32",
 					width: 4320,
 					height: 2160,

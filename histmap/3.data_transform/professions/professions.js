@@ -398,7 +398,7 @@ global.professions = class {
 						
 						if (unified_data.type === "superlearner_ensemble" && Array.isArray(unified_data.models)) {
 							let dynamic_models = [];
-							let effective_year = Math.max(1890, Math.min(2025, year));
+							let effective_year = Math.max(1890, Math.min(2026, year));
 							let total_w = 0;
 							
 							for (let m = 0; m < unified_data.models.length; m++) {

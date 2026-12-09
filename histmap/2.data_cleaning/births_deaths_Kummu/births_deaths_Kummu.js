@@ -22,8 +22,8 @@ global.births_deaths_Kummu = class {
 		let target_years = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
 			landuse_HYDE.getOverlappingYears({ min: 2000, max: 2019 }, options) : this.years;
 		let pending_years = overwrite ? target_years : target_years.filter((y) =>
-			!fs.existsSync(`${this.intermediate_births_folder}births_${y}.png`) ||
-			!fs.existsSync(`${this.intermediate_deaths_folder}deaths_${y}.png`)
+			!GeoPNG.isValidOutputRaster(`${this.intermediate_births_folder}births_${y}.png`) ||
+			!GeoPNG.isValidOutputRaster(`${this.intermediate_deaths_folder}deaths_${y}.png`)
 		);
 		if (pending_years.length === 0) {
 			console.log("[births_deaths_Kummu] Step A: No overlapping/pending years in [2000, 2019]; skipping.");
@@ -60,8 +60,8 @@ global.births_deaths_Kummu = class {
 
 		//Guard clauses
 		if (!overwrite &&
-			fs.existsSync(`${this.intermediate_birthrate_folder}births_masks.png`) &&
-			fs.existsSync(`${this.intermediate_deathrate_folder}deaths_masks.png`)) {
+			GeoPNG.isValidOutputRaster(`${this.intermediate_birthrate_folder}births_masks.png`) &&
+			GeoPNG.isValidOutputRaster(`${this.intermediate_deathrate_folder}deaths_masks.png`)) {
 			console.log("[births_deaths_Kummu] Step B: Areal masks already exist; skipping.");
 			return null;
 		}
@@ -116,7 +116,7 @@ global.births_deaths_Kummu = class {
 			let current_year = years_list[i];
 			let birth_output_path = `${this.output_births_folder}births_${current_year}.png`;
 			let death_output_path = `${this.output_deaths_folder}deaths_${current_year}.png`;
-			if (!overwrite && fs.existsSync(birth_output_path) && fs.existsSync(death_output_path)) continue;
+			if (!overwrite && GeoPNG.isValidOutputRaster(birth_output_path) && GeoPNG.isValidOutputRaster(death_output_path)) continue;
 
 			let local_births_path = `${this.intermediate_births_folder}births_${current_year}.png`;
 			let local_deaths_path = `${this.intermediate_deaths_folder}deaths_${current_year}.png`;
