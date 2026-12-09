@@ -291,12 +291,15 @@ global.wealth_income = class {
 							
 							// Secondary local compression to prevent absurdly wealthy single pixels
 							let target_mean = target_map[colour_key];
-							let local_threshold = target_mean * 15; // Allow high variance, but compress runaways
+							let max_mult = (current_variable === "net_wealth") ? 12 : 7;
+							let local_threshold = target_mean * max_mult;
 							
 							if (new_val > local_threshold) {
-								let clamp_alpha = target_mean * 2;
+								let clamp_alpha = target_mean * 1.25;
 								new_val = local_threshold + clamp_alpha * Math.log(1 + ((new_val - local_threshold) / clamp_alpha));
 							}
+							if (year < 1990 && current_variable === "net_income" && new_val > 195000)
+								new_val = 195000;
 							return new_val;
 						}
 						

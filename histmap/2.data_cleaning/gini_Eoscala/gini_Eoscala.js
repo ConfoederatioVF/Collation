@@ -50,6 +50,8 @@ global.gini_Eoscala = class {
 
 		if (target_years.length === 0) return [];
 
+		let all_sorted_years = this.years().slice().sort((a, b) => a - b);
+
 		//Return statement
 		return await Statistics.generateOLSRastersParallel(target_years, (year) => {
 			let cov_obj = this.input_covariates_obj();
@@ -87,14 +89,28 @@ global.gini_Eoscala = class {
 
 			for (let x = 0; x < keys.length; x++) {
 				let k = keys[x];
-				covariates_map[k] = cov_obj[k](format_year);
+				let cov_entry = cov_obj[k](format_year);
+				if (k.startsWith("delta_") && cov_entry && cov_entry[0] && !fs.existsSync(cov_entry[0])) {
+					for (let ny_i = 0; ny_i < all_sorted_years.length; ny_i++) {
+						let ny = all_sorted_years[ny_i];
+						if (ny <= format_year) continue;
+						let fwd_entry = cov_obj[k](ny);
+						if (fwd_entry && fwd_entry[0] && fs.existsSync(fwd_entry[0])) {
+							cov_entry = fwd_entry;
+							break;
+						}
+					}
+				}
+				covariates_map[k] = cov_entry;
 			}
 
 			return {
 				covariates_map: covariates_map,
 				model_obj: model_obj,
 				options: {
-					format: "float32"
+					format: "float32",
+					max_value: 2.0,
+					min_value: -0.5
 				},
 				output_file_path: output_file_path
 			};
@@ -123,7 +139,7 @@ global.gini_Eoscala = class {
 		let gapminder_domain = this.options.gapminder_domain;
 		let subngini_domain = this.options.subngini_domain;
 
-		let eoscala_global_ginis = eoscala_points.filter(p => parseInt(p.year) < gapminder_domain[0]).map(p => p.gini).filter(g => g !== undefined && !isNaN(g));
+		let eoscala_global_ginis = eoscala_points.filter(p => parseInt(p.year) < gapminder_domain[0]).map(p => p.gini).filter(g => g !== undefined && Number.isFinite(g) && g > 0.05 && g < 1);
 		let eoscala_global_min = (eoscala_global_ginis.length > 0) ? Math.min(...eoscala_global_ginis) : 0;
 		let eoscala_global_max = (eoscala_global_ginis.length > 0) ? Math.max(...eoscala_global_ginis) : 1;
 		
@@ -133,7 +149,7 @@ global.gini_Eoscala = class {
 				let y_num = parseInt(yr, 10);
 				if (y_num < gapminder_domain[0] || y_num >= subngini_domain[0]) return;
 				let parsed_val = parseFloat(val);
-				if (!isNaN(parsed_val)) gapminder_global_ginis.push(parsed_val);
+				if (Number.isFinite(parsed_val) && parsed_val > 0.05 && parsed_val < 1) gapminder_global_ginis.push(parsed_val);
 			});
 		});
 		let gapminder_global_min = (gapminder_global_ginis.length > 0) ? Math.min(...gapminder_global_ginis) : 0;
@@ -145,7 +161,7 @@ global.gini_Eoscala = class {
 				let y_num = parseInt(yr, 10);
 				if (y_num < subngini_domain[0]) return;
 				let parsed_val = parseFloat(val);
-				if (parsed_val !== 0 && !isNaN(parsed_val)) subngini_global_ginis.push(parsed_val);
+				if (Number.isFinite(parsed_val) && parsed_val > 0.05 && parsed_val < 1) subngini_global_ginis.push(parsed_val);
 			});
 		});
 		let subngini_global_min = (subngini_global_ginis.length > 0) ? Math.min(...subngini_global_ginis) : 0;
@@ -195,7 +211,7 @@ global.gini_Eoscala = class {
 			if (local_year < gapminder_domain[0]) {
 				domain_name = "Eoscala";
 				let year_points = eoscala_points.filter(p => parseInt(p.year) === local_year);
-				let year_ginis = year_points.map(p => p.gini).filter(g => g !== undefined && !isNaN(g));
+				let year_ginis = year_points.map(p => p.gini).filter(g => g !== undefined && Number.isFinite(g) && g > 0.05 && g < 1);
 				sample_size = year_ginis.length;
 				target_min = (sample_size > 0) ? Math.min(...year_ginis) : eoscala_global_min;
 				target_max = (sample_size > 0) ? Math.max(...year_ginis) : eoscala_global_max;
@@ -239,13 +255,28 @@ global.gini_Eoscala = class {
 			let uncertainty_weight = Math.exp(-sample_size / 15);
 			target_min = target_min - ((target_min - absolute_global_min) * uncertainty_weight);
 			target_max = target_max + ((absolute_global_max - target_max) * uncertainty_weight);
-			target_min = Math.max(0, target_min);
-			target_max = Math.min(1, target_max);
+			if (local_year < gapminder_domain[0]) {
+				target_min = Math.max(0.12, target_min);
+				target_max = Math.min(0.93, target_max);
+			} else {
+				target_min = Math.max(0.05, target_min);
+				target_max = Math.min(0.95, target_max);
+			}
 			
 			// --- STEP 1 & 2: C1-CONTINUOUS LOG-TAIL REGULARISATION VIA GeoPNG ---
+			let clipped_ols = new Float32Array(raw_raster.data.length);
+			for (let k = 0; k < raw_raster.data.length; k++) {
+				let v = raw_raster.data[k];
+				if (Number.isFinite(v)) {
+					if (v < -0.5) clipped_ols[k] = -0.5;
+					else if (v > 2.0) clipped_ols[k] = 2.0;
+					else clipped_ols[k] = v;
+				}
+			}
+
 			let normalised_map = GeoPNG.regulariseLogTail({
 				allow_zero_or_negative: true,
-				data: raw_raster.data,
+				data: clipped_ols,
 				target_max: target_max,
 				target_min: target_min,
 				valid_filter: (j) => (!landarea_raster || landarea_raster.data[j] > 0) && popc_raster.data[j] > 0

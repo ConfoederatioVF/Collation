@@ -140,7 +140,7 @@
 
       //Declare local instance variables
       let yr = parseInt(year);
-      let fallback_year = (options.fallback_year !== undefined) ? options.fallback_year : 2025;
+      let fallback_year = (options.fallback_year !== undefined) ? options.fallback_year : 2026;
       let max_empirical_year = (options.max_empirical_year !== undefined) ? options.max_empirical_year : fallback_year;
       let min_year = (options.min_year !== undefined) ? options.min_year : -Infinity;
       let validate_fn = (typeof options.validate_fn === "function") ? options.validate_fn : ((p) => {
@@ -272,6 +272,7 @@
         landuse_Hollinger: (global.h2) ? path.join(h2, "landuse_Hollinger", "landuse_Hollinger.js") : "",
         landuse_HYDE: (global.h2) ? path.join(h2, "landuse_HYDE", "landuse_HYDE.js") : "",
         population_Global: (global.h2) ? path.join(h2, "population_Global", "population_Global.js") : "",
+        population_GHSL: (global.h2) ? path.join(h2, "population_GHSL", "population_GHSL.js") : "",
         population_KK10LUH2: (global.h2) ? path.join(h2, "population_KK10LUH2", "population_KK10LUH2.js") : "",
         population_Substrata_russia: (global.h3) ? path.join(h3, "population_Substrata.russia", "population_Substrata_russia.js") : "",
         ViscountSubstrataPipeline: (global.h3) ? path.join(h3, "population_Substrata.viscount", "ViscountSubstrataPipeline.js") : "",
@@ -368,6 +369,17 @@
         console.log(`[NWM] Step A: Skipping primary land use database (landuse_HYDE).`);
       } else {
         if (global.landuse_HYDE) await landuse_HYDE.processRasters(hyde_options);
+        if (global.population_GHSL && typeof population_GHSL.E_adjustModernSubstrata === "function") {
+          let ghsl_2026_path = path.join(population_GHSL.cleaned_rasters_folder, "GHS_POP_2026.png");
+          if (options.run_ghsl === true || !fs.existsSync(ghsl_2026_path)) {
+            console.log(`[NWM] Step A: Adjusting modern GHSL 2020-2026 rasters...`);
+            await population_GHSL.E_adjustModernSubstrata({
+              ...(concurrency ? { concurrency } : {}),
+              overwrite: overwrite,
+              write_substrata: false
+            });
+          }
+        }
       }
       if (global.population_KK10LUH2) {
         console.log(`[NWM] Step A: Calibrating KK10LUH2 fallback model ...`);
@@ -379,7 +391,7 @@
           ...(concurrency ? { concurrency } : {}),
           ...years_opt,
           exclude: ["H", "I", "J"],
-          overwrite: true,
+          overwrite: overwrite,
           ...(options.stadester || {})
         });
         options._stadester_uud_refreshed = true;
@@ -415,7 +427,7 @@
       let stadester_options = {
         ...(concurrency ? { concurrency } : {}),
         ...years_opt,
-        ...(options._stadester_uud_refreshed ? { exclude: ["A", "B", "C", "D", "E"] } : {}),
+        ...(options._stadester_uud_refreshed ? { exclude: ["A", "B", "C", "D", "E", "F", "G"] } : {}),
         overwrite: overwrite,
         ...(options.stadester || {})
       };
@@ -549,11 +561,18 @@
       }
       
       //Function body
-      console.log(`[NWM] === Step D: Processing Per Capita GDP (Parallelised) ===`);
-      let gdp_pc_tasks = [];
-      if (global.GDP_PPP_pc) gdp_pc_tasks.push(GDP_PPP_pc.processRasters(gdp_ppp_pc_options));
-      if (global.GDP_pc) gdp_pc_tasks.push(GDP_pc.processRasters(gdp_pc_options));
-      await Promise.all(gdp_pc_tasks);
+      let active_concurrency = concurrency || 8;
+      if (active_concurrency > 8) {
+        console.log(`[NWM] === Step D: Processing Per Capita GDP (Sequential High-Concurrency Mode: ${active_concurrency} workers) ===`);
+        if (global.GDP_PPP_pc) await GDP_PPP_pc.processRasters(gdp_ppp_pc_options);
+        if (global.GDP_pc) await GDP_pc.processRasters(gdp_pc_options);
+      } else {
+        console.log(`[NWM] === Step D: Processing Per Capita GDP (Parallelised) ===`);
+        let gdp_pc_tasks = [];
+        if (global.GDP_PPP_pc) gdp_pc_tasks.push(GDP_PPP_pc.processRasters(gdp_ppp_pc_options));
+        if (global.GDP_pc) gdp_pc_tasks.push(GDP_pc.processRasters(gdp_pc_options));
+        await Promise.all(gdp_pc_tasks);
+      }
     }
     
     /**
@@ -602,15 +621,20 @@
       
       //Declare local instance variables
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
+      let skip_primary = (options.skip_primary || options.skip_raw || options.skip_primary_data || options.skip_raw_data || options.skip_databases);
       let skip_training = (options.skip_training || options.use_existing_models || options.train === false);
       
       let concurrency = options.concurrency || options.concurrecy;
       let years_opt = (Array.isArray(options.years)) ? { years: options.years } : {};
       let gini_eoscala_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gini_eoscala || {}) };
       let gini_ols_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gini_ols || {}) };
+      let gini_subngini_options = { ...(concurrency ? { concurrency } : {}), ...years_opt, overwrite: overwrite, ...(options.gini_subngini || {}) };
       
       //Function body
       console.log(`[NWM] === Step F: Processing GINI Inequality ===`);
+      if (!skip_primary && global.gini_SubNGini && (!fs.existsSync(gini_SubNGini.output_areal_raster) || !fs.existsSync(gini_SubNGini.output_areal_json) || options.force_subngini === true)) {
+        await gini_SubNGini.processRasters(gini_subngini_options);
+      }
       if (!skip_training) {
         if (global.gini_OLS) await gini_OLS.processRasters(gini_ols_options);
       } else {
@@ -836,6 +860,97 @@
     }
     
     /**
+     * Performs a fast read-only preflight audit of NWM configuration, Hollinger masks,
+     * compute defines, and 2026 empirical data inputs without mutating any files.
+     * @alias NWM.preflightCheck
+     *
+     * @param {Object} [arg0_options]
+     *  @param {string} [arg0_options.root_dir]
+     *
+     * @returns {{ errors: Array<string>, ok: boolean, summary: Object, warnings: Array<string> }}
+     */
+    static preflightCheck (arg0_options) {
+      //Convert from parameters
+      let options = (arg0_options) ? arg0_options : {};
+
+      //Declare local instance variables
+      let local_fs = global.fs || require("fs");
+      let local_json5 = global.JSON5 || require("json5");
+      let local_path = global.path || require("path");
+      let errors = [];
+      let root_dir = options.root_dir || global.main_dir || ((typeof process !== "undefined" && process.cwd) ? process.cwd() : ".");
+      let warnings = [];
+
+      this.loadDefines();
+      let years = this.getYears();
+      if (years.length !== 219 || years[0] !== -10000 || years[years.length - 1] !== 2026)
+        errors.push(`nwm_defines.json5 expected 219 years [-10000..2026]; got ${years.length} [${years[0]}..${years[years.length - 1]}].`);
+
+      let compute_path = local_path.join(root_dir, "common", "defines", "geopng_compute.json5");
+      let compute_cfg = null;
+      if (!local_fs.existsSync(compute_path)) {
+        errors.push(`Missing geopng_compute.json5 at ${compute_path}.`);
+      } else {
+        try {
+          compute_cfg = local_json5.parse(local_fs.readFileSync(compute_path, "utf8"));
+        } catch (e) {
+          errors.push(`Failed to parse geopng_compute.json5: ${e.message}`);
+        }
+      }
+
+      let hollinger_root = (typeof global.landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getRawRoot === "function") ?
+        landuse_Hollinger.getRawRoot() : local_path.join(root_dir, "histmap", "1.data_raw", "landuse_Hollinger");
+      let hollinger_landarea_anchors = [-10000, 2026];
+      let missing_hollinger = [];
+      for (let i = 0; i < hollinger_landarea_anchors.length; i++) {
+        let la_path = local_path.join(hollinger_root, "landarea", "3.rasters", `land_area_${hollinger_landarea_anchors[i]}.png`);
+        if (!local_fs.existsSync(la_path)) missing_hollinger.push(la_path);
+      }
+      let hollinger_lu_indicators = [
+        "conv_rangeland", "cropland", "grazing", "ir_norice", "ir_rice", "pasture", "rangeland",
+        "rf_norice", "rf_rice", "shifting", "tot_irri", "tot_rainfed", "tot_rice", "uopp"
+      ];
+      for (let i = 0; i < hollinger_lu_indicators.length; i++) {
+        let ind = hollinger_lu_indicators[i];
+        let prefix = (ind === "uopp") ? "uopp_" : ind;
+        let p_2026 = local_path.join(hollinger_root, "landuse", "3.rasters", ind, `${prefix}2026AD.png`);
+        if (!local_fs.existsSync(p_2026)) missing_hollinger.push(p_2026);
+      }
+      if (missing_hollinger.length > 0)
+        errors.push(`Missing ${missing_hollinger.length} Hollinger anchor raster(s), e.g. ${missing_hollinger[0]}.`);
+
+      let empirical_checks = [
+        { key: "population_Global_2026", path: local_path.join(root_dir, "histmap", "1.data_raw", "population_Global", "global_population_estimates.json5") },
+        { key: "GDP_PPP_national_2026", path: local_path.join(root_dir, "histmap", "1.data_raw", "GDP_PPP", "gdp_ppp_national_eoscala_1.4.csv") },
+        { key: "GDP_nominal_national_2026", path: local_path.join(root_dir, "histmap", "1.data_raw", "GDP_nominal", "gdp_national_eoscala_1.4.csv") },
+        { key: "age_sex_UNWPP", path: local_path.join(root_dir, "histmap", "1.data_raw", "age_sex_UNWPP", "female_age_cohorts.csv") },
+        { key: "births_deaths_UNWPP", path: local_path.join(root_dir, "histmap", "1.data_raw", "births_deaths_UNWPP", "fertility_by_maternal_age.csv") },
+        { key: "LFPR_ILO", path: local_path.join(root_dir, "histmap", "1.data_raw", "LFPR_ILO", "lfpr_age_sex.csv") },
+        { key: "professions_ILO", path: local_path.join(root_dir, "histmap", "1.data_raw", "professions_ILO", "age_sex_professions.csv") },
+        { key: "wealth_income_WID", path: local_path.join(root_dir, "histmap", "1.data_raw", "wealth_income_WID", "json") }
+      ];
+      let present_empirical = [];
+      for (let i = 0; i < empirical_checks.length; i++) {
+        let item = empirical_checks[i];
+        if (!local_fs.existsSync(item.path)) errors.push(`Missing empirical dataset ${item.key}: ${item.path}`);
+        else present_empirical.push(item.key);
+      }
+
+      //Return statement
+      return {
+        errors: errors,
+        ok: (errors.length === 0),
+        summary: {
+          compute_max_workers: compute_cfg?.cpu?.max_workers || null,
+          empirical_present: present_empirical.length,
+          hollinger_indicators: hollinger_lu_indicators.length,
+          years_count: years.length
+        },
+        warnings: warnings
+      };
+    }
+
+    /**
      * Master orchestrator for the National / World Model (NWM) demographic and economic pipeline.
      * Executes all sub-pipelines sequentially or filters by exclusion / stage selection.
      * @alias NWM.processRasters
@@ -869,6 +984,18 @@
           return options.stages.includes(step_letter) || options.stages.includes(stage_name);
         return true;
       };
+      let should_run_any = function (step_letter, stage_names) {
+        if (options.exclude && options.exclude.includes(step_letter)) return false;
+        for (let i = 0; i < stage_names.length; i++)
+          if (options.exclude && options.exclude.includes(stage_names[i])) return false;
+        if (options.stages && Array.isArray(options.stages)) {
+          if (options.stages.includes(step_letter)) return true;
+          for (let i = 0; i < stage_names.length; i++)
+            if (options.stages.includes(stage_names[i])) return true;
+          return false;
+        }
+        return true;
+      };
       
       //Function body
       console.log(`[NWM] Launching Master NWM Pipeline${options.skip_primary ? " (Skip Primary Databases & Ingests)" : ""}${options.skip_training ? " (Skip Training / Reusing Existing Models)" : ""}...`);
@@ -876,7 +1003,7 @@
       this.loadDependencies(options);
 
       if (should_run("A", "substrata")) await this.A_processSubstrata(options);
-      if (should_run("B", "demographics") || should_run("B", "stadester") || should_run("B", "velkscala"))
+      if (should_run_any("B", ["demographics", "stadester", "velkscala"]))
         await this.B_processDemographics(options);
       if (should_run("C", "eoscala_gdp")) await this.C_processEoscalaGDP(options);
       if (should_run("D", "gdp_pc")) await this.D_processGDPPerCapita(options);

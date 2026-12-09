@@ -127,6 +127,13 @@ global.wealth_income_WID = class {
 				
 				if (found_count === prefix_array.length && prefix_array.length > 0) flattened_year_map[current_year] = year_sum;
 			}
+			// Guard against discontinued pre-1975 territories with pre-redenomination exchange rates (e.g. ZZ 1957-1963)
+			let latest_available_year = (available_years.length > 0) ? available_years[0] : 0;
+			let series_vals = Object.values(flattened_year_map).filter(Number.isFinite);
+			if (latest_available_year < 1975 && series_vals.some((v) => v > 80000)) {
+				console.warn(`[wealth_income_WID] Dropping pre-1975 discontinued exchange-rate outlier territory '${current_iso}' (last yr=${latest_available_year}).`);
+				flattened_year_map = {};
+			}
 			return_obj[current_iso] = flattened_year_map;
 		}
 		
@@ -268,6 +275,16 @@ global.wealth_income_WID = class {
 				let c = countries[x];
 				let series = var_data[c] || {};
 				let emp_years = Object.keys(series).map(Number).sort((a, b) => a - b);
+
+				if (emp_years.length > 0 && emp_years[emp_years.length - 1] < 1975) {
+					let max_emp = Math.max(...emp_years.map((ey) => Number(series[ey]) || 0));
+					if (max_emp > 80000) {
+						console.warn(`[wealth_income_WID] Clearing stale pre-1975 outlier series '${c}' (last yr=${emp_years[emp_years.length - 1]}, max=${max_emp.toFixed(0)}) before regional reconciliation.`);
+						series = {};
+						var_data[c] = series;
+						emp_years = [];
+					}
+				}
 				
 				if (emp_years.length > 0) {
 					let t_anchor = emp_years[0];

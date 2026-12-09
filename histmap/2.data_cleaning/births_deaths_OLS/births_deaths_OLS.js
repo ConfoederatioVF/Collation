@@ -692,7 +692,7 @@ global.births_deaths_OLS = class {
 		
 		await GeoPNG.processTimeseriesParallel({
 			items: years,
-			concurrency: Math.min(options.concurrency || 2, 2),
+			concurrency: Math.min(options.concurrency || 8, 16),
 			name: "births_deaths_OLS E_clampToStadester",
 			handler: async (year) => {
 				let popc_path = `${sf.input_popc_folder}population_${year}.png`;

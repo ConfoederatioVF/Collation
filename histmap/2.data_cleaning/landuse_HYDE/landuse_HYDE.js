@@ -126,14 +126,6 @@ global.landuse_HYDE = class {
 		//Convert from parameters
 		let domain = arg0_domain;
 		let options = (arg1_options) ? arg1_options : {};
-		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
-
-		if (!overwrite &&
-			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}popc_${year}.png`) &&
-			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}urbc_${year}.png`) &&
-			GeoPNG.isValidOutputRaster(`${this.intermediate_rasters_mcevedy}rurc_${year}.png`)) {
-			return;
-		}
 
 		//Delegate to NWM when loaded
 		if (global.NWM && typeof NWM.getOverlappingYears === "function")

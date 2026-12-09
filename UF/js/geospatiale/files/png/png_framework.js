@@ -153,8 +153,10 @@
 		let total_sum = 0;
 		
 		//Iterate over image
-		for (let i = 0; i < image.data.length; i++)
-			total_sum += image.data[i];
+		for (let i = 0; i < image.data.length; i++) {
+			let v = image.data[i];
+			if (Number.isFinite(v)) total_sum += v;
+		}
 		
 		//Return statement
 		return total_sum;

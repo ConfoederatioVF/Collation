@@ -780,10 +780,12 @@ global.population_Substrata_outlier_removal = class {
 		//3. Scale processed outliers to global population
 		if (!options.exclude.includes("C")) {
 			await this.C_scaleProcessedHYDEToGlobal(options);
-			if (typeof ViscountSubstrataPipeline !== "undefined" && typeof ViscountSubstrataPipeline.E_preserveAllViscountDomainsInGlobalRasters === "function")
-				ViscountSubstrataPipeline.E_preserveAllViscountDomainsInGlobalRasters(options);
-			else if (typeof population_Substrata_russia !== "undefined" && typeof population_Substrata_russia.E_preserveDomainInGHSLInterpolatedRasters === "function")
-				population_Substrata_russia.E_preserveDomainInGHSLInterpolatedRasters(options);
+			if (options.exclude.includes("D")) {
+				if (typeof ViscountSubstrataPipeline !== "undefined" && typeof ViscountSubstrataPipeline.E_preserveAllViscountDomainsInGlobalRasters === "function")
+					ViscountSubstrataPipeline.E_preserveAllViscountDomainsInGlobalRasters(options);
+				else if (typeof population_Substrata_russia !== "undefined" && typeof population_Substrata_russia.E_preserveDomainInGHSLInterpolatedRasters === "function")
+					population_Substrata_russia.E_preserveDomainInGHSLInterpolatedRasters(options);
+			}
 		}
 		//4. Conversion to int32 for backwards compatibility
 		if (!options.exclude.includes("D")) {

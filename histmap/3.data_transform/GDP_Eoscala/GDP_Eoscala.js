@@ -484,12 +484,29 @@
         name: `${this.prefix} Step E: SEDAC Historical Blending`,
         handler: async (current_year) => {
           let local_output_path = `${this.intermediate_gdp_interpolated}${this.prefix}_${current_year}.png`;
+          let softCapPC = (arg0_raw, arg1_cap) => {
+            if (!isFinite(arg0_raw) || arg0_raw <= 0) return 0;
+            let cap = arg1_cap;
+            if (arg0_raw <= cap) return arg0_raw;
+            let alpha = cap * 0.25;
+            return Math.min(cap * 2.5, cap + alpha * Math.log(1 + ((arg0_raw - cap) / alpha)));
+          };
+          let blendEmpirical = (arg0_raw, arg1_pop, arg2_fallback, arg3_cap) => {
+            let capped = softCapPC(arg0_raw, arg3_cap);
+            if (!isFinite(arg1_pop) || arg1_pop < 0.5) return arg2_fallback;
+            if (arg1_pop >= 5.0 || !(arg2_fallback > 0)) return capped;
+            let w = (arg1_pop - 0.5) / 4.5;
+            return arg2_fallback + (capped - arg2_fallback) * w;
+          };
+          let pc_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`;
+          let pc_raster = (fs.existsSync(pc_path)) ?
+            GeoPNG.loadNumberRasterImage(pc_path, { format: "float32" }) : null;
           let pop_path = `${population_Velkscala.input_popc_folder}population_${current_year}.png`;
           let pop_raster = (fs.existsSync(pop_path)) ?
             GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" }) : null;
           let exact_sedac_path = `${sedac_cls.bf}${this.prefix}_${current_year}.png`;
           
-          //1. Empirical SEDAC era (1990-2022, or any future year with an exact raster on disk): empirical per capita (SEDAC_Total / Pop)
+          //1. Empirical SEDAC era (1990-2022, or any future year with an exact raster on disk): continuous C1-soft-capped per capita
           if (current_year >= sedac_min && (current_year <= sedac_max || (fs.existsSync(exact_sedac_path) && fs.statSync(exact_sedac_path).size > 0))) {
             if (fs.existsSync(exact_sedac_path) && pop_raster) {
               let sedac_raster = GeoPNG.loadNumberRasterImage(exact_sedac_path, { format: "float32" });
@@ -500,15 +517,20 @@
                 width: 4320,
                 function: (local_index) => {
                   let p = pop_raster.data[local_index];
-                  if (p < 0.01) return 0;
+                  if (!isFinite(p) || p < 0.01) return 0;
+                  let fallback_pc = (pc_raster && isFinite(pc_raster.data[local_index]) && pc_raster.data[local_index] > 0) ?
+                    softCapPC(pc_raster.data[local_index], 150000) : 0;
                   let tot = sedac_raster.data[local_index];
-                  return (isFinite(tot) && tot > 0) ? (tot / p) : 0;
+                  if (p >= 0.5 && isFinite(tot) && tot > 0) {
+                    return blendEmpirical(tot / p, p, fallback_pc, 150000);
+                  }
+                  return fallback_pc;
                 }
               });
               return;
             }
           } else if (current_year > sedac_max) {
-            //2. Post-SEDAC (2023+ without exact raster): resolve latest empirical SEDAC template (e.g. 2022) and scale by world GDP growth
+            //2. Post-SEDAC (2023+ without exact raster): resolve latest empirical SEDAC template and scale using same-unit world GDP ratio
             let resolved_template = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
               landuse_HYDE.resolveFallbackRasterPath(current_year, (yr) => `${sedac_cls.bf}${this.prefix}_${yr}.png`, {
                 allow_past_fallback: true,
@@ -522,9 +544,11 @@
             if (!fs.existsSync(pop_tpl_path)) pop_tpl_path = pop_path;
 
             if (fs.existsSync(tpl_path) && fs.existsSync(pop_tpl_path) && pop_raster) {
-              let tpl_sum = GeoPNG.getImageSum(tpl_path, { format: "float32" });
-              let target_global = Math.returnSafeNumber(world_gdp_obj[current_year], tpl_sum);
-              let global_scalar = (tpl_sum > 0) ? target_global / tpl_sum : 1;
+              let tpl_world_target = world_gdp_obj[tpl_yr];
+              let cur_world_target = world_gdp_obj[current_year];
+              let global_scalar = (isFinite(tpl_world_target) && tpl_world_target > 0 && isFinite(cur_world_target) && cur_world_target > 0) ?
+                (cur_world_target / tpl_world_target) : 1.0;
+              let post_cap = 150000 * Math.max(1.0, global_scalar);
               let template_raster = GeoPNG.loadNumberRasterImage(tpl_path, { format: "float32" });
               let pop_tpl_raster = GeoPNG.loadNumberRasterImage(pop_tpl_path, { format: "float32" });
               
@@ -534,19 +558,24 @@
                 height: 2160,
                 width: 4320,
                 function: (local_index) => {
+                  let p_cur = pop_raster.data[local_index];
+                  if (!isFinite(p_cur) || p_cur < 0.01) return 0;
+                  let fallback_pc = (pc_raster && isFinite(pc_raster.data[local_index]) && pc_raster.data[local_index] > 0) ?
+                    softCapPC(pc_raster.data[local_index], post_cap) : 0;
                   let p_tpl = pop_tpl_raster.data[local_index];
-                  if (p_tpl < 0.01) return 0;
-                  let base_pc = template_raster.data[local_index] / p_tpl;
-                  return base_pc * global_scalar;
+                  let tot_tpl = template_raster.data[local_index];
+                  if (isFinite(p_tpl) && p_tpl >= 0.5 && isFinite(tot_tpl) && tot_tpl > 0) {
+                    let scaled_pc = (tot_tpl / p_tpl) * global_scalar;
+                    return blendEmpirical(scaled_pc, p_tpl, fallback_pc, post_cap);
+                  }
+                  return fallback_pc;
                 }
               });
               return;
             }
           } else {
             //3. Pre-SEDAC (< 1990): derive from normalised modelled per capita
-            let pc_path = `${this.intermediate_pc_estimates_folder}${this.pc_prefix}_${current_year}.png`;
-            if (!fs.existsSync(pc_path)) return;
-            let pc_raster = GeoPNG.loadNumberRasterImage(pc_path, { format: "float32" });
+            if (!pc_raster) return;
             let pop_1990_path = `${population_Velkscala.input_popc_folder}population_${sedac_min}.png`;
             let pop_1990_raster = (fs.existsSync(pop_1990_path)) ?
               GeoPNG.loadNumberRasterImage(pop_1990_path, { format: "float32" }) : null;
@@ -561,15 +590,37 @@
                 function: (local_index) => {
                   let pc = pc_raster.data[local_index];
                   let p = (pop_raster) ? pop_raster.data[local_index] : 0;
-                  return (p >= 0.01 && isFinite(pc) && pc > 0) ? pc : 0;
+                  return (isFinite(p) && p >= 0.01 && isFinite(pc) && pc > 0) ? softCapPC(pc, 150000) : 0;
                 }
               });
             } else {
-              //1800 <= current_year < 1990: blend modelled per capita into SEDAC 1990 per capita in per-capita space
+              //1800 <= current_year < 1990: blend modelled per capita into era-scaled SEDAC 1990 per capita
               let fraction = (current_year - sedac_domain[0]) / year_gap;
               let is_early = (current_year < sedac1_domain[1]);
               let threshold_fraction = (!is_early) ? (current_year - sedac2_domain[0]) / year_gap2 : 0;
+              let effective_fraction = (is_early) ? fraction : (fraction * (1 - threshold_fraction) + threshold_fraction);
               let to_raster = GeoPNG.loadNumberRasterImage(to_path, { format: "float32" });
+              let mean_from_num = 0;
+              let mean_to_num = 0;
+              let mean_weight = 0;
+
+              if (pop_raster) {
+                for (let px = 0; px < pc_raster.data.length; px++) {
+                  let p_cur = pop_raster.data[px];
+                  let p_1990 = pop_1990_raster.data[px];
+                  let f_pc = pc_raster.data[px];
+                  let t_1990 = to_raster.data[px];
+                  if (isFinite(p_cur) && p_cur >= 1.0 && isFinite(p_1990) && p_1990 >= 1.0 && isFinite(f_pc) && f_pc > 0 && isFinite(t_1990) && t_1990 > 0) {
+                    let raw_to = softCapPC(t_1990 / p_1990, 150000);
+                    mean_from_num += softCapPC(f_pc, 150000) * p_cur;
+                    mean_to_num += raw_to * p_cur;
+                    mean_weight += p_cur;
+                  }
+                }
+              }
+              let mean_from_pc = (mean_weight > 0) ? (mean_from_num / mean_weight) : 0;
+              let mean_to_pc = (mean_weight > 0) ? (mean_to_num / mean_weight) : 0;
+              let era_scale = (mean_from_pc > 0 && mean_to_pc > 0) ? Math.min(1.5, mean_from_pc / mean_to_pc) : 1.0;
               
               GeoPNG.saveNumberRasterImage({
                 file_path: local_output_path,
@@ -577,16 +628,15 @@
                 height: 2160,
                 width: 4320,
                 function: (local_index) => {
-                  let from_pc = pc_raster.data[local_index];
+                  if (!pop_raster || !isFinite(pop_raster.data[local_index]) || pop_raster.data[local_index] < 0.01) return 0;
+                  let from_pc = (isFinite(pc_raster.data[local_index]) && pc_raster.data[local_index] > 0) ?
+                    softCapPC(pc_raster.data[local_index], 150000) : 0;
                   let p_1990 = pop_1990_raster.data[local_index];
-                  let to_pc = (p_1990 >= 0.01) ? to_raster.data[local_index] / p_1990 : 0;
-                  
-                  if (is_early) {
-                    return from_pc + (to_pc - from_pc) * fraction;
-                  } else {
-                    let effective_fraction = fraction * (1 - threshold_fraction) + threshold_fraction;
-                    return from_pc + (to_pc - from_pc) * effective_fraction;
-                  }
+                  let tot_1990 = to_raster.data[local_index];
+                  if (!isFinite(p_1990) || p_1990 < 0.5 || !isFinite(tot_1990) || tot_1990 <= 0) return from_pc;
+                  let raw_to_pc = softCapPC(tot_1990 / p_1990, 150000);
+                  let scaled_to_pc = blendEmpirical(raw_to_pc * era_scale, p_1990, from_pc, 150000);
+                  return from_pc + (scaled_to_pc - from_pc) * effective_fraction;
                 }
               });
             }
@@ -716,25 +766,25 @@
         
         let country_stats = {};
         let current_max_pc = 0;
-        let delong_hg_base = this.getDelongBaseline(-10000);
-        let delong_world_base = this.getDelongBaseline(current_year);
+        let delong_world_base = Math.returnSafeNumber(this.getDelongBaseline(current_year), 400);
         let is_total_raster = local_input_file_path.includes(this.prefix + "_") && !local_input_file_path.includes(this.pc_prefix + "_") && !local_input_file_path.includes("interpolated") && !local_input_file_path.includes("sedac_blended");
         let local_delta_sums = {};
         let local_min_ols = {};
         let local_pop_sums = {};
-        let local_threshold = (previous_max_pc > 0) ? Math.min(previous_max_pc * 4, 500000) : 500000;
-        let clamp_alpha = local_threshold * 0.1;
         
         //Calculate national population and minimum OLS estimate per country
         for (let x = 0; x < local_input_raster.data.length; x++) {
           let p = local_popc_raster.data[x];
-          if (p >= 0.01) {
+          if (isFinite(p) && p >= 0.01) {
             let byte_index = x * 4;
             let local_colour_key = `${geocode_raster.data[byte_index]},${geocode_raster.data[byte_index+1]},${geocode_raster.data[byte_index+2]}`;
             let local_geocodes = geocode_obj[local_colour_key];
             if (local_geocodes && local_geocodes.length > 0) {
               let primary_code = local_geocodes[0];
-              let local_pc = is_total_raster ? ((p >= 1.0) ? (local_input_raster.data[x] / p) : 0) : local_input_raster.data[x];
+              let raw_val = local_input_raster.data[x];
+              let local_pc = is_total_raster ?
+                ((p >= 1.0 && isFinite(raw_val) && raw_val > 0) ? (raw_val / p) : 0) :
+                ((isFinite(raw_val) && raw_val > 0) ? raw_val : 0);
               Object.modifyValue(local_pop_sums, primary_code, p);
               if (local_pc > 0) {
                 if (local_min_ols[primary_code] === undefined || local_pc < local_min_ols[primary_code])
@@ -743,19 +793,44 @@
             }
           }
         }
+
+        //Determine era-scaled ceiling and global mean target from national GDP benchmarks
+        let max_country_target_pc = delong_world_base;
+        let total_target_gdp = 0;
+        let total_target_pop = 0;
+        Object.iterate(local_pop_sums, (local_key, pop_c) => {
+          let local_target_total = gdp_national_obj[local_key]?.[current_year];
+          let target_pc = (isFinite(local_target_total) && local_target_total > 0 && pop_c > 0) ?
+            (local_target_total / pop_c) : delong_world_base;
+          if (isFinite(target_pc) && target_pc > max_country_target_pc) max_country_target_pc = target_pc;
+          if (pop_c > 0 && isFinite(target_pc)) {
+            total_target_gdp += target_pc * pop_c;
+            total_target_pop += pop_c;
+          }
+        });
+        let global_mean_target_pc = (total_target_pop > 0) ?
+          Math.max(delong_world_base, total_target_gdp / total_target_pop) : delong_world_base;
+        let era_cap = (current_year < -500) ? 10000 : ((current_year < 1750) ? 20000 : ((current_year < 1900) ? 40000 : ((current_year <= 1950) ? 120000 : ((current_year < 1990) ? 250000 : 500000))));
+        let local_threshold = Math.min(era_cap, Math.max(delong_world_base * 12, max_country_target_pc * 5));
+        let clamp_alpha = local_threshold * 0.1;
+        let winsor_cap = Math.min(500000, local_threshold * 2);
         
-        //Calculate population-weighted OLS delta sums per country
+        //Calculate winsorised population-weighted OLS delta sums per country
         for (let x = 0; x < local_input_raster.data.length; x++) {
           let p = local_popc_raster.data[x];
-          if (p >= 0.01) {
+          if (isFinite(p) && p >= 0.01) {
             let byte_index = x * 4;
             let local_colour_key = `${geocode_raster.data[byte_index]},${geocode_raster.data[byte_index+1]},${geocode_raster.data[byte_index+2]}`;
             let local_geocodes = geocode_obj[local_colour_key];
             if (local_geocodes && local_geocodes.length > 0) {
               let primary_code = local_geocodes[0];
-              let local_pc = is_total_raster ? ((p >= 1.0) ? (local_input_raster.data[x] / p) : 0) : local_input_raster.data[x];
+              let raw_val = local_input_raster.data[x];
+              let local_pc = is_total_raster ?
+                ((p >= 1.0 && isFinite(raw_val) && raw_val > 0) ? (raw_val / p) : 0) :
+                ((isFinite(raw_val) && raw_val > 0) ? raw_val : 0);
+              let capped_pc = Math.min(local_pc, winsor_cap);
               let min_base = (local_min_ols[primary_code] !== undefined) ? local_min_ols[primary_code] : 0;
-              let delta = Math.max(0, local_pc - min_base);
+              let delta = Math.max(0, capped_pc - min_base);
               Object.modifyValue(local_delta_sums, primary_code, delta * p);
             }
           }
@@ -766,7 +841,8 @@
           let delta_mean = (pop_c > 0 && local_delta_sums[local_key] > 0) ? (local_delta_sums[local_key] / pop_c) : 0;
           let local_target_total = gdp_national_obj[local_key]?.[current_year];
           let min_ols = (local_min_ols[local_key] !== undefined) ? local_min_ols[local_key] : 0;
-          let target_pc = (local_target_total && pop_c > 0) ? (local_target_total / pop_c) : delong_world_base;
+          let target_pc = (isFinite(local_target_total) && local_target_total > 0 && pop_c > 0) ?
+            (local_target_total / pop_c) : delong_world_base;
           let country_floor = Math.min(target_pc * 0.5, delong_world_base * 0.5);
           let surplus_pc = Math.max(0, target_pc - country_floor);
           
@@ -783,13 +859,16 @@
         //Determine current_max_pc
         for (let x = 0; x < local_input_raster.data.length; x++) {
           let p = local_popc_raster.data[x];
-          if (p >= 1.0) {
-            let local_pc = is_total_raster ? (local_input_raster.data[x] / p) : local_input_raster.data[x];
+          if (isFinite(p) && p >= 1.0) {
+            let raw_val = local_input_raster.data[x];
+            let local_pc = is_total_raster ?
+              ((isFinite(raw_val) && raw_val > 0) ? Math.min(raw_val / p, winsor_cap) : 0) :
+              ((isFinite(raw_val) && raw_val > 0) ? Math.min(raw_val, winsor_cap) : 0);
             let byte_index = x * 4;
             let local_colour_key = `${geocode_raster.data[byte_index]},${geocode_raster.data[byte_index+1]},${geocode_raster.data[byte_index+2]}`;
             let local_geocodes = geocode_obj[local_colour_key];
             
-            let final_pc = local_pc;
+            let final_pc = Math.min(local_pc, local_threshold);
             if (local_geocodes && local_geocodes.length > 0) {
               let stats = country_stats[local_geocodes[0]];
               if (stats) {
@@ -806,7 +885,12 @@
         }
         
         if (current_max_pc > 0) previous_max_pc = current_max_pc;
-        thresholds[current_year] = { max: current_max_pc, stats: country_stats, threshold: local_threshold };
+        thresholds[current_year] = {
+          global_mean_target_pc: global_mean_target_pc,
+          max: current_max_pc,
+          stats: country_stats,
+          threshold: local_threshold
+        };
       }
       
       //2. Parallel raster generation: PER-CAPITA PREDICTED FIRST, TOTAL AGGREGATED DOWNSTREAM
@@ -816,6 +900,7 @@
         name: `${this.pc_prefix} H_scaleGDPRastersToNational (Per-Capita First, Downstream Aggregation)`,
         handler: async (year) => {
           if (!thresholds[year]) return null;
+          let global_mean_target_pc = thresholds[year].global_mean_target_pc || 400;
           let stats = thresholds[year].stats;
           let threshold = thresholds[year].threshold;
           let blended_path = `${this.intermediate_gdp_interpolated}${this.prefix}_${year}.png`;
@@ -832,14 +917,25 @@
           
           let clamp_alpha = threshold * 0.1;
           let delong_hg_base = this.getDelongBaseline(-10000);
+          let fallback_cap = Math.min(threshold, Math.max(global_mean_target_pc * 4, delong_hg_base));
+          let hard_ceiling = Math.min(580000, threshold * 1.15);
           let min_cell_floor = delong_hg_base * 0.25;
-          let raw_calibrated_pc = new Float32Array(4320 * 2160);
+          let winsor_cap = Math.min(500000, threshold * 2);
+          let total_pixels = 4320 * 2160;
+          let raw_calibrated_pc = new Float32Array(total_pixels);
+          let country_id_by_pixel = new Int32Array(total_pixels);
+          country_id_by_pixel.fill(-1);
+          let country_index_map = {};
+          let country_list = [];
           
           //Calibrate per-capita GDP per cell using continuous OLS surplus allocation
           for (let local_index = 0; local_index < local_input_raster.data.length; local_index++) {
             let local_pop = local_popc_raster.data[local_index];
-            if (local_pop < 0.01) continue;
-            let local_pc = is_total_raster ? ((local_pop >= 1.0) ? (local_input_raster.data[local_index] / local_pop) : 0) : local_input_raster.data[local_index];
+            if (!isFinite(local_pop) || local_pop < 0.01) continue;
+            let raw_val = local_input_raster.data[local_index];
+            let local_pc = is_total_raster ?
+              ((local_pop >= 1.0 && isFinite(raw_val) && raw_val > 0) ? Math.min(raw_val / local_pop, winsor_cap) : 0) :
+              ((isFinite(raw_val) && raw_val > 0) ? Math.min(raw_val, winsor_cap) : 0);
             let byte_index = local_index * 4;
             let local_colour_key = `${geocode_raster.data[byte_index]},${geocode_raster.data[byte_index+1]},${geocode_raster.data[byte_index+2]}`;
             let local_geocodes = geocode_obj[local_colour_key];
@@ -849,18 +945,79 @@
               let primary_code = local_geocodes[0];
               let s = stats[primary_code];
               if (s) {
+                if (country_index_map[primary_code] === undefined) {
+                  country_index_map[primary_code] = country_list.length;
+                  country_list.push(primary_code);
+                }
+                country_id_by_pixel[local_index] = country_index_map[primary_code];
                 let delta = Math.max(0, local_pc - s.min_ols);
                 let mult = (s.delta_mean > 0) ? (delta / s.delta_mean) : 1.0;
                 cell_pc = s.delong_base + s.surplus_pc * mult;
                 if (cell_pc > threshold)
                   cell_pc = threshold + clamp_alpha * Math.log(1 + ((cell_pc - threshold) / clamp_alpha));
               } else {
-                cell_pc = Math.max(min_cell_floor, local_pc);
+                let safe_pc = (isFinite(local_pc) && local_pc > 0) ? local_pc : global_mean_target_pc;
+                cell_pc = Math.max(min_cell_floor, Math.min(safe_pc, fallback_cap));
               }
             } else {
-              cell_pc = Math.max(min_cell_floor, local_pc);
+              let safe_pc = (isFinite(local_pc) && local_pc > 0) ? local_pc : global_mean_target_pc;
+              cell_pc = Math.max(min_cell_floor, Math.min(safe_pc, fallback_cap));
             }
-            raw_calibrated_pc[local_index] = Math.max(min_cell_floor, cell_pc);
+            raw_calibrated_pc[local_index] = Math.min(hard_ceiling, Math.max(min_cell_floor, cell_pc));
+          }
+
+          //Post-clamp national mass re-conservation pass (2-iteration capped water-filling)
+          for (let iter = 0; iter < 2; iter++) {
+            let post_gdp = new Float64Array(country_list.length);
+            let clamped_gdp = new Float64Array(country_list.length);
+            let unclamped_gdp = new Float64Array(country_list.length);
+
+            for (let px = 0; px < total_pixels; px++) {
+              let cid = country_id_by_pixel[px];
+              if (cid < 0) continue;
+              let pop_v = local_popc_raster.data[px];
+              let pc_v = raw_calibrated_pc[px];
+              let g_v = pc_v * pop_v;
+              post_gdp[cid] += g_v;
+              if (pc_v >= threshold) clamped_gdp[cid] += g_v;
+              else unclamped_gdp[cid] += g_v;
+            }
+
+            let scales = new Float64Array(country_list.length);
+            let scale_unclamped_only = new Uint8Array(country_list.length);
+            let needs_rescaling = false;
+
+            for (let c_i = 0; c_i < country_list.length; c_i++) {
+              scales[c_i] = 1.0;
+              let s = stats[country_list[c_i]];
+              if (!s || !(s.target_pc > 0) || !(s.pop > 0) || !(post_gdp[c_i] > 0)) continue;
+              let target_gdp = s.target_pc * s.pop;
+              if (Math.abs(post_gdp[c_i] - target_gdp) / target_gdp <= 1e-4) continue;
+              let rem = target_gdp - clamped_gdp[c_i];
+              if (rem > 0 && unclamped_gdp[c_i] > 0) {
+                scales[c_i] = rem / unclamped_gdp[c_i];
+                scale_unclamped_only[c_i] = 1;
+              } else {
+                scales[c_i] = target_gdp / post_gdp[c_i];
+                scale_unclamped_only[c_i] = 0;
+              }
+              needs_rescaling = true;
+            }
+
+            if (!needs_rescaling) break;
+
+            for (let px = 0; px < total_pixels; px++) {
+              let cid = country_id_by_pixel[px];
+              if (cid < 0) continue;
+              let sc = scales[cid];
+              if (sc === 1.0) continue;
+              let pc_v = raw_calibrated_pc[px];
+              if (scale_unclamped_only[cid] === 1 && pc_v >= threshold) continue;
+              let scaled_pc = pc_v * sc;
+              if (scaled_pc > hard_ceiling) scaled_pc = hard_ceiling;
+              if (scaled_pc < min_cell_floor) scaled_pc = min_cell_floor;
+              raw_calibrated_pc[px] = scaled_pc;
+            }
           }
           
           let final_pc_data = raw_calibrated_pc;

@@ -333,6 +333,8 @@
 		 *  @param {Array} [arg2_options.formatting_parameters]
 		 *  @param {function} [arg2_options.guard_clause]
 		 *  @param {number} [arg2_options.height=2160]
+		 *  @param {number} [arg2_options.max_value] - Optional upper clamp bound for continuous OLS predictions.
+		 *  @param {number} [arg2_options.min_value] - Optional lower clamp bound for continuous OLS predictions.
 		 *  @param {string} [arg2_options.mode] - 'ols' | 'multinomial_logit' (inferred if omitted).
 		 *  @param {string} [arg2_options.output_mode="class"] - 'class' | 'probability' | 'probabilities' (multinomial).
 		 *  @param {number} [arg2_options.width=4320]
@@ -653,6 +655,10 @@
 				//Mode 'ols': linear dot product of covariates and coefficients
 				let coefficients_obj = model_obj.coefficients || {};
 				let format = options.format || "float32";
+				let has_max = (options.max_value !== undefined && Number.isFinite(options.max_value));
+				let has_min = (options.min_value !== undefined && Number.isFinite(options.min_value));
+				let max_val = has_max ? options.max_value : Infinity;
+				let min_val = has_min ? options.min_value : -Infinity;
 				let output_buffer = new Float32Array(total_pixels);
 				let valid_features = valid_keys.map((k) => ({
 					coeff: Math.returnSafeNumber(coefficients_obj[k]),
@@ -674,6 +680,8 @@
 							if (f.data) local_sum += f.data[local_index]*f.coeff;
 						}
 						
+						if (!Number.isFinite(local_sum)) local_sum = 0;
+						if (has_min || has_max) local_sum = Math.min(max_val, Math.max(min_val, local_sum));
 						output_buffer[local_index] = local_sum;
 					}
 					

@@ -1,7 +1,12 @@
-//Import libraries
-let FlatbushMod = require("flatbush");
-
-let Flatbush = FlatbushMod.default || FlatbushMod;
+//Initialise functions
+{
+  let Flatbush = null;
+  let loadFlatbush = function () {
+    if (Flatbush) return Flatbush;
+    let mod = (typeof require !== "undefined") ? require("flatbush") : null;
+    Flatbush = (mod && mod.default) ? mod.default : mod;
+    return Flatbush;
+  };
 
 /**
  * Leak-free `geos-wasm` + `flatbush` computational geometry and spatial index utilities.
@@ -79,7 +84,8 @@ class GeosFramework {
     let boxes = arg0_bboxes || [];
     if (boxes.length === 0)
       return { raw: null, search: () => [] };
-    let idx = new Flatbush(boxes.length);
+    let FlatbushCtor = loadFlatbush();
+    let idx = new FlatbushCtor(boxes.length);
     for (let i = 0; i < boxes.length; i++) {
       let b = boxes[i];
       idx.add(b[0], b[1], b[2], b[3]);
@@ -651,5 +657,6 @@ class GeosFramework {
   }
 }
 
-if (typeof global !== "undefined") global.GeosFramework = GeosFramework;
-module.exports = GeosFramework;
+  if (typeof global !== "undefined") global.GeosFramework = GeosFramework;
+  if (typeof module !== "undefined" && module.exports) module.exports = GeosFramework;
+}

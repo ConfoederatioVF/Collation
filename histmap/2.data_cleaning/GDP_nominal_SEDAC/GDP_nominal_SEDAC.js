@@ -54,7 +54,10 @@ global.GDP_nominal_SEDAC = class {
 				format: "float32",
 				width: 4320,
 				height: 2160,
-				function: (local_index) => local_input_png.data[local_index] * local_scalar
+				function: (local_index) => {
+					let v = local_input_png.data[local_index];
+					return (isFinite(v) && v > 0) ? (v * local_scalar) : 0;
+				}
 			});
 			console.log(`- ${target_years[i]} - Input GDP: ${String.formatNumber(local_input_sum)}, Target GDP: ${String.formatNumber(local_target)} - Scalar: ${local_scalar}`);
 			await Blacktraffic.yield();
@@ -75,6 +78,7 @@ global.GDP_nominal_SEDAC = class {
 				file_path: local_file_path,
 				format: "float32",
 				function: (local_index, local_value) => {
+					if (!isFinite(local_value) || local_value <= 0) return;
 					let local_colour_key = [
 						geocode_raster.data[local_index],
 						geocode_raster.data[local_index + 1],
@@ -99,6 +103,8 @@ global.GDP_nominal_SEDAC = class {
 				height: 2160,
 				width: 4320,
 				function: (local_index) => {
+					let local_value = local_raster.data[local_index];
+					if (!isFinite(local_value) || local_value <= 0) return 0;
 					let byte_index = local_index * 4;
 					let local_colour_key = [
 						geocode_raster.data[byte_index],
@@ -106,7 +112,6 @@ global.GDP_nominal_SEDAC = class {
 						geocode_raster.data[byte_index + 2]
 					].join(",");
 					let local_geocodes = geocode_obj[local_colour_key];
-					let local_value = local_raster.data[local_index];
 					
 					if (local_geocodes)
 						for (let x = 0; x < local_geocodes.length; x++) {
