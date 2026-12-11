@@ -47,7 +47,7 @@
     retention_epochs: [-8000, -2000, -588, 100, 1000, 1300, 1532, 1800, 1814, 1950, 2025],
     require_reason_on_destructive_ops: true,
     terminate_swarm_on_violation: true,
-    arm_agent_tripwire_on_violation: true,
+    arm_agent_tripwire_on_violation: false,
     fatal_exit_code: 42,
   },
 

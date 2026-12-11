@@ -14,7 +14,6 @@ let path = require("path");
   let EXEMPT_BASENAME_PREFIX_REGEX = /^(?:audit_|verify_|render_|export_live_|check_|scan_|inspect_|test_no_geometric_|stadester_anti_culling)/i;
   let EXEMPT_CV_KRIGING_REGEX = /(?:^|\/)(?:harbinger_|ViscountMaternKriging)/i;
   let EXEMPT_EXACT_BASENAMES = new Set([
-    "anti_mass_culling_guard.js",
     "no_geometric_clipping_guard.js",
     "reconciler_diff_engine.js",
     "reconciler_retention_guard.js",

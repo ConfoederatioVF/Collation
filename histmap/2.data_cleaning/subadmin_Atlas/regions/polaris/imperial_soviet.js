@@ -403,6 +403,15 @@ let {
             adm_level: 1, source: src_ohm, allow_large_constituent: true
           };
           if (r_name === "Russian SFSR") iv_rep.state_id_override = 7150;
+          if (r_name === "Latvian SSR") {
+            let t_lv_occ0 = lib.ts(1941, 7, 10);
+            let t_lv_occ1 = lib.ts(1944, 7, 18);
+            if (t0 < t_lv_occ1 && t1 > t_lv_occ0) {
+              if (t0 < t_lv_occ0) ivs.push(Object.assign({}, iv_rep, { t_end: t_lv_occ0 }));
+              if (t1 > t_lv_occ1) ivs.push(Object.assign({}, iv_rep, { t_start: t_lv_occ1 }));
+              continue;
+            }
+          }
           if (items[x][4] === "2852352" && ohm_by_oid["2959346"] && t1 > lib.ts(1945, 1, 16)) {
             let t_kf45 = lib.ts(1945, 1, 16);
             if (t0 < t_kf45) ivs.push(Object.assign({}, iv_rep, { t_end: t_kf45 }));
@@ -586,11 +595,18 @@ let {
       if (m) blr40_entries.push({ idx: i, m: m, geom: blr40[i].geometry });
     }
     blr40_entries = await closePlateSeams(blr40_entries, 0.06, blr_neigh_40);
+    let blr40_occ_names = new Set(["Belostok Oblast", "Brest Oblast", "Pinsk Oblast", "Baranavichy Oblast", "Baranovichi Oblast", "Vileyka Oblast"]);
     for (let i = 0; i < blr40_entries.length; i++) {
       let e = blr40_entries[i];
+      let blr_spans = blr40_occ_names.has(e.m.name)
+        ? [
+          { t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1941, 7, 1), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 },
+          { t_start: lib.ts(1944, 7, 15), t_end: lib.ts(1944, 9, 20), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }
+        ]
+        : [{ t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1944, 9, 20), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }];
       await resolveAndEmit(
         records, excl, `POL_BLR40_${String(e.idx + 1).padStart(2, "0")}`,
-        [{ t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1944, 9, 20), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }],
+        blr_spans,
         df, meta, tables
       );
     }

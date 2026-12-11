@@ -5,6 +5,8 @@
  * @module magnetic/mag_sec_interwar_ww2_b
  */
 
+let fs = require("node:fs");
+let path = require("node:path");
 let lib = require("../region_extractor_lib");
 let mc = require("./mag_common");
 let adm_core = require("./mag_adm23_core");
@@ -388,6 +390,27 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
     await getBasePolityUnion(proxy, 6607, ts(1942, 6, 1)),
     await getBasePolityUnion(proxy, 6607, ts(1944, 1, 1))
   ].filter(Boolean));
+  let wblr40_gs = [];
+  let wblr40_keep = new Set(["Brest Oblast", "Pinsk Oblast", "Baranovichi Oblast", "Baranavichy Oblast", "Vileyka Oblast"]);
+  let blr40_p = path.join(mc.REPO_ROOT, "histmap/1.data_raw/population_regional/POLARIS/_shared/subadmin/georef/traced_belarus_1940.geojson");
+  if (fs.existsSync(blr40_p)) {
+    let blr40_f = (lib.loadJson(blr40_p).features || []);
+    for (let i = 0; i < blr40_f.length; i++) {
+      let rnm = cleanName((blr40_f[i].properties || {}).name || "");
+      if (!wblr40_keep.has(rnm)) continue;
+      let g = await cleanSimpleGeom(blr40_f[i].geometry);
+      if (g) wblr40_gs.push(g);
+    }
+  }
+  let wblr40_raw_u = wblr40_gs.length > 0 ? await unionGeoms(wblr40_gs) : null;
+  let wblr40_6607 = (wblr40_raw_u && rk_6607_env) ? await clipGeom(wblr40_raw_u, rk_6607_env) : null;
+  let lv_hist_gs = [];
+  for (let ft_l of loadGeojsonFeatures(findGeojson("latvia_historical_lands_vesturiskas_zemes.geojson"))) {
+    let gl = await cleanSimpleGeom(ft_l.geometry);
+    if (gl) lv_hist_gs.push(gl);
+  }
+  let lv_hist_raw_u = lv_hist_gs.length > 0 ? await unionGeoms(lv_hist_gs) : null;
+  let lv_hist_6607 = (lv_hist_raw_u && rk_6607_env) ? await clipGeom(lv_hist_raw_u, rk_6607_env) : null;
   let rk_bp_set = new Set();
   for (let i = 0; i < rk1_items.length; i++) {
     rk_bp_set.add(Number(rk1_items[i].t_start));
@@ -417,6 +440,8 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
       era_meta.push(it);
     }
     if (rk_6607_env && era_tups.length > 0) await iwb.fillEnvelopeHoles(era_tups, rk_6607_env, 0.35, 8000.0);
+    if (wblr40_6607 && era_tups.length > 0) await iwb.fillEnvelopeHoles(era_tups, wblr40_6607, 0.35, 8000.0);
+    if (lv_hist_6607 && era_tups.length > 0) await iwb.fillEnvelopeHoles(era_tups, lv_hist_6607, 0.35, 8000.0);
     for (let x = 0; x < era_tups.length; x++) {
       let g_fin = era_tups[x][0];
       let it = era_meta[x];

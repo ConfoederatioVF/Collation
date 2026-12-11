@@ -1,6 +1,7 @@
 ---
 name: population-regional-study
 description: End-to-end Operation Viscount regional demographic study: Pass-1/Pass-2 OHM + academic HGIS masks, dual HYDE 3.5 + KK10 Matérn kriging substrata, evidence-only settlement gazetteers, 3-Phase metropolitan reconciliation, Intellte RMarkdown publishing, and persistent spatial-overlay Dataview historical toponymy (2-Pass, n <= 24 cap) with incremental CI/CD caching across all 14 canonical macro-regions.
+disable-model-invocation: true
 ---
 
 # Operation Viscount — Regional Population & Settlement Study (`/population-regional-study`)

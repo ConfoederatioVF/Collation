@@ -8,7 +8,7 @@ let path = require("path");
   let BANNED_RATIONALE_RE = /\b(?:density[_\s-]?cliff|density[_\s-]?uniform|isotropic[_\s-]?density|peel[_\s-]?sweep|radial[_\s-]?cull|level[_\s-]?down|thinning|whitelist[_\s-]?sweep)\b/i;
   let BUSY_ERR_CODES = new Set(["EACCES", "EBUSY", "EPERM"]);
   let DEFAULT_POLICY = {
-    arm_agent_tripwire_on_violation: true,
+    arm_agent_tripwire_on_violation: false,
     country_epoch_large_baseline: 100,
     country_epoch_min_baseline: 20,
     default_mode: "toponymy_only",

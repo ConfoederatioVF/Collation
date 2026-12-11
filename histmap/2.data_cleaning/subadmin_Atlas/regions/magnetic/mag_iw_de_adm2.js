@@ -556,7 +556,8 @@ async function emitGermanyIwAdm2 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta
     ["Coburg", "COB", "Thuringia", "Free State of Coburg", "Freistaat Coburg", "Free State of Coburg", "Freistaat Coburg", t_nazi, []]
   ]) {
     for (let sl of collectOhmProvinceTimeline(by_nm, raw_nm, t0_iw, t_ve, new Set(skip_sds))) {
-      pushSplitPeriods(sl.sd, sl.ed, [cut_t], (p0, p1) => {
+      let ed_sl = (raw_nm === "Bremen" && sl.ed >= ts(1939, 1, 1)) ? t_ve : sl.ed;
+      pushSplitPeriods(sl.sd, ed_sl, [cut_t], (p0, p1) => {
         let post = p0 >= cut_t;
         pushAdm2(gk, rk, post ? en_post : en_pre, post ? endo_post : endo_pre, p0, p1, sl.geom);
       });
@@ -591,9 +592,19 @@ async function emitGermanyIwAdm2 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta
   let kalisch_rb_g = rb_norm.kalisch_rb_g;
   let litz_rb_g = rb_norm.litz_rb_g;
 
+  let rb_caps = {
+    Breslau: ts(1938, 10, 1),
+    Erfurt: ts(1935, 1, 1),
+    Frankfurt: ts(1938, 10, 1),
+    Liegnitz: ts(1938, 10, 1),
+    Magdeburg: ts(1935, 1, 1),
+    Merseburg: ts(1935, 1, 1),
+    Potsdam: ts(1938, 10, 1)
+  };
   for (let it of rb_norm.de2_items) {
     let rk = it.name.replace(/^Regierungsbezirk\s+/i, "").replace(/\s*\/\s*Oder/i, "").replace(/\s+Region$/i, "").trim();
-    pushAdm2(it.group_key, rk, it.name, it.endonym, it.t_start, it.t_end, it.geom);
+    let t1_rb = rb_caps[rk] ? Math.min(it.t_end, rb_caps[rk]) : it.t_end;
+    if (t1_rb > it.t_start) pushAdm2(it.group_key, rk, it.name, it.endonym, it.t_start, t1_rb, it.geom);
   }
 
   // 6. Clean OHM DE1 Boundary Deltas for RBs (Grenzmark 1920-38, Post-38 Brandenburg/Silesia/Saxony partitions, Memel in Gumbinnen)
