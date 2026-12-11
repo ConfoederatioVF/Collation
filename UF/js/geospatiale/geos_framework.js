@@ -456,6 +456,88 @@ class GeosFramework {
   }
 
   /**
+   * Creates a prepared GEOS geometry wrapper for fast repeated `intersects` and `covers` checks.
+   * @param {Object} arg0_geojson
+   * @returns {Promise<{ intersects: Function, covers: Function, destroy: Function }|null>}
+   */
+  static async createPrepared (arg0_geojson) {
+    //Convert from parameters
+    let g = arg0_geojson;
+
+    if (!g) {
+      //Return statement
+      return null;
+    }
+
+    //Declare local instance variables.
+    let { geos, helpers } = await GeosFramework.initGeos();
+    let pg = 0;
+    let prep = 0;
+
+    try {
+      pg = helpers.geojsonToGeosGeom(g, geos);
+      if (!pg) {
+        //Return statement
+        return null;
+      }
+      prep = geos.GEOSPrepare(pg);
+      if (!prep) {
+        geos.GEOSGeom_destroy(pg);
+        //Return statement
+        return null;
+      }
+    } catch (e) {
+      if (prep) geos.GEOSPreparedGeom_destroy(prep);
+      if (pg) geos.GEOSGeom_destroy(pg);
+      //Return statement
+      return null;
+    }
+
+    let destroyed = false;
+
+    //Return statement
+    return {
+      intersects: (arg0_other) => {
+        if (destroyed || !arg0_other) return false;
+        let pb = 0;
+        try {
+          pb = helpers.geojsonToGeosGeom(arg0_other, geos);
+          return pb ? (geos.GEOSPreparedIntersects(prep, pb) === 1) : false;
+        } catch (e) {
+          return false;
+        } finally {
+          if (pb) geos.GEOSGeom_destroy(pb);
+        }
+      },
+      covers: (arg0_other) => {
+        if (destroyed || !arg0_other) return false;
+        let pb = 0;
+        try {
+          pb = helpers.geojsonToGeosGeom(arg0_other, geos);
+          return pb ? (geos.GEOSPreparedCovers(prep, pb) === 1) : false;
+        } catch (e) {
+          return false;
+        } finally {
+          if (pb) geos.GEOSGeom_destroy(pb);
+        }
+      },
+      destroy: () => {
+        if (destroyed) return;
+        destroyed = true;
+        if (prep) {
+          geos.GEOSPreparedGeom_destroy(prep);
+          prep = 0;
+        }
+        if (pg) {
+          geos.GEOSGeom_destroy(pg);
+          pg = 0;
+        }
+      }
+    };
+  }
+
+
+  /**
    * Returns `true` if `a` covers `b` (`GEOSCovers`).
    * @param {Object} arg0_a
    * @param {Object} arg1_b
@@ -488,17 +570,30 @@ class GeosFramework {
     if (!arg0_a) return GeosFramework.extractPolygonalGeojson(arg1_b);
     if (!arg1_b) return GeosFramework.extractPolygonalGeojson(arg0_a);
     let { geos, helpers } = await GeosFramework.initGeos();
-    let pa = 0, pb = 0, pr = 0;
+    let pa = 0, pb = 0, pr = 0, va = 0, vb = 0;
     try {
       pa = helpers.geojsonToGeosGeom(arg0_a, geos);
       pb = helpers.geojsonToGeosGeom(arg1_b, geos);
-      pr = geos.GEOSSymDifference(pa, pb);
+      if (pa && pb) {
+        try {
+          pr = geos.GEOSSymDifference(pa, pb);
+        } catch (e) {
+          pr = 0;
+        }
+        if (!pr) {
+          va = geos.GEOSMakeValid(pa);
+          vb = geos.GEOSMakeValid(pb);
+          if (va && vb) pr = geos.GEOSSymDifference(va, vb);
+        }
+      }
       if (!pr || geos.GEOSisEmpty(pr)) return null;
       return GeosFramework.extractPolygonalGeojson(helpers.geosGeomToGeojson(pr, geos));
     } catch (e) {
       return null;
     } finally {
       if (pr) geos.GEOSGeom_destroy(pr);
+      if (vb) geos.GEOSGeom_destroy(vb);
+      if (va) geos.GEOSGeom_destroy(va);
       if (pb) geos.GEOSGeom_destroy(pb);
       if (pa) geos.GEOSGeom_destroy(pa);
     }

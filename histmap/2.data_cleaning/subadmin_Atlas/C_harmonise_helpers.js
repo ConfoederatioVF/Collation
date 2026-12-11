@@ -646,7 +646,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
      * Builds `.naissance` delta keyframes for one `(adm_level, region)` chunk atomically.
      * @alias harmonise_helpers.compileChunk
      */
-    compileChunk (arg0_task, arg1_handles) {
+    async compileChunk (arg0_task, arg1_handles) {
       let { adm_lvl, chunk_key, chunk_path, cit_to_id, map_settings, precomputed_seam_entities, reg, unclipped_items } = arg0_task;
       let tmp_path = `${chunk_path}.tmp_${process.pid}`;
       let ent_count = 0;
@@ -684,7 +684,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
           if (snaps.length === 0) continue;
           compressSnaps(snaps);
           let sym = { lineWidth: 1, polygonFill: sc.colorForEntity(u_key, adm_lvl) };
-          let kfs = sc.buildDeltaHistory(snaps, sym, 4);
+          let kfs = await sc.buildDeltaHistory(snaps, sym, 4);
           if (Object.keys(kfs).length === 0) continue;
           let eid = String(next_id++);
           ent_count++;
@@ -700,7 +700,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
           if (!snaps || snaps.length === 0) continue;
           compressSnaps(snaps);
           let sym = { lineWidth: 1, polygonFill: sc.colorForEntity(ent_uid, adm_lvl) };
-          let kfs = sc.buildDeltaHistory(snaps, sym, 4);
+          let kfs = await sc.buildDeltaHistory(snaps, sym, 4);
           if (Object.keys(kfs).length === 0) continue;
           let eid = String(next_id++);
           ent_count++;

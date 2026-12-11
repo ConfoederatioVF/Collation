@@ -622,6 +622,292 @@ function computeLargestPolygonCentroid (arg0_geom) {
 }
 
 /**
+ * Checks whether an inclusive single [start, end] or multi-interval [[s1, e1], ...] envelope contains a year.
+ *
+ * @param {number[] | number[][] | null | undefined} arg0_env
+ * @param {number} arg1_year
+ *
+ * @returns {boolean}
+ */
+function isYearInIntervals (arg0_env, arg1_year) {
+  if (!Array.isArray(arg0_env) || arg0_env.length === 0)
+    return true
+  if (Array.isArray(arg0_env[0])) {
+    for (let i = 0; i < arg0_env.length; i++) {
+      let seg = arg0_env[i]
+      if (Array.isArray(seg) && seg.length === 2 && arg1_year >= Number(seg[0]) && arg1_year <= Number(seg[1]))
+        return true
+    }
+    return false
+  }
+  if (arg0_env.length === 2)
+    return arg1_year >= Number(arg0_env[0]) && arg1_year <= Number(arg0_env[1])
+  return true
+}
+
+
+/**
+ * Builds a pixel mask object with tight bounding box from an array or Int32Array of sorted pixel indices.
+ *
+ * @param {number[] | Int32Array} arg0_pixels
+ *
+ * @returns {{ bbox: number[], pixels: Int32Array }}
+ */
+function buildMaskFromPixelArray (arg0_pixels) {
+  let px = arg0_pixels instanceof Int32Array ? arg0_pixels : Int32Array.from(arg0_pixels)
+  let min_x = GRID_W
+  let min_y = GRID_H
+  let max_x = -1
+  let max_y = -1
+  for (let i = 0; i < px.length; i++) {
+    let lin = px[i]
+    let y = Math.floor(lin / GRID_W)
+    let x = lin - y * GRID_W
+    if (x < min_x) min_x = x
+    if (x > max_x) max_x = x
+    if (y < min_y) min_y = y
+    if (y > max_y) max_y = y
+  }
+  return {
+    bbox: [min_x, min_y, max_x, max_y],
+    pixels: px,
+  }
+}
+
+
+/**
+ * Computes exact sorted pixel-set difference `arg0_base \ union(arg1_subtracts)`.
+ *
+ * @param {{ bbox: number[], pixels: Int32Array }} arg0_base
+ * @param {Array<{ bbox: number[], pixels: Int32Array } | null | undefined>} arg1_subtracts
+ *
+ * @returns {{ bbox: number[], pixels: Int32Array } | null}
+ */
+function subtractPixelMasks (arg0_base, arg1_subtracts) {
+  if (!arg0_base || !arg0_base.pixels || arg0_base.pixels.length === 0)
+    return null
+  let exclude = new Set()
+  for (let s = 0; s < arg1_subtracts.length; s++) {
+    let sub = arg1_subtracts[s]
+    if (!sub || !sub.pixels)
+      continue
+    let spx = sub.pixels
+    for (let i = 0; i < spx.length; i++)
+      exclude.add(spx[i])
+  }
+  let base_px = arg0_base.pixels
+  let kept = []
+  for (let i = 0; i < base_px.length; i++) {
+    if (!exclude.has(base_px[i]))
+      kept.push(base_px[i])
+  }
+  if (kept.length === 0)
+    return null
+  return buildMaskFromPixelArray(kept)
+}
+
+
+/**
+ * Computes a collision-resistant dual-lane FNV-1a hash of a sorted pixel index list.
+ *
+ * @param {number[] | Int32Array} arg0_arr
+ *
+ * @returns {string}
+ */
+function hashPixelIndices (arg0_arr) {
+  let h1 = 0x811c9dc5
+  let h2 = 0x9e3779b9
+  for (let i = 0; i < arg0_arr.length; i++) {
+    let v = arg0_arr[i]
+    h1 ^= v
+    h1 = Math.imul(h1, 0x01000193)
+    h2 ^= (v + i)
+    h2 = Math.imul(h2, 0x85ebca6b)
+  }
+  return `${arg0_arr.length}:${(h1 >>> 0).toString(16)}:${(h2 >>> 0).toString(16)}`
+}
+
+
+/**
+ * Merges consecutive or touching inclusive year intervals `[s, e]` into compact sorted form.
+ *
+ * @param {number[][]} arg0_intervals
+ *
+ * @returns {number[] | number[][]}
+ */
+function mergeYearIntervals (arg0_intervals) {
+  if (!arg0_intervals || arg0_intervals.length === 0)
+    return null
+  let sorted = [...arg0_intervals].sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+  let merged = [[sorted[0][0], sorted[0][1]]]
+  for (let i = 1; i < sorted.length; i++) {
+    let last = merged[merged.length - 1]
+    if (sorted[i][0] <= last[1] + 1)
+      last[1] = Math.max(last[1], sorted[i][1])
+    else
+      merged.push([sorted[i][0], sorted[i][1]])
+  }
+  return merged.length === 1 ? merged[0] : merged
+}
+
+
+/**
+ * Partitions every active polity mask inside a single corpus cleanly per elementary era across `[1750, 2025]`,
+ * ensuring zero overlapping pixels inside single-source views while preserving unclipped canonical records as data holders.
+ *
+ * @param {any[]} arg0_canonical
+ * @param {'brm' | 'wid' | 'gc'} arg1_corpus
+ * @param {number} [arg2_min_year=1750]
+ * @param {number} [arg3_max_year=2025]
+ *
+ * @returns {{ variants: any[], stats: { clip_variants: number, suppressed: number } }}
+ */
+function partitionCorpusPolitiesByEra (arg0_canonical, arg1_corpus, arg2_min_year = 1750, arg3_max_year = 2025) {
+  let polities = arg0_canonical.filter((arg0_r) =>
+    arg0_r.corpus === arg1_corpus && arg0_r.is_polity_envelope && arg0_r.granularity !== 'city'
+  )
+  let bp_set = new Set([arg2_min_year, arg3_max_year + 1])
+  for (let i = 0; i < polities.length; i++) {
+    let env = polities[i].effective_envelope
+    if (!Array.isArray(env) || env.length === 0)
+      continue
+    let list = Array.isArray(env[0]) ? env : [env]
+    for (let k = 0; k < list.length; k++) {
+      let s = Math.max(arg2_min_year, Math.min(arg3_max_year + 1, Number(list[k][0])))
+      let e = Math.max(arg2_min_year, Math.min(arg3_max_year + 1, Number(list[k][1]) + 1))
+      bp_set.add(s)
+      bp_set.add(e)
+    }
+  }
+  let bps = Array.from(bp_set).sort((arg0_a, arg1_b) => arg0_a - arg1_b)
+  let segs_by_polity = new Map()
+  for (let i = 0; i < polities.length; i++)
+    segs_by_polity.set(polities[i].id, new Map())
+
+  for (let b = 0; b < bps.length - 1; b++) {
+    let era_start = bps[b]
+    let era_end = bps[b + 1] - 1
+    if (era_end < era_start)
+      continue
+
+    let active = []
+    for (let i = 0; i < polities.length; i++) {
+      if (isYearInIntervals(polities[i].effective_envelope, era_start))
+        active.push(polities[i])
+    }
+    active.sort((arg0_a, arg1_b) => {
+      if ((arg1_b.envelope_priority || 100) !== (arg0_a.envelope_priority || 100))
+        return (arg1_b.envelope_priority || 100) - (arg0_a.envelope_priority || 100)
+      let ha = arg0_a.is_historical ? 1 : 0
+      let hb = arg1_b.is_historical ? 1 : 0
+      if (hb !== ha)
+        return hb - ha
+      if (arg1_b.pixel_count !== arg0_a.pixel_count)
+        return arg1_b.pixel_count - arg0_a.pixel_count
+      return arg0_a.id.localeCompare(arg1_b.id)
+    })
+
+    let owned_px = new Set()
+    for (let i = 0; i < active.length; i++) {
+      let cand = active[i]
+      let px = cand.mask.pixels
+      let overlap_cnt = 0
+      for (let p = 0; p < px.length; p++) {
+        if (owned_px.has(px[p]))
+          overlap_cnt++
+      }
+      if (px.length > 0 && (overlap_cnt / px.length) >= 0.90)
+        continue
+
+      let kept = []
+      for (let p = 0; p < px.length; p++) {
+        if (!owned_px.has(px[p]))
+          kept.push(px[p])
+      }
+      if (kept.length === 0 || (kept.length < 4 && px.length >= 10))
+        continue
+
+      for (let p = 0; p < kept.length; p++)
+        owned_px.add(kept[p])
+
+      let is_full = (kept.length === px.length)
+      let hkey = is_full ? 'FULL' : hashPixelIndices(kept)
+      let by_hash = segs_by_polity.get(cand.id)
+      let entry = by_hash.get(hkey)
+      if (!entry) {
+        entry = {
+          intervals: [],
+          is_full: is_full,
+          mask: is_full ? cand.mask : buildMaskFromPixelArray(kept),
+        }
+        by_hash.set(hkey, entry)
+      }
+      entry.intervals.push([era_start, era_end])
+    }
+  }
+
+  let variants = []
+  let clip_variants = 0
+  let suppressed = 0
+
+  for (let i = 0; i < polities.length; i++) {
+    let pol = polities[i]
+    let by_hash = segs_by_polity.get(pol.id)
+    if (!pol.data_territory_id)
+      pol.data_territory_id = pol.id
+
+    if (!by_hash || by_hash.size === 0) {
+      pol.is_polity_envelope = false
+      suppressed++
+      continue
+    }
+
+    let full_entry = by_hash.get('FULL')
+    if (full_entry) {
+      pol.effective_envelope = mergeYearIntervals(full_entry.intervals)
+    } else {
+      pol.is_polity_envelope = false
+    }
+
+    let clip_idx = 0
+    by_hash.forEach((arg0_entry) => {
+      if (arg0_entry.is_full)
+        return
+      let vid = `${pol.id}__clip_${clip_idx++}`
+      let merged_env = mergeYearIntervals(arg0_entry.intervals)
+      variants.push({
+        bbox: arg0_entry.mask.bbox,
+        constituent_wid_ids: pol.constituent_wid_ids || [],
+        corpus: pol.corpus,
+        data_territory_id: pol.data_territory_id || pol.id,
+        effective_envelope: merged_env,
+        envelope_priority: pol.envelope_priority,
+        granularity: pol.granularity,
+        id: vid,
+        is_historical: true,
+        is_polity_envelope: true,
+        iso2: pol.iso2,
+        join_key: pol.join_key,
+        mask: arg0_entry.mask,
+        mask_source_label: pol.mask_source_label,
+        name: pol.name,
+        overlaps: [],
+        pixel_count: arg0_entry.mask.pixels.length,
+        source_key: pol.source_key,
+        spatial_equivalents: pol.spatial_equivalents || [],
+      })
+      clip_variants++
+    })
+  }
+
+  return {
+    variants: variants,
+    stats: { clip_variants: clip_variants, suppressed: suppressed },
+  }
+}
+
+
+/**
  * Stage D: Vectorises each corpus's authentic areal masks (WID, BR Mitchell, Global Collaboratory)
  * without modern ISO3 substitution, and precomputes cross-corpus overlaps and spatial equivalents.
  *
@@ -698,6 +984,7 @@ function runStageD () {
 
   //4. Register EVERY corpus's own authentic masks without geometry substitution
   let canonical = []
+  let canonical_by_id = new Map()
   let by_source_key = { brm: {}, gc: {}, wid: {} }
   let corpus_label = {
     brm: 'BR Mitchell Areal Mask',
@@ -709,6 +996,10 @@ function runStageD () {
   let temp_cfg = cfg.temporal_envelopes || {}
   let brm_env_overrides = temp_cfg.brm_envelope_overrides || {}
   let brm_prio_overrides = temp_cfg.brm_priority_overrides || {}
+  let brm_sub_only = new Set(temp_cfg.brm_subadmin_only_slugs || [])
+  let gc_env_overrides = temp_cfg.gc_envelope_overrides || {}
+  let gc_prio_overrides = temp_cfg.gc_priority_overrides || {}
+  let gc_sub_only = new Set(temp_cfg.gc_subadmin_only_slugs || [])
   let wid_display_names = temp_cfg.wid_display_names || {}
   let wid_envelopes = temp_cfg.wid_envelopes || {}
   let explicit_equiv_set = new Set()
@@ -721,6 +1012,11 @@ function runStageD () {
     }
   }
 
+  let pushCanonical = function (arg0_rec) {
+    canonical.push(arg0_rec)
+    canonical_by_id.set(arg0_rec.id, arg0_rec)
+  }
+
   wid_masks.forEach((arg0_mask, arg1_key) => {
     let meta = wid_meta.get(arg1_key)
     let id = `wid_${meta.iso2.toLowerCase()}`
@@ -729,8 +1025,9 @@ function runStageD () {
       bbox: arg0_mask.bbox,
       constituent_wid_ids: [],
       corpus: 'wid',
+      data_territory_id: id,
       effective_envelope: wid_envelopes[id] || null,
-      envelope_priority: meta.is_historical ? 120 : 100,
+      envelope_priority: meta.is_historical ? 125 : 100,
       granularity: 'country',
       id: id,
       is_historical: Boolean(meta.is_historical),
@@ -745,34 +1042,42 @@ function runStageD () {
       source_key: meta.iso2,
       spatial_equivalents: [],
     }
-    canonical.push(rec)
+    pushCanonical(rec)
     by_source_key.wid[meta.iso2] = id
   })
 
   let registerCorpusMasks = function (arg0_masks, arg1_corpus) {
     let rules_map = arg1_corpus === 'brm' ? brm_rules : gc_rules
+    let env_map = arg1_corpus === 'brm' ? brm_env_overrides : gc_env_overrides
+    let prio_map = arg1_corpus === 'brm' ? brm_prio_overrides : gc_prio_overrides
+    let sub_only_set = arg1_corpus === 'brm' ? brm_sub_only : gc_sub_only
+
     arg0_masks.forEach((arg0_mask, arg1_full_key) => {
       let raw_target = arg1_full_key.slice(arg1_corpus.length + 1)
       let [gran, slug] = raw_target.split(':')
       let clean_gran = gran === 'subadmin' ? 'subadmin' : 'country'
       let norm_slug = normaliseSlug(slug)
       let rule = rules_map[slug] || rules_map[norm_slug] || null
-      let has_brm_override = arg1_corpus === 'brm' && Boolean(brm_env_overrides[norm_slug])
-      let is_standalone_polity = Boolean(!slug.includes('.') && (rule || has_brm_override))
+      let is_sub_only = clean_gran === 'subadmin' && sub_only_set.has(norm_slug)
+      let has_override = Boolean(env_map[norm_slug])
+      let is_standalone_polity = Boolean(!slug.includes('.') && !is_sub_only && (rule || has_override))
       let is_hist_slug = Boolean(
         rule?.era_type === 'historical' ||
         isDistinctHistoricalSlug(slug) ||
         (clean_gran === 'subadmin' && !is_standalone_polity)
       )
-      let is_polity_env = Boolean(clean_gran === 'country' || is_standalone_polity)
+      let is_polity_env = Boolean(
+        !is_sub_only &&
+        (clean_gran === 'country' || is_standalone_polity)
+      )
       let eff_env = null
-      if (arg1_corpus === 'brm' && Array.isArray(brm_env_overrides[norm_slug])) {
-        eff_env = brm_env_overrides[norm_slug]
+      if (Array.isArray(env_map[norm_slug])) {
+        eff_env = env_map[norm_slug]
       } else if (Array.isArray(rule?.valid_years) && rule.valid_years.length === 2) {
         eff_env = [Number(rule.valid_years[0]), Number(rule.valid_years[1])]
       }
-      let env_prio = (arg1_corpus === 'brm' && typeof brm_prio_overrides[norm_slug] === 'number')
-        ? brm_prio_overrides[norm_slug]
+      let env_prio = (typeof prio_map[norm_slug] === 'number')
+        ? prio_map[norm_slug]
         : (is_hist_slug ? 110 : 100)
       let raw_rule_name = rule?.name && !slug.includes('.') ? String(rule.name).replace(/\u2014/g, '-').trim() : ''
       let display_name = raw_rule_name || cleanTerritoryDisplayName(slug)
@@ -781,6 +1086,7 @@ function runStageD () {
         bbox: arg0_mask.bbox,
         constituent_wid_ids: [],
         corpus: arg1_corpus,
+        data_territory_id: id,
         effective_envelope: eff_env,
         envelope_priority: env_prio,
         granularity: clean_gran,
@@ -797,7 +1103,7 @@ function runStageD () {
         source_key: raw_target,
         spatial_equivalents: [],
       }
-      canonical.push(rec)
+      pushCanonical(rec)
       by_source_key[arg1_corpus][raw_target] = id
       by_source_key[arg1_corpus][`${clean_gran}:${norm_slug}`] = id
     })
@@ -806,21 +1112,129 @@ function runStageD () {
   registerCorpusMasks(brm_masks, 'brm')
   registerCorpusMasks(gc_masks, 'gc')
 
+  //4b. Derive authentic historical difference masks directly from existing authentic masks
+  let brm_ge = canonical_by_id.get('brm_country_german_empire')
+  let brm_fr = canonical_by_id.get('brm_country_france')
+  let brm_fr_1871 = canonical_by_id.get('brm_country_france_1871_1918')
+  let brm_dk = canonical_by_id.get('brm_country_denmark')
+  if (brm_ge && brm_fr && brm_fr_1871) {
+    let alsace = subtractPixelMasks(brm_fr.mask, [brm_fr_1871.mask])
+    let pre1871_mask = subtractPixelMasks(brm_ge.mask, [alsace, brm_dk ? brm_dk.mask : null])
+    if (pre1871_mask) {
+      pushCanonical({
+        bbox: pre1871_mask.bbox,
+        constituent_wid_ids: [],
+        corpus: 'brm',
+        data_territory_id: 'brm_country_germany',
+        effective_envelope: brm_env_overrides.germany_pre_1871 || [1750, 1870],
+        envelope_priority: brm_prio_overrides.germany_pre_1871 || 135,
+        granularity: 'country',
+        id: 'brm_country_germany_pre_1871',
+        is_historical: true,
+        is_polity_envelope: true,
+        iso2: null,
+        join_key: 'germany',
+        mask: pre1871_mask,
+        mask_source_label: corpus_label.brm,
+        name: 'Germany / Prussia (pre-1871)',
+        overlaps: [],
+        pixel_count: pre1871_mask.pixels.length,
+        source_key: 'country:germany',
+        spatial_equivalents: [],
+      })
+    }
+  }
+
+  let brm_sd_all = canonical_by_id.get('brm_country_sudan')
+  let brm_sd_post = canonical_by_id.get('brm_country_sudan_post_2011')
+  if (brm_sd_all && brm_sd_post) {
+    let ss_mask = subtractPixelMasks(brm_sd_all.mask, [brm_sd_post.mask])
+    if (ss_mask) {
+      pushCanonical({
+        bbox: ss_mask.bbox,
+        constituent_wid_ids: [],
+        corpus: 'brm',
+        data_territory_id: 'brm_country_sudan',
+        effective_envelope: brm_env_overrides.south_sudan || [2011, 2025],
+        envelope_priority: brm_prio_overrides.south_sudan || 130,
+        granularity: 'country',
+        id: 'brm_country_south_sudan',
+        is_historical: false,
+        is_polity_envelope: true,
+        iso2: null,
+        join_key: 'south_sudan',
+        mask: ss_mask,
+        mask_source_label: corpus_label.brm,
+        name: 'South Sudan',
+        overlaps: [],
+        pixel_count: ss_mask.pixels.length,
+        source_key: 'country:sudan',
+        spatial_equivalents: [],
+      })
+    }
+  }
+
+  let wid_de = canonical_by_id.get('wid_de')
+  let wid_dd = canonical_by_id.get('wid_dd')
+  if (wid_de && wid_dd) {
+    let west_de_mask = subtractPixelMasks(wid_de.mask, [wid_dd.mask])
+    if (west_de_mask) {
+      pushCanonical({
+        bbox: west_de_mask.bbox,
+        constituent_wid_ids: [],
+        corpus: 'wid',
+        data_territory_id: 'wid_de',
+        effective_envelope: wid_envelopes.wid_de_west || [1945, 1989],
+        envelope_priority: 130,
+        granularity: 'country',
+        id: 'wid_de_west',
+        is_historical: true,
+        is_polity_envelope: true,
+        iso2: 'DE',
+        join_key: 'germany',
+        mask: west_de_mask,
+        mask_source_label: corpus_label.wid,
+        name: 'West Germany (FRG)',
+        overlaps: [],
+        pixel_count: west_de_mask.pixels.length,
+        source_key: 'DE',
+        spatial_equivalents: [],
+      })
+    }
+  }
+
+  //4c. Compute exact cross-corpus spatial equivalents & bidirectional overlaps BEFORE era slicing on base canonicals,
+  //and also partition each corpus cleanly per elementary era across 1750-2025
+  let part_brm = partitionCorpusPolitiesByEra(canonical, 'brm', 1750, 2025)
+  let part_wid = partitionCorpusPolitiesByEra(canonical, 'wid', 1750, 2025)
+  let part_gc = partitionCorpusPolitiesByEra(canonical, 'gc', 1750, 2025)
+  let all_variants = [...part_brm.variants, ...part_wid.variants, ...part_gc.variants]
+  for (let i = 0; i < all_variants.length; i++)
+    pushCanonical(all_variants[i])
+  console.log(
+    `[Stage D] Era partitioning: BRM clips=${part_brm.stats.clip_variants} supp=${part_brm.stats.suppressed}, ` +
+    `WID clips=${part_wid.stats.clip_variants} supp=${part_wid.stats.suppressed}, ` +
+    `GC clips=${part_gc.stats.clip_variants} supp=${part_gc.stats.suppressed}`
+  )
+
   //Compute bidirectional directional overlaps across all polygon masks & cross-corpus equivalents
   let equiv_count = 0
   let constituent_accum = new Map()
   for (let i = 0; i < canonical.length; i++) {
     let ra = canonical[i]
+    let ra_is_clip = ra.id.includes('__clip_')
     for (let j = i + 1; j < canonical.length; j++) {
       let rb = canonical[j]
+      let rb_is_clip = rb.id.includes('__clip_')
       let m = computeMaskMetrics(ra.mask, rb.mask)
-      if (m.cover_a >= 0.15 || m.cover_b >= 0.15) {
+      if (m.cover_a >= 0.08 || m.cover_b >= 0.08) {
         ra.overlaps.push({
           corpus: rb.corpus,
           cover_other: Number(m.cover_b.toFixed(4)),
           cover_self: Number(m.cover_a.toFixed(4)),
           id: rb.id,
           iou: Number(m.iou.toFixed(4)),
+          is_polity: Boolean(rb.is_polity_envelope),
         })
         rb.overlaps.push({
           corpus: ra.corpus,
@@ -828,8 +1242,11 @@ function runStageD () {
           cover_self: Number(m.cover_b.toFixed(4)),
           id: ra.id,
           iou: Number(m.iou.toFixed(4)),
+          is_polity: Boolean(ra.is_polity_envelope),
         })
       }
+      if (ra_is_clip || rb_is_clip)
+        continue
       if (ra.corpus === 'brm' && ra.is_historical && ra.is_polity_envelope && rb.corpus === 'wid' && !rb.is_historical && m.cover_b >= 0.70) {
         let list = constituent_accum.get(ra.id) || []
         list.push({ cover_parent: m.cover_a, id: rb.id })
@@ -846,8 +1263,8 @@ function runStageD () {
       )
       if (
         ra.corpus !== rb.corpus &&
-        ra.is_polity_envelope &&
-        rb.is_polity_envelope &&
+        (ra.is_polity_envelope || ra.id === 'brm_country_austria_hungary' || ra.id === 'gc_country_austria_hungary') &&
+        (rb.is_polity_envelope || rb.id === 'brm_country_austria_hungary' || rb.id === 'gc_country_austria_hungary') &&
         (is_explicit_eq || is_compatible_eq)
       ) {
         ra.spatial_equivalents.push({ corpus: rb.corpus, id: rb.id, iou: Number(m.iou.toFixed(4)) })
@@ -858,9 +1275,20 @@ function runStageD () {
   }
   for (let i = 0; i < canonical.length; i++) {
     let rec = canonical[i]
-    rec.overlaps.sort((arg0_a, arg1_b) =>
-      Math.max(arg1_b.cover_self, arg1_b.cover_other) - Math.max(arg0_a.cover_self, arg0_a.cover_other)
-    )
+    let same_polity = rec.overlaps.filter((arg0_o) => arg0_o.corpus === rec.corpus && arg0_o.is_polity)
+    let other_ovs = rec.overlaps.filter((arg0_o) => !(arg0_o.corpus === rec.corpus && arg0_o.is_polity))
+    let sortFn = function (arg0_a, arg1_b) {
+      return Math.max(arg1_b.cover_self, arg1_b.cover_other) - Math.max(arg0_a.cover_self, arg0_a.cover_other)
+    }
+    same_polity.sort(sortFn)
+    other_ovs.sort(sortFn)
+    rec.overlaps = [...same_polity, ...other_ovs.slice(0, 20)].map((arg0_o) => ({
+      corpus: arg0_o.corpus,
+      cover_other: arg0_o.cover_other,
+      cover_self: arg0_o.cover_self,
+      id: arg0_o.id,
+      iou: arg0_o.iou,
+    }))
     rec.spatial_equivalents.sort((arg0_a, arg1_b) => arg1_b.iou - arg0_a.iou)
     let c_list = constituent_accum.get(rec.id)
     if (c_list && c_list.length > 0) {
@@ -885,6 +1313,7 @@ function runStageD () {
     let props = {
       centroid: centroid,
       corpus: rec.corpus,
+      data_territory_id: rec.data_territory_id || rec.id,
       effective_envelope: rec.effective_envelope,
       envelope_priority: rec.envelope_priority,
       granularity: rec.granularity,
@@ -895,7 +1324,7 @@ function runStageD () {
       iso2: rec.iso2,
       mask_source_label: rec.mask_source_label,
       name: rec.name,
-      overlaps: rec.overlaps.slice(0, 16),
+      overlaps: rec.overlaps,
       pixel_count: rec.pixel_count,
     }
     if (g0)
@@ -913,6 +1342,7 @@ function runStageD () {
       centroid: centroid,
       constituent_wid_ids: rec.constituent_wid_ids,
       corpus: rec.corpus,
+      data_territory_id: rec.data_territory_id || rec.id,
       effective_envelope: rec.effective_envelope,
       envelope_priority: rec.envelope_priority,
       granularity: rec.granularity,
@@ -922,7 +1352,7 @@ function runStageD () {
       iso2: rec.iso2,
       mask_source_label: rec.mask_source_label,
       name: rec.name,
-      overlaps: rec.overlaps.slice(0, 24),
+      overlaps: rec.overlaps,
       pixel_count: rec.pixel_count,
       source_key: rec.source_key,
       spatial_equivalents: rec.spatial_equivalents,

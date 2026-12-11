@@ -773,6 +773,17 @@ async function extractBalkansPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
   let srb_ex = await unionGeoms([kos_u, voj_u]);
   let srb_prop = (srb_all && srb_ex) ? await diffGeom(srb_all, srb_ex) : srb_all;
   let yu_src = sc.cleanSourceString(meta.sources.yu_sfry);
+  let t_sfry63 = ts(1963, 4, 7);
+  let yu_reps_pr = {
+    SVN: ["PR Slovenia", "Ljudska republika Slovenija"],
+    HRV: ["PR Croatia", "Narodna Republika Hrvatska"],
+    BIH: ["PR Bosnia and Herzegovina", "Narodna Republika Bosna i Hercegovina"],
+    MNE: ["PR Montenegro", "Narodna Republika Crna Gora / Народна Република Црна Гора"],
+    MKD: ["PR Macedonia", "Народна Република Македонија"],
+    SRB: ["PR Serbia", "Narodna Republika Srbija / Народна Република Србија"],
+    VOJ: ["AP Vojvodina", "Autonomna Pokrajina Vojvodina / Аутономна Покрајина Војводина"],
+    KOS: ["AKMO Kosovo-Metohija", "Autonomna Kosovsko-Metohijska Oblast"]
+  };
   let yu_reps_cfg = [
     ["SVN", yu_iso_gs.SVN ? await unionGeoms(yu_iso_gs.SVN) : null, ts(1991, 6, 25), "SR Slovenia", "Socialistična republika Slovenija"],
     ["HRV", yu_iso_gs.HRV ? await unionGeoms(yu_iso_gs.HRV) : null, ts(1991, 6, 25), "SR Croatia", "Socijalistička Republika Hrvatska"],
@@ -786,9 +797,10 @@ async function extractBalkansPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
   for (let i = 0; i < yu_reps_cfg.length; i++) {
     let [rc_id, rc_g, rc_t1, rc_en, rc_end] = yu_reps_cfg[i];
     if (rc_g) {
-      await resolveAndAppend(out, excluded, `MAG_YU_REP_${rc_id}`, [{
-        t_start: ts(1946, 1, 31), t_end: rc_t1, geom: rc_g, name: rc_en, endonym: rc_end, adm_level: 1, source: yu_src
-      }], proxy, meta);
+      let [pr_en, pr_end] = yu_reps_pr[rc_id];
+      let yu_ivs = [{ t_start: ts(1946, 1, 31), t_end: Math.min(t_sfry63, rc_t1), geom: rc_g, name: pr_en, endonym: pr_end, adm_level: 1, source: yu_src }];
+      if (rc_t1 > t_sfry63) yu_ivs.push({ t_start: t_sfry63, t_end: rc_t1, geom: rc_g, name: rc_en, endonym: rc_end, adm_level: 1, source: yu_src });
+      await resolveAndAppend(out, excluded, `MAG_YU_REP_${rc_id}`, yu_ivs, proxy, meta);
     }
   }
   let koy_feats = (await loadGeojsonFeatures(findGeojson("ohm_balkans_danubian_ottoman_polities_1526_1990_wgs84.geojson")))
@@ -817,7 +829,7 @@ async function extractBalkansPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
         if (shs_g) {
           let [shs_en, shs_end] = shs_names[rc_id];
           await resolveAndAppend(out, excluded, `MAG_YU_SHS_${rc_id}`, [{
-            t_start: ts(1918, 12, 1), t_end: ts(1946, 1, 31), geom: shs_g, name: shs_en, endonym: shs_end, adm_level: 1, source: yu_src
+            t_start: ts(1918, 12, 1), t_end: ts(1929, 10, 3), geom: shs_g, name: shs_en, endonym: shs_end, adm_level: 1, source: yu_src
           }], proxy, meta);
         }
       }
@@ -865,9 +877,10 @@ async function extractBalkansPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
     let iso_y = "SRB";
     let t_end_y = ts(1992);
     if (pt) {
+      let pt_g = Array.isArray(pt) ? { type: "Point", coordinates: pt } : pt;
       for (let x = 0; x < rep_masks_91.length; x++) {
         let [r_iso, r_tend, r_mask] = rep_masks_91[x];
-        if (r_mask && (await GeosFramework.contains(r_mask, pt))) {
+        if (r_mask && (await GeosFramework.contains(r_mask, pt_g))) {
           iso_y = r_iso;
           t_end_y = r_tend;
           break;

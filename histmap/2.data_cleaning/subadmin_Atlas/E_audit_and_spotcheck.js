@@ -2,6 +2,7 @@
 let { execFileSync } = require("node:child_process");
 let fs = require("node:fs");
 let path = require("node:path");
+let readline = require("node:readline");
 let GeosFramework = require(path.resolve(__dirname, "../../../UF/js/geospatiale/geos_framework.js"));
 let { approxKm2, DefactoIndex, repairGeom } = require(path.join(__dirname, "A_build_defacto_index.js"));
 let sc = require(path.join(__dirname, "subadmin_common.js"));
@@ -401,9 +402,12 @@ let SPOTCHECK_DIR = path.join(sc.REPORTS_DIR, "spotchecks");
       let sources_used = new Set();
       let sample_years = new Set();
 
-      let lines = fs.readFileSync(shard_path, "utf8").split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        let s = lines[i].trim();
+      let rl = readline.createInterface({
+        crlfDelay: Infinity,
+        input: fs.createReadStream(shard_path, { encoding: "utf8" })
+      });
+      for await (let line of rl) {
+        let s = line.trim();
         if (!s) continue;
         let rec = JSON.parse(s);
         entities.push(rec);

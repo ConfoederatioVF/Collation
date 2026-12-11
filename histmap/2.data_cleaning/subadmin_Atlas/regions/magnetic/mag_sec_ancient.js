@@ -354,8 +354,8 @@ async function extractAncientAndMedieval (arg0_out, arg1_excluded, arg2_proxy, a
     async (arg0_ft) => {
       let c = await GeosFramework.centroid(arg0_ft.geometry);
       if (!c) return false;
-      let cx = c.coordinates[0];
-      let cy = c.coordinates[1];
+      let cx = Array.isArray(c) ? c[0] : c.coordinates[0];
+      let cy = Array.isArray(c) ? c[1] : c.coordinates[1];
       if (!(cx >= -10.5 && cx <= 26.8 && cy >= 35.5 && cy <= 60.5)) return false;
       if ((cy < 37.3 && cx > -1.0 && cx < 11.8) || (cy < 36.0 && cx < 12.0)) return false;
       if (cx >= -8.5 && cx <= 1.8 && cy >= 50.0 && cy <= 60.9) return false;
@@ -422,8 +422,8 @@ async function extractAncientAndMedieval (arg0_out, arg1_excluded, arg2_proxy, a
     async (arg0_ft) => {
       let c = await GeosFramework.centroid(arg0_ft.geometry);
       if (!c) return false;
-      let cx = c.coordinates[0];
-      let cy = c.coordinates[1];
+      let cx = Array.isArray(c) ? c[0] : c.coordinates[0];
+      let cy = Array.isArray(c) ? c[1] : c.coordinates[1];
       if (!(cx >= -9.6 && cx <= 26.5 && cy >= 35.8 && cy <= 70.5)) return false;
       if ((cy < 37.3 && cx > -1.0 && cx < 11.8) || (cy < 36.0 && cx < 12.0)) return false;
       if (cx >= -8.5 && cx <= 1.8 && cy >= 50.0 && cy <= 60.9) return false;

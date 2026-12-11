@@ -102,13 +102,20 @@ class StadesterReconciler {
    */
   loadEngineState () {
     //Declare local instance variables
+    let state_obj = {
+      binary_rev: 0,
+      key_revs: {},
+      revision: 0,
+      seq: 0,
+      tombstones: {}
+    };
     let state_path = path.join(this.state_dir, "state.json");
 
     //Function body
     if (fs.existsSync(state_path)) {
       try {
         let parsed = JSON.parse(fs.readFileSync(state_path, "utf8"));
-        return {
+        state_obj = {
           binary_rev: Number(parsed.binary_rev || 0),
           key_revs: (parsed.key_revs && typeof parsed.key_revs === "object") ? parsed.key_revs : {},
           revision: Number(parsed.revision || 0),
@@ -120,14 +127,39 @@ class StadesterReconciler {
       }
     }
 
+    this.pruneKeyRevs(state_obj);
+
     //Return statement
-    return {
-      binary_rev: 0,
-      key_revs: {},
-      revision: 0,
-      seq: 0,
-      tombstones: {}
-    };
+    return state_obj;
+  }
+
+  /**
+   * Prunes old key_revs entries when key count exceeds threshold to stay well below V8 NameDictionary cap.
+   * @param {Object} arg0_state - Engine state object
+   * @alias StadesterReconciler#pruneKeyRevs
+   */
+  pruneKeyRevs (arg0_state) {
+    //Convert from parameters
+    let state = arg0_state;
+
+    //Guard clauses
+    if (!state || !state.key_revs || typeof state.key_revs !== "object") return;
+
+    //Declare local instance variables
+    let all_keys = Object.keys(state.key_revs);
+    let cutoff_rev = Math.max(1, Number(state.revision || 0) - 20);
+    let kept = {};
+
+    //Guard clause for small key_revs
+    if (all_keys.length <= 250000) return;
+
+    //Function body
+    for (let i = 0; i < all_keys.length; i++) {
+      let key = all_keys[i];
+      if (Number(state.key_revs[key] || 0) >= cutoff_rev) kept[key] = state.key_revs[key];
+    }
+
+    state.key_revs = kept;
   }
 
   /**
@@ -139,7 +171,8 @@ class StadesterReconciler {
     let state_path = path.join(this.state_dir, "state.json");
 
     //Function body
-    reconciler_diff_engine.atomicWriteFileSync(state_path, JSON.stringify(this.engine_state, null, 2));
+    this.pruneKeyRevs(this.engine_state);
+    reconciler_diff_engine.atomicWriteFileSync(state_path, JSON.stringify(this.engine_state));
   }
 
   /**

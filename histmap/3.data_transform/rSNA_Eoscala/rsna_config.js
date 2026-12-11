@@ -42,9 +42,10 @@ function loadRsnaConfigs () {
   let slices_dir = path.join(output_root, 'slices')
   let tables_dir = path.join(output_root, 'tables')
   let rasters_dir = path.join(output_root, 'rasters')
+  let wid_regions_dir = path.join(output_root, 'wid_regions')
   let qa_dir = resolveRel(sources.qa_output_root)
 
-  let all_dirs = [output_root, staging_dir, geom_dir, slices_dir, tables_dir, rasters_dir, qa_dir]
+  let all_dirs = [output_root, staging_dir, geom_dir, slices_dir, tables_dir, rasters_dir, wid_regions_dir, qa_dir]
   for (let i = 0; i < all_dirs.length; i++) {
     if (!fs.existsSync(all_dirs[i]))
       fs.mkdirSync(all_dirs[i], { recursive: true })
@@ -74,6 +75,8 @@ function loadRsnaConfigs () {
     temporal_envelopes: readJson5('temporal_envelopes.json5'),
     unit_rules: readJson5('unit_and_currency_normalisation.json5'),
     wid_crosswalk: readJson5('wid_to_mitchell_crosswalk.json5'),
+    wid_regional_fallbacks: readJson5('wid_regional_fallbacks.json5'),
+    wid_regions_dir: wid_regions_dir,
     wid_root: resolveRel(sources.wid_root),
   }
 

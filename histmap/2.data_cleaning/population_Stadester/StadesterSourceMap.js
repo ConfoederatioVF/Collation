@@ -111,10 +111,11 @@
 
       //Return statement
       return {
+        citation_format: "MLA-9-Markdown",
         delimiter: ";",
         domain: "stadester_2.0",
         generated_at_gmt0: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
-        schema_version: "1.0",
+        schema_version: "2.0",
         sources: sources_obj,
         total_sources: unique_cits.length
       };
@@ -142,8 +143,13 @@
       let bib_map = registry.bib_key_citations || {};
       let canonical_map = registry.canonical_db_sources || {};
       let chap_map = registry.chapter_fallback_citations || {};
+      let chap_primary_map = registry.chapter_primary_citations || {};
       let chap_refs = [];
+      let chap_seen = new Set();
       let concrete = [];
+      let dataset_tag_map = registry.dataset_tag_citations || {};
+      let dedup_chap_refs = [];
+      let gran_map = registry.granular_token_citations || {};
       let project_codes = new Set();
       let proj_fallbacks = registry.project_fallback_citations || {};
       let seen = new Set();
@@ -152,10 +158,22 @@
       let addUnique = function (arg0_s) {
         let s = String(arg0_s || "").replace(/\s+/g, " ").trim();
         if (!s || /^[\s.,;:)\]}]+$/.test(s) || s === "viscount_regional" || s === "undefined" || s === "null" || s === "Unknown") return;
+        if (/Existing\s+Verified\s+Monument\s+Inventory/i.test(s)) return;
         if (!seen.has(s)) {
           seen.add(s);
           concrete.push(s);
         }
+      };
+
+      let resolveTokenDirect = function (arg0_tok) {
+        let t = String(arg0_tok || "").trim();
+        let t_norm = t.toLowerCase().replace(/[\s-]+/g, "_");
+        if (canonical_map[t.toLowerCase()]) return canonical_map[t.toLowerCase()];
+        if (canonical_map[t_norm]) return canonical_map[t_norm];
+        if (dataset_tag_map[t]) return dataset_tag_map[t];
+        if (gran_map[t]) return gran_map[t];
+        if (bib_map[t]) return bib_map[t];
+        return null;
       };
 
       if (typeof city._chapter_ref === "string" && city._chapter_ref.trim())
@@ -163,10 +181,58 @@
       if (Array.isArray(city._chapter_refs))
         for (let i = 0; i < city._chapter_refs.length; i++)
           if (city._chapter_refs[i]) chap_refs.push(String(city._chapter_refs[i]).trim());
+      for (let i = 0; i < chap_refs.length; i++) {
+        if (!chap_seen.has(chap_refs[i])) {
+          chap_seen.add(chap_refs[i]);
+          dedup_chap_refs.push(chap_refs[i]);
+        }
+      }
 
       for (let i = 0; i < raw_tokens.length; i++) {
-        let raw_item = String(raw_tokens[i] || "");
-        let split_items = this.splitTopLevelSemicolons(raw_item);
+        let raw_item = String(raw_tokens[i] || "").trim();
+        if (!raw_item || raw_item === "viscount_regional" || raw_item === "undefined" || raw_item === "null") continue;
+
+        let raw_upper = raw_item.toUpperCase();
+        if (proj_fallbacks[raw_upper]) {
+          project_codes.add(raw_upper);
+          continue;
+        }
+
+        let is_wiki_pipe = /^с\.\s*\||\[https?:\/\//i.test(raw_item);
+        let split_items = is_wiki_pipe ? [] : this.splitTopLevelSemicolons(raw_item);
+        if (split_items.length > 1) {
+          let all_pieces_resolved = true;
+          let resolved_pieces = [];
+
+          for (let x = 0; x < split_items.length; x++) {
+            let tok = split_items[x].trim();
+            if (!tok || tok === "viscount_regional" || tok === "undefined" || tok === "null") continue;
+            let tok_upper = tok.toUpperCase();
+            if (proj_fallbacks[tok_upper]) {
+              project_codes.add(tok_upper);
+              continue;
+            }
+            let hit = resolveTokenDirect(tok);
+            if (hit) {
+              resolved_pieces.push(hit);
+            } else {
+              all_pieces_resolved = false;
+              break;
+            }
+          }
+          if (all_pieces_resolved && resolved_pieces.length > 0) {
+            for (let x = 0; x < resolved_pieces.length; x++) addUnique(resolved_pieces[x]);
+            continue;
+          }
+        }
+
+        let direct_hit = resolveTokenDirect(raw_item);
+        if (direct_hit) {
+          addUnique(direct_hit);
+          continue;
+        }
+
+        if (split_items.length === 0) split_items = this.splitTopLevelSemicolons(raw_item);
         for (let x = 0; x < split_items.length; x++) {
           let tok = split_items[x].trim();
           if (!tok || tok === "viscount_regional" || tok === "undefined" || tok === "null") continue;
@@ -177,26 +243,27 @@
             continue;
           }
 
-          let tok_norm = tok.toLowerCase().replace(/[\s-]+/g, "_");
-          if (canonical_map[tok.toLowerCase()]) {
-            addUnique(canonical_map[tok.toLowerCase()]);
-          } else if (canonical_map[tok_norm]) {
-            addUnique(canonical_map[tok_norm]);
-          } else if (bib_map[tok]) {
-            addUnique(bib_map[tok]);
-          } else {
-            addUnique(tok);
-          }
+          let piece_hit = resolveTokenDirect(tok);
+          if (piece_hit) addUnique(piece_hit);
+          else addUnique(tok);
         }
       }
 
-      if (chap_refs.length > 0 && concrete.length === 0) {
-        for (let i = 0; i < chap_refs.length; i++) {
-          let cr = chap_refs[i];
-          let cits = chap_map[cr];
+      if (dedup_chap_refs.length > 0 && concrete.length < 10) {
+        let single_empty = (dedup_chap_refs.length === 1 && concrete.length === 0);
+        let per_chap_limit = single_empty ? 3 : 2;
+        for (let i = 0; i < dedup_chap_refs.length; i++) {
+          if (concrete.length >= 10) break;
+          let cr = dedup_chap_refs[i];
+          let cits = (Array.isArray(chap_primary_map[cr]) && chap_primary_map[cr].length > 0) ?
+            chap_primary_map[cr] : chap_map[cr];
           if (Array.isArray(cits) && cits.length > 0) {
-            addUnique(cits[0]);
-            break;
+            let added_for_cr = 0;
+            for (let x = 0; x < cits.length && added_for_cr < per_chap_limit && concrete.length < 10; x++) {
+              let before_len = concrete.length;
+              addUnique(cits[x]);
+              if (concrete.length > before_len) added_for_cr++;
+            }
           }
         }
       }
@@ -210,7 +277,7 @@
       }
 
       if (concrete.length === 0)
-        addUnique(canonical_map.uud || "Reba, M., Reitsma, F., & Seto, K. C. (2016). Spatializing 6,000 years of global urbanization from 3700 BC to AD 2000. Scientific Data, 3, 160034.");
+        addUnique(canonical_map.uud || "Reba, Meredith, Femke Reitsma, and Karen C. Seto. \"Spatializing 6,000 Years of Global Urbanization from 3700 BC to AD 2000.\" *Scientific Data*, vol. 3, 2016, art. 160034, [doi:10.1038/sdata.2016.34](https://doi.org/10.1038/sdata.2016.34).");
 
       //Return statement
       return concrete;
@@ -235,6 +302,9 @@
         bib_key_citations: {},
         canonical_db_sources: {},
         chapter_fallback_citations: {},
+        chapter_primary_citations: {},
+        dataset_tag_citations: {},
+        granular_token_citations: {},
         project_fallback_citations: {}
       };
       let reg_path = "";
@@ -260,6 +330,15 @@
           let raw = fs.readFileSync(reg_path, "utf8");
           reg_obj = (global.JSON5 && typeof global.JSON5.parse === "function") ?
             global.JSON5.parse(raw) : JSON.parse(raw);
+          let cit_path = path.join(path.dirname(reg_path), "stadester_source_citations.json");
+          if (fs.existsSync(cit_path)) {
+            let cit_parsed = JSON.parse(fs.readFileSync(cit_path, "utf8"));
+            if (cit_parsed && cit_parsed.granular_token_citations)
+              reg_obj.granular_token_citations = cit_parsed.granular_token_citations;
+          }
+          if (!reg_obj.chapter_primary_citations) reg_obj.chapter_primary_citations = {};
+          if (!reg_obj.dataset_tag_citations) reg_obj.dataset_tag_citations = {};
+          if (!reg_obj.granular_token_citations) reg_obj.granular_token_citations = {};
         } catch (e) {
           console.error(`[StadesterSourceMap] Failed loading source registry at ${reg_path}:`, e);
         }

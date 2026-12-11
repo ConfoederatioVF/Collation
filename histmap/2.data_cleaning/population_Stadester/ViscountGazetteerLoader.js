@@ -362,6 +362,49 @@
           raw_json = dict_obj;
         }
 
+        let ledger_by_key = new Map();
+        let gaz_dir = path.dirname(gaz_path);
+        if (fs.existsSync(gaz_dir)) {
+          let led_file = fs.readdirSync(gaz_dir).find(function (arg0_f) {
+            return arg0_f.endsWith("_source_ledger.json5") || arg0_f.endsWith("_source_ledger.json");
+          });
+          if (led_file) {
+            try {
+              let led_raw = fs.readFileSync(path.join(gaz_dir, led_file), "utf8");
+              let led_obj = JSON5.parse(led_raw);
+              let led_cands = led_obj.candidates || led_obj.settlements || led_obj.entries || [];
+              for (let lc_i = 0; lc_i < led_cands.length; lc_i++) {
+                let lc = led_cands[lc_i];
+                if (!lc || (lc.status && lc.status !== "included")) continue;
+                let lkey = lc.settlement_key || (lc.name && lc.country ? `${lc.name}-${lc.country}` : lc.name);
+                if (!lkey) continue;
+                let lrecs = [];
+                let pushLed = function (arg0_v) {
+                  if (!arg0_v) return;
+                  if (Array.isArray(arg0_v)) {
+                    for (let x = 0; x < arg0_v.length; x++) pushLed(arg0_v[x]);
+                  } else if (typeof arg0_v === "string" && arg0_v.trim()) {
+                    let s = arg0_v.trim();
+                    if (!/^Verified [A-Z]+ Tier/i.test(s) && !lrecs.includes(s)) lrecs.push(s);
+                  }
+                };
+                pushLed(lc.sources);
+                pushLed(lc.source);
+                pushLed(lc.source_citation);
+                pushLed(lc.bib_key);
+                pushLed(lc.citation);
+                if (typeof lc.justification === "string") {
+                  let sm = lc.justification.match(/;\s*source[s]?:\s*(.+)$/i);
+                  if (sm) pushLed(sm[1].replace(/\s*\([A-Za-z0-9_-]{3,12}\)\s*$/, "").trim());
+                  let im = lc.justification.match(/Ingested from\s+(.+?)\s+and verified/i);
+                  if (im) pushLed(im[1].trim());
+                }
+                if (lrecs.length > 0) ledger_by_key.set(lkey, lrecs);
+              }
+            } catch (e) {}
+          }
+        }
+
         let all_keys = Object.keys(raw_json);
         for (let x = 0; x < all_keys.length; x++) {
           let city_key = all_keys[x];
@@ -428,12 +471,14 @@
           };
           addGranularField(raw_city.sources);
           addGranularField(raw_city.source);
+          addGranularField(raw_city.source_citation);
           addGranularField(raw_city.provenance);
           addGranularField(raw_city.provenance_source);
           addGranularField(raw_city.citation);
           addGranularField(raw_city.bib_key);
           addGranularField(raw_city.reference);
           addGranularField(raw_city.evidence_basis);
+          if (ledger_by_key.has(city_key)) addGranularField(ledger_by_key.get(city_key));
 
           let raw_scope = String(raw_city.population_scope || raw_city.extent_type || "").toLowerCase();
           let is_metro_cand = Boolean(

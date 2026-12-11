@@ -21,6 +21,8 @@ let sec_fr_ben = require("./magnetic/mag_sec_fr_benelux_ch");
 let sec_central = require("./magnetic/mag_sec_central_pl");
 let sec_uk_nordics = require("./magnetic/mag_sec_uk_nordics");
 let sec_balkans = require("./magnetic/mag_sec_balkans_mod");
+let sec_iw_a = require("./magnetic/mag_sec_interwar_ww2_a");
+let sec_iw_b = require("./magnetic/mag_sec_interwar_ww2_b");
 
 let DefactoIndex = lib.DefactoIndex;
 let sc = lib.sc;
@@ -36,7 +38,9 @@ let SECTION_SPECS = TABLES.SECTION_SPECS || [
   ["06_balkans_modern", "extract_magnetic", "extract_balkans_ottoman_and_modern"],
   ["07_adm23_ancient", "magnetic_adm23_layers", "extract_ancient_and_medieval_gaps"],
   ["08_adm23_hist", "magnetic_adm23_layers", "extract_historical_gaps_and_adm3"],
-  ["09_adm23_modern_lau", "magnetic_adm23_layers", "extract_modern_nuts2_tr_and_lau"]
+  ["09_adm23_modern_lau", "magnetic_adm23_layers", "extract_modern_nuts2_tr_and_lau"],
+  ["10_interwar_ww2_a", "extract_magnetic", "extract_interwar_ww2_part_a"],
+  ["11_interwar_ww2_b", "extract_magnetic", "extract_interwar_ww2_part_b"]
 ];
 
 let SECTION_DISPATCH = {
@@ -48,7 +52,9 @@ let SECTION_DISPATCH = {
   extract_balkans_ottoman_and_modern: sec_balkans.extractBalkansOttomanAndModern,
   extract_ancient_and_medieval_gaps: adm23.extractAncientAndMedievalGaps,
   extract_historical_gaps_and_adm3: adm23.extractHistoricalGapsAndAdm3,
-  extract_modern_nuts2_tr_and_lau: adm23.extractModernNuts2TrAndLau
+  extract_modern_nuts2_tr_and_lau: adm23.extractModernNuts2TrAndLau,
+  extract_interwar_ww2_part_a: sec_iw_a.extractInterwarWw2PartA,
+  extract_interwar_ww2_part_b: sec_iw_b.extractInterwarWw2PartB
 };
 
 let WORKER_CTX = null;
@@ -90,6 +96,16 @@ function computeSectionHash (arg0_sec_id, arg1_mod_name, arg2_fn_name) {
   let defacto_p = path.join(mc.REPO_ROOT, "saves", "atlas_defacto.naissance");
   let h = crypto.createHash("sha256");
   let mag_dir = path.join(__dirname, "magnetic");
+  let sec_files_map = {
+    "01_ancient_medieval": ["mag_sec_ancient.js"],
+    "02_iberia_italy": ["mag_sec_iberia_italy.js"],
+    "03_france_benelux_ch": ["mag_sec_fr_benelux_ch.js"],
+    "04_central_poland": ["mag_sec_central_pl.js", "mag_sec_central_pl_a.js"],
+    "05_uk_nordics": ["mag_sec_uk_nordics.js"],
+    "06_balkans_modern": ["mag_sec_balkans_mod.js", "mag_sec_balkans_a.js"],
+    "10_interwar_ww2_a": ["mag_iw_common.js", "mag_iw_bridges.js", "mag_sec_interwar_ww2_a.js"],
+    "11_interwar_ww2_b": ["mag_iw_common.js", "mag_iw_bridges.js", "mag_sec_interwar_ww2_b.js"]
+  };
   let src_files = [
     path.join(mag_dir, "mag_common.js"),
     __filename,
@@ -99,8 +115,11 @@ function computeSectionHash (arg0_sec_id, arg1_mod_name, arg2_fn_name) {
   h.update(`${sec_id}\u0000${mod_name}\u0000${fn_name}`);
 
   if (mod_name === "extract_magnetic") {
-    let entries = fs.readdirSync(mag_dir).filter((arg0_f) => arg0_f.endsWith(".js")).sort();
-    for (let i = 0; i < entries.length; i++) src_files.push(path.join(mag_dir, entries[i]));
+    let sec_deps = sec_files_map[sec_id] || [];
+    for (let i = 0; i < sec_deps.length; i++) src_files.push(path.join(mag_dir, sec_deps[i]));
+    if (sec_id === "10_interwar_ww2_a" || sec_id === "11_interwar_ww2_b") {
+      src_files.push(path.resolve(__dirname, "../config/regions/magnetic_interwar_ww2_tables.json5"));
+    }
   } else {
     src_files.push(path.join(__dirname, "magnetic_adm23_layers.js"));
     let adm_files = [
@@ -422,6 +441,8 @@ module.exports = {
   extractBalkansOttomanAndModern: sec_balkans.extractBalkansOttomanAndModern,
   extractCentralEuropeAndPoland: sec_central.extractCentralEuropeAndPoland,
   extractFranceBeneluxSwiss: sec_fr_ben.extractFranceBeneluxSwiss,
+  extractInterwarWw2PartA: sec_iw_a.extractInterwarWw2PartA,
+  extractInterwarWw2PartB: sec_iw_b.extractInterwarWw2PartB,
   extractSpainPortugalItaly: sec_iberia_it.extractSpainPortugalItaly,
   extractUkIrelandNordics: sec_uk_nordics.extractUkIrelandNordics,
   initSectionWorker,

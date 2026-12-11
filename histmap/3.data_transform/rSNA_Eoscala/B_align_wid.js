@@ -4,6 +4,7 @@ let fs = require('fs')
 let path = require('path')
 let readline = require('readline')
 let { loadRsnaConfigs, normaliseSlug } = require('./rsna_config')
+let { runStageBRegions } = require('./B_wid_regional_fallbacks')
 
 let ALLOWED_SUFFIXES = new Set(['999i', '996j', '992j'])
 let DINA_PERCENTILES = new Set(['p0p100', 'p0p50', 'p50p90', 'p90p100', 'p99p100', 'p99.9p100'])
@@ -28,9 +29,12 @@ function loadIso2Geocodes (arg0_admin_dir) {
       continue
     let iso2 = parts[0].trim().toUpperCase()
     let name = parts[2].trim()
-    let rgb = parts[3].split(',').map((arg0_n) => parseInt(arg0_n.trim(), 10))
-    if (iso2.length === 2 && rgb.length === 3 && !rgb.some(Number.isNaN))
-      map.set(iso2, { color: rgb, iso2: iso2, name: name })
+    let rgb_str = (parts[3] || '').trim()
+    let rgb = rgb_str ? rgb_str.split(',').map((arg0_n) => parseInt(arg0_n.trim(), 10)) : []
+    let has_rgb = rgb.length === 3 && !rgb.some(Number.isNaN)
+    let has_children = (parts[4] || '').trim().length > 0
+    if (iso2.length === 2 && iso2 !== 'AN' && iso2 !== 'ZZ' && (has_rgb || has_children))
+      map.set(iso2, { color: has_rgb ? rgb : null, iso2: iso2, name: name })
   }
 
   //Return statement
@@ -256,6 +260,7 @@ async function runStageB () {
   }))
 
   console.log(`[Stage B] Streamed ${wid_files.length} WID files -> ${Object.keys(data_by_iso2).length} territories, ${total_points} points.`)
+  await runStageBRegions()
   //Return statement
   return {
     country_count: Object.keys(data_by_iso2).length,

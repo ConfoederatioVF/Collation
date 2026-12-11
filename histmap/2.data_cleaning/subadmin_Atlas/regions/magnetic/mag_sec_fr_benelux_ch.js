@@ -135,13 +135,15 @@ async function extractFranceBeneluxSwiss (arg0_out, arg1_excluded, arg2_proxy, a
 
   // France TRF-GIS Departements & Arrondissements
   let trf_fix = meta.french_trfgis_name_fixes;
-  let trf_specs = [[1870, 1870, 1871], [1872, 1871, 1914], [1914, 1914, 1919], [1920, 1919, 1939], [1939, 1939, 1945]];
+  let trf_specs = [[1870, 1870, 1871], [1872, 1871, 1914], [1914, 1914, 1919], [1920, 1919, 1939], [1939, 1939, [1940, 6, 25]]];
   for (let i = 0; i < trf_specs.length; i++) {
     let [yr, y0, y1] = trf_specs[i];
+    let t0_f = Array.isArray(y0) ? ts(y0[0], y0[1], y0[2]) : ts(y0);
+    let t1_f = Array.isArray(y1) ? ts(y1[0], y1[1], y1[2]) : ts(y1);
     let df_feats = mc.loadGeojsonFeatures(mc.findGeojson(`fr_trfgis_departements_${yr}.geojson`));
     await mc.addSingleLayer(
       out, excluded, proxy, meta,
-      df_feats, `MAG_FR_TRF_${yr}`, ts(y0), ts(y1), 1, "fr_trfgis",
+      df_feats, `MAG_FR_TRF_${yr}`, t0_f, t1_f, 1, "fr_trfgis",
       (arg0_ft) => {
         let raw = mc.cleanName((arg0_ft.properties && arg0_ft.properties.dep_name) || "").toUpperCase();
         let nm = trf_fix[raw] || raw.toLowerCase().replace(/\b\w/g, (arg0_c) => arg0_c.toUpperCase());
@@ -150,13 +152,11 @@ async function extractFranceBeneluxSwiss (arg0_out, arg1_excluded, arg2_proxy, a
       },
       null, null, null, null, null, true
     );
-    if (yr === 1914 || yr === 1939) {
+    if (yr === 1914) {
       let arr_feats = mc.loadGeojsonFeatures(mc.findGeojson(`fr_trfgis_arrondissements_${yr}.geojson`));
-      let arr_y0 = (yr === 1914) ? 1871 : 1919;
-      let arr_y1 = (yr === 1914) ? 1919 : 1945;
       await mc.addSingleLayer(
         out, excluded, proxy, meta,
-        arr_feats, `MAG_FR_ARR_${yr}`, ts(arr_y0), ts(arr_y1), 2, "fr_trfgis",
+        arr_feats, `MAG_FR_ARR_${yr}`, ts(1871), ts(1919), 2, "fr_trfgis",
         (arg0_ft) => {
           let p = arg0_ft.properties || {};
           let raw = mc.cleanName(p.arr_name || p.name || "");
@@ -240,15 +240,19 @@ async function extractFranceBeneluxSwiss (arg0_out, arg1_excluded, arg2_proxy, a
     [1795, 1815, "nl_1830_provinces_nlgis.geojson"],
     [1815, 1860, "nl_1830_provinces_nlgis.geojson"],
     [1860, 1920, "nl_1860_provinces_nlgis.geojson"],
-    [1920, 1950, "nl_1920_provinces_nlgis.geojson"],
+    [1920, [1940, 5, 15], "nl_1920_provinces_nlgis.geojson"],
+    [[1945, 5, 5], 1950, "nl_1920_provinces_nlgis.geojson"],
     [1950, 1986, "nl_1950_provinces_nlgis.geojson"]
   ];
   for (let i = 0; i < nl_eras.length; i++) {
     let [y0, y1, fn] = nl_eras[i];
+    let t0_nl = Array.isArray(y0) ? ts(y0[0], y0[1], y0[2]) : ts(y0);
+    let t1_nl = Array.isArray(y1) ? ts(y1[0], y1[1], y1[2]) : ts(y1);
+    let tag_nl = Array.isArray(y0) ? `${y0[0]}_POST` : `${y0}`;
     let feats = mc.loadGeojsonFeatures(mc.findGeojson(fn));
     await mc.addSingleLayer(
       out, excluded, proxy, meta,
-      feats, `MAG_NL_${y0}`, ts(y0), ts(y1), 1, "nl_nlgis",
+      feats, `MAG_NL_${tag_nl}`, t0_nl, t1_nl, 1, "nl_nlgis",
       (arg0_ft) => nlNm(arg0_ft, "Provincie"),
       null, null, null, null, null, true
     );
@@ -273,12 +277,20 @@ async function extractFranceBeneluxSwiss (arg0_out, arg1_excluded, arg2_proxy, a
     }
   }
   if (brabant_gs.length > 0) {
-    let iv = {
-      t_start: ts(1795), t_end: ts(1995), geom: await mc.unionGeoms(brabant_gs),
-      name: "Province of Brabant", endonym: "Provincie Brabant / Province de Brabant",
-      adm_level: 1, source: sc.cleanSourceString(meta.sources.be_modern)
-    };
-    await mc.resolveAndAppend(out, excluded, "MAG_BE_BRABANT_1830", [iv], proxy, meta);
+    let ug_br = await mc.unionGeoms(brabant_gs);
+    let ivs_br = [
+      {
+        t_start: ts(1795), t_end: ts(1940, 5, 28), geom: ug_br,
+        name: "Province of Brabant", endonym: "Provincie Brabant / Province de Brabant",
+        adm_level: 1, source: sc.cleanSourceString(meta.sources.be_modern)
+      },
+      {
+        t_start: ts(1944, 9, 3), t_end: ts(1995), geom: ug_br,
+        name: "Province of Brabant", endonym: "Provincie Brabant / Province de Brabant",
+        adm_level: 1, source: sc.cleanSourceString(meta.sources.be_modern)
+      }
+    ];
+    await mc.resolveAndAppend(out, excluded, "MAG_BE_BRABANT_1830", ivs_br, proxy, meta);
   }
   for (let i = 0; i < be_n2.length; i++) {
     let ft = be_n2[i];
@@ -288,12 +300,17 @@ async function extractFranceBeneluxSwiss (arg0_out, arg1_excluded, arg2_proxy, a
     let b_end = b_info ? b_info.endonym : b_en;
     let g_be = await mc.cleanSimpleGeom(ft.geometry);
     if (!brabant_set.has(bid)) {
-      let iv1 = {
-        t_start: (bid === "BE34") ? ts(1815, 6, 9) : ts(1795), t_end: ts(1995), geom: g_be,
+      let iv1_pre = {
+        t_start: (bid === "BE34") ? ts(1815, 6, 9) : ts(1795), t_end: ts(1940, 5, 28), geom: g_be,
         name: b_en, endonym: b_end, adm_level: 1,
         source: sc.cleanSourceString(meta.sources.be_modern)
       };
-      await mc.resolveAndAppend(out, excluded, `MAG_BE_H_${bid}`, [iv1], proxy, meta);
+      let iv1_post = {
+        t_start: ts(1944, 9, 3), t_end: ts(1995), geom: g_be,
+        name: b_en, endonym: b_end, adm_level: 1,
+        source: sc.cleanSourceString(meta.sources.be_modern)
+      };
+      await mc.resolveAndAppend(out, excluded, `MAG_BE_H_${bid}`, [iv1_pre, iv1_post], proxy, meta);
     }
     let iv2 = {
       t_start: ts(1995), t_end: null, geom: g_be,
@@ -369,15 +386,17 @@ async function extractFranceBeneluxSwiss (arg0_out, arg1_excluded, arg2_proxy, a
     let dg_u = await mc.unionGeoms(lu_dist.get(d));
     let ivs_lud = [
       { t_start: ts(1815, 6, 9), t_end: ts(1839, 4, 19), geom: dg_u, name: `${d} District`, endonym: `Distrikt ${d} / District de ${d}`, adm_level: 1, source: lu_src, state_id_override: 6009, allow_large_constituent: true },
-      { t_start: ts(1839, 4, 19), t_end: ts(2015, 10, 3), geom: dg_u, name: `${d} District`, endonym: `Distrikt ${d} / District de ${d}`, adm_level: 1, source: lu_src, state_id_override: 6263, allow_large_constituent: true }
+      { t_start: ts(1839, 4, 19), t_end: ts(1940, 5, 10), geom: dg_u, name: `${d} District`, endonym: `Distrikt ${d} / District de ${d}`, adm_level: 1, source: lu_src, state_id_override: 6263, allow_large_constituent: true },
+      { t_start: ts(1944, 9, 10), t_end: ts(2015, 10, 3), geom: dg_u, name: `${d} District`, endonym: `Distrikt ${d} / District de ${d}`, adm_level: 1, source: lu_src, state_id_override: 6263, allow_large_constituent: true }
     ];
     await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_LU_D", d), ivs_lud, proxy, meta);
   }
   for (let c of Array.from(lu_cant.keys()).sort()) {
     let ug = await mc.unionGeoms(lu_cant.get(c));
-    let iv_a = { t_start: ts(1843), t_end: ts(2015, 10, 3), geom: ug, name: `Canton of ${c}`, endonym: `Kanton ${c} / Canton de ${c}`, adm_level: 2, source: lu_src, state_id_override: 6263 };
+    let iv_a_pre = { t_start: ts(1843), t_end: ts(1940, 5, 10), geom: ug, name: `Canton of ${c}`, endonym: `Kanton ${c} / Canton de ${c}`, adm_level: 2, source: lu_src, state_id_override: 6263 };
+    let iv_a_post = { t_start: ts(1944, 9, 10), t_end: ts(2015, 10, 3), geom: ug, name: `Canton of ${c}`, endonym: `Kanton ${c} / Canton de ${c}`, adm_level: 2, source: lu_src, state_id_override: 6263 };
     let iv_b = { t_start: ts(2015, 10, 3), t_end: null, geom: ug, name: `Canton of ${c}`, endonym: `Kanton ${c} / Canton de ${c}`, adm_level: 1, source: lu_src, state_id_override: 6263, is_island: true, allow_large_constituent: true };
-    await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_LU_C_H", c), [iv_a], proxy, meta);
+    await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_LU_C_H", c), [iv_a_pre, iv_a_post], proxy, meta);
     await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_LU_C_M", c), [iv_b], proxy, meta, true);
   }
 

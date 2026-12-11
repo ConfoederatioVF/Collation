@@ -203,17 +203,41 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
     },
 
     /**
-     * Loads `shards/<REGION>.jsonl` records.
+     * Loads `shards/<REGION>.jsonl` records via UTF-8 safe chunked streaming to bypass V8 string limits.
      * @alias adm_comprehensiveness_audit.loadShardRecords
      */
     loadShardRecords (arg0_region) {
       let sp = path.join(sc.SHARDS_DIR, `${arg0_region}.jsonl`);
       if (!fs.existsSync(sp)) return [];
       let recs = [];
-      let lines = fs.readFileSync(sp, "utf8").split(/\r?\n/);
-      for (let i = 0; i < lines.length; i++) {
-        let s = lines[i].trim();
-        if (s) recs.push(JSON.parse(s));
+      let fd = fs.openSync(sp, "r");
+      let chunk_sz = 16*1024*1024;
+      let buf = Buffer.allocUnsafe(chunk_sz);
+      let rem = Buffer.alloc(0);
+      try {
+        while (true) {
+          let n = fs.readSync(fd, buf, 0, chunk_sz, null);
+          if (n <= 0) break;
+          let combined = rem.length > 0 ? Buffer.concat([rem, buf.subarray(0, n)]) : buf.subarray(0, n);
+          let last_nl = combined.lastIndexOf(10);
+          if (last_nl === -1) {
+            rem = Buffer.from(combined);
+            continue;
+          }
+          let text_part = combined.subarray(0, last_nl).toString("utf8");
+          let lines = text_part.split(/\r?\n/);
+          for (let i = 0; i < lines.length; i++) {
+            let s = lines[i].trim();
+            if (s) recs.push(JSON.parse(s));
+          }
+          rem = Buffer.from(combined.subarray(last_nl + 1));
+        }
+        if (rem.length > 0) {
+          let tail = rem.toString("utf8").trim();
+          if (tail) recs.push(JSON.parse(tail));
+        }
+      } finally {
+        fs.closeSync(fd);
       }
       //Return statement
       return recs;

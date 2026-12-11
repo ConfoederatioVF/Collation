@@ -327,17 +327,20 @@ async function extractUkIrelandNordics (arg0_out, arg1_excluded, arg2_proxy, arg
     );
   }
 
-  //Denmark Historical Amter (1662-1970) & Herreder (1512-1970 ADM2)
+  //Denmark Historical Amter (1662-1970, clamped out of 1940-1945 occupation & 1945-1946 Bornholm) & Herreder (1512-1970 ADM2)
   let dk_amt_layers = [
-    ["denmark_historic_19_amter_1793_1920_digdag.geojson", 1536, 1920, "DK_A19"],
-    ["denmark_historic_23_amter_1920_1970_digdag.geojson", 1920, 2007, "DK_A23"]
+    ["denmark_historic_19_amter_1793_1920_digdag.geojson", ts(1536), ts(1920), "DK_A19", null],
+    ["denmark_historic_23_amter_1920_1970_digdag.geojson", ts(1920), ts(1940, 4, 9), "DK_A23_PRE", null],
+    ["denmark_historic_23_amter_1920_1970_digdag.geojson", ts(1945, 5, 5), ts(2007), "DK_A23_POST", (arg0_ft) => cleanName((arg0_ft.properties || {}).AMT || "") !== "Bornholm"],
+    ["denmark_historic_23_amter_1920_1970_digdag.geojson", ts(1946, 4, 5), ts(2007), "DK_A23_BORN", (arg0_ft) => cleanName((arg0_ft.properties || {}).AMT || "") === "Bornholm"]
   ];
   for (let i = 0; i < dk_amt_layers.length; i++) {
-    let [fn, y0, y1, tag] = dk_amt_layers[i];
+    let [fn, t0_dk, t1_dk, tag, flt_fn] = dk_amt_layers[i];
     let feats = await loadGeojsonFeatures(findGeojson(fn));
+    if (flt_fn) feats = feats.filter(flt_fn);
     await addSingleLayer(
       out, excluded, proxy, meta,
-      feats, `MAG_${tag}`, ts(y0), ts(y1), 1, "dk_digdag",
+      feats, `MAG_${tag}`, t0_dk, t1_dk, 1, "dk_digdag",
       (arg0_ft) => {
         let amt = cleanName((arg0_ft.properties || {}).AMT || "");
         return [`${amt} County`, `${amt} Amt`];
@@ -383,7 +386,7 @@ async function extractUkIrelandNordics (arg0_out, arg1_excluded, arg2_proxy, arg
     let ug = gs.length > 1 ? await unionGeoms(gs) : gs[0];
     if (ug) items_dk_her.push([ug, en, end, false]);
   }
-  let dk_her_sids = [2291, 2433, 2966, 3902, 4527, 5153, 6554, 6606, 7049, 7150, 7200];
+  let dk_her_sids = [2291, 2433, 2966, 3902, 4527, 5153, 6554, 6606, 7049, 7200];
   await adm_core.appendFastSovereignLayer(
     out, excluded, proxy, meta,
     items_dk_her, "MAG_DK_HER", ts(1512), ts(1970), 2, "dk_digdag",

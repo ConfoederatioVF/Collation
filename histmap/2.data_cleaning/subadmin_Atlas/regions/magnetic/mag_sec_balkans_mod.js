@@ -198,12 +198,21 @@ async function extractBalkansModernPartB (arg0_out, arg1_excluded, arg2_proxy, a
     }], proxy, meta);
   }
 
-  //Austria 9 Bundeslaender (1918+)
+  //Austria 9 Bundeslaender (1918-1938 & 1955+)
   let at_n2 = n2_feats.filter((arg0_ft) => String((arg0_ft.properties || {}).id || "").startsWith("AT"));
   let at_l_map = meta.at_laender_en || {};
   await addSingleLayer(
     out, excluded, proxy, meta,
-    at_n2, "MAG_AT_L", ts(1918), null, 1, "eurostat_nuts",
+    at_n2, "MAG_AT_L_PRE", ts(1918, 11, 12), ts(1938, 3, 12), 1, "eurostat_nuts",
+    (arg0_ft) => {
+      let raw = cleanName((arg0_ft.properties || {}).na || "");
+      return at_l_map[raw] ? [at_l_map[raw].name, at_l_map[raw].endonym] : [raw, raw];
+    },
+    null, null, null, null, null, true
+  );
+  await addSingleLayer(
+    out, excluded, proxy, meta,
+    at_n2, "MAG_AT_L_POST", ts(1955, 7, 27), null, 1, "eurostat_nuts",
     (arg0_ft) => {
       let raw = cleanName((arg0_ft.properties || {}).na || "");
       return at_l_map[raw] ? [at_l_map[raw].name, at_l_map[raw].endonym] : [raw, raw];
@@ -633,8 +642,11 @@ async function extractBalkansModernPartB (arg0_out, arg1_excluded, arg2_proxy, a
       if (!g_lt) continue;
       let c_lt = await clipGeom(g_lt, lt_1930_pol);
       if (c_lt && (await approxKm2(c_lt)) >= 150.0) {
-        await resolveAndAppend(out, excluded, `MAG_LT_IW_${(ft_lt.properties || {}).NUTS_ID}`, [{
-          t_start: ts(1918, 2, 16), t_end: ts(1940, 6, 15), geom: c_lt,
+        let nid_lt = (ft_lt.properties || {}).NUTS_ID;
+        let t0_lt = (nid_lt === "LT023") ? ts(1923, 1, 19) : ts(1918, 2, 16);
+        let t1_lt = (nid_lt === "LT023") ? ts(1939, 3, 23) : ts(1940, 6, 15);
+        await resolveAndAppend(out, excluded, `MAG_LT_IW_${nid_lt}`, [{
+          t_start: t0_lt, t_end: t1_lt, geom: c_lt,
           name: `${raw_lt.replace(" apskritis", "")} County`, endonym: raw_lt, adm_level: 1, source: balt_src
         }], proxy, meta);
       }
@@ -725,7 +737,7 @@ async function extractBalkansModernPartB (arg0_out, arg1_excluded, arg2_proxy, a
   let bg_spans = [
     [ts(1878, 7, 13), ts(1885, 9, 18), await getPolityGeom(proxy, 6636, ts(1880, 6, 1))],
     [ts(1885, 9, 18), ts(1913, 8, 10), await getPolityGeom(proxy, 6636, ts(1900, 6, 1))],
-    [ts(1913, 8, 10), ts(1999, 1, 1), null]
+    [ts(1949, 1, 1), ts(1999, 1, 1), await getPolityGeom(proxy, 7325, ts(1960, 6, 1))]
   ];
   let rs_map = meta.serbia_okruzi || {};
   let bg_map = meta.bulgaria_oblasti || {};
@@ -768,7 +780,8 @@ async function extractBalkansModernPartB (arg0_out, arg1_excluded, arg2_proxy, a
     [ts(1830, 2, 3), ts(1864, 5, 28), await getPolityGeom(proxy, 6206, ts(1850, 6, 1))],
     [ts(1864, 5, 28), ts(1881, 7, 2), await getPolityGeom(proxy, 6206, ts(1870, 6, 1))],
     [ts(1881, 7, 2), ts(1913, 5, 30), await getPolityGeom(proxy, 6206, ts(1900, 6, 1))],
-    [ts(1913, 5, 30), ts(1947, 2, 10), el_iw_pol],
+    [ts(1913, 5, 30), ts(1941, 4, 27), el_iw_pol],
+    [ts(1944, 10, 18), ts(1947, 2, 10), el_iw_pol],
     [ts(1947, 2, 10), ts(1987, 1, 1), null]
   ];
   let el3_map = meta.el_nuts3_english || {};

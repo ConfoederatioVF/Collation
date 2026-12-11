@@ -406,6 +406,7 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
 
       if (op_type === "patch_population") {
         let years = (op.years && typeof op.years === "object") ? op.years : {};
+        let bulk_recalibrate = (op.bulk_recalibrate === true);
         if (!city_rec.population || typeof city_rec.population !== "object") city_rec.population = {};
         let y_keys = Object.keys(years);
         let applied_any = false;
@@ -421,11 +422,14 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
           if (!allow) continue;
           if (years[yk] === null) delete city_rec.population[yk];
           else city_rec.population[yk] = Number(years[yk]);
-          engine_state.key_revs[rev_key] = commit_rev;
+          if (!bulk_recalibrate) engine_state.key_revs[rev_key] = commit_rev;
           dirty = true;
           applied_any = true;
         }
-        if (applied_any) receipt.ops_applied++;
+        if (applied_any) {
+          if (bulk_recalibrate) engine_state.key_revs[`shard:${current_shard}:bulk_recalibrate_pop`] = commit_rev;
+          receipt.ops_applied++;
+        }
         return dirty;
       }
 
@@ -470,7 +474,7 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       //Function body
       let tomb = engine_state.tombstones[raw_key];
       if (tomb) {
-        if (tomb.action === "deleted" && op_type !== "upsert_meta") {
+        if (tomb.action === "deleted" && op_type !== "upsert_meta" && op_type !== "delete_meta") {
           receipt.conflicts.push({ key: raw_key, op: op_type, shard: current_shard, shard_type: "meta", type: "tombstone_conflict" });
           return false;
         }
@@ -971,15 +975,22 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
               if (changed) {
                 meta_dirty = true;
                 let mk = String((item.op && item.op.key) || "");
+                let m_op_type = String((item.op && item.op.op) || "");
                 if (mk) {
-                  let eff_mk = (engine_state.tombstones[mk] && engine_state.tombstones[mk].action === "merged")
+                  let eff_mk = (
+                    m_op_type !== "delete_meta" &&
+                    m_op_type !== "upsert_meta" &&
+                    engine_state.tombstones[mk] &&
+                    engine_state.tombstones[mk].action === "merged"
+                  )
                     ? String(engine_state.tombstones[mk].target_key)
                     : mk;
                   if (arg0_extracted[eff_mk] !== undefined) {
                     if (orig_keys.has(eff_mk)) replaced_keys.add(eff_mk);
                     else if (!inserted_keys.includes(eff_mk)) inserted_keys.push(eff_mk);
-                  } else if (orig_keys.has(eff_mk)) {
-                    deleted_keys.add(eff_mk);
+                  }
+                  if (arg0_extracted[mk] === undefined && orig_keys.has(mk)) {
+                    deleted_keys.add(mk);
                   }
                 }
               }

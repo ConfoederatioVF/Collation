@@ -6,6 +6,7 @@ let { CHUNK_MANIFEST_JSON, extractMapSettingsFast, GLOBAL_SOURCES_JSON } = requi
 let { ResourceGuard } = require(path.join(__dirname, "resource_guard.js"));
 
 //Initialise constants
+let CITATIONS_CONFIG_JSON = path.join(__dirname, "config", "subadmin_source_citations.json");
 let DATAVIEW_ATLAS_DIR = "F:\\Active Projects\\Project 1436 - Dataview\\data\\atlas";
 let OUTPUT_DIR = path.resolve(__dirname, "../../../saves");
 let OUTPUT_PREFIX = "atlas_adm";
@@ -98,12 +99,23 @@ let OUTPUT_PREFIX = "atlas_adm";
           });
           for await (let raw_line of rl) {
             let idx = raw_line.indexOf(geom_marker);
-            if (idx < 0 || idx > 96) continue;
-            let line_body = raw_line.slice(idx).replace(/,\s*$/, "");
-            let ent_id = String(next_id++);
-            seen_in_chunk++;
-            fs.writeSync(out_fd, `,\n"${ent_id}":{"id":"${ent_id}"${line_body}`);
-            layer_entities.push({ class_name: "GeometryPolygon", id: ent_id });
+            if (idx >= 0 && idx <= 96) {
+              let line_body = raw_line.slice(idx).replace(/,\s*$/, "");
+              let ent_id = String(next_id++);
+              seen_in_chunk++;
+              fs.writeSync(out_fd, `,\n"${ent_id}":{"id":"${ent_id}"${line_body}`);
+              layer_entities.push({ class_name: "GeometryPolygon", id: ent_id });
+              continue;
+            }
+            let alt_idx = raw_line.indexOf("{\"class_name\":\"GeometryPolygon\",");
+            if (alt_idx >= 0 && alt_idx <= 96) {
+              let ent_id = String(next_id++);
+              let raw_body = raw_line.slice(alt_idx).replace(/,\s*$/, "");
+              let clean_body = raw_body.replace(/,"id":"\d+",(?="metadata":)/, `,"id":"${ent_id}",`);
+              seen_in_chunk++;
+              fs.writeSync(out_fd, `,\n"${ent_id}":${clean_body}`);
+              layer_entities.push({ class_name: "GeometryPolygon", id: ent_id });
+            }
           }
           if (seen_in_chunk !== expected_cnt) {
             throw new Error(`Chunk ${ckey} count mismatch: streamed ${seen_in_chunk}, expected ${expected_cnt}`);
@@ -245,6 +257,11 @@ let OUTPUT_PREFIX = "atlas_adm";
       if (fs.existsSync(GLOBAL_SOURCES_JSON)) {
         let gs_data = JSON.parse(fs.readFileSync(GLOBAL_SOURCES_JSON, "utf8"));
         let id_to_cit = gs_data.sources || {};
+        let cit_map = {};
+        if (fs.existsSync(CITATIONS_CONFIG_JSON)) {
+          let cfg_data = JSON.parse(fs.readFileSync(CITATIONS_CONFIG_JSON, "utf8"));
+          cit_map = cfg_data.sources || {};
+        }
         let reg_id_map = gs_data.region_source_ids || {};
         let gen_ts = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
         let source_map_dirs = dv_exists ? [out_dir, DATAVIEW_ATLAS_DIR] : [out_dir];
@@ -257,13 +274,15 @@ let OUTPUT_PREFIX = "atlas_adm";
           let reg_sources = {};
           for (let ui = 0; ui < used_ids.length; ui++) {
             let k = String(used_ids[ui]);
-            if (id_to_cit[k] !== undefined) reg_sources[k] = id_to_cit[k];
+            let resolved_val = cit_map[k] ?? id_to_cit[k];
+            if (resolved_val !== undefined) reg_sources[k] = resolved_val;
           }
           let payload = {
+            citation_format: "MLA-9-Markdown",
             delimiter: ";",
             domain: `atlas_subadmin:${reg_slug}`,
             generated_at_gmt0: gen_ts,
-            schema_version: "1.0",
+            schema_version: "2.0",
             sources: reg_sources,
             total_sources: Object.keys(reg_sources).length
           };

@@ -77,63 +77,6 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
   let de_1914 = mc.loadGeojsonFeatures(mc.findGeojson("eu_hist_germany_1914.geojson"));
   await mc.addSingleLayer(out, excluded, proxy, meta, de_1914, "MAG_DE_1914_RB", ts(1900), ts(1919), 2, "de_empire_1871", deRbNm, null, null, null, null, null, true);
 
-  // Weimar & German Reich 1919-1945 + Free City of Danzig
-  let ceded_1919 = new Set(["oberelsaß", "unterelsaß", "lothringen", "posen", "bromberg", "danzig", "marienwerder"]);
-  let weimar_pol = await mc.getPolityGeom(proxy, 7049, ts(1925, 6, 1));
-  let danzig_pol_30 = await mc.getPolityGeom(proxy, 7122, ts(1930, 6, 1));
-  let de_weimar_feats = de_1914.filter((arg0_ft) => {
-    let p = arg0_ft.properties || {};
-    return !ceded_1919.has(mc.cleanName(p.REG_NAME || "").toLowerCase()) &&
-      mc.cleanName(p.STAAT_NAME || "").toLowerCase() !== "elsaß-lothringen";
-  });
-  for (let i = 0; i < de_1914.length; i++) {
-    let ft_dz = de_1914[i];
-    if (mc.cleanName((ft_dz.properties && ft_dz.properties.REG_NAME) || "").toLowerCase() === "danzig" && danzig_pol_30) {
-      let g_dz = await mc.clipGeom(await mc.cleanSimpleGeom(ft_dz.geometry), danzig_pol_30);
-      if (g_dz && (await approxKm2(g_dz)) >= 80.0) {
-        await mc.resolveAndAppend(out, excluded, "MAG_DE_DANZIG_IW", [
-          { t_start: ts(1920, 11, 15), t_end: ts(1939, 9, 1), geom: g_dz, name: "Free City of Danzig", endonym: "Freie Stadt Danzig", adm_level: 1, source: sc.cleanSourceString(meta.sources.de_empire_1871), state_id_override: 7122, allow_large_constituent: true }
-        ], proxy, meta);
-      }
-      break;
-    }
-  }
-  let thuringia_names = new Set([
-    "sachsen-weimar-eisenach", "sachsen-meiningen", "sachsen-altenburg",
-    "sachsen-coburg-gotha", "sachsen-coburg und gotha",
-    "schwarzburg-rudolstadt", "schwarzburg-sondershausen",
-    "reuss älterer linie", "reuss jüngerer linie",
-    "reuß ältere linie (reuß-greiz)", "reuß jüngere linie (reuß-schleiz)"
-  ]);
-  let st_weimar = new Map();
-  for (let i = 0; i < de_1871.length; i++) {
-    let ft = de_1871[i];
-    let sn = mc.cleanName((ft.properties && ft.properties.STAAT_NAME) || "");
-    if (!sn || sn.toLowerCase() === "elsaß-lothringen") continue;
-    if (thuringia_names.has(sn.toLowerCase())) sn = "Thüringen";
-    let g_w = await mc.cleanSimpleGeom(ft.geometry);
-    if (!g_w) continue;
-    if (weimar_pol) {
-      g_w = await mc.clipGeom(g_w, weimar_pol);
-      if (!g_w) continue;
-    }
-    if (!st_weimar.has(sn)) st_weimar.set(sn, []);
-    st_weimar.get(sn).push(g_w);
-  }
-  for (let sn of Array.from(st_weimar.keys()).sort()) {
-    let ug_w = await mc.unionGeoms(st_weimar.get(sn));
-    if (!ug_w || (await approxKm2(ug_w)) < 80.0) continue;
-    let s_info = de_st_map[sn];
-    let en_s = s_info ? s_info.name : sn;
-    let end_s = s_info ? s_info.endonym : sn;
-    let iv = {
-      t_start: ts(1919), t_end: ts(1945), geom: ug_w, name: en_s, endonym: end_s,
-      adm_level: 1, source: sc.cleanSourceString(meta.sources.de_empire_1871), allow_large_constituent: true
-    };
-    await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_DE_WR_ST", en_s), [iv], proxy, meta);
-  }
-  await mc.addSingleLayer(out, excluded, proxy, meta, de_weimar_feats, "MAG_DE_WR_RB", ts(1919), ts(1945), 2, "de_empire_1871", deRbNm, null, null, null, null, null, true);
-
   // Cold War FRG & GDR (1949-1990 BKG)
   let gdr_map = meta.bkg_gdr_bezirke;
   let frg_l_map = meta.bkg_frg_laender;
@@ -209,8 +152,11 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
   let sk_iw_u = await unionFile("csr_1949_1960_sr_kraje_1949_1960_simpl2000.geojson");
   let cz_src = sc.cleanSourceString(meta.sources.cz_hgis);
   if (sk_iw_u) {
-    await mc.resolveAndAppend(out, excluded, "MAG_SK_IW_LAND", [
-      { t_start: ts(1918, 10, 28), t_end: ts(1949), geom: sk_iw_u, name: "Slovak Land", endonym: "Slovenská krajina", adm_level: 1, source: cz_src, allow_large_constituent: true }
+    await mc.resolveAndAppend(out, excluded, "MAG_SK_IW_LAND_PRE", [
+      { t_start: ts(1919, 8, 1), t_end: ts(1939, 3, 14), geom: sk_iw_u, name: "Slovak Land", endonym: "Slovenská krajina", adm_level: 1, source: cz_src, allow_large_constituent: true }
+    ], proxy, meta);
+    await mc.resolveAndAppend(out, excluded, "MAG_SK_IW_LAND_POST", [
+      { t_start: ts(1945, 5, 8), t_end: ts(1949), geom: sk_iw_u, name: "Slovak Land", endonym: "Slovenská krajina", adm_level: 1, source: cz_src, allow_large_constituent: true }
     ], proxy, meta);
   }
   let pol_7036_1930 = await mc.getPolityGeom(proxy, 7036, ts(1930, 6, 1));
@@ -233,7 +179,16 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
   };
   await mc.addSingleLayer(
     out, excluded, proxy, meta,
-    cz1921, "MAG_CZ_1928", ts(1928), ts(1949), 1, "cz_hgis",
+    cz1921, "MAG_CZ_1928_PRE", ts(1928), ts(1938, 10, 10), 1, "cz_hgis",
+    (arg0_ft) => {
+      let n = mc.cleanName((arg0_ft.properties && arg0_ft.properties.NAZEV) || "");
+      return cz_land_nm[n] || [n, n];
+    },
+    null, null, null, null, null, true
+  );
+  await mc.addSingleLayer(
+    out, excluded, proxy, meta,
+    cz1921, "MAG_CZ_1928_POST", ts(1945, 5, 11), ts(1949), 1, "cz_hgis",
     (arg0_ft) => {
       let n = mc.cleanName((arg0_ft.properties && arg0_ft.properties.NAZEV) || "");
       return cz_land_nm[n] || [n, n];
@@ -294,7 +249,9 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
   };
   let plcMagneticFilter = async (arg0_ft) => {
     let c = await GeosFramework.centroid(arg0_ft.geometry);
-    return Boolean(c && c.coordinates[0] < 27.2 && c.coordinates[1] > 48.0);
+    let cx = Array.isArray(c) ? c[0] : (c && c.coordinates ? c.coordinates[0] : 99.0);
+    let cy = Array.isArray(c) ? c[1] : (c && c.coordinates ? c.coordinates[1] : 0.0);
+    return Boolean(c && cx < 27.2 && cy > 48.0);
   };
   let pl_gub_map = meta.pl_gubernias_endonyms;
   let pl16_east = new Set(["ruskie", "bełskie", "podlaskie", "wołyńskie", "podolskie", "bracławskie"]);
@@ -308,12 +265,14 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
     ["ihpan_congress_poland_1830_voivodeships.geojson", "wojewodztw", 1837, 1867, "PL_CP37", "ihpan_partitions", null],
     ["ihpan_congress_poland_1867_gubernias.geojson", "gubernia", 1867, 1915, "PL_GUB67", "ihpan_partitions", null],
     ["ihpan_iirp_1921_voivodeships_stats.geojson", "wojewodztw", 1919, 1931, "PL_II21", "ihpan_iirp", null],
-    ["ihpan_iirp_1931_voivodeships_stats.geojson", "wojewodztw", 1931, 1939, "PL_II31", "ihpan_iirp", null],
-    ["ihpan_prl_1950_17voivodeships.geojson", "_1950_woj", 1945, 1975, "PL_PRL50", "ihpan_prl", null],
+    ["ihpan_iirp_1931_voivodeships_stats.geojson", "wojewodztw", 1931, [1939, 9, 28], "PL_II31", "ihpan_iirp", null],
+    ["ihpan_prl_1950_17voivodeships.geojson", "_1950_woj", [1946, 6, 28], 1975, "PL_PRL50", "ihpan_prl", null],
     ["ihpan_prl_1975_49voivodeships.geojson", "_1975_woj", 1975, 1999, "PL_PRL75", "ihpan_prl", null]
   ];
   for (let i = 0; i < pl_layer_specs.length; i++) {
     let [fn, prop, y0, y1, tag, src_k, flt] = pl_layer_specs[i];
+    let t0_pl = Array.isArray(y0) ? ts(y0[0], y0[1], y0[2]) : ts(y0);
+    let t1_pl = Array.isArray(y1) ? ts(y1[0], y1[1], y1[2]) : ts(y1);
     let feats = mc.loadGeojsonFeatures(mc.findGeojson(fn));
     if (feats.length > 0 && (!prop || feats[0].properties[prop] === undefined)) {
       let keys = Object.keys(feats[0].properties || {});
@@ -325,7 +284,7 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
     let p_use = prop;
     await mc.addSingleLayer(
       out, excluded, proxy, meta,
-      feats, `MAG_${tag}`, ts(y0), ts(y1), 1, src_k,
+      feats, `MAG_${tag}`, t0_pl, t1_pl, 1, src_k,
       (arg0_ft) => {
         if (tag === "PL_GUB67") {
           let g = mc.cleanName((arg0_ft.properties && arg0_ft.properties[p_use]) || "");

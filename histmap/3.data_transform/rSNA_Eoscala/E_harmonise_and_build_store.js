@@ -274,7 +274,12 @@ function resolveHumanIndicatorName (arg0_bucket, arg1_ind_id, arg2_cfg, arg3_wid
 function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
   let all_brm_polities = []
   arg1_reg_by_id.forEach((arg0_tr) => {
-    if (arg0_tr.corpus === 'brm' && arg0_tr.is_polity_envelope)
+    if (
+      arg0_tr.corpus === 'brm' &&
+      (!arg0_tr.data_territory_id || arg0_tr.data_territory_id === arg0_tr.id) &&
+      !arg0_tr.id.includes('__clip_') &&
+      (arg0_tr.is_polity_envelope || arg0_tr.granularity === 'country')
+    )
       all_brm_polities.push(arg0_tr)
   })
 
@@ -310,7 +315,17 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
         let equivs = reg?.spatial_equivalents || []
         let env = (reg?.is_historical && Array.isArray(reg?.effective_envelope)) ? reg.effective_envelope : null
         let inEnv = function (arg0_y) {
-          return !env || (arg0_y >= env[0] && arg0_y <= env[1])
+          if (!env || env.length === 0)
+            return true
+          if (Array.isArray(env[0])) {
+            for (let k = 0; k < env.length; k++) {
+              let seg = env[k]
+              if (Array.isArray(seg) && seg.length === 2 && arg0_y >= Number(seg[0]) && arg0_y <= Number(seg[1]))
+                return true
+            }
+            return false
+          }
+          return arg0_y >= Number(env[0]) && arg0_y <= Number(env[1])
         }
 
         let own_pts = new Map()
@@ -813,7 +828,8 @@ function runStageE () {
 
   for (let i = 0; i < registry.territories.length; i++) {
     let tr = registry.territories[i]
-    let cov = coverage_by_tid[tr.id]
+    let data_id = tr.data_territory_id || tr.id
+    let cov = coverage_by_tid[data_id] || coverage_by_tid[tr.id]
     tr.brm_year_span = cov ? cov.brm_year_span : null
     tr.bucket_count = cov ? cov.bucket_count : 0
     tr.data_year_domain = cov ? cov.data_year_domain : null

@@ -1102,6 +1102,56 @@
       merged_count++;
     }
 
+    let mergeTwinIntoTarget = function (arg0_target, arg1_dup) {
+      let a = arg0_target;
+      let b = arg1_dup;
+      if (!Array.isArray(a.city.other_names)) a.city.other_names = [];
+      if (b.city.name && !a.city.other_names.includes(b.city.name)) a.city.other_names.push(b.city.name);
+      if (Array.isArray(b.city.other_names)) {
+        for (let k = 0; k < b.city.other_names.length; k++)
+          if (b.city.other_names[k] && !a.city.other_names.includes(b.city.other_names[k]))
+            a.city.other_names.push(b.city.other_names[k]);
+      }
+      let b_yrs = Object.keys(b.city.population || {});
+
+      for (let y = 0; y < b_yrs.length; y++) {
+        let yk = b_yrs[y];
+        let yv = Number(b.city.population[yk]);
+        let yi = Number(yk);
+
+        if (Number.isFinite(yv) && yv > 0 && !(Number(a.city.population[yk]) > 0)) {
+          a.city.population[yk] = yv;
+          if (Number.isFinite(yi) && yi >= 1850) a.active_ge1850.add(yi);
+          if (Number.isFinite(yi) && Number.isFinite(Number(a.city.foundation_year)) && yi < Number(a.city.foundation_year))
+            delete a.city.foundation_year;
+        }
+      }
+      population_Stadester_uud.appendCitySources(a.city, b.city.sources || b.city.type);
+      delete stadester_obj[b.key];
+      b.dropped = true;
+      merged_count++;
+    };
+    let protected_twin_pairs = new Set([
+      "City of London-United Kingdom|London-United Kingdom",
+      "City of London-United Kingdom|London (agglomeration)-United Kingdom",
+      "Buda-Hungary|Pest-Hungary",
+      "Berlin-Germany|West Berlin-Germany",
+      "Hamburg-Germany|Harburg-Germany"
+    ]);
+    let stripTwinTag = function (arg0_raw) {
+      return String(arg0_raw || "")
+        .replace(/_\d+$/, "")
+        .replace(/\s*\((?:em|bd|france|francia|ww|ind|med|mod)_[a-z0-9_]+\)\s*/gi, "")
+        .replace(/\s*\((?:town|municip\.?)\)\s*/gi, "")
+        .replace(/-[^-]+$/, "")
+        .normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
+    };
+    let tagged_or_suffix_re = /(?:_\d+$|\((?:em|bd|france|francia|ww|ind|med|mod)_[a-z0-9_]+\)|\((?:town|municip\.?)\))/i;
+    let viscount_regions = new Set([
+      "CENTAUR", "POLARIS", "PRETA", "JADE", "INDUS", "CASTLE", "MANDALA",
+      "SARAY", "HANDBOOK", "MAGNETIC", "QUIPU", "JAGUAR", "AUSTRAL", "NICETHI"
+    ]);
+
     //Function body
     all_keys = Object.keys(stadester_obj);
     for (let i = 0; i < all_keys.length; i++) {
@@ -1132,9 +1182,11 @@
       }
       if (active_ge1850.size === 0) continue;
       let srcs = Array.isArray(city.sources) ? city.sources : (city.type ? [city.type] : []);
+      let is_tagged_dup = tagged_or_suffix_re.test(key);
       let score = (srcs.includes("populstat") ? 1e8 : 0) +
         (srcs.includes("chandler_modelski") ? 5e7 : 0) +
         (srcs.some(function (arg0_s) { return arg0_s !== "CENTAUR"; }) ? 1e7 : 0) +
+        (is_tagged_dup ? -2e8 : 0) +
         max_pop;
 
       let norm_nm = String(city.name || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
@@ -1143,10 +1195,13 @@
         active_ge1850: active_ge1850,
         city: city,
         dropped: false,
+        is_mod: /\(mod_/i.test(key),
+        is_tagged: is_tagged_dup,
         key: key,
         norm_name: norm_nm,
         proj_key: proj_key,
-        score: score
+        score: score,
+        stripped_stem: stripTwinTag(key) || norm_nm
       });
     }
 
@@ -1158,8 +1213,32 @@
       if (arr.length < 2) continue;
       arr.sort(function (arg0_a, arg1_b) { return arg1_b.score - arg0_a.score; });
 
+      //Pass A: Absorb same-country (mod_*) longitude sign-flip clones into canonical entries
+      let by_norm = new Map();
+      for (let i = 0; i < arr.length; i++) {
+        if (!arr[i].norm_name) continue;
+        if (!by_norm.has(arr[i].norm_name)) by_norm.set(arr[i].norm_name, []);
+        by_norm.get(arr[i].norm_name).push(arr[i]);
+      }
+      for (let grp of by_norm.values()) {
+        if (grp.length < 2) continue;
+        let canons = grp.filter(function (arg0_g) { return !arg0_g.is_mod && !arg0_g.dropped; });
+        let mods = grp.filter(function (arg0_g) { return arg0_g.is_mod && !arg0_g.dropped; });
+        for (let m of mods) {
+          for (let o of canons) {
+            if (Math.abs(m.city.coords[0] - o.city.coords[0]) < 0.25 &&
+                Math.abs(m.city.coords[1] + o.city.coords[1]) < 0.30 &&
+                Math.abs(m.city.coords[1]) > 0.20) {
+              mergeTwinIntoTarget(o, m);
+              break;
+            }
+          }
+        }
+      }
+
       let grid = new Map();
       for (let i = 0; i < arr.length; i++) {
+        if (arr[i].dropped) continue;
         let gx = Math.floor(arr[i].city.coords[0]*5);
         let gy = Math.floor(arr[i].city.coords[1]*5);
         let gk = `${gx},${gy}`;
@@ -1182,20 +1261,18 @@
               if (x <= i) continue;
               let b = arr[x];
               if (b.dropped) continue;
-              let touches_viscount = (
-                a.proj_key === "CENTAUR" || b.proj_key === "CENTAUR" ||
-                a.proj_key === "PRETA" || b.proj_key === "PRETA" ||
-                a.proj_key === "INDUS" || b.proj_key === "INDUS" ||
-                a.proj_key === "CASTLE" || b.proj_key === "CASTLE" ||
-                a.proj_key === "JADE" || b.proj_key === "JADE" ||
-                a.proj_key === "SARAY" || b.proj_key === "SARAY" ||
-                a.proj_key === "MANDALA" || b.proj_key === "MANDALA" ||
-                a.proj_key === "JAGUAR" || b.proj_key === "JAGUAR"
-              );
+              if (protected_twin_pairs.has(`${a.key}|${b.key}`) || protected_twin_pairs.has(`${b.key}|${a.key}`)) continue;
+              let touches_viscount = viscount_regions.has(a.proj_key) || viscount_regions.has(b.proj_key) || Boolean(a.proj_key) || Boolean(b.proj_key);
 
               if (!touches_viscount) continue;
               let same_exact_name = Boolean(a.norm_name && a.norm_name === b.norm_name);
-              if (!same_exact_name) continue;
+              let same_tagged_twin = Boolean(
+                (a.is_tagged || b.is_tagged) &&
+                a.stripped_stem &&
+                a.stripped_stem.length >= 3 &&
+                (a.stripped_stem === b.stripped_stem || a.norm_name === b.stripped_stem || a.stripped_stem === b.norm_name)
+              );
+              if (!same_exact_name && !same_tagged_twin) continue;
               let max_lat_d = 0.16;
               let max_lng_d = 0.20;
               if (Math.abs(a.city.coords[0] - b.city.coords[0]) > max_lat_d || Math.abs(a.city.coords[1] - b.city.coords[1]) > max_lng_d) continue;
@@ -1208,38 +1285,14 @@
               if (!overlaps) continue;
               if (haversineKm(a.city.coords, b.city.coords) > max_twin_km) continue;
 
-              if (!Array.isArray(a.city.other_names)) a.city.other_names = [];
-              if (b.city.name && !a.city.other_names.includes(b.city.name)) a.city.other_names.push(b.city.name);
-              if (Array.isArray(b.city.other_names)) {
-                for (let k = 0; k < b.city.other_names.length; k++)
-                  if (b.city.other_names[k] && !a.city.other_names.includes(b.city.other_names[k]))
-                    a.city.other_names.push(b.city.other_names[k]);
-              }
-              let b_yrs = Object.keys(b.city.population);
-
-              for (let y = 0; y < b_yrs.length; y++) {
-                let yk = b_yrs[y];
-                let yv = Number(b.city.population[yk]);
-                let yi = Number(yk);
-
-                if (Number.isFinite(yv) && yv > 0 && !(Number(a.city.population[yk]) > 0)) {
-                  a.city.population[yk] = yv;
-                  if (Number.isFinite(yi) && yi >= 1850) a.active_ge1850.add(yi);
-                  if (Number.isFinite(yi) && Number.isFinite(Number(a.city.foundation_year)) && yi < Number(a.city.foundation_year))
-                    delete a.city.foundation_year;
-                }
-              }
-              population_Stadester_uud.appendCitySources(a.city, b.city.sources || b.city.type);
-              delete stadester_obj[b.key];
-              b.dropped = true;
-              merged_count++;
+              mergeTwinIntoTarget(a, b);
             }
           }
         }
       }
     }
     if (merged_count > 0)
-      console.log(`- Reconciled ${merged_count} close same-country CENTAUR twin record(s).`);
+      console.log(`- Reconciled ${merged_count} close same-country Viscount twin record(s).`);
 
     //JAGUAR: Reconcile same-country/same-stem historical-to-modern variant duplicates (<= 25 km for variant spellings / suffixes, <= 5 km for identical names)
     let jaguar_by_country = {};
@@ -2303,7 +2356,126 @@
       }
     }
 
+    if (typeof population_Stadester_uud.resolvePolarisPrehistoricDuplicates === "function")
+      population_Stadester_uud.resolvePolarisPrehistoricDuplicates(stadester_obj);
+
     console.log(`- [MunicipalityFlattening] Renamed ${renamed_count}, collapsed ${collapsed_count} intra-municipal/duplicate entries, dropped ${dropped_junk} junk/survey entries.`);
+
+    //Return statement
+    return stadester_obj;
+  };
+
+
+  /**
+   * Resolves duplicate POLARIS Early Neolithic / Palaeolithic Camp markers, foreign mislocations,
+   * unnamed heritage-register stubs, and Early Holocene population caps inside UUD objects.
+   * @alias population_Stadester_uud.resolvePolarisPrehistoricDuplicates
+   *
+   * @param {Object} arg0_stadester_obj
+   *
+   * @returns {Object}
+   */
+  population_Stadester_uud.resolvePolarisPrehistoricDuplicates = function (arg0_stadester_obj) {
+    //Convert from parameters
+    let stadester_obj = arg0_stadester_obj;
+
+    //Declare local instance variables
+    let cfg_path = require("path").join(__dirname, "config", "polaris_prehistoric_resolutions.json5");
+    let cfg_res = null;
+    let fs_mod = require("fs");
+
+    //Guard clauses
+    if (!stadester_obj || typeof stadester_obj !== "object" || !fs_mod.existsSync(cfg_path))
+      return stadester_obj;
+
+    //Function body
+    try {
+      let j5 = global.JSON5 || require("json5");
+      cfg_res = j5.parse(fs_mod.readFileSync(cfg_path, "utf8"));
+    } catch (e) {
+      console.error("[stadester_uud_fixes] Failed to parse polaris_prehistoric_resolutions.json5:", e);
+      return stadester_obj;
+    }
+
+    let delete_keys = Array.isArray(cfg_res.delete_keys) ? cfg_res.delete_keys : [];
+    for (let i = 0; i < delete_keys.length; i++) {
+      if (stadester_obj[delete_keys[i]])
+        delete stadester_obj[delete_keys[i]];
+    }
+
+    let merge_into = (cfg_res.merge_into && typeof cfg_res.merge_into === "object") ? cfg_res.merge_into : {};
+    let merge_sources = Object.keys(merge_into);
+    for (let i = 0; i < merge_sources.length; i++) {
+      let src_k = merge_sources[i];
+      let tgt_k = merge_into[src_k];
+      let src_c = stadester_obj[src_k];
+      let tgt_c = stadester_obj[tgt_k];
+      if (!src_c || !tgt_c) continue;
+
+      if (!tgt_c.population || typeof tgt_c.population !== "object") tgt_c.population = {};
+      if (src_c.population && typeof src_c.population === "object") {
+        let syrs = Object.keys(src_c.population);
+        for (let y = 0; y < syrs.length; y++) {
+          let yk = syrs[y];
+          let sv = Number(src_c.population[yk] || 0);
+          let tv = Number(tgt_c.population[yk] || 0);
+          if (sv > tv) tgt_c.population[yk] = src_c.population[yk];
+        }
+      }
+      if (!Array.isArray(tgt_c.other_names)) tgt_c.other_names = [];
+      let extra_names = [src_c.name, ...(Array.isArray(src_c.other_names) ? src_c.other_names : [])];
+      for (let x = 0; x < extra_names.length; x++) {
+        if (extra_names[x] && !tgt_c.other_names.includes(extra_names[x]))
+          tgt_c.other_names.push(extra_names[x]);
+      }
+      if (Array.isArray(src_c.original_names)) {
+        if (!Array.isArray(tgt_c.original_names)) tgt_c.original_names = [];
+        for (let x = 0; x < src_c.original_names.length; x++) {
+          if (src_c.original_names[x] && !tgt_c.original_names.includes(src_c.original_names[x]))
+            tgt_c.original_names.push(src_c.original_names[x]);
+        }
+      }
+      if (typeof population_Stadester_uud.appendCitySources === "function" && Array.isArray(src_c.sources))
+        population_Stadester_uud.appendCitySources(tgt_c, src_c.sources);
+      delete stadester_obj[src_k];
+    }
+
+    let cap_map = (cfg_res.holocene_pop_caps && typeof cfg_res.holocene_pop_caps === "object") ? cfg_res.holocene_pop_caps : {};
+    let cap_keys = Object.keys(cap_map);
+    for (let i = 0; i < cap_keys.length; i++) {
+      let ck = cap_keys[i];
+      let c_obj = stadester_obj[ck];
+      let max_p = Number(cap_map[ck]);
+      if (!c_obj || !c_obj.population || !Number.isFinite(max_p)) continue;
+      let pyrs = Object.keys(c_obj.population);
+      for (let y = 0; y < pyrs.length; y++) {
+        let yn = parseInt(pyrs[y], 10);
+        if (Number.isFinite(yn) && yn <= -6000 && Number(c_obj.population[pyrs[y]]) > max_p)
+          c_obj.population[pyrs[y]] = max_p;
+      }
+    }
+
+    let overrides = (cfg_res.clean_name_overrides && typeof cfg_res.clean_name_overrides === "object") ? cfg_res.clean_name_overrides : {};
+    let cleanPalaeoLabel = function (arg0_raw) {
+      return String(arg0_raw || "")
+        .replace(/^(?:dvosharova\s+|piznopaleolitychna\s+|paleolitychna\s+stoyanka\s+|paleoliticheskaya\s+stoyanka\s+|mezolitychna\s+|piznomezolitychna\s+|rannomezolitychna\s+)+/i, "")
+        .replace(/\s+(?:Palaeolithic\s+Camp(?:\s+(?:II|III|IV|2|3))?|Palaeolithic\s+Cliff\s+Shelter|Palaeolithic|Mesolithic\s+Camp(?:\s+Hillfort)?(?:\s+(?:II|III|2|3))?)\s*$/i, "")
+        .trim();
+    };
+    let obj_keys = Object.keys(stadester_obj);
+    for (let i = 0; i < obj_keys.length; i++) {
+      let ok = obj_keys[i];
+      let oc = stadester_obj[ok];
+      if (!oc) continue;
+      let next_name = overrides[ok] || null;
+      if (!next_name && (/palaeo|paleo|piznopaleo/i.test(String(oc.name || "")) || /palaeo|paleo/i.test(ok)))
+        next_name = cleanPalaeoLabel(oc.name || ok.replace(/-[^-]+$/, ""));
+      if (next_name && oc.name !== next_name) {
+        if (!Array.isArray(oc.other_names)) oc.other_names = [];
+        if (oc.name && !oc.other_names.includes(oc.name)) oc.other_names.push(oc.name);
+        oc.name = next_name;
+      }
+    }
 
     //Return statement
     return stadester_obj;

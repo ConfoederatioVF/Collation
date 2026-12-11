@@ -159,7 +159,7 @@ class FilteredDefactoProxy {
     }
 
     rep_pt = await GeosFramework.representativePoint(geom);
-    rep_geom = rep_pt ? await GeosFramework.buffer(rep_pt, 0.0005) : geom;
+    rep_geom = rep_pt ? await GeosFramework.buffer(Array.isArray(rep_pt) ? { type: "Point", coordinates: rep_pt } : rep_pt, 0.0005) : geom;
     for (let i = 0; i < raw_trans.length; i++) {
       let t_sub = raw_trans[i][0];
       let m = raw_trans[i][1];
@@ -676,8 +676,9 @@ async function eu1400Resolve (arg0_ft, arg1_raw_nm, arg2_meta) {
   if (exp[arg1_raw_nm]) return [exp[arg1_raw_nm].name, exp[arg1_raw_nm].endonym];
 
   let ctr = await GeosFramework.centroid(arg0_ft.geometry);
-  let cx = ctr ? ctr.coordinates[0] : 0.0;
-  let cy = ctr ? ctr.coordinates[1] : 0.0;
+  let ctr_xy = Array.isArray(ctr) ? ctr : (ctr ? ctr.coordinates : [0.0, 0.0]);
+  let cx = ctr_xy[0];
+  let cy = ctr_xy[1];
   let nm = arg1_raw_nm;
 
   if (nm.startsWith("Sanjak of ")) {

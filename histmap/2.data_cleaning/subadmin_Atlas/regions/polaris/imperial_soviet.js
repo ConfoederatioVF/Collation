@@ -292,7 +292,7 @@ let {
 
     //1. Soviet Union Republics (ADM1 under USSR #7150)
     let rep_groups = {};
-    let skip_reps = new Set(["Russian SFSR", "Ukrainian SSR", "Byelorussian SSR"]);
+    let skip_reps = new Set(["Russian SFSR", "Ukrainian SSR"]);
     for (let i = 0; i < ohm_feats.length; i++) {
       let ft = ohm_feats[i];
       let p = ft.properties || {};
@@ -304,12 +304,13 @@ let {
       let t0 = Math.max(lib.ts(1922, 12, 30), parseOhmTs(p.start_date, 1922, false));
       let t1_cap = (oid_r === "2694778") ? lib.ts(1991, 8, 27) : lib.ts(1991, 12, 26);
       let t1 = Math.min(t1_cap, parseOhmTs(p.end_date, 1991, true));
+      if (oid_r === "2848186") t1 = Math.max(t1, lib.ts(1939, 12, 4));
       if (t1 <= t0) continue;
       let g = await lib.repairGeom(ft.geometry);
       if (!g) continue;
       let m = rep_meta[raw_en];
       if (!rep_groups[m.name]) rep_groups[m.name] = [];
-      rep_groups[m.name].push([t0, t1, g, m]);
+      rep_groups[m.name].push([t0, t1, g, m, oid_r]);
     }
 
     let rep_names = Object.keys(rep_groups).sort();
@@ -318,19 +319,30 @@ let {
       if (skip_reps.has(r_name)) continue;
       let items = rep_groups[r_name].slice().sort(function (a, b) { return a[0] - b[0]; });
       let ivs = [];
-      for (let x = 0; x < items.length; x++) {
-        let [t0, t1, g, m] = items[x];
-        if (ivs.length > 0 && t0 < ivs[ivs.length - 1].t_end) {
-          if (t1 <= ivs[ivs.length - 1].t_end) continue;
-          t0 = ivs[ivs.length - 1].t_end;
+      if (r_name === "Byelorussian SSR") {
+        let blr_br = [[lib.ts(1922, 12, 30), lib.ts(1924, 7, 17)], [lib.ts(1930, 7, 26), lib.ts(1939, 12, 4)]];
+        let base_it = items.find(function (x) { return x[4] === "2848186"; }) || items[0];
+        let [t0, t1, g, m] = base_it;
+        for (let b = 0; b < blr_br.length; b++) {
+          let b0 = Math.max(t0, blr_br[b][0]);
+          let b1 = Math.min(t1, blr_br[b][1]);
+          if (b1 > b0) ivs.push({ t_start: b0, t_end: b1, geom: g, name: m.name, endonym: m.endonym, adm_level: 1, source: src_ohm, allow_large_constituent: true });
         }
-        if (t1 <= t0) continue;
-        let iv_rep = {
-          t_start: t0, t_end: t1, geom: g, name: m.name, endonym: m.endonym,
-          adm_level: 1, source: src_ohm, allow_large_constituent: true
-        };
-        if (r_name === "Russian SFSR") iv_rep.state_id_override = 7150;
-        ivs.push(iv_rep);
+      } else {
+        for (let x = 0; x < items.length; x++) {
+          let [t0, t1, g, m] = items[x];
+          if (ivs.length > 0 && t0 < ivs[ivs.length - 1].t_end) {
+            if (t1 <= ivs[ivs.length - 1].t_end) continue;
+            t0 = ivs[ivs.length - 1].t_end;
+          }
+          if (t1 <= t0) continue;
+          let iv_rep = {
+            t_start: t0, t_end: t1, geom: g, name: m.name, endonym: m.endonym,
+            adm_level: 1, source: src_ohm, allow_large_constituent: true
+          };
+          if (r_name === "Russian SFSR") iv_rep.state_id_override = 7150;
+          ivs.push(iv_rep);
+        }
       }
       if (ivs.length > 0) {
         let slug = r_name.replace(/[^A-Za-z0-9]+/g, "_").toUpperCase();
@@ -537,6 +549,8 @@ let {
       let t1 = parseOhmTs(p.end_date, 2026, true);
       if (oid === "2854279") t0 = Math.max(t0, lib.ts(1775, 11, 7));
       else if (oid === "2958555") t1 = Math.max(t1, lib.ts(1936, 12, 5));
+      else if (oid === "2854336" || oid === "2854338") t1 = Math.min(t1, lib.ts(1925, 6, 3));
+      else if (oid === "2696488") t0 = Math.min(t0, lib.ts(1932, 10, 15));
       if (t1 <= t0) continue;
 
       let yr0 = lib.uf_time.tsToDate(t0)[0];

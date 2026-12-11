@@ -235,9 +235,11 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
+      let loaded_source_dir = null;
       let stadester_obj = options.stadester_obj;
       if (!stadester_obj && this.file_stadester_vis && StadesterPartitionIO.hasDataset(this.file_stadester_vis)) {
         stadester_obj = StadesterPartitionIO.readPartitionedStadester(this.file_stadester_vis);
+        loaded_source_dir = this.file_stadester_vis;
       } else if (!stadester_obj && fs.existsSync(this.file_processed_stadester)) {
         stadester_obj = JSON.parse(fs.readFileSync(this.file_processed_stadester, "utf8"));
       }
@@ -250,8 +252,7 @@
         population_Stadester_ghs_pop.cleanTransientMetadata(stadester_obj);
       let d_src_map = (global.StadesterSourceMap) ?
         global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
-          existing_source_map: global.StadesterSourceMap.readSourceMap(this.file_stadester_final) ||
-            global.StadesterSourceMap.readSourceMap(this.file_stadester_vis)
+          existing_source_map: (loaded_source_dir) ? global.StadesterSourceMap.readSourceMap(loaded_source_dir) : null
         }) : null;
       StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, {
         source_map: d_src_map,
@@ -274,9 +275,12 @@
       let options = (arg0_options) ? arg0_options : {};
       
       //Declare local instance variables
+      let loaded_source_dir = null;
       let stadester_obj = options.stadester_obj;
-      if (!stadester_obj && StadesterPartitionIO.hasDataset(this.file_stadester_final))
+      if (!stadester_obj && StadesterPartitionIO.hasDataset(this.file_stadester_final)) {
         stadester_obj = StadesterPartitionIO.readPartitionedStadester(this.file_stadester_final);
+        loaded_source_dir = this.file_stadester_final;
+      }
       
       stadester_obj = population_Stadester_density.cacheRadialBuffers(stadester_obj, options);
       if (typeof population_Stadester_ghs_pop !== "undefined" && typeof population_Stadester_ghs_pop.cleanTransientMetadata === "function")
@@ -287,8 +291,7 @@
       }
       let e_src_map = (global.StadesterSourceMap) ?
         global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
-          existing_source_map: global.StadesterSourceMap.readSourceMap(this.file_stadester_final) ||
-            global.StadesterSourceMap.readSourceMap(this.file_stadester_vis)
+          existing_source_map: (loaded_source_dir) ? global.StadesterSourceMap.readSourceMap(loaded_source_dir) : null
         }) : null;
       StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, {
         source_map: e_src_map,

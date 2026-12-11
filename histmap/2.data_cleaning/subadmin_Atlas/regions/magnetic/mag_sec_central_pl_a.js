@@ -49,7 +49,8 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
           let parts_hg = [];
           for (let p of mc.splitPolygons(g_hg)) {
             let ctr = await GeosFramework.centroid(p);
-            if (ctr && ctr.coordinates[0] > 19.5) parts_hg.push(p);
+            let cx = Array.isArray(ctr) ? ctr[0] : (ctr && ctr.coordinates ? ctr.coordinates[0] : -99.0);
+            if (ctr && cx > 19.5) parts_hg.push(p);
           }
           if (parts_hg.length > 0) obj.geometry = await mc.unionGeoms(parts_hg);
         } else if (sid === "141" && nm_hg === "Freie Stadt Fiume mit Gebiet" && obj.geometry) {
@@ -57,7 +58,8 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
           let parts_hg = [];
           for (let p of mc.splitPolygons(g_hg)) {
             let ctr = await GeosFramework.centroid(p);
-            if (ctr && ctr.coordinates[0] < 15.0) {
+            let cx = Array.isArray(ctr) ? ctr[0] : (ctr && ctr.coordinates ? ctr.coordinates[0] : 99.0);
+            if (ctr && cx < 15.0) {
               parts_hg.push(p);
             } else if (ctr) {
               milgr_extra_gs.push(p);
@@ -383,7 +385,8 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
         if (!carp_u) return true;
         let g = await mc.cleanSimpleGeom(arg0_ft.geometry);
         let rp = g ? await GeosFramework.representativePoint(g) : null;
-        return rp ? !(await GeosFramework.contains(carp_u, rp)) : true;
+        let rp_g = rp ? (Array.isArray(rp) ? { type: "Point", coordinates: rp } : rp) : null;
+        return rp_g ? !(await GeosFramework.contains(carp_u, rp_g)) : true;
       };
     } else if (tag === "DE_PRU_P1C") {
       flt_fn = (arg0_ft) => mc.cleanName((arg0_ft.properties || arg0_ft).name || "") === "Rheinprovinz";

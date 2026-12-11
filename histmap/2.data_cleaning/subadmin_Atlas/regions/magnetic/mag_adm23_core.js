@@ -166,7 +166,16 @@ async function appendFastSovereignLayer (
   }
   if (valid_geoms.length === 0) return;
 
-  let valid_boxes = valid_geoms.map((arg0_g) => GeosFramework.bounds(arg0_g) || [0, 0, 0, 0]);
+  let global_bb = [Infinity, Infinity, -Infinity, -Infinity];
+  let valid_boxes = valid_geoms.map((arg0_g) => {
+    let bb = GeosFramework.bounds(arg0_g) || [0, 0, 0, 0];
+    if (bb[0] < global_bb[0]) global_bb[0] = bb[0];
+    if (bb[1] < global_bb[1]) global_bb[1] = bb[1];
+    if (bb[2] > global_bb[2]) global_bb[2] = bb[2];
+    if (bb[3] > global_bb[3]) global_bb[3] = bb[3];
+    return bb;
+  });
+  let clip_rect = [global_bb[0] - 0.02, global_bb[1] - 0.02, global_bb[2] + 0.02, global_bb[3] + 0.02];
   let valid_tree = GeosFramework.buildSpatialIndex(valid_boxes);
   let ivs_by_item = new Array(valid_items.length);
   for (let i = 0; i < valid_items.length; i++) ivs_by_item[i] = [];
@@ -174,22 +183,35 @@ async function appendFastSovereignLayer (
   for (let i = 0; i < spans.length; i++) {
     let [s0, s1, sid, s_geom, s_box] = spans[i];
     if (!s_box) continue;
-    let hit_idxs = valid_tree.search(s_box[0], s_box[1], s_box[2], s_box[3]);
-    for (let x = 0; x < hit_idxs.length; x++) {
-      let i_item = Number(hit_idxs[x]);
-      let vg = valid_geoms[i_item];
-      if (!(await GeosFramework.intersects(s_geom, vg))) continue;
-      let g_use = null;
-      if (await GeosFramework.covers(s_geom, vg)) {
-        g_use = vg;
-      } else {
-        let gc = await mc.clipGeom(vg, s_geom);
-        gc = GeosFramework.extractPolygonalGeojson(gc);
-        if (!gc || (await approxKm2(gc)) < min_km2) continue;
-        g_use = gc;
+    if (s_box[2] < clip_rect[0] || s_box[0] > clip_rect[2] || s_box[3] < clip_rect[1] || s_box[1] > clip_rect[3]) continue;
+    let s_clipped = await GeosFramework.clipByRect(s_geom, clip_rect[0], clip_rect[1], clip_rect[2], clip_rect[3]);
+    if (!s_clipped) continue;
+    let sc_box = GeosFramework.bounds(s_clipped);
+    if (!sc_box) continue;
+    let hit_idxs = valid_tree.search(sc_box[0], sc_box[1], sc_box[2], sc_box[3]);
+    if (hit_idxs.length === 0) continue;
+
+    let prep = await GeosFramework.createPrepared(s_clipped);
+    if (!prep) continue;
+    try {
+      for (let x = 0; x < hit_idxs.length; x++) {
+        let i_item = Number(hit_idxs[x]);
+        let vg = valid_geoms[i_item];
+        if (!prep.intersects(vg)) continue;
+        let g_use = null;
+        if (prep.covers(vg)) {
+          g_use = vg;
+        } else {
+          let gc = await mc.clipGeom(vg, s_clipped);
+          gc = GeosFramework.extractPolygonalGeojson(gc);
+          if (!gc || (await approxKm2(gc)) < min_km2) continue;
+          g_use = gc;
+        }
+        let g_area = await GeosFramework.area(g_use);
+        ivs_by_item[i_item].push([s0, s1, sid, g_use, g_area]);
       }
-      let g_area = await GeosFramework.area(g_use);
-      ivs_by_item[i_item].push([s0, s1, sid, g_use, g_area]);
+    } finally {
+      prep.destroy();
     }
   }
 

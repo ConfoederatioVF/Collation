@@ -180,8 +180,8 @@ async function extractModernNuts2TrAndLau (arg0_out, arg1_excluded, arg2_proxy, 
     let ug = await mc.unionGeoms(xs.map((arg0_x) => arg0_x[1]));
     if (ug) at_bez_items.push([ug, `${xs[0][0]} District`, `Bezirk ${xs[0][0]}`, false]);
   }
-  let at_sids = await core.resolveSidsAtPoints(proxy, [[16.37, 48.21], [14.29, 48.31], [11.39, 47.27], [15.44, 47.07]], ts(1945, 5, 8), null);
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, at_bez_items, "MAG_AT_BEZ", ts(1945, 5, 8), null, 2, "eurostat_lau", at_sids, 0.004);
+  let at_sids = await core.resolveSidsAtPoints(proxy, [[16.37, 48.21], [14.29, 48.31], [11.39, 47.27], [15.44, 47.07]], ts(1955, 7, 27), null);
+  await core.appendFastSovereignLayer(out, excluded, proxy, meta, at_bez_items, "MAG_AT_BEZ", ts(1955, 7, 27), null, 2, "eurostat_lau", at_sids, 0.004);
   await core.appendFastSovereignLayer(out, excluded, proxy, meta, at_gem_items, "MAG_AT_GEM", ts(1995), null, 3, "eurostat_lau", [7414], 0.008);
 
   // 4) Poland Powiats + Gminy
@@ -214,8 +214,8 @@ async function extractModernNuts2TrAndLau (arg0_out, arg1_excluded, arg2_proxy, 
       if (cands.length > 0) {
         let pt = await GeosFramework.representativePoint(g);
         if (pt) {
-          let px = pt.coordinates[0];
-          let py = pt.coordinates[1];
+          let px = Array.isArray(pt) ? pt[0] : pt.coordinates[0];
+          let py = Array.isArray(pt) ? pt[1] : pt.coordinates[1];
           let best_d = Infinity;
           for (let x = 0; x < cands.length; x++) {
             let d = (cands[x][0] - px)*(cands[x][0] - px) + (cands[x][1] - py)*(cands[x][1] - py);
@@ -257,8 +257,8 @@ async function extractModernNuts2TrAndLau (arg0_out, arg1_excluded, arg2_proxy, 
     if (!bez && ch_all_pts.length > 0) {
       let pt = await GeosFramework.representativePoint(g);
       if (pt) {
-        let px = pt.coordinates[0];
-        let py = pt.coordinates[1];
+        let px = Array.isArray(pt) ? pt[0] : pt.coordinates[0];
+        let py = Array.isArray(pt) ? pt[1] : pt.coordinates[1];
         let best_d = Infinity;
         for (let x = 0; x < ch_all_pts.length; x++) {
           let d = (ch_all_pts[x][0] - px)*(ch_all_pts[x][0] - px) + (ch_all_pts[x][1] - py)*(ch_all_pts[x][1] - py);
@@ -274,14 +274,14 @@ async function extractModernNuts2TrAndLau (arg0_out, arg1_excluded, arg2_proxy, 
       ch_bez_gs.get(bez).push(g);
     }
   }
-  let ch_sids = await core.resolveSidsAtPoints(proxy, [[7.44, 46.95]], ts(1945), null);
+  let ch_sids = await core.resolveSidsAtPoints(proxy, [[7.44, 46.95]], ts(1919), null);
   let ch_bez_items = [];
   for (let k of Array.from(ch_bez_gs.keys()).sort()) {
     let snm = best_nm[`CH\u0000${k}`] || k;
     let ug = await mc.unionGeoms(ch_bez_gs.get(k));
     if (ug) ch_bez_items.push([ug, `${snm} District`, `Bezirk ${snm}`, false]);
   }
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, ch_bez_items, "MAG_CH_BEZ", ts(1945), null, 2, "eurostat_lau", ch_sids, 0.004);
+  await core.appendFastSovereignLayer(out, excluded, proxy, meta, ch_bez_items, "MAG_CH_BEZ", ts(1919), null, 2, "eurostat_lau", ch_sids, 0.004);
   await core.appendFastSovereignLayer(out, excluded, proxy, meta, ch_gem_items, "MAG_CH_GEM", ts(1990), null, 3, "eurostat_lau", ch_sids, 0.008);
 
   // 7) Slovakia Okresy + Obce
@@ -295,8 +295,8 @@ async function extractModernNuts2TrAndLau (arg0_out, arg1_excluded, arg2_proxy, 
     if (!okr && gn.sk_pts && gn.sk_pts.length > 0) {
       let pt = await GeosFramework.representativePoint(g);
       if (pt) {
-        let px = pt.coordinates[0];
-        let py = pt.coordinates[1];
+        let px = Array.isArray(pt) ? pt[0] : pt.coordinates[0];
+        let py = Array.isArray(pt) ? pt[1] : pt.coordinates[1];
         let best_d = Infinity;
         for (let x = 0; x < gn.sk_pts.length; x++) {
           let d = (gn.sk_pts[x][0] - px)*(gn.sk_pts[x][0] - px) + (gn.sk_pts[x][1] - py)*(gn.sk_pts[x][1] - py);

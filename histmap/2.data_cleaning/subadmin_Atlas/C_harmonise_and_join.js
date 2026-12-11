@@ -372,6 +372,7 @@ let HARMONISED_JSONL = path.join(sc.REPORTS_DIR, "harmonised_entities.jsonl");
             && prev_info
             && fs.existsSync(cpath)
             && fs.statSync(cpath).size > 0
+            && (parseInt(prev_info.entity_count, 10) > 0 || (chunks_items.get(ckey) || []).length === 0)
             && JSON.stringify(prev_info.dep_hashes) === JSON.stringify(cur_dep_hashes)
           );
           if (is_clean) clean_chunks.push(ckey);
@@ -582,7 +583,7 @@ let HARMONISED_JSONL = path.join(sc.REPORTS_DIR, "harmonised_entities.jsonl");
             }
           }
 
-          let res = helpers.compileChunk({
+          let res = await helpers.compileChunk({
             adm_lvl: adm_lvl,
             chunk_key: ckey,
             chunk_path: cpath,

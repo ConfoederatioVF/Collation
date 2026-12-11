@@ -145,7 +145,7 @@ let DEFACTO_PATH = path.join(SVEA_ROOT, "saves/atlas_defacto.naissance");
       }
       let g = decodeWkbSync(Buffer.from(this._wkbs[arg0_idx], "base64"));
       this._geom_cache.set(arg0_idx, g);
-      if (this._geom_cache.size > 2048) {
+      if (this._geom_cache.size > 512) {
         this._geom_cache.delete(this._geom_cache.keys().next().value);
       }
       //Return statement
@@ -214,11 +214,14 @@ let DEFACTO_PATH = path.join(SVEA_ROOT, "saves/atlas_defacto.naissance");
       let out = [];
       for (let i = 0; i < hit_g_idxs.length; i++) {
         let g_idx = hit_g_idxs[i];
-        let poly = this.getGeom(g_idx);
         let iv_list = this._geom_to_intervals[g_idx];
+        let poly = null;
         for (let x = 0; x < iv_list.length; x++) {
           let iv = this.intervals[iv_list[x]];
-          if (iv.t_start <= ts && ts < iv.t_end) out.push([iv, poly, g_idx]);
+          if (iv.t_start <= ts && ts < iv.t_end) {
+            if (!poly) poly = this.getGeom(g_idx);
+            if (poly) out.push([iv, poly, g_idx]);
+          }
         }
       }
       //Return statement
@@ -365,29 +368,36 @@ let DEFACTO_PATH = path.join(SVEA_ROOT, "saves/atlas_defacto.naissance");
       let exact_cand_times = new Set([t_start]);
       let seen_g = new Set();
 
-      for (let k = 0; k < exact_g_idxs.length; k++) {
-        let g_idx = exact_g_idxs[k];
-        if (seen_g.has(g_idx)) continue;
-        seen_g.add(g_idx);
-        let matching_ivs = [];
-        let iv_idxs = this._geom_to_intervals[g_idx];
-        for (let xi = 0; xi < iv_idxs.length; xi++) {
-          let iv = this.intervals[iv_idxs[xi]];
-          if (!excl.has(parseInt(iv.state_id, 10)) && iv.t_end > t_start && iv.t_start < t_end) {
-            matching_ivs.push(iv);
+      let prep_geom = await GeosFramework.createPrepared(geom);
+      try {
+        for (let k = 0; k < exact_g_idxs.length; k++) {
+          let g_idx = exact_g_idxs[k];
+          if (seen_g.has(g_idx)) continue;
+          seen_g.add(g_idx);
+          let matching_ivs = [];
+          let iv_idxs = this._geom_to_intervals[g_idx];
+          for (let xi = 0; xi < iv_idxs.length; xi++) {
+            let iv = this.intervals[iv_idxs[xi]];
+            if (!excl.has(parseInt(iv.state_id, 10)) && iv.t_end > t_start && iv.t_start < t_end) {
+              matching_ivs.push(iv);
+            }
+          }
+          if (matching_ivs.length === 0) continue;
+          let cand_g = this.getGeom(g_idx);
+          let does_hit = prep_geom ? prep_geom.intersects(cand_g) : (await GeosFramework.intersects(geom, cand_g));
+          if (!does_hit) continue;
+          for (let mi = 0; mi < matching_ivs.length; mi++) {
+            let iv = matching_ivs[mi];
+            exact_ivs.push([iv, g_idx]);
+            if (t_start < iv.t_start && iv.t_start < t_end) exact_cand_times.add(iv.t_start);
+            if (t_start < iv.t_end && iv.t_end < t_end) {
+              exact_cand_times.add(iv.t_end);
+              if (iv.t_end + DAY_MINUTES < t_end) exact_cand_times.add(iv.t_end + DAY_MINUTES);
+            }
           }
         }
-        if (matching_ivs.length === 0) continue;
-        if (!(await GeosFramework.intersects(geom, this.getGeom(g_idx)))) continue;
-        for (let mi = 0; mi < matching_ivs.length; mi++) {
-          let iv = matching_ivs[mi];
-          exact_ivs.push([iv, g_idx]);
-          if (t_start < iv.t_start && iv.t_start < t_end) exact_cand_times.add(iv.t_start);
-          if (t_start < iv.t_end && iv.t_end < t_end) {
-            exact_cand_times.add(iv.t_end);
-            if (iv.t_end + DAY_MINUTES < t_end) exact_cand_times.add(iv.t_end + DAY_MINUTES);
-          }
-        }
+      } finally {
+        if (prep_geom) prep_geom.destroy();
       }
 
       let exact_times = Array.from(exact_cand_times).sort(function (a, b) { return a - b; });

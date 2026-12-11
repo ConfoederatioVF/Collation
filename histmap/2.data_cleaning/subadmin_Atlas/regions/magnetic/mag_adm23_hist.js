@@ -151,10 +151,13 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
     ["fr_trfgis_arrondissements_1872.geojson", 1871, 1914, "FR_ARR1872"],
     ["fr_trfgis_arrondissements_1914.geojson", 1914, 1920, "FR_ARR1914"],
     ["fr_trfgis_arrondissements_1920.geojson", 1920, 1939, "FR_ARR1920"],
-    ["fr_trfgis_arrondissements_1939.geojson", 1939, 1982, "FR_ARR1939"]
+    ["fr_trfgis_arrondissements_1939.geojson", 1939, [1940, 6, 25], "FR_ARR1939_PRE"],
+    ["fr_trfgis_arrondissements_1939.geojson", 1945, 1982, "FR_ARR1939_POST"]
   ];
   for (let i = 0; i < fr_arr_specs.length; i++) {
     let [fn, y0, y1, tag] = fr_arr_specs[i];
+    let t0_a = Array.isArray(y0) ? ts(y0[0], y0[1], y0[2]) : ts(y0);
+    let t1_a = Array.isArray(y1) ? ts(y1[0], y1[1], y1[2]) : ts(y1);
     let feats = mc.loadJsonFeatures(`scraped_fr_benelux/${fn}`);
     let grp_arr = new Map();
     for (let x = 0; x < feats.length; x++) {
@@ -174,10 +177,10 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
       let ug = await mc.unionGeoms(entry.gs);
       if (ug) items_arr.push([ug, entry.en, entry.end, false]);
     }
-    let arr_sids = await core.resolveSidsAtPoints(proxy, fr_pts_wide, ts(y0), ts(y1));
+    let arr_sids = await core.resolveSidsAtPoints(proxy, fr_pts_wide, t0_a, t1_a);
     await core.appendFastSovereignLayer(
       out, excluded, proxy, meta,
-      items_arr, `MAG_${tag}`, ts(y0), ts(y1), 2, "fr_trfgis", arr_sids, 0.004
+      items_arr, `MAG_${tag}`, t0_a, t1_a, 2, "fr_trfgis", arr_sids, 0.004
     );
   }
 
@@ -191,8 +194,8 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
       if (g) fr_cant_items.push([g, `Canton of ${cnm}`, `Canton de ${cnm}`, false]);
     }
   }
-  let fr_hist_sids = await core.resolveSidsAtPoints(proxy, [[2.35, 48.85], [4.83, 45.76]], ts(1806), ts(1945));
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, fr_cant_items, "MAG_FR_CANT", ts(1806), ts(1945), 3, "fr_cantons", fr_hist_sids, 0.005);
+  let fr_hist_sids = await core.resolveSidsAtPoints(proxy, [[2.35, 48.85], [4.83, 45.76]], ts(1806), ts(1940, 6, 25));
+  await core.appendFastSovereignLayer(out, excluded, proxy, meta, fr_cant_items, "MAG_FR_CANT", ts(1806), ts(1940, 6, 25), 3, "fr_cantons", fr_hist_sids, 0.005);
 
   // 2. Spain 1833-1978 Historic Regions (ADM1) & Portugal 1835-1976 Historic Provinces (ADM1)
   let es_prov_to_hist = tables.ES_PROV_TO_HISTORIC_KINGDOM || {};
@@ -234,9 +237,11 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
 
   // 3. Italy 1861-1970 Compartimenti/Regioni
   let it_src = sc.cleanSourceString(meta.sources.italy_demopast);
-  let it_eras = [[1861, 1861, 1871], [1871, 1871, 1901], [1901, 1901, 1919], [1931, 1919, 1951], [1951, 1951, 1970]];
+  let it_eras = [[1861, 1861, 1871], [1871, 1871, 1901], [1901, 1901, [1920, 11, 12]], [1931, [1920, 11, 12], [1943, 9, 10]], [1951, [1946, 1, 1], 1970]];
   for (let i = 0; i < it_eras.length; i++) {
     let [yr_p, y0, y1] = it_eras[i];
+    let t0_it = Array.isArray(y0) ? ts(y0[0], y0[1], y0[2]) : ts(y0);
+    let t1_it = Array.isArray(y1) ? ts(y1[0], y1[1], y1[2]) : ts(y1);
     let pfs = mc.loadJsonFeatures(`demopast_italy/province_${yr_p}.geojson`);
     let reg_gs = new Map();
     for (let x = 0; x < pfs.length; x++) {
@@ -255,7 +260,7 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
     for (let reg of Array.from(reg_gs.keys()).sort()) {
       let ug = await mc.unionGeoms(reg_gs.get(reg));
       if (ug) {
-        let iv = { t_start: ts(y0), t_end: ts(y1), geom: ug, name: reg, endonym: reg, adm_level: 1, source: it_src };
+        let iv = { t_start: t0_it, t_end: t1_it, geom: ug, name: reg, endonym: reg, adm_level: 1, source: it_src };
         await mc.resolveAndAppend(out, excluded, mc.slugUid(`MAG_IT_COMP${yr_p}`, reg), [iv], proxy, meta);
       }
     }
@@ -453,14 +458,6 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
     }
     return items;
   };
-  let w30_items = await buildDistrictItems("scraped_central_de_cz/de_weimar_1930_taxdistricts.geojson", "district");
-  let de30_sids = await core.resolveSidsAtPoints(proxy, de_pts, ts(1919), ts(1935));
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, w30_items, "MAG_DE30_KR", ts(1919), ts(1935), 3, "de_weimar", de30_sids, 0.004);
-
-  let r37_items = await buildDistrictItems("scraped_central_de_cz/de_reich_1937_taxdistricts.geojson", "district");
-  let de37_sids = await core.resolveSidsAtPoints(proxy, de_pts, ts(1935), ts(1945));
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, r37_items, "MAG_DE37_KR", ts(1935), ts(1945), 3, "de_weimar", de37_sids, 0.004);
-
   let de_cw_sids = await core.resolveSidsAtPoints(proxy, [[9.5, 50.5], [12.5, 52.0]], ts(1949), ts(1990));
   let de_cw_specs = [
     ["de_frg_gdr_1955_kreise_bkg.geojson", 1949, 1968, "DE55_KR"],
@@ -580,7 +577,8 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
   let cz21_items = await buildDistrictItems("scraped_central_de_cz/cz_1921_soudni_okresy.geojson", "NAZEV");
   await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz21_items, "MAG_CZ_SOUD21", ts(1918), ts(1931), 3, "cz_hgis", csr_sids, 0.004);
   let cz30_items = await buildDistrictItems("scraped_central_de_cz/cz_1930_soudni_okresy.geojson", "NAZEV");
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz30_items, "MAG_CZ_SOUD30", ts(1931), ts(1949), 3, "cz_hgis", csr_sids, 0.004);
+  await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz30_items, "MAG_CZ_SOUD30_PRE", ts(1931), ts(1938, 10, 10), 3, "cz_hgis", csr_sids, 0.004);
+  await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz30_items, "MAG_CZ_SOUD30_POST", ts(1945, 5, 11), ts(1949), 3, "cz_hgis", csr_sids, 0.004);
 
   let cz91_k = mc.loadJsonFeatures("scraped_central_de_cz/cz_1991_kraje.geojson");
   await mc.addSingleLayer(

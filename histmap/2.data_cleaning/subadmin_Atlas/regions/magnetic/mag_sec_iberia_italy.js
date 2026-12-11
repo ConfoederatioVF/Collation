@@ -282,10 +282,13 @@ async function extractSpainPortugalItaly (arg0_out, arg1_excluded, arg2_proxy, a
   let demo_periods = tables.demo_periods || [];
   for (let i = 0; i < demo_periods.length; i++) {
     let [fn, y0, y1, adm_l] = demo_periods[i];
+    let t0_dp = Array.isArray(y0) ? ts(y0[0], y0[1], y0[2]) : ts(y0);
+    let t1_dp = Array.isArray(y1) ? ts(y1[0], y1[1], y1[2]) : ts(y1);
+    let yr_tag = Array.isArray(y0) ? y0[0] : y0;
     let feats = mc.loadGeojsonFeatures(mc.findGeojson(fn));
     await mc.addSingleLayer(
       out, excluded, proxy, meta,
-      feats, `MAG_IT_DP_${y0}`, ts(y0), ts(y1), adm_l, "italy_demopast",
+      feats, `MAG_IT_DP_${yr_tag}_${i}`, t0_dp, t1_dp, adm_l, "italy_demopast",
       (arg0_ft) => {
         let nm = mc.cleanName((arg0_ft.properties && arg0_ft.properties.DEN_PROV) || "");
         return [nm, `Provincia di ${nm}`];

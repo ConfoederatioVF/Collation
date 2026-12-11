@@ -564,7 +564,9 @@
         let ref_png = pngjs_lib.PNG.sync.read(fs.readFileSync(ref_candidates[i]));
         let ref_dv = new DataView(ref_png.data.buffer, ref_png.data.byteOffset, ref_png.data.byteLength);
         let total_px = ref_png.width*ref_png.height;
-        let y_shift = (i === 1) ? -1 : 0;
+        let cleaned_2020_y_shift = (cfg && cfg.cleaned_2020_plus_y_offset !== undefined) ? cfg.cleaned_2020_plus_y_offset : -1;
+        let raw_fb_y_shift = (cfg && cfg.raw_fallback_y_offset !== undefined) ? cfg.raw_fallback_y_offset : -1;
+        let y_shift = (i === 1) ? raw_fb_y_shift : cleaned_2020_y_shift;
         ref_pop_data = new Float32Array(total_px);
         for (let y = 0; y < ref_png.height; y++) {
           let sy = Math.min(ref_png.height - 1, Math.max(0, y + y_shift));
@@ -602,7 +604,7 @@
     let bridged_count = 0;
     let cell_map = new Map();
     let cfg = global.population_Stadester_config;
-    let cleaned_2020_plus_y_offset = (cfg && cfg.cleaned_2020_plus_y_offset !== undefined) ? cfg.cleaned_2020_plus_y_offset : 0;
+    let cleaned_2020_plus_y_offset = (cfg && cfg.cleaned_2020_plus_y_offset !== undefined) ? cfg.cleaned_2020_plus_y_offset : -1;
     let cleaned_folder = options.ghs_pop_cleaned_folder || (cfg && cfg.ghs_pop_cleaned_folder) ||
       path.join((typeof h2 !== "undefined") ? h2 : "./histmap/2.data_cleaning", "population_GHSL", "cleaned_rasters");
     let cleaned_pre_2020_y_offset = (cfg && cfg.cleaned_pre_2020_y_offset !== undefined) ? cfg.cleaned_pre_2020_y_offset : -1;
@@ -693,35 +695,39 @@
       cell_map.get(cell_key).push(ce);
     }
     
-    //3. Stream overlapping annual GHS_POP rasters (1975+, falling back to 2025 for 2026+ if absent) and split gridcell population across active settlements
+    //3. Stream overlapping annual GHS_POP rasters (checking cleaned_rasters/GHS_POP_<yr>.png directly first, falling back only when absent) and split gridcell population across active settlements
     for (let y_idx = 0; y_idx < active_ghs_years.length; y_idx++) {
       let yr = active_ghs_years[y_idx];
-      let resolved = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
-        landuse_HYDE.resolveFallbackRasterPath(yr, (cand_yr) => [
-          path.join(cleaned_folder, `GHS_POP_${cand_yr}.png`),
-          path.join(raw_fallback_folder, `GHS_POP_${cand_yr}.png`)
-        ], {
-          fallback_year: 2025,
-          max_empirical_year: ghsl_max,
-          min_year: cutoff_year
-        }) : null;
-      let raster_path = resolved ? resolved.path : null;
+      let direct_cleaned_path = path.join(cleaned_folder, `GHS_POP_${yr}.png`);
+      let raster_path = null;
       let y_offset = 0;
 
-      if (!raster_path) {
-        let cleaned_path = path.join(cleaned_folder, `GHS_POP_${yr}.png`);
-        let fallback_path = path.join(raw_fallback_folder, `GHS_POP_${yr}.png`);
-        if (fs.existsSync(cleaned_path)) {
-          raster_path = cleaned_path;
-          y_offset = (yr < 2020) ? cleaned_pre_2020_y_offset : cleaned_2020_plus_y_offset;
-        } else if (fs.existsSync(fallback_path)) {
-          raster_path = fallback_path;
+      if (fs.existsSync(direct_cleaned_path)) {
+        raster_path = direct_cleaned_path;
+        y_offset = (yr < 2020) ? cleaned_pre_2020_y_offset : cleaned_2020_plus_y_offset;
+      } else {
+        let resolved = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.resolveFallbackRasterPath === "function") ?
+          landuse_HYDE.resolveFallbackRasterPath(yr, (cand_yr) => [
+            path.join(cleaned_folder, `GHS_POP_${cand_yr}.png`),
+            path.join(raw_fallback_folder, `GHS_POP_${cand_yr}.png`)
+          ], {
+            fallback_year: 2025,
+            max_empirical_year: ghsl_max,
+            min_year: cutoff_year
+          }) : null;
+        raster_path = resolved ? resolved.path : null;
+
+        if (!raster_path) {
+          let fallback_path = path.join(raw_fallback_folder, `GHS_POP_${yr}.png`);
+          if (fs.existsSync(fallback_path)) {
+            raster_path = fallback_path;
+            y_offset = raw_fallback_y_offset;
+          }
+        } else if (raster_path.startsWith(path.normalize(cleaned_folder)) || raster_path.includes("cleaned_rasters")) {
+          y_offset = (resolved.year < 2020) ? cleaned_pre_2020_y_offset : cleaned_2020_plus_y_offset;
+        } else {
           y_offset = raw_fallback_y_offset;
         }
-      } else if (raster_path.startsWith(path.normalize(cleaned_folder)) || raster_path.includes("cleaned_rasters")) {
-        y_offset = (resolved.year < 2020) ? cleaned_pre_2020_y_offset : cleaned_2020_plus_y_offset;
-      } else {
-        y_offset = raw_fallback_y_offset;
       }
       if (!raster_path) continue;
       
@@ -852,7 +858,7 @@
       }
     }
     
-    console.log(`- Partitioned post-empirical GHS-POP gridcells (1975-2025) for ${partitioned_set.size} settlements (${bridged_count} pre-1975 bridges).`);
+    console.log(`- Partitioned post-empirical GHS-POP gridcells (${cutoff_year}-${end_year}) for ${partitioned_set.size} settlements (${bridged_count} pre-1975 bridges).`);
     
     //Return statement
     return stadester_obj;

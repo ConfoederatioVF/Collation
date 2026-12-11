@@ -281,12 +281,30 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
       if (Boolean(ga) !== Boolean(gb)) return true;
       if (await GeosFramework.equalsExact(ga, gb, 1e-4)) return false;
 
-      let sym = await GeosFramework.symmetricDifference(ga, gb);
-      let sym_area = sym ? await GeosFramework.area(sym) : 0.0;
-      if (sym_area <= 1e-9) return false;
-
       let area_a = await GeosFramework.area(ga);
       let area_b = await GeosFramework.area(gb);
+      let sym = await GeosFramework.symmetricDifference(ga, gb);
+      if (!sym) {
+        let ga_r = await repairGeom(ga);
+        let gb_r = await repairGeom(gb);
+        sym = (ga_r && gb_r) ? await GeosFramework.symmetricDifference(ga_r, gb_r) : null;
+      }
+      if (!sym) {
+        let max_area = Math.max(1e-12, area_a, area_b);
+        let area_rel = Math.abs(area_a - area_b)/max_area;
+        let ba = GeosFramework.bounds(ga);
+        let bb = GeosFramework.bounds(gb);
+        let bbox_diff = 0.0;
+        if (ba && bb) {
+          for (let i = 0; i < 4; i++) bbox_diff = Math.max(bbox_diff, Math.abs(ba[i] - bb[i]));
+        }
+        //Return statement
+        return (area_rel > sym_ratio || bbox_diff > 0.002 || Math.abs(area_a - area_b) > 1e-5);
+      }
+
+      let sym_area = await GeosFramework.area(sym);
+      if (sym_area <= 1e-9) return false;
+
       let inter = await GeosFramework.intersection(ga, gb);
       let inter_area = inter ? await GeosFramework.area(inter) : 0.0;
       let min_area = Math.max(1e-12, Math.min(area_a, area_b));
