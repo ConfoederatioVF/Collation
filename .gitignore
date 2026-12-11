@@ -192,7 +192,21 @@ vite.config.ts.timestamp-*
 svea_settings.json
 .Rproj.user
 
-/histmap/1.data_raw/population_regional/POLARIS
+# Regional population study submodules (CAD-Preserves)
+!/histmap/1.data_raw/population_regional/AUSTRAL
+!/histmap/1.data_raw/population_regional/CASTLE
+!/histmap/1.data_raw/population_regional/CENTAUR
+!/histmap/1.data_raw/population_regional/HANDBOOK
+!/histmap/1.data_raw/population_regional/INDUS
+!/histmap/1.data_raw/population_regional/JADE
+!/histmap/1.data_raw/population_regional/JAGUAR
+!/histmap/1.data_raw/population_regional/MAGNETIC
+!/histmap/1.data_raw/population_regional/MANDALA
+!/histmap/1.data_raw/population_regional/NICETHI
+!/histmap/1.data_raw/population_regional/POLARIS
+!/histmap/1.data_raw/population_regional/PRETA
+!/histmap/1.data_raw/population_regional/QUIPU
+!/histmap/1.data_raw/population_regional/SARAY
 /histmap/3.data_transform/population_Substrata.northern_america/.git
 
 # Unpacked Electron root binaries
