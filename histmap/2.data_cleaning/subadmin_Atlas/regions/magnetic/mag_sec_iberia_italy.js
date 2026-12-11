@@ -291,6 +291,7 @@ async function extractSpainPortugalItaly (arg0_out, arg1_excluded, arg2_proxy, a
       feats, `MAG_IT_DP_${yr_tag}_${i}`, t0_dp, t1_dp, adm_l, "italy_demopast",
       (arg0_ft) => {
         let nm = mc.cleanName((arg0_ft.properties && arg0_ft.properties.DEN_PROV) || "");
+        if (nm.toLowerCase().startsWith("forl") && nm !== "Forlì") nm = "Forlì";
         return [nm, `Provincia di ${nm}`];
       },
       null, null, null, null, null, true

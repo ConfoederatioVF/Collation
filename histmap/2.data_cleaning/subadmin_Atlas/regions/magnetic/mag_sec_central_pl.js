@@ -167,7 +167,7 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
     );
     if (subcarp_g && (await approxKm2(subcarp_g)) >= 200.0) {
       await mc.resolveAndAppend(out, excluded, "MAG_CS_SUBCARP", [
-        { t_start: ts(1919, 9, 10), t_end: ts(1939, 3, 15), geom: subcarp_g, name: "Subcarpathian Rus", endonym: "Podkarpatská Rus / Підкарпатська Русь", adm_level: 1, source: cz_src, allow_large_constituent: true }
+        { t_start: ts(1919, 1, 1), t_end: ts(1939, 3, 15), geom: subcarp_g, name: "Subcarpathian Rus", endonym: "Podkarpatská Rus / Підкарпатська Русь", adm_level: 1, source: cz_src, allow_large_constituent: true }
       ], proxy, meta);
     }
   }

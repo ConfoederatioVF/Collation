@@ -53,11 +53,13 @@ function loadRsnaConfigs () {
 
   cached_configs = {
     admin_modern_root: admin_modern_root,
+    atlas_states_json: sources.atlas_states_json ? resolveRel(sources.atlas_states_json) : '',
     base_dir: base_dir,
     br_mitchell_root: br_mitchell_root,
     brm_country_rules: readOptionalJson5(path.resolve(br_mitchell_root, '..', 'common', 'areal_masks', 'country_rules.json5')),
     brm_schema: readJson5('br_mitchell_schema.json5'),
     brm_volume_map: readJson5('br_mitchell_volume_map.json5'),
+    defacto_state_links: readOptionalJson5(path.join(config_dir, 'defacto_state_links.json5')),
     gc_country_rules: readOptionalJson5(path.resolve(gc_root, '..', 'common', 'areal_masks', 'country_rules.json5')),
     gc_crosswalk: readJson5('global_collaboratory_crosswalk.json5'),
     gc_root: gc_root,

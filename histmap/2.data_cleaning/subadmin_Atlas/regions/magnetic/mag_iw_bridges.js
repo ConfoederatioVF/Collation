@@ -12,11 +12,43 @@ let iwc = require("./mag_iw_common");
 let GeosFramework = lib.GeosFramework;
 let approxKm2 = lib.approxKm2;
 let cleanName = mc.cleanName;
+let cleanSimpleGeom = mc.cleanSimpleGeom;
 let clipGeom = mc.clipGeom;
+let collectSidsAtPointsExact = iwc.collectSidsAtPointsExact;
 let emitDefactoClippedSlice = iwc.emitDefactoClippedSlice;
+let getBasePolityUnion = iwc.getBasePolityUnion;
+let sc = lib.sc;
 let strictDiffGeom = iwc.strictDiffGeom;
 let ts = lib.ts;
 let unionGeoms = mc.unionGeoms;
+
+
+/**
+ * Disjointedly expands polygons in `[geom, name, endo, ...]` tuples outward up to `arg1_buf_deg` to close border seams.
+ * @alias magnetic.mag_iw_bridges.snapPolygonListOutward
+ * @param {Array<Array>} arg0_items
+ * @param {number} [arg1_buf_deg=0.14]
+ * @returns {Promise<void>}
+ */
+async function snapPolygonListOutward (arg0_items, arg1_buf_deg) {
+  //Convert from parameters
+  let buf_deg = arg1_buf_deg || 0.14;
+  let items = arg0_items || [];
+
+  //Declare local instance variables.
+  if (items.length === 0) return;
+  let seen_snap = await unionGeoms(items.map((arg0_x) => arg0_x[0]).filter(Boolean));
+  if (!seen_snap) return;
+
+  for (let i = 0; i < items.length; i++) {
+    let bf = await GeosFramework.buffer(items[i][0], buf_deg);
+    let snap = bf ? await strictDiffGeom(bf, seen_snap) : null;
+    if (snap && (await approxKm2(snap)) >= 5.0) {
+      items[i][0] = await unionGeoms([items[i][0], snap]) || items[i][0];
+      seen_snap = await unionGeoms([seen_snap, snap]) || seen_snap;
+    }
+  }
+}
 
 
 /**
@@ -136,7 +168,9 @@ async function emitIwPartABridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
   }
   if (pl_gap_items.length > 0) {
     await emitDefactoClippedSlice(out, excluded, proxy, meta, pl_gap_items, "MAG_PL_IW_GAP_L2", ts(1919, 1, 1), ts(1939, 9, 28), 2, ctx.pl_src, [7051], 0.003, 3.0);
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, pl_gap_items, "MAG_PL_IW_GAP_L3", ts(1919, 1, 1), ts(1939, 9, 28), 3, ctx.pl_src, [7051], 0.003, 2.0);
   }
+  let ukr_a2 = mc.loadGeojsonFeatures(mc.findGeojson("geoboundaries_ukr_adm2.geojson"));
   if (ctx.at2_items && ctx.at2_items.length > 0 && ctx.at_union) {
     let at_occ3 = ctx.at2_items.map((arg0_a) => [arg0_a[0], arg0_a[1], arg0_a[2], false]);
     await emitDefactoClippedSlice(
@@ -144,6 +178,65 @@ async function emitIwPartABridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
       ts(1945, 5, 8), ts(1955, 7, 27), 3, ctx.at_src, [7150, 7168, 4934, 5490, 3709, 7227], 0.004, 0.5,
       { 7150: ctx.at_union, 7168: ctx.at_union }
     );
+  }
+
+  //Poland Częstochowa/Kłobuck seam (1919-39), 1920 E. Volhynia (7051), 1938 Zaolzie (7051), 1946 Mazury (7051), 1939-41 San Strip Drohobych (7150)
+  let kielce_gap_gs = [];
+  for (let [rem_g] of pl_gap_items) {
+    let ctr = await GeosFramework.centroid(rem_g);
+    let cx = ctr ? (Array.isArray(ctr) ? ctr[0] : ctr.coordinates[0]) : 0.0;
+    let cy = ctr ? (Array.isArray(ctr) ? ctr[1] : ctr.coordinates[1]) : 0.0;
+    if (cx < 19.2 && cy > 50.3 && cy < 51.3) kielce_gap_gs.push(rem_g);
+  }
+  let kielce_gap_u = await unionGeoms(kielce_gap_gs);
+  if (kielce_gap_u && (await approxKm2(kielce_gap_u)) >= 50.0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, [[kielce_gap_u, "Kielce Voivodeship", "Województwo kieleckie", false]], "MAG_PL_KIELCE_GAP", ts(1919, 1, 1), ts(1939, 9, 28), 1, ctx.pl_src, [7051], 0.002, 10.0);
+  }
+  if (ukr_a2.length > 0) {
+    let vol_box = GeosFramework.makeBox(26.0, 48.5, 29.5, 52.5);
+    let vol_gs = [];
+    for (let i = 0; i < ukr_a2.length; i++) {
+      let g = await cleanSimpleGeom(ukr_a2[i].geometry);
+      if (g && (await GeosFramework.intersects(vol_box, g))) {
+        let gc = await clipGeom(g, vol_box);
+        if (gc) vol_gs.push(gc);
+      }
+    }
+    let vol_u = await unionGeoms(vol_gs);
+    let vol_rem = (vol_u && pl31_u) ? await strictDiffGeom(vol_u, pl31_u) : vol_u;
+    if (vol_rem && (await approxKm2(vol_rem)) >= 150.0) {
+      await emitDefactoClippedSlice(out, excluded, proxy, meta, [[vol_rem, "Volhynia Voivodeship", "Województwo wołyńskie", false]], "MAG_PL_VOLH20", ts(1919, 5, 1), ts(1921, 3, 18), 1, ctx.pl_src, [7051], 0.002, 15.0);
+    }
+  }
+  let cz_slez_gs = [];
+  for (let ft_cz of mc.loadGeojsonFeatures(mc.findGeojson("cz_1921_zeme.geojson"))) {
+    if (cleanName((ft_cz.properties || {}).NAZEV || "") === "Slezsko" && ft_cz.geometry) {
+      let gz = await cleanSimpleGeom(ft_cz.geometry);
+      if (gz) cz_slez_gs.push(gz);
+    }
+  }
+  let cz_slez_u = await unionGeoms(cz_slez_gs);
+  let zaol_g = (cz_slez_u && pl31_u) ? await strictDiffGeom(cz_slez_u, pl31_u) : cz_slez_u;
+  if (zaol_g && (await approxKm2(zaol_g)) >= 50.0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, [[zaol_g, "Silesian Voivodeship", "Województwo śląskie", false]], "MAG_PL_ZAOL38_L1", ts(1938, 10, 2), ts(1939, 9, 28), 1, ctx.pl_src, [7051], 0.002, 10.0);
+  }
+  let zaol2_items = [];
+  for (let i = 0; i < (ctx.cz30_pol || []).length; i++) {
+    let nm = cleanName((ctx.cz30_pol[i].properties || {}).NAZEV || "");
+    let g = await cleanSimpleGeom(ctx.cz30_pol[i].geometry);
+    if (!nm || !g) continue;
+    let rem = pl31_u ? await strictDiffGeom(g, pl31_u) : g;
+    if (rem && (await approxKm2(rem)) >= 5.0) zaol2_items.push([rem, `${nm} District`, `Okres ${nm}`, false]);
+  }
+  if (zaol2_items.length > 0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, zaol2_items, "MAG_PL_ZAOL38_L2", ts(1938, 10, 2), ts(1939, 9, 28), 2, ctx.cz_src, [7051], 0.002, 2.0);
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, zaol2_items, "MAG_PL_ZAOL38_L3", ts(1938, 10, 2), ts(1939, 9, 28), 3, ctx.cz_src, [7051], 0.002, 2.0);
+  }
+  let olsz_buf = ctx.pl_rec_u ? await GeosFramework.buffer(ctx.pl_rec_u, 0.14) : null;
+  let olsz_gap_raw = (olsz_buf && ctx.pl_prl_u) ? await strictDiffGeom(olsz_buf, ctx.pl_prl_u) : null;
+  let olsz_gap = olsz_gap_raw ? await clipGeom(olsz_gap_raw, GeosFramework.makeBox(19.0, 53.3, 23.0, 54.7)) : null;
+  if (olsz_gap && (await approxKm2(olsz_gap)) >= 40.0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, [[olsz_gap, "Olsztyn Voivodeship", "Województwo olsztyńskie", false]], "MAG_PL_MAZ46_L1", ts(1946, 6, 28), ts(1950, 1, 1), 1, ctx.pl_src, [7051], 0.002, 10.0);
   }
 }
 
@@ -184,7 +277,7 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
   if (mda_u) {
     await emitDefactoClippedSlice(out, excluded, proxy, meta, [[mda_u, "Moldavian SSR", "RSS Moldovenească / Молдавская ССР", false]], "MAG_MD_SSR40", ts(1940, 6, 28), ts(1941, 7, 26), 1, ctx.ro_src, [7150], 0.002, 15.0, { 7150: mda_u });
   }
-  let nbuk_set = new Set(["Cernăuți", "Storojineț", "Hotin"]);
+  let nbuk_set = new Set(["Cernăuți", "Storojineț", "Hotin", "Câmpulung", "Rădăuți", "Dorohoi"]);
   let [nbuk_gs, ro30_gs] = [[], []];
   for (let f of ctx.ro_30) {
     let jnm = cleanName((f.properties || {}).Nume || "");
@@ -237,7 +330,11 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
       ts(1919, 1, 1), ts(1940, 8, 6), 2, ctx.balt_src, [7045, 7058, 7059, 7079, 7120, 7221, 7223], 0.002, 15.0
     );
   }
-  if (ctx.rk_wr_u) {
+  let rk_all_u = await unionGeoms([ctx.rk_wr_u, ctx.rk_ukr_u, ctx.ost_balt_u].filter(Boolean));
+  let balt_u_b = await unionGeoms((ctx.balt_all || []).map((arg0_x) => arg0_x[0]));
+  let rk_ex_u = await unionGeoms([ctx.ukr_a2_u, balt_u_b].filter(Boolean));
+  let rk_blr_mask = (rk_all_u && rk_ex_u) ? await strictDiffGeom(rk_all_u, rk_ex_u) : ctx.rk_wr_u;
+  if (rk_blr_mask) {
     let ih31 = mc.loadGeojsonFeatures(mc.findGeojson("ihpan_iirp_1931_powiaty_stats.geojson"));
     let wr_items = [];
     let wr_cov_gs = [];
@@ -245,31 +342,20 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
       let pr = ih31[i].properties || {};
       let pnm = cleanName(pr.nazwa || pr.powiat || "");
       let g = await mc.cleanSimpleGeom(ih31[i].geometry);
-      if (!pnm || !g || !(await GeosFramework.intersects(ctx.rk_wr_u, g))) continue;
-      let gc = await clipGeom(g, ctx.rk_wr_u);
+      if (!pnm || !g || !(await GeosFramework.intersects(rk_blr_mask, g))) continue;
+      let gc = await clipGeom(g, rk_blr_mask);
       if (gc && (await approxKm2(gc)) >= 15.0) {
         wr_cov_gs.push(gc);
         wr_items.push([gc, `${pnm} County`, `Powiat ${pnm}`, false]);
       }
     }
     let wr_cov_u = await unionGeoms(wr_cov_gs);
-    let wr_east = wr_cov_u ? await strictDiffGeom(ctx.rk_wr_u, wr_cov_u) : ctx.rk_wr_u;
+    let wr_east = (wr_cov_u && ctx.rk_wr_u) ? await strictDiffGeom(ctx.rk_wr_u, wr_cov_u) : ctx.rk_wr_u;
     if (wr_east && (await approxKm2(wr_east)) >= 100.0) {
       wr_items.push([wr_east, "Minsk District", "Gebietskommissariat Minsk", false]);
     }
     if (wr_items.length > 0) {
-      await emitDefactoClippedSlice(out, excluded, proxy, meta, wr_items, "MAG_RK_BLR_A2", ts(1941, 6, 22), ts(1944, 11, 1), 2, ctx.ohm_src, [6607], 0.004, 10.0, { 6607: ctx.rk_wr_u });
-    }
-  }
-  if (ctx.svn_u) {
-    let svn_cl = ctx.it36_u ? await strictDiffGeom(ctx.svn_u, ctx.it36_u) : ctx.svn_u;
-    if (svn_cl) {
-      let svn_items = [];
-      let uc = await clipGeom(svn_cl, GeosFramework.makeBox(13.3, 45.3, 14.75, 46.9));
-      let ls = await clipGeom(svn_cl, GeosFramework.makeBox(14.75, 45.3, 16.7, 46.9));
-      if (uc && (await approxKm2(uc)) >= 50.0) svn_items.push([uc, "Upper Carniola (CdZ Territory)", "CdZ-Gebiet Kärnten und Krain", false]);
-      if (ls && (await approxKm2(ls)) >= 50.0) svn_items.push([ls, "Lower Styria (CdZ Territory)", "CdZ-Gebiet Untersteiermark", false]);
-      if (svn_items.length > 0) await emitDefactoClippedSlice(out, excluded, proxy, meta, svn_items, "MAG_SVN_CDZ41", ts(1941, 4, 14), ts(1945, 5, 8), 1, ctx.ohm_src, [6607], 0.002, 10.0, { 6607: ctx.svn_u });
+      await emitDefactoClippedSlice(out, excluded, proxy, meta, wr_items, "MAG_RK_BLR_A2", ts(1941, 6, 22), ts(1944, 11, 1), 2, ctx.ohm_src, [6607], 0.004, 10.0, { 6607: rk_blr_mask });
     }
   }
   let ro30_u = await unionGeoms(ro30_gs);
@@ -283,7 +369,148 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
   }
 }
 
+
+/**
+ * Emits Albania (1912-1946) across 6990, 3709, 6206, 7293 with strict perimeter clipping.
+ * @alias magnetic.mag_iw_bridges.emitAlbaniaWw2
+ */
+async function emitAlbaniaWw2 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, arg4_ctx) {
+  //Convert from parameters
+  let ctx = arg4_ctx || {};
+  let excluded = arg1_excluded;
+  let meta = arg3_meta;
+  let out = arg0_out;
+  let proxy = arg2_proxy;
+
+  //Declare local instance variables.
+  let al_sids = await collectSidsAtPointsExact(proxy, [[19.82, 41.33], [19.49, 40.47], [20.78, 40.62], [20.14, 40.08]], ts(1912, 11, 28), ts(1946, 1, 11));
+  let al_map = ctx.al_map || {};
+  let al_items = [];
+  let al_base_gs = [];
+  for (let i = 0; i < (ctx.n3_24 || []).length; i++) {
+    let pr = ctx.n3_24[i].properties || {};
+    if (pr.CNTR_CODE !== "AL") continue;
+    let raw = cleanName(pr.NUTS_NAME || "");
+    let g = await cleanSimpleGeom(ctx.n3_24[i].geometry);
+    if (!raw || !g) continue;
+    al_base_gs.push(g);
+    let info = al_map[raw] || { name: `${raw} County`, endonym: `Qarku i ${raw}` };
+    al_items.push([g, info.name, info.endonym, false]);
+  }
+  await snapPolygonListOutward(al_items, 0.08);
+  let al_base_u = await unionGeoms(al_base_gs);
+  let al_snap_u = al_base_u ? await GeosFramework.buffer(al_base_u, 0.08) : null;
+  let al_ex_sids = al_snap_u ? { 3709: al_snap_u, 6206: al_snap_u, 6990: al_snap_u } : {};
+  if (ctx.kos_u) {
+    let k_al = al_base_u ? await strictDiffGeom(ctx.kos_u, al_base_u) : ctx.kos_u;
+    if (k_al) al_items.push([k_al, "Kosovo Prefecture", "Prefektura e Kosovës", false]);
+  }
+  if (ctx.mkd_u) {
+    let deb_al = await clipGeom(ctx.mkd_u, GeosFramework.makeBox(20.4, 40.8, 21.3, 42.3));
+    if (deb_al && al_base_u) deb_al = await strictDiffGeom(deb_al, al_base_u);
+    if (deb_al && (await approxKm2(deb_al)) >= 100.0) al_items.push([deb_al, "Debar Prefecture", "Prefektura e Dibrës", false]);
+  }
+  if (ctx.mne_u) {
+    let al_ex_u = await unionGeoms([al_base_u, ctx.kos_u].filter(Boolean));
+    let mne_al = al_ex_u ? await strictDiffGeom(ctx.mne_u, al_ex_u) : ctx.mne_u;
+    if (mne_al && (await approxKm2(mne_al)) >= 50.0) al_items.push([mne_al, "Ulcinj-Plav Prefecture", "Prefektura e Ulqinit dhe Plavës", false]);
+  }
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, al_items, "MAG_AL_WW2", ts(1912, 11, 28), ts(1946, 1, 11), 1, ctx.nuts_src, al_sids, 0.002, 10.0, al_ex_sids);
+}
+
+
+/**
+ * Emits 1919-1922 Greece occupation (6833), 1918-23/1939-40 Klaipėda, 1940-47 Italy Alpine seam, and Isle of Man (6572).
+ * @alias magnetic.mag_iw_bridges.emitGreeceAndIomBridges
+ */
+async function emitGreeceAndIomBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, arg4_ctx) {
+  //Convert from parameters
+  let ctx = arg4_ctx || {};
+  let excluded = arg1_excluded;
+  let meta = arg3_meta;
+  let out = arg0_out;
+  let proxy = arg2_proxy;
+
+  //Declare local instance variables.
+  let n3_24 = ctx.n3_24 || [];
+  let tr_occ_map = {
+    TR211: ["Tekirdağ Prefecture", "Νομός Ραιδεστού / Tekirdağ"],
+    TR212: ["Edirne Prefecture", "Νομός Αδριανουπόλεως / Edirne"],
+    TR213: ["Kırklareli Prefecture", "Νομός Σαράντα Εκκλησιών / Kırklareli"],
+    TR221: ["Balıkesir Zone", "Περιφέρεια Μπαλικεσίρ / Balıkesir"],
+    TR222: ["Çanakkale Zone", "Περιφέρεια Δαρδανελλίων / Çanakkale"],
+    TR310: ["Smyrna High Commission", "Ύπατη Αρμοστεία Σμύρνης"],
+    TR321: ["Aydın Zone", "Περιφέρεια Αϊδινίου / Aydın"],
+    TR331: ["Manisa Zone", "Περιφέρεια Μαγνησίας / Manisa"]
+  };
+  let gr_occ_items = [];
+  let lt023_g = null;
+  for (let i = 0; i < n3_24.length; i++) {
+    let pr = n3_24[i].properties || {};
+    let nid = String(pr.NUTS_ID || "");
+    if (tr_occ_map[nid]) {
+      let g = await cleanSimpleGeom(n3_24[i].geometry);
+      if (g) gr_occ_items.push([g, tr_occ_map[nid][0], tr_occ_map[nid][1], false]);
+    } else if (nid === "LT023") {
+      lt023_g = await cleanSimpleGeom(n3_24[i].geometry);
+    }
+  }
+  if (gr_occ_items.length > 0) {
+    await snapPolygonListOutward(gr_occ_items, 0.12);
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, gr_occ_items, "MAG_GR_OCC19", ts(1919, 5, 15), ts(1922, 10, 11), 1, sc.cleanSourceString(meta.sources.tr_nuts), [6833], 0.002, 15.0);
+  }
+  if (lt023_g) {
+    let lt_src = sc.cleanSourceString(meta.sources.baltics_hist);
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, [[lt023_g, "Klaipėda County", "Klaipėdos apskritis", false]], "MAG_LT_KLAIP_19", ts(1918, 2, 16), ts(1923, 1, 19), 1, lt_src, [7045], 0.002, 15.0);
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, [[lt023_g, "Klaipėda County", "Klaipėdos apskritis", false]], "MAG_LT_KLAIP_39", ts(1939, 3, 23), ts(1940, 6, 15), 1, lt_src, [7221], 0.002, 15.0);
+  }
+  let it36 = mc.loadGeojsonFeatures(mc.findGeojson("province_1936.geojson"));
+  let pied_gs = [];
+  for (let i = 0; i < it36.length; i++) {
+    let nm = cleanName((it36[i].properties || {}).DEN_PROV || "");
+    if (nm === "Torino" || nm === "Cuneo") {
+      let g = await cleanSimpleGeom(it36[i].geometry);
+      if (g) pied_gs.push([nm, g]);
+    }
+  }
+  if (pied_gs.length > 0) {
+    let pied_all_u = await unionGeoms(pied_gs.map((arg0_x) => arg0_x[1]));
+    let pied_buf = pied_all_u ? await GeosFramework.buffer(pied_all_u, 0.35) : null;
+    let pied_west = (pied_buf && pied_all_u) ? await strictDiffGeom(pied_buf, pied_all_u) : null;
+    if (pied_west) {
+      pied_west = await clipGeom(pied_west, GeosFramework.makeBox(6.2, 43.7, 7.9, 45.6));
+    }
+    if (pied_west && (await approxKm2(pied_west)) >= 20.0) {
+      let it_src = sc.cleanSourceString(meta.sources.italy_demopast);
+      await emitDefactoClippedSlice(out, excluded, proxy, meta, [[pied_west, "Piedmont", "Piemonte", false]], "MAG_IT_ALPINE_SEAM", ts(1940, 6, 25), ts(1947, 2, 10), 1, it_src, [6520, 7285, 7321, 7227], 0.002, 10.0, { 7227: pied_west });
+      let tor_w = await clipGeom(pied_west, GeosFramework.makeBox(6.2, 44.85, 7.9, 45.6));
+      let cun_w = await strictDiffGeom(pied_west, tor_w);
+      let pied_23 = [];
+      if (tor_w && (await approxKm2(tor_w)) >= 10.0) pied_23.push([tor_w, "Torino", "Provincia di Torino", false]);
+      if (cun_w && (await approxKm2(cun_w)) >= 10.0) pied_23.push([cun_w, "Cuneo", "Provincia di Cuneo", false]);
+      if (pied_23.length > 0) {
+        await emitDefactoClippedSlice(out, excluded, proxy, meta, pied_23, "MAG_IT_ALPINE_L2", ts(1940, 6, 25), ts(1947, 2, 10), 2, it_src, [6520, 7285, 7321, 7227], 0.002, 5.0, { 7227: pied_west });
+        await emitDefactoClippedSlice(out, excluded, proxy, meta, pied_23, "MAG_IT_ALPINE_L3", ts(1940, 6, 25), ts(1947, 2, 10), 3, it_src, [6520, 7285, 7321, 7227], 0.002, 5.0, { 7227: pied_west });
+      }
+    }
+  }
+  let iom_g = await getBasePolityUnion(proxy, 6572, ts(1930, 7, 1));
+  if (iom_g) {
+    let iom_n = await clipGeom(iom_g, GeosFramework.makeBox(-5.2, 54.215, -4.0, 54.5));
+    let iom_s = await strictDiffGeom(iom_g, iom_n);
+    let iom_items = [];
+    if (iom_n && (await approxKm2(iom_n)) >= 15.0) iom_items.push([iom_n, "Isle of Man (Northside)", "Sheyngyn Twoaie", true]);
+    if (iom_s && (await approxKm2(iom_s)) >= 15.0) iom_items.push([iom_s, "Isle of Man (Southside)", "Sheyngyn Jiass", true]);
+    if (iom_items.length > 0) {
+      await emitDefactoClippedSlice(out, excluded, proxy, meta, iom_items, "MAG_IOM_IW", ts(1919, 1, 1), ts(1950, 1, 1), 1, sc.cleanSourceString(meta.sources.uk_ceremonial), [6572], 0.002, 5.0);
+    }
+  }
+}
+
 module.exports = {
+  emitAlbaniaWw2: emitAlbaniaWw2,
+  emitGreeceAndIomBridges: emitGreeceAndIomBridges,
   emitIwPartABridges: emitIwPartABridges,
-  emitIwPartBBridges: emitIwPartBBridges
+  emitIwPartBBridges: emitIwPartBBridges,
+  snapPolygonListOutward: snapPolygonListOutward
 };

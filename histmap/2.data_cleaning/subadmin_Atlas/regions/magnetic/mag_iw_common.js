@@ -42,11 +42,13 @@ function getIwTables () {
  * @alias magnetic.mag_iw_common.parseOhmTs
  * @param {*} arg0_str
  * @param {number|null} arg1_fallback
+ * @param {boolean} [arg2_is_end=false]
  * @returns {number|null}
  */
-function parseOhmTs (arg0_str, arg1_fallback) {
+function parseOhmTs (arg0_str, arg1_fallback, arg2_is_end) {
   //Convert from parameters
   let fallback = arg1_fallback;
+  let is_end = Boolean(arg2_is_end);
   let raw = String(arg0_str || "").trim();
 
   //Declare local instance variables.
@@ -57,6 +59,24 @@ function parseOhmTs (arg0_str, arg1_fallback) {
     return fallback;
   }
   let yr = parseInt(m[1], 10);
+  if (is_end) {
+    if (!m[2]) {
+      //Return statement
+      return ts(yr + 1, 1, 1);
+    }
+    let mo_end = Math.max(1, Math.min(12, parseInt(m[2], 10)));
+    if (!m[3]) {
+      let next_yr = mo_end === 12 ? yr + 1 : yr;
+      let next_mo = mo_end === 12 ? 1 : mo_end + 1;
+
+      //Return statement
+      return ts(next_yr, next_mo, 1);
+    }
+    let dy_end = Math.max(1, Math.min(31, parseInt(m[3], 10)));
+
+    //Return statement
+    return ts(yr, mo_end, dy_end);
+  }
   let mo = m[2] ? Math.max(1, Math.min(12, parseInt(m[2], 10))) : 1;
   let dy = m[3] ? Math.max(1, Math.min(31, parseInt(m[3], 10))) : 1;
 
@@ -605,7 +625,10 @@ function coalesceNamedOhmVersions (arg0_by_name, arg1_t_min, arg2_t_max) {
       let s1 = Math.min(t_max, cur.ed);
       if (kept.length > 0) {
         let prev = kept[kept.length - 1];
-        if (s0 < prev.ed) s0 = prev.ed;
+        if (s0 < prev.ed) {
+          if (s0 > prev.sd) prev.ed = s0;
+          else s0 = prev.ed;
+        }
         if (s0 > prev.ed && (s0 - prev.ed) < 95*1440) prev.ed = s0;
       }
       if (s1 > s0) {
@@ -675,7 +698,9 @@ async function normaliseOhmDe2Items (arg0_ohm_de2, arg1_berlin_20_g, arg2_rb_met
     if (nm === "Regierungsbezirk Stralsund" && raw_sd === "1874") stralsund_32_g = g;
 
     let sd = parseOhmTs(raw_sd, ts(1900));
-    let ed = parseOhmTs(raw_ed, t_ve);
+    let ed = parseOhmTs(raw_ed, t_ve, true);
+    if (nm === "Regierungsbezirk Kalisch" && raw_ed === "1941") ed = ts(1941, 2, 15);
+    if (nm === "Regierungsbezirk Litzmannstadt" && raw_sd === "1941") sd = ts(1941, 2, 15);
     if (nm === "Regierungsbezirk Köslin" && raw_ed === "1919") ed = ts(1919, 12, 1);
     if (nm === "Regierungsbezirk Liegnitz" && raw_ed === "1938") ed = ts(1938, 10, 1);
     if (nm === "Regierungsbezirk Marienwerder" && raw_sd === "1920-11-28") sd = ts(1920, 1, 10);
@@ -713,8 +738,10 @@ async function normaliseOhmDe2Items (arg0_ohm_de2, arg1_berlin_20_g, arg2_rb_met
   }
 
   let de2_items = [];
+  let l5_early_gs = [];
   let l5_weimar_gs = [];
   let l5_reich_gs = [];
+  let t_e_probe = ts(1925, 7, 1);
   let t_w_probe = ts(1935, 7, 1);
   let t_r_probe = ts(1942, 7, 1);
 
@@ -746,7 +773,10 @@ async function normaliseOhmDe2Items (arg0_ohm_de2, arg1_berlin_20_g, arg2_rb_met
     vers.sort((a, b) => a.sd - b.sd);
     for (let i = 0; i < vers.length; i++) {
       let cur = vers[i];
-      if (i > 0 && cur.sd < vers[i - 1].ed) cur.sd = vers[i - 1].ed;
+      if (i > 0 && cur.sd < vers[i - 1].ed) {
+        if (cur.sd > vers[i - 1].sd) vers[i - 1].ed = cur.sd;
+        else cur.sd = vers[i - 1].ed;
+      }
       if (i > 0 && cur.sd > vers[i - 1].ed && (cur.sd - vers[i - 1].ed) < 95*1440) {
         vers[i - 1].ed = cur.sd;
       }
@@ -758,6 +788,7 @@ async function normaliseOhmDe2Items (arg0_ohm_de2, arg1_berlin_20_g, arg2_rb_met
       let en = Array.isArray(rec) ? rec[0] : (rec ? rec.name : nm);
       let endo = Array.isArray(rec) ? rec[1] : (rec ? rec.endonym : nm);
       de2_items.push({ geom: cur.g, name: en, endonym: endo, t_start: cur.sd, t_end: cur.ed, group_key: `${en}_OHM` });
+      if (cur.sd <= t_e_probe && t_e_probe < cur.ed) l5_early_gs.push(cur.g);
       if (cur.sd <= t_w_probe && t_w_probe < cur.ed) l5_weimar_gs.push(cur.g);
       if (cur.sd <= t_r_probe && t_r_probe < cur.ed) l5_reich_gs.push(cur.g);
     }
@@ -766,7 +797,9 @@ async function normaliseOhmDe2Items (arg0_ohm_de2, arg1_berlin_20_g, arg2_rb_met
   //Return statement
   return {
     de2_items: de2_items,
+    grenzmark_g: grenzmark_g,
     kalisch_rb_g: kalisch_rb_g,
+    l5_early_u: await unionGeoms(l5_early_gs),
     l5_reich_u: await unionGeoms(l5_reich_gs),
     l5_weimar_u: await unionGeoms(l5_weimar_gs),
     litz_rb_g: litz_rb_g,

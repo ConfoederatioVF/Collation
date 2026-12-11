@@ -249,6 +249,7 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
       let p = ft.properties || {};
       let pnm = mc.cleanName(p.DEN_PROV || p.NAME || "");
       let reg = it_prov_to_reg[pnm];
+      if (!reg && pnm.toLowerCase().startsWith("forl")) reg = "Emilia-Romagna";
       if (reg) {
         let g = await lib.repairGeom(ft.geometry);
         if (g) {

@@ -3,6 +3,7 @@
 let fs = require('fs')
 let path = require('path')
 let { loadRsnaConfigs } = require('./rsna_config')
+let { runStageDLink } = require('./D_link_defacto_states')
 
 let GC_CAT_NAMES = {
   cat_admin: 'Public Administration, Courts & Law',
@@ -852,6 +853,7 @@ function runStageE () {
   )
 
   console.log(`[Stage E] Built rSNA store: ${sorted_buckets.length} semantic tables (${slice_count} slices), ${ledger_ids.length} authentic-mask territory bundles.`)
+  runStageDLink()
   //Return statement
   return {
     bucket_count: sorted_buckets.length,

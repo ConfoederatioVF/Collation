@@ -8,6 +8,7 @@ let { runStageB } = require('./B_align_wid')
 let { runStageBRegions } = require('./B_wid_regional_fallbacks')
 let { runStageC } = require('./C_align_global_collaboratory')
 let { runStageD } = require('./D_vectorise_and_join_masks')
+let { runStageDLink } = require('./D_link_defacto_states')
 let { runStageE } = require('./E_harmonise_and_build_store')
 let { runStageF } = require('./F_export_rsna_rasters')
 
@@ -39,6 +40,7 @@ async function main () {
   if (shouldRun('B_REGIONS')) await runStageBRegions()
   if (shouldRun('C')) runStageC()
   if (shouldRun('D')) runStageD()
+  if (shouldRun('D_LINK')) runStageDLink()
   if (shouldRun('E')) runStageE()
   if (shouldRun('F')) await runStageF()
 

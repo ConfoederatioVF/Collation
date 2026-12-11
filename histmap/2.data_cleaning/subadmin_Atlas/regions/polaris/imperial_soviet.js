@@ -210,32 +210,53 @@ let {
       );
     }
 
-    //5. 1917-1922 Civil War gap-fill
+    //5. 1917-1929 Civil War & Early-Soviet Governorate gap-fill
     let t_cw0 = lib.ts(1917, 3, 15);
-    let t_cw1 = lib.ts(1922, 12, 30);
+    let t_cw1 = lib.ts(1929, 10, 1);
     let excl_cw_subs = (meta.excluded_ohm_substrings || []).map(function (x) { return x.toLowerCase(); });
     let ohm_cw_masks = [];
-    let ohm_cw_keys = new Set();
     let ohm_feats = loadGeojson(OHM_PATH);
     for (let i = 0; i < ohm_feats.length; i++) {
       let ft = ohm_feats[i];
       let p = ft.properties || {};
       let al_s = String(p.admin_level || "");
       let oid_s = String(p.ohm_id || "");
+      if (al_s === "3" && oid_s === "2848186") {
+        let g_blr3 = await repairAntimeridian(ft.geometry);
+        if (g_blr3) ohm_cw_masks.push([lib.ts(1922, 12, 30), lib.ts(1924, 7, 17), g_blr3]);
+        continue;
+      }
       if (al_s !== "4" && oid_s !== "2957534") continue;
       let nm_chk = `${p.name_en || ""} ${p.name || ""}`.toLowerCase();
       if (excl_cw_subs.some(function (sub) { return nm_chk.includes(sub); })) continue;
       let s0 = parseOhmTs(p.start_date, 1917, false);
       let s1 = parseOhmTs(p.end_date, 2026, true);
       if (s1 <= t_cw0 || s0 >= t_cw1) continue;
-      let ck_ohm = canonicalImpKey(p.name_en || p.name || "", tables);
-      if (ck_ohm && s0 <= lib.ts(1920, 7, 1) && lib.ts(1920, 7, 1) < s1) ohm_cw_keys.add(ck_ohm);
       let gohm = await repairAntimeridian(ft.geometry);
       if (gohm) ohm_cw_masks.push([Math.max(t_cw0, s0), Math.min(t_cw1, s1), gohm]);
     }
+    let blr26_cw = loadGeojson(path.join(PLATES_DIR, "traced_belarus_1926.geojson"));
+    let blr26_gs = [];
+    for (let i = 0; i < blr26_cw.length; i++) {
+      let gb = await lib.repairGeom(blr26_cw[i].geometry);
+      if (gb) blr26_gs.push(gb);
+    }
+    let blr26_u = await uParts(blr26_gs);
+    if (blr26_u) ohm_cw_masks.push([lib.ts(1924, 7, 17), t_cw1, blr26_u]);
+    let ukr29_cw = loadGeojson(path.join(PLATES_DIR, "traced_ukraine_1929_1930.geojson"));
+    let ukr29_nonmold = [];
+    for (let i = 0; i < ukr29_cw.length; i++) {
+      let r_uk = String((ukr29_cw[i].properties || {}).name || "");
+      let gu = await lib.repairGeom(ukr29_cw[i].geometry);
+      if (!gu) continue;
+      if (r_uk === "Moldavian ASSR") ohm_cw_masks.push([lib.ts(1924, 10, 12), t_cw1, gu]);
+      else ukr29_nonmold.push(gu);
+    }
+    let ukr29_u = await uParts(ukr29_nonmold);
+    if (ukr29_u) ohm_cw_masks.push([lib.ts(1925, 6, 3), t_cw1, ukr29_u]);
 
     let skip_cw_keys = new Set([
-      ...fin_keys, ...ohm_cw_keys,
+      ...fin_keys,
       "estland", "livland", "courland", "kovno", "bessarabia", "sakhalin",
       "tiflis", "kutais", "kars", "erivan", "elisavetpol", "baku",
       "warsaw", "kalisz", "kielce", "lomza", "lublin", "piotrkow", "plock", "radom", "siedlce", "suwalki"
@@ -357,42 +378,85 @@ let {
       }
     }
 
-    //2. Traced Early Soviet Plates
-    let blr26 = loadGeojson(path.join(PLATES_DIR, "traced_belarus_1926.geojson"));
-    for (let i = 0; i < blr26.length; i++) {
-      let ft = blr26[i];
-      let raw = String((ft.properties || {}).name || "");
-      let m = meta.belarus_1926_meta[raw];
-      if (!m) continue;
-      await resolveAndEmit(
-        records, excl, `POL_BLR26_${String(i + 1).padStart(2, "0")}`,
-        [{ t_start: lib.ts(1924, 7, 17), t_end: lib.ts(1930, 7, 26), geom: ft.geometry, name: m.name, endonym: m.endonym, adm_level: 1, source: meta.sources.belarus_1926 }],
-        df, meta, tables
-      );
-    }
+    //2. Traced Early Soviet Plates with seam closure
+    let closePlateSeams = async function (arg0_entries, arg1_buf_deg, arg2_excl_geom) {
+      let valid_entries = [];
+      let base_geoms = [];
+      for (let i = 0; i < arg0_entries.length; i++) {
+        let g = await lib.repairGeom(arg0_entries[i].geom);
+        if (g) {
+          valid_entries.push(Object.assign({}, arg0_entries[i], { geom: g }));
+          base_geoms.push(g);
+        }
+      }
+      if (valid_entries.length === 0) return valid_entries;
+      let raw_u = await uParts(base_geoms);
+      let outer_u = raw_u ? await lib.GeosFramework.buffer(raw_u, arg1_buf_deg) : null;
+      if (outer_u && arg2_excl_geom) outer_u = await geomDiff(outer_u, arg2_excl_geom);
+      let slivers = (outer_u && raw_u) ? await geomDiff(outer_u, raw_u) : null;
+      if (!slivers || (await lib.approxKm2(slivers)) < 5.0) return valid_entries;
 
-    let ukr29 = loadGeojson(path.join(PLATES_DIR, "traced_ukraine_1929_1930.geojson"));
-    for (let i = 0; i < ukr29.length; i++) {
-      let ft = ukr29[i];
-      let raw = String((ft.properties || {}).name || "");
-      let m = meta.ukraine_1929_meta[raw];
-      if (!m) continue;
-      let t0 = (raw === "Moldavian ASSR") ? lib.ts(1924, 10, 12) : lib.ts(1925, 6, 3);
-      let t1 = (raw === "Moldavian ASSR") ? lib.ts(1940, 8, 2) : lib.ts(1930, 9, 15);
-      await resolveAndEmit(
-        records, excl, `POL_UKR29_${String(i + 1).padStart(2, "0")}`,
-        [{ t_start: t0, t_end: t1, geom: ft.geometry, name: m.name, endonym: m.endonym, adm_level: 1, source: meta.sources.ukraine_1929 }],
-        df, meta, tables
-      );
-    }
+      let rem_sliv = slivers;
+      for (let i = 0; i < valid_entries.length; i++) {
+        if (!rem_sliv) break;
+        let bg = await lib.GeosFramework.buffer(valid_entries[i].geom, arg1_buf_deg);
+        let grab = bg ? await lib.GeosFramework.intersection(bg, rem_sliv) : null;
+        if (grab) {
+          grab = await lib.repairGeom(grab);
+          if (grab) {
+            valid_entries[i].geom = await uParts([valid_entries[i].geom, grab]) || valid_entries[i].geom;
+            rem_sliv = await geomDiff(rem_sliv, grab);
+          }
+        }
+      }
+      //Return statement
+      return valid_entries;
+    };
 
-    let u30_feats = loadGeojson(path.join(PLATES_DIR, "traced_europe_ussr_1930.geojson"));
     let ohm_by_oid = {};
     for (let i = 0; i < ohm_feats.length; i++) {
       let f = ohm_feats[i];
       let oid_s = String((f.properties || {}).ohm_id || "");
       ohm_by_oid[oid_s] = await repairAntimeridian(f.geometry);
     }
+    let ohm_in26_u = await uParts([ohm_by_oid["2959093"], ohm_by_oid["2958439"], ohm_by_oid["2959143"], ohm_by_oid["2854339"]].filter(Boolean));
+    let blr26 = loadGeojson(path.join(PLATES_DIR, "traced_belarus_1926.geojson"));
+    let blr26_entries = [];
+    for (let i = 0; i < blr26.length; i++) {
+      let m = meta.belarus_1926_meta[String((blr26[i].properties || {}).name || "")];
+      if (m) blr26_entries.push({ idx: i, m: m, geom: blr26[i].geometry });
+    }
+    blr26_entries = await closePlateSeams(blr26_entries, 0.06, ohm_in26_u);
+    let blr26_u_s = await uParts(blr26_entries.map(function (e) { return e.geom; }));
+    for (let i = 0; i < blr26_entries.length; i++) {
+      let e = blr26_entries[i];
+      await resolveAndEmit(
+        records, excl, `POL_BLR26_${String(e.idx + 1).padStart(2, "0")}`,
+        [{ t_start: lib.ts(1924, 7, 17), t_end: lib.ts(1930, 7, 26), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1926 }],
+        df, meta, tables
+      );
+    }
+
+    let ukr29 = loadGeojson(path.join(PLATES_DIR, "traced_ukraine_1929_1930.geojson"));
+    let ukr29_entries = [];
+    for (let i = 0; i < ukr29.length; i++) {
+      let raw = String((ukr29[i].properties || {}).name || "");
+      let m = meta.ukraine_1929_meta[raw];
+      if (m) ukr29_entries.push({ idx: i, raw: raw, m: m, geom: ukr29[i].geometry });
+    }
+    ukr29_entries = await closePlateSeams(ukr29_entries, 0.06, blr26_u_s);
+    for (let i = 0; i < ukr29_entries.length; i++) {
+      let e = ukr29_entries[i];
+      let t0 = (e.raw === "Moldavian ASSR") ? lib.ts(1924, 10, 12) : lib.ts(1925, 6, 3);
+      let t1 = (e.raw === "Moldavian ASSR") ? lib.ts(1940, 8, 2) : lib.ts(1930, 9, 15);
+      await resolveAndEmit(
+        records, excl, `POL_UKR29_${String(e.idx + 1).padStart(2, "0")}`,
+        [{ t_start: t0, t_end: t1, geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.ukraine_1929 }],
+        df, meta, tables
+      );
+    }
+
+    let u30_feats = loadGeojson(path.join(PLATES_DIR, "traced_europe_ussr_1930.geojson"));
     let u30_by_raw = {};
     for (let i = 0; i < u30_feats.length; i++) {
       let ft = u30_feats[i];
@@ -460,26 +524,36 @@ let {
       );
     }
 
+    let blr_neigh_40 = await uParts([ohm_by_oid["2960465"], ohm_by_oid["2960595"], ohm_by_oid["2960633"], ohm_by_oid["2959093"]].filter(Boolean));
     let blr40 = loadGeojson(path.join(PLATES_DIR, "traced_belarus_1940.geojson"));
+    let blr40_entries = [];
     for (let i = 0; i < blr40.length; i++) {
-      let ft = blr40[i];
-      let m = meta.belarus_oblast_meta[String((ft.properties || {}).name || "")];
-      if (!m) continue;
+      let m = meta.belarus_oblast_meta[String((blr40[i].properties || {}).name || "")];
+      if (m) blr40_entries.push({ idx: i, m: m, geom: blr40[i].geometry });
+    }
+    blr40_entries = await closePlateSeams(blr40_entries, 0.06, blr_neigh_40);
+    for (let i = 0; i < blr40_entries.length; i++) {
+      let e = blr40_entries[i];
       await resolveAndEmit(
-        records, excl, `POL_BLR40_${String(i + 1).padStart(2, "0")}`,
-        [{ t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1944, 9, 20), geom: ft.geometry, name: m.name, endonym: m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }],
+        records, excl, `POL_BLR40_${String(e.idx + 1).padStart(2, "0")}`,
+        [{ t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1944, 9, 20), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }],
         df, meta, tables
       );
     }
 
+    let blr_neigh_45 = await uParts([ohm_by_oid["2958439"], ohm_by_oid["2959093"], ohm_by_oid["2959146"]].filter(Boolean));
     let blr45 = loadGeojson(path.join(PLATES_DIR, "traced_belarus_1945_1953.geojson"));
+    let blr45_entries = [];
     for (let i = 0; i < blr45.length; i++) {
-      let ft = blr45[i];
-      let m = meta.belarus_oblast_meta[String((ft.properties || {}).name || "")];
-      if (!m) continue;
+      let m = meta.belarus_oblast_meta[String((blr45[i].properties || {}).name || "")];
+      if (m) blr45_entries.push({ idx: i, m: m, geom: blr45[i].geometry });
+    }
+    blr45_entries = await closePlateSeams(blr45_entries, 0.06, blr_neigh_45);
+    for (let i = 0; i < blr45_entries.length; i++) {
+      let e = blr45_entries[i];
       await resolveAndEmit(
-        records, excl, `POL_BLR45_${String(i + 1).padStart(2, "0")}`,
-        [{ t_start: lib.ts(1944, 9, 20), t_end: lib.ts(1954, 1, 8), geom: ft.geometry, name: m.name, endonym: m.endonym, adm_level: 1, source: meta.sources.belarus_1945 }],
+        records, excl, `POL_BLR45_${String(e.idx + 1).padStart(2, "0")}`,
+        [{ t_start: lib.ts(1944, 9, 20), t_end: lib.ts(1954, 1, 8), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1945 }],
         df, meta, tables
       );
     }
@@ -551,6 +625,8 @@ let {
       else if (oid === "2958555") t1 = Math.max(t1, lib.ts(1936, 12, 5));
       else if (oid === "2854336" || oid === "2854338") t1 = Math.min(t1, lib.ts(1925, 6, 3));
       else if (oid === "2696488") t0 = Math.min(t0, lib.ts(1932, 10, 15));
+      else if (oid === "2960465" || oid === "2960633") t1 = lib.ts(1941, 6, 22);
+      else if (oid === "2960595" || oid === "2960631") t0 = Math.max(t0, lib.ts(1944, 7, 27));
       if (t1 <= t0) continue;
 
       let yr0 = lib.uf_time.tsToDate(t0)[0];
@@ -687,6 +763,35 @@ let {
           if (s0 < t_p0) pushOhmGrp(era_tag, adm_l, grp_name, [s0, t_p0, seg_g, seg_en, seg_nl, is_remote, crk]);
           pushOhmGrp(era_tag, adm_l, grp_name, [Math.max(s0, t_p0), Math.min(s1, t_p1), g_up, seg_en, seg_nl, is_remote, crk]);
           if (s1 > t_p1) pushOhmGrp(era_tag, adm_l, grp_name, [t_p1, s1, seg_g, seg_en, seg_nl, is_remote, crk]);
+        } else if (era_tag === "USSR" && adm_l === 1 && oid === "2696488" && ohm_by_oid["2696489"]) {
+          let t_sumy = lib.ts(1939, 1, 10);
+          let ch_ex = await uParts([ohm_by_oid["2696493"], ohm_by_oid["2960349"], ohm_by_oid["2960354"]].filter(Boolean));
+          let sumy_rem = ch_ex ? await geomDiff(ohm_by_oid["2696489"], ch_ex) : ohm_by_oid["2696489"];
+          if (s0 < t_sumy && sumy_rem) {
+            let g_ch_pre = await uParts([seg_g, sumy_rem]) || seg_g;
+            pushOhmGrp(era_tag, adm_l, grp_name, [s0, Math.min(s1, t_sumy), g_ch_pre, seg_en, seg_nl, is_remote, crk]);
+          }
+          if (s1 > t_sumy) pushOhmGrp(era_tag, adm_l, grp_name, [Math.max(s0, t_sumy), s1, seg_g, seg_en, seg_nl, is_remote, crk]);
+        } else if (era_tag === "USSR" && adm_l === 1 && oid === "2960417" && ohm_by_oid["2960355"] && ohm_by_oid["2960369"]) {
+          let t_myk = lib.ts(1937, 9, 22);
+          let t_kir = lib.ts(1939, 1, 10);
+          let od_ex = await uParts([ohm_by_oid["2960364"], ohm_by_oid["2960376"], ohm_by_oid["2960415"], ohm_by_oid["2960354"]].filter(Boolean));
+          let od_fill32 = await uParts([ohm_by_oid["2960355"], ohm_by_oid["2960369"]].filter(Boolean));
+          if (od_fill32 && od_ex) od_fill32 = await geomDiff(od_fill32, od_ex);
+          let od_fill37 = od_ex ? await geomDiff(ohm_by_oid["2960369"], await uParts([od_ex, ohm_by_oid["2960355"]].filter(Boolean))) : ohm_by_oid["2960369"];
+          if (s0 < t_myk) {
+            let g32 = od_fill32 ? (await uParts([seg_g, od_fill32]) || seg_g) : seg_g;
+            pushOhmGrp(era_tag, adm_l, grp_name, [s0, Math.min(s1, t_myk), g32, seg_en, seg_nl, is_remote, crk]);
+          }
+          if (s0 < t_kir && s1 > t_myk) {
+            let g37 = od_fill37 ? (await uParts([seg_g, od_fill37]) || seg_g) : seg_g;
+            pushOhmGrp(era_tag, adm_l, grp_name, [Math.max(s0, t_myk), Math.min(s1, t_kir), g37, seg_en, seg_nl, is_remote, crk]);
+          }
+          if (s1 > t_kir) pushOhmGrp(era_tag, adm_l, grp_name, [Math.max(s0, t_kir), s1, seg_g, seg_en, seg_nl, is_remote, crk]);
+        } else if (era_tag === "USSR" && adm_l === 1 && grp_name === "Leningrad Oblast" && ohm_by_oid["2958541"] && ["2959144", "2959145", "2959146"].includes(oid)) {
+          let ps_rem = ohm_by_oid["2958542"] ? await geomDiff(ohm_by_oid["2958541"], ohm_by_oid["2958542"]) : ohm_by_oid["2958541"];
+          let g_len_ps = ps_rem ? (await uParts([seg_g, ps_rem]) || seg_g) : seg_g;
+          pushOhmGrp(era_tag, adm_l, grp_name, [s0, s1, g_len_ps, seg_en, seg_nl, is_remote, crk]);
         } else {
           pushOhmGrp(era_tag, adm_l, grp_name, [s0, s1, seg_g, seg_en, seg_nl, is_remote, crk]);
         }
