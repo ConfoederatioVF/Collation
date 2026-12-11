@@ -266,7 +266,7 @@ async function extractCentralEuropeAndPoland (arg0_out, arg1_excluded, arg2_prox
     ["ihpan_congress_poland_1867_gubernias.geojson", "gubernia", 1867, 1915, "PL_GUB67", "ihpan_partitions", null],
     ["ihpan_iirp_1921_voivodeships_stats.geojson", "wojewodztw", 1919, 1931, "PL_II21", "ihpan_iirp", null],
     ["ihpan_iirp_1931_voivodeships_stats.geojson", "wojewodztw", 1931, [1939, 9, 28], "PL_II31", "ihpan_iirp", null],
-    ["ihpan_prl_1950_17voivodeships.geojson", "_1950_woj", [1946, 6, 28], 1975, "PL_PRL50", "ihpan_prl", null],
+    ["ihpan_prl_1950_17voivodeships.geojson", "_1950_woj", [1950, 7, 6], 1975, "PL_PRL50", "ihpan_prl", null],
     ["ihpan_prl_1975_49voivodeships.geojson", "_1975_woj", 1975, 1999, "PL_PRL75", "ihpan_prl", null]
   ];
   for (let i = 0; i < pl_layer_specs.length; i++) {

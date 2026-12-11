@@ -272,52 +272,8 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
      * @returns {Promise<boolean>}
      */
     async isGeomMateriallyChanged (arg0_geom_a, arg1_geom_b, arg2_sym_ratio, arg3_min_km2) {
-      let min_km2 = (arg3_min_km2 !== undefined) ? arg3_min_km2 : 5.0;
-      let sym_ratio = (arg2_sym_ratio !== undefined) ? arg2_sym_ratio : 0.005;
-      let ga = arg0_geom_a;
-      let gb = arg1_geom_b;
-
-      if (!ga && !gb) return false;
-      if (Boolean(ga) !== Boolean(gb)) return true;
-      if (await GeosFramework.equalsExact(ga, gb, 1e-4)) return false;
-
-      let area_a = await GeosFramework.area(ga);
-      let area_b = await GeosFramework.area(gb);
-      let sym = await GeosFramework.symmetricDifference(ga, gb);
-      if (!sym) {
-        let ga_r = await repairGeom(ga);
-        let gb_r = await repairGeom(gb);
-        sym = (ga_r && gb_r) ? await GeosFramework.symmetricDifference(ga_r, gb_r) : null;
-      }
-      if (!sym) {
-        let max_area = Math.max(1e-12, area_a, area_b);
-        let area_rel = Math.abs(area_a - area_b)/max_area;
-        let ba = GeosFramework.bounds(ga);
-        let bb = GeosFramework.bounds(gb);
-        let bbox_diff = 0.0;
-        if (ba && bb) {
-          for (let i = 0; i < 4; i++) bbox_diff = Math.max(bbox_diff, Math.abs(ba[i] - bb[i]));
-        }
-        //Return statement
-        return (area_rel > sym_ratio || bbox_diff > 0.002 || Math.abs(area_a - area_b) > 1e-5);
-      }
-
-      let sym_area = await GeosFramework.area(sym);
-      if (sym_area <= 1e-9) return false;
-
-      let inter = await GeosFramework.intersection(ga, gb);
-      let inter_area = inter ? await GeosFramework.area(inter) : 0.0;
-      let min_area = Math.max(1e-12, Math.min(area_a, area_b));
-      let union_area = Math.max(1e-12, area_a + area_b - inter_area);
-      let rel_sym = sym_area/union_area;
-      let sym_km2 = await approxKm2(sym);
-
-      if ((await approxKm2(ga)) < 100.0 || (await approxKm2(gb)) < 100.0) {
-        //Return statement
-        return (sym_area/min_area) > 0.05;
-      }
       //Return statement
-      return (rel_sym > sym_ratio) && (sym_km2 > min_km2);
+      return GeosFramework.isMateriallyDifferent(arg0_geom_a, arg1_geom_b, arg2_sym_ratio, arg3_min_km2);
     },
 
     /**
@@ -440,7 +396,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
         let gj = null;
         let geom_changed = false;
         if (is_active) {
-          let same_fast = (g_item === cur_raw_gj || g_item === cur_gj || JSON.stringify(g_item) === JSON.stringify(cur_gj));
+          let same_fast = (g_item === cur_raw_gj || g_item === cur_gj);
           if (!same_fast) {
             geom_changed = await this.isGeomMateriallyChanged(cur_gj, g_item);
             if (geom_changed) {

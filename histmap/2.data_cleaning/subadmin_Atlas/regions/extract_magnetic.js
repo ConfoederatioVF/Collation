@@ -103,7 +103,7 @@ function computeSectionHash (arg0_sec_id, arg1_mod_name, arg2_fn_name) {
     "04_central_poland": ["mag_sec_central_pl.js", "mag_sec_central_pl_a.js"],
     "05_uk_nordics": ["mag_sec_uk_nordics.js"],
     "06_balkans_modern": ["mag_sec_balkans_mod.js", "mag_sec_balkans_a.js"],
-    "10_interwar_ww2_a": ["mag_iw_common.js", "mag_iw_bridges.js", "mag_iw_adm23_fill.js", "mag_iw_nazi_gaue.js", "mag_sec_interwar_ww2_a.js"],
+    "10_interwar_ww2_a": ["mag_iw_common.js", "mag_iw_bridges.js", "mag_iw_adm23_fill.js", "mag_iw_nazi_gaue.js", "mag_iw_de_adm2.js", "mag_sec_interwar_ww2_a.js"],
     "11_interwar_ww2_b": ["mag_iw_common.js", "mag_iw_bridges.js", "mag_iw_adm23_fill.js", "mag_sec_interwar_ww2_b.js"]
   };
   let src_files = [

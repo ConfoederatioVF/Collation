@@ -5,6 +5,8 @@ let readline = require("readline");
 let lib = require("../region_extractor_lib.js");
 let mc = require("./mag_common.js");
 let core = require("./mag_adm23_core.js");
+let iwb = require("./mag_iw_bridges.js");
+let iwc = require("./mag_iw_common.js");
 
 let approxKm2 = lib.approxKm2;
 let GeosFramework = lib.GeosFramework;
@@ -579,7 +581,17 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
   await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz21_items, "MAG_CZ_SOUD21", ts(1918), ts(1931), 3, "cz_hgis", csr_sids, 0.004);
   let cz30_items = await buildDistrictItems("scraped_central_de_cz/cz_1930_soudni_okresy.geojson", "NAZEV");
   await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz30_items, "MAG_CZ_SOUD30_PRE", ts(1931), ts(1938, 10, 10), 3, "cz_hgis", csr_sids, 0.004);
-  await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz30_items, "MAG_CZ_SOUD30_POST", ts(1945, 5, 11), ts(1949), 3, "cz_hgis", csr_sids, 0.004);
+  let cz30_post = cz30_items.map((arg0_r) => arg0_r.slice());
+  let cz46_pol = await iwc.getBasePolityUnion(proxy, 7036, ts(1946, 7, 1));
+  let sk46_gs = [];
+  for (let f_sk of mc.loadJsonFeatures("scraped_central_de_cz/csr_1949_1960_sr_kraje_1949_1960_simpl2000.geojson")) {
+    let g_sk = await lib.repairGeom(f_sk.geometry);
+    if (g_sk) sk46_gs.push(g_sk);
+  }
+  let sk46_u = sk46_gs.length > 0 ? await mc.unionGeoms(sk46_gs) : null;
+  let cz_bm_env = (cz46_pol && sk46_u) ? await iwc.strictDiffGeom(cz46_pol, sk46_u) : cz46_pol;
+  await iwb.fillEnvelopeHoles(cz30_post, cz_bm_env, 0.15);
+  await core.appendFastSovereignLayer(out, excluded, proxy, meta, cz30_post, "MAG_CZ_SOUD30_POST", ts(1945, 5, 11), ts(1949), 3, "cz_hgis", csr_sids, 0.004);
 
   let cz91_k = mc.loadJsonFeatures("scraped_central_de_cz/cz_1991_kraje.geojson");
   await mc.addSingleLayer(

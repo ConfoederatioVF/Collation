@@ -10,6 +10,7 @@ let path = require("node:path");
 let lib = require("../region_extractor_lib");
 let mc = require("./mag_common");
 let adm_core = require("./mag_adm23_core");
+let iwb = require("./mag_iw_bridges");
 let iwc = require("./mag_iw_common");
 
 let GeosFramework = lib.GeosFramework;
@@ -151,10 +152,12 @@ async function collectAdm23FillInputs (arg0_proxy) {
     if (g) pl_prl_gs.push(g);
   }
   let pl_post45_u = await unionGeoms(pl_prl_gs.concat(pl_rec_gs));
+  let pl46_pol_7051 = proxy ? await getBasePolityUnion(proxy, 7051, ts(1946, 7, 1)) : null;
+  let pl_7051_46_u = await unionGeoms([pl_post45_u, pl46_pol_7051].filter(Boolean));
   let kg_u = await unionGeoms(kg_gs);
   let kg_g = (kg_u && pl_post45_u) ? await strictDiffGeom(kg_u, pl_post45_u) : kg_u;
 
-  let ep_clip = await unionGeoms([kg_g, pl_post45_u].filter(Boolean));
+  let ep_clip = await unionGeoms([kg_g, pl_7051_46_u].filter(Boolean));
   let mpidr_ep = [];
   for (let f of loadGeojsonFeatures(findGeojson("mpidr_german_empire_1871_districts.geojson"))) {
     let p = f.properties || {};
@@ -176,8 +179,8 @@ async function collectAdm23FillInputs (arg0_proxy) {
   let pl50_u = await unionGeoms(pl50_gs);
   let pl_maz_rem = [];
   for (let [g, nm, endo] of mpidr_ep) {
-    if (pl_post45_u) {
-      let gc = await clipGeom(g, pl_post45_u);
+    if (pl_7051_46_u) {
+      let gc = await clipGeom(g, pl_7051_46_u);
       let rem = (gc && pl50_u) ? await strictDiffGeom(gc, pl50_u) : gc;
       if (rem && (await approxKm2(rem)) >= 5.0) pl_maz_rem.push([rem, `${nm} County`, `Powiat ${nm}`, false]);
     }
@@ -237,6 +240,7 @@ async function collectAdm23FillInputs (arg0_proxy) {
     pl31_items: pl31_items,
     pl31_u: pl31_u,
     pl50_items: pl50_items.concat(pl_maz_rem),
+    pl_7051_46_u: pl_7051_46_u,
     pl_maz_rem: pl_maz_rem,
     pl_post45_u: pl_post45_u
   };
@@ -270,12 +274,9 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
   let hu_src = sc.cleanSourceString(meta.sources.ah_hungary_1910);
   let it_src = sc.cleanSourceString(meta.sources.italy_demopast);
 
-  // 1. Mazury 1945 ADM2 gap & Slovenia CdZ (6607) ADM2 & Liechtenstein ADM2/3
+  // 1. Mazury 1945 ADM2 gap & Liechtenstein ADM2/3
   if (inp.pl_maz_rem.length > 0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl_maz_rem, "MAG_PL_MAZ45_L2", ts(1945, 1, 12), t_end_all, 2, sc.cleanSourceString(meta.sources.de_mpidr_1871), [7051, 7150], 0.003, 2.0, { 7150: inp.pl_post45_u, 7051: inp.pl_post45_u });
-  }
-  if (ctx.svn_u && ctx.yu2_items && ctx.yu2_items.length > 0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, ctx.yu2_items, "MAG_SVN_CDZ_L2", ts(1941, 4, 14), ts(1945, 5, 8), 2, ctx.yu_src, [6607], 0.003, 2.0, { 6607: ctx.svn_u });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl_maz_rem, "MAG_PL_MAZ45_L2", ts(1945, 1, 12), t_end_all, 2, sc.cleanSourceString(meta.sources.de_mpidr_1871), [7051, 7150], 0.003, 2.0, { 7150: inp.pl_post45_u, 7051: inp.pl_7051_46_u });
   }
 
   let gn = adm_core.loadGeonamesAdminLookup();
@@ -288,10 +289,20 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
 
   // 2. Western USSR (7150) ADM2 (1919-1946)
   let central_box = GeosFramework.makeBox(8.5, 45.0, 27.6, 60.2);
-  let de_sk_hu_ro_u = await unionGeoms([inp.pl_post45_u, inp.at_union, ctx.sk_full_u, ctx.hu46_mask, ctx.ro50_mask, ctx.yug_all_u, ctx.bg50_mask, ctx.dk_mask_u].filter(Boolean));
+  let csr46_pol = await getBasePolityUnion(proxy, 7036, ts(1946, 7, 1));
+  let de_sk_hu_ro_u = await unionGeoms([inp.pl_post45_u, inp.at_union, csr46_pol || ctx.sk_full_u, ctx.hu46_mask, ctx.ro50_mask, ctx.yug_all_u, ctx.bg50_mask, ctx.dk_mask_u].filter(Boolean));
   let de_7150_only = await strictDiffGeom(GeosFramework.makeBox(8.5, 47.0, 15.15, 55.2), await unionGeoms([inp.pl_post45_u, inp.at_union].filter(Boolean)));
   let central_non_ussr_ex = await unionGeoms([de_sk_hu_ro_u, de_7150_only].filter(Boolean));
 
+  let ohm_occ_u = loadGeojsonFeatures(findGeojson("ohm_occupied_europe_1939_1946.geojson"));
+  let podk_ohm_gs = [];
+  for (let i = 0; i < ohm_occ_u.length; i++) {
+    if (cleanName((ohm_occ_u[i].properties || {}).name || "") === "Podkarpatská Rus" && ohm_occ_u[i].geometry) {
+      let g_p = await cleanSimpleGeom(ohm_occ_u[i].geometry);
+      if (g_p) podk_ohm_gs.push(g_p);
+    }
+  }
+  let podk_ohm_u = podk_ohm_gs.length > 0 ? await unionGeoms(podk_ohm_gs) : null;
   let ukr_a2 = loadGeojsonFeatures(findGeojson("geoboundaries_ukr_adm2.geojson"));
   let ukr2_items = [];
   let ukr2_gs = [];
@@ -302,9 +313,13 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
     let gc = await clipGeom(g, central_box);
     if (gc && (await approxKm2(gc)) >= 10.0) {
       ukr2_items.push([gc, `${nm} District`, nm, false]);
-      ukr2_gs.push(gc);
     }
   }
+  let ukr_raw_u = ukr2_items.length > 0 ? await unionGeoms(ukr2_items.map((arg0_x) => arg0_x[0])) : null;
+  let ukr_env_raw = (ukr_raw_u || podk_ohm_u) ? await unionGeoms([ukr_raw_u, podk_ohm_u].filter(Boolean)) : null;
+  let ukr_env = (ukr_env_raw && central_non_ussr_ex) ? await strictDiffGeom(ukr_env_raw, central_non_ussr_ex) : ukr_env_raw;
+  if (ukr_env) await iwb.fillEnvelopeHoles(ukr2_items, ukr_env, 0.10);
+  ukr2_gs = ukr2_items.map((arg0_x) => arg0_x[0]);
   let ukr2_u = await unionGeoms(ukr2_gs);
   let ukr_7150_mask = (ukr2_u && central_non_ussr_ex) ? await strictDiffGeom(ukr2_u, central_non_ussr_ex) : ukr2_u;
   let non_ussr_39_ex = await unionGeoms([inp.at_union, ctx.sk_full_u, ctx.hu46_mask, ctx.ro50_mask, ctx.yug_all_u, ctx.bg50_mask, ctx.dk_mask_u, de_7150_only].filter(Boolean));
@@ -331,7 +346,7 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
     await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR_A2", t_lib44, t_ussr_end, 2, pl_src, [7150], 0.003, 5.0, { 7150: wblr_mask });
   }
   if (balt_all.length > 0 && balt_u) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, balt_all, "MAG_USSR_BALT_A2", ts(1940, 8, 6), t_ussr_end, 2, ctx.balt_src, [7150], 0.003, 5.0, { 7150: balt_u });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, balt_all, "MAG_USSR_BALT_A2", t_s39, t_ussr_end, 2, ctx.balt_src, [7150], 0.003, 5.0, { 7150: balt_u });
   }
   if (inp.kg_g && (await approxKm2(inp.kg_g)) >= 50.0) {
     await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.mpidr_ep, "MAG_USSR_KALIN_A2", ts(1945, 4, 9), t_ussr_end, 2, sc.cleanSourceString(meta.sources.de_mpidr_1871), [7150], 0.003, 2.0, { 7150: inp.kg_g });
@@ -414,9 +429,29 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
   }
   if (inp.pl31_items.length > 0) {
     await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_PL_POW31_L3", ts(1931, 1, 1), ts(1939, 9, 28), 3, pl_src, [7051], 0.003, 2.0);
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_BIA_L3", ts(1941, 7, 1), ts(1944, 8, 15), 3, pl_src, [7266], 0.003, 2.0);
+    let bia_pol_7266 = await unionGeoms([
+      await getBasePolityUnion(proxy, 7266, ts(1942, 6, 1)),
+      await getBasePolityUnion(proxy, 7266, ts(1944, 7, 1))
+    ].filter(Boolean));
+    let bia3_items = [];
+    for (let i = 0; i < inp.pl31_items.length; i++) {
+      if (!bia_pol_7266 || (await GeosFramework.intersects(bia_pol_7266, inp.pl31_items[i][0]))) {
+        bia3_items.push(inp.pl31_items[i].slice());
+      }
+    }
+    if (bia_pol_7266 && bia3_items.length > 0) await iwb.fillEnvelopeHoles(bia3_items, bia_pol_7266, 0.30, 8000.0);
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, bia3_items, "MAG_BIA_L3", ts(1941, 7, 1), ts(1944, 8, 15), 3, pl_src, [7266], 0.003, 2.0);
   }
   if (inp.gg_items.length > 0) {
+    let gg_pol40 = await getBasePolityUnion(proxy, 7224, ts(1940, 10, 1));
+    let gg_pol42 = await getBasePolityUnion(proxy, 7224, ts(1942, 6, 1));
+    let gg_pre = inp.gg_items.filter((arg0_o) => arg0_o.t_start < ts(1941, 1, 1));
+    let gg_tups1 = gg_pre.map((arg0_o) => [arg0_o.geom, arg0_o.name, arg0_o.endonym, false]);
+    if (gg_pol40) await iwb.fillEnvelopeHoles(gg_tups1, gg_pol40, 0.16);
+    for (let i = 0; i < gg_pre.length; i++) gg_pre[i].geom = gg_tups1[i][0];
+    let gg_tups2 = inp.gg_items.map((arg0_o) => [arg0_o.geom, arg0_o.name, arg0_o.endonym, false]);
+    if (gg_pol42) await iwb.fillEnvelopeHoles(gg_tups2, gg_pol42, 0.16);
+    for (let i = 0; i < inp.gg_items.length; i++) inp.gg_items[i].geom = gg_tups2[i][0];
     await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.gg_items, "MAG_GG_KREIS_L3", ts(1939, 10, 12), ts(1945, 1, 20), 3, sc.cleanSourceString([meta.sources.ihpan_iirp, meta.sources.ohm_adm_boundaries]), [7224], 0.003, 2.0);
   }
   let pol_georef_dir = path.join(mc.REPO_ROOT, "histmap/1.data_raw/population_regional/POLARIS/_shared/subadmin/georef");
@@ -447,7 +482,7 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
     }
   }
   if (inp.pl50_items.length > 0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl50_items, "MAG_PL_45_L3", ts(1945, 1, 12), t_end_all, 3, prl_src, [7051, 7150], 0.003, 2.0, { 7150: inp.pl_post45_u, 7051: inp.pl_post45_u });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl50_items, "MAG_PL_45_L3", ts(1945, 1, 12), t_end_all, 3, prl_src, [7051, 7150], 0.003, 2.0, { 7150: inp.pl_post45_u, 7051: inp.pl_7051_46_u });
   }
   let ussr_a3_box = GeosFramework.makeBox(19.0, 47.0, 23.2, 56.0);
   let wblr_39_l3_m = wblr_39_mask ? await clipGeom(wblr_39_mask, ussr_a3_box) : null;
@@ -468,10 +503,25 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
   }
 
   if (ctx.yu2_items && ctx.yu2_items.length > 0) {
-    let yu3_m = { 7150: ctx.yug_all_u, 7282: ctx.yug_7282_mask, 6607: ctx.svn_u };
+    let it_yu_mask = (ctx.svn_u || ctx.hrv_u)
+      ? await strictDiffGeom(await unionGeoms([ctx.svn_u, ctx.hrv_u].filter(Boolean)), ctx.it36_u)
+      : null;
+    let yu3_items = ctx.yu2_items.map((arg0_x) => arg0_x.slice());
+    if (ctx.svn_u) {
+      let svn3_tups = [];
+      let svn3_idx = [];
+      for (let i = 0; i < yu3_items.length; i++) {
+        if (await GeosFramework.intersects(ctx.svn_u, yu3_items[i][0])) {
+          svn3_tups.push(yu3_items[i]);
+          svn3_idx.push(i);
+        }
+      }
+      if (svn3_tups.length > 0) await iwb.fillEnvelopeHoles(svn3_tups, ctx.svn_u, 0.25, 4000.0);
+    }
+    let yu3_m = { 7150: ctx.yug_all_u, 7282: ctx.yug_7282_mask, 6607: ctx.svn_u, 6520: it_yu_mask };
     await emitDefactoClippedSlice(
-      out, excluded, proxy, meta, ctx.yu2_items, "MAG_YU53_IW_L3", t_iw0, t_end_all, 3, ctx.yu_src,
-      [7061, 7185, 7259, 7281, 7262, 7261, 7284, 7287, 7307, 7270, 7275, 7282, 6607, 7150], 0.003, 1.5, yu3_m
+      out, excluded, proxy, meta, yu3_items, "MAG_YU53_IW_L3", t_iw0, t_end_all, 3, ctx.yu_src,
+      [7061, 7185, 7259, 7281, 7262, 7261, 7284, 7287, 7307, 7270, 7275, 7282, 6607, 6520, 7150], 0.003, 1.5, yu3_m
     );
   }
   for (let [tag_i, fn_i, t0_i, t1_i, sids_i] of [
@@ -485,6 +535,12 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
       if (pnm.toLowerCase().startsWith("forl") && pnm !== "Forlì") pnm = "Forlì";
       let g = await cleanSimpleGeom(f.geometry);
       if (pnm && g) items_i.push([g, pnm, `Provincia di ${pnm}`, false]);
+    }
+    if (tag_i === "31" || tag_i === "36") {
+      let it_env = (tag_i === "31")
+        ? await getBasePolityUnion(proxy, 6520, ts(1935, 7, 1))
+        : await unionGeoms([await getBasePolityUnion(proxy, 6520, ts(1941, 6, 1)), ctx.it36_u].filter(Boolean));
+      if (it_env) await iwb.fillEnvelopeHoles(items_i, it_env, 0.42);
     }
     await emitDefactoClippedSlice(out, excluded, proxy, meta, items_i, `MAG_IT_${tag_i}_L3`, t0_i, t1_i, 3, it_src, sids_i, 0.003, 2.0, { 7227: ctx.it36_u });
   }

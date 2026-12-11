@@ -9,7 +9,7 @@ let lib = require("../region_extractor_lib");
 let mc = require("./mag_common");
 let iwc = require("./mag_iw_common");
 let iwb = require("./mag_iw_bridges");
-let iw_fill = require("./mag_iw_adm23_fill");
+let de_adm2 = require("./mag_iw_de_adm2");
 let nazi_gaue = require("./mag_iw_nazi_gaue");
 
 let GeosFramework = lib.GeosFramework;
@@ -108,10 +108,17 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
       if (g) pl_prl_gs.push(g);
     }
   }
+  let cz1921_zeme = loadGeojsonFeatures(findGeojson("cz_1921_zeme.geojson"));
+  let cz_all_gs = [];
+  for (let i = 0; i < cz1921_zeme.length; i++) {
+    let g_cz = await cleanSimpleGeom(cz1921_zeme[i].geometry);
+    if (g_cz) cz_all_gs.push(g_cz);
+  }
+  let cz_all_u = cz_all_gs.length > 0 ? await unionGeoms(cz_all_gs) : null;
   let pl_rec_u = await unionGeoms(pl_rec_gs);
   let pl_post45_u = await unionGeoms(pl_prl_gs.concat(pl_rec_gs));
   let de_post_east_box = GeosFramework.makeBox(8.5, 47.0, 15.15, 55.2);
-  let de_ex_union = await unionGeoms([pl_post45_u, at_union].filter(Boolean));
+  let de_ex_union = await unionGeoms([pl_post45_u, at_union, cz_all_u].filter(Boolean));
   let de_7150_mask = de_ex_union ? await diffGeom(de_post_east_box, de_ex_union) : de_post_east_box;
   let de_sid_masks = { 7150: de_7150_mask, 7168: de_7150_mask };
 
@@ -337,16 +344,22 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let info = at_l_map[raw_at] || { name: raw_at, endonym: raw_at };
     at_occ_items.push([g_at, info.name, info.endonym, false]);
   }
+  let at_occ_masks = { 7150: at_union, 7168: at_union, 4934: at_union, 5490: at_union, 3709: at_union, 7227: at_union };
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, at_occ_items, "MAG_AT_OCC45",
     ts(1945, 3, 29), ts(1955, 7, 27), 1, sc.cleanSourceString(meta.sources.eurostat_nuts),
-    [7150, 7168, 4934, 5490, 3709, 7227], 0.002, 15.0, { 7150: at_union, 7168: at_union }
+    [7150, 7168, 4934, 5490, 3709, 7227], 0.002, 15.0, at_occ_masks
   );
 
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, de1_items, "MAG_DE_OHM1",
     t_start_iw, t_end_gdr, 1, ohm_src, de_adm1_sids, 0.002, 12.0, de_sid_masks
   );
+
+  let de_post_env_gs = [];
+  for (let i = 0; i < de1_items.length; i++) {
+    if (de1_items[i].t_start >= t_ve && de1_items[i].geom) de_post_env_gs.push(de1_items[i].geom);
+  }
 
   let de_1914 = loadGeojsonFeatures(findGeojson("eu_hist_germany_1914.geojson"));
   let mp_1871 = loadGeojsonFeatures(findGeojson("mpidr_german_empire_1871_districts.geojson"));
@@ -361,215 +374,45 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
 
   // 2. Germany ADM2 (1919-1949)
   let ohm_de2 = loadGeojsonFeatures(findGeojson("ohm_de_1919_1946_adm2_rb.geojson"));
-  let de_rb_meta = Object.assign({}, meta.de_rb_names || {}, iw.de_rb_extra || {});
-  let rb_norm = await iwc.normaliseOhmDe2Items(ohm_de2, berlin_20_g, de_rb_meta, t_start_iw, t_ve);
-  let de2_items = rb_norm.de2_items;
-  posen_rb_g = rb_norm.posen_rb_g;
-  kalisch_rb_g = rb_norm.kalisch_rb_g;
-  litz_rb_g = rb_norm.litz_rb_g;
-
-  //Fallback ADM2 where OHM L5 doesn't cover (Bavaria, Wuerttemberg, rest of Prussia, non-RB Laender, Sudetenland)
-  let l5_early_u = rb_norm.l5_early_u;
-  let l5_weimar_u = rb_norm.l5_weimar_u;
-  let l5_reich_u = rb_norm.l5_reich_u;
-  let ceded_1919 = new Set(["oberelsaß", "unterelsaß", "lothringen", "posen", "bromberg", "danzig", "marienwerder"]);
-  let norb_lands = new Set(iw.mpidr_non_rb_lands || []);
-  let norb_th_lands = new Set([14100, 14150, 14200, 14300, 14350, 14400, 14450, 14600]);
-  let norb_by_land = new Map();
-  let mpidr_all_cleaned = [];
-
-  for (let i = 0; i < mp_1871.length; i++) {
-    let ft = mp_1871[i];
-    let p = ft.properties || {};
-    let g = await cleanSimpleGeom(ft.geometry);
-    if (!g) continue;
-    let ld = Number(p.LAND || 0);
-    let knm = cleanMpidrName(p.NAME || "", spell_fix);
-    mpidr_all_cleaned.push({ geom: g, name: knm, land: ld, id: p.ID });
-    if (norb_lands.has(ld) && ld !== 12200) {
-      let lkey = norb_th_lands.has(ld) ? "Thüringen" : String(ld);
-      if (!norb_by_land.has(lkey)) norb_by_land.set(lkey, []);
-      norb_by_land.get(lkey).push(g);
-    }
-  }
-  let tables_main = mc.getMagneticTables();
-  let minor_st = tables_main.de_minor_states || {};
-  let fallback_raw = [];
-  if (berlin_20_g) fallback_raw.push([berlin_20_g, "Berlin", "Stadt Berlin"]);
-  if (norb_by_land.has("Thüringen")) {
-    let ug_th = await unionGeoms(norb_by_land.get("Thüringen"));
-    if (ug_th) fallback_raw.push([ug_th, "Thuringia", "Land Thüringen"]);
-  }
-  for (let lkey of Array.from(norb_by_land.keys()).sort()) {
-    if (lkey === "Thüringen") continue;
-    let ug = await unionGeoms(norb_by_land.get(lkey));
-    if (!ug) continue;
-    if (minor_st[lkey]) fallback_raw.push([ug, minor_st[lkey][0], minor_st[lkey][1]]);
-    else if (lkey === "6000") fallback_raw.push([ug, "Oldenburg", "Land Oldenburg"]);
-  }
-  for (let i = 0; i < de_1914.length; i++) {
-    let p = de_1914[i].properties || {};
-    let rnm = cleanName(p.REG_NAME || "");
-    if (!rnm || ceded_1919.has(rnm.toLowerCase()) || cleanName(p.STAAT_NAME || "").toLowerCase() === "elsaß-lothringen") continue;
-    let g = await cleanSimpleGeom(de_1914[i].geometry);
-    if (!g) continue;
-    let rec = de_rb_meta[rnm] || de_rb_meta[`Regierungsbezirk ${rnm}`];
-    let en = rec ? (Array.isArray(rec) ? rec[0] : rec.name) : `${rnm} Region`;
-    let endo = rec ? (Array.isArray(rec) ? rec[1] : rec.endonym) : `Regierungsbezirk ${rnm}`;
-    fallback_raw.push([g, en, endo]);
-  }
-  await iw_fill.emitDeAdm2Fixes({
-    de2_items: de2_items, de_1914: de_1914, grenzmark_de1_g: grenzmark_de1_g,
-    l5_early_u: l5_early_u, l5_reich_u: l5_reich_u, l5_weimar_u: l5_weimar_u,
-    mpidr_all: mpidr_all_cleaned, rb_grenzmark_g: rb_norm.grenzmark_g,
-    t_start_iw: t_start_iw, t_ve: t_ve
+  let bkg55 = loadGeojsonFeatures(findGeojson("de_frg_rb_gdr_bezirke_1955_bkg.geojson"));
+  let cz30_pol = loadGeojsonFeatures(findGeojson("cz_1930_pol_okresy.geojson"));
+  await de_adm2.emitGermanyIwAdm2(out, excluded, proxy, meta, {
+    at_n2_by_id: at_n2_by_id,
+    berlin_20_g: berlin_20_g,
+    bkg55: bkg55,
+    cz30_pol: cz30_pol,
+    danzig_free_g: danzig_free_g,
+    de_1914: de_1914,
+    de_rb_src: de_rb_src,
+    elsass_cdz_g: elsass_cdz_g,
+    loth_cdz_g: loth_cdz_g,
+    lux_cdz_g: lux_cdz_g,
+    mp_1871: mp_1871,
+    ohm_de1: ohm_de1,
+    ohm_de2: ohm_de2,
+    ohm_occ: ohm_occ,
+    t_start_iw: t_start_iw,
+    t_ve: t_ve
   });
 
-  let fb_accum_u = null;
-  let fallback_de2 = [];
-  for (let [g, en, endo] of fallback_raw) {
-    let g_rem = fb_accum_u ? await diffGeom(g, fb_accum_u) : g;
-    if (!g_rem || (await approxKm2(g_rem)) < 40.0) continue;
-    fallback_de2.push([g_rem, en, endo]);
-    fb_accum_u = fb_accum_u ? await unionGeoms([fb_accum_u, g_rem]) : g_rem;
-  }
-
-  for (let [g, en, endo] of fallback_de2) {
-    let gw = l5_weimar_u ? await diffGeom(g, l5_weimar_u) : g;
-    if (gw && (await approxKm2(gw)) >= 40.0) {
-      de2_items.push({ geom: gw, name: en, endonym: endo, t_start: t_start_iw, t_end: ts(1938, 10, 10), group_key: `${en}_FBW` });
-    }
-    let gr = l5_reich_u ? await diffGeom(g, l5_reich_u) : g;
-    if (gr && (await approxKm2(gr)) >= 40.0) {
-      de2_items.push({ geom: gr, name: en, endonym: endo, t_start: ts(1938, 10, 10), t_end: t_ve, group_key: `${en}_FBR` });
-    }
-  }
-  if (danzig_free_g) {
-    de2_items.push({
-      geom: danzig_free_g,
-      name: "Free City of Danzig",
-      endonym: "Freie Stadt Danzig",
-      t_start: ts(1920, 1, 10),
-      t_end: ts(1939, 9, 1),
-      group_key: "DW_Danzig_FC"
-    });
-  }
-
-  //Sudetenland 3 Regierungsbezirke (Eger, Aussig, Troppau) from cz_1930_pol_okresy clipped to Sudetenland
-  let cz30_pol = loadGeojsonFeatures(findGeojson("cz_1930_pol_okresy.geojson"));
-  if (sudeten_g) {
-    let srb_gs = { eger: [], aussig: [], troppau: [] };
-    for (let i = 0; i < cz30_pol.length; i++) {
-      let g = await cleanSimpleGeom(cz30_pol[i].geometry);
-      if (!g) continue;
-      let gc = await clipGeom(g, sudeten_g);
-      if (!gc || (await approxKm2(gc)) < 15.0) continue;
-      let ctr = await GeosFramework.centroid(gc);
-      let lon = ctr ? (Array.isArray(ctr) ? ctr[0] : ctr.coordinates[0]) : 14.0;
-      if (lon < 13.45) srb_gs.eger.push(gc);
-      else if (lon < 16.35) srb_gs.aussig.push(gc);
-      else srb_gs.troppau.push(gc);
-    }
-    let srb_meta = [
-      ["eger", "Eger Region", "Regierungsbezirk Eger"],
-      ["aussig", "Aussig Region", "Regierungsbezirk Aussig"],
-      ["troppau", "Troppau Region", "Regierungsbezirk Troppau"]
-    ];
-    for (let [sk, sen, sendo] of srb_meta) {
-      let ug = await unionGeoms(srb_gs[sk]);
-      if (ug) de2_items.push({ geom: ug, name: sen, endonym: sendo, t_start: ts(1938, 10, 10), t_end: t_ve, group_key: `${sen}_SUD` });
-    }
-  }
-
-  //Danzig-Westpreussen RBs (Danzig, Marienwerder, Bromberg) & Wartheland Hohensalza RB (1939-1945)
-  if (dw_westpr_g) {
-    let dw_parts_ex = [];
-    for (let i = 0; i < de_1914.length; i++) {
-      let rn_d = cleanName((de_1914[i].properties || {}).REG_NAME || "");
-      if (rn_d === "Danzig" || rn_d === "Marienwerder" || rn_d === "Bromberg") {
-        let dg = await clipGeom(await cleanSimpleGeom(de_1914[i].geometry), dw_westpr_g);
-        if (dg && (await approxKm2(dg)) >= 80.0) {
-          dw_parts_ex.push(dg);
-          de2_items.push({
-            geom: dg,
-            name: `${rn_d} Region`,
-            endonym: `Regierungsbezirk ${rn_d}`,
-            t_start: ts(1939, 10, 8),
-            t_end: t_ve,
-            group_key: `DW_${rn_d}`
-          });
-        }
-      }
-    }
-    let dw_used = await unionGeoms(dw_parts_ex);
-    let dw_rem = dw_used ? await diffGeom(dw_westpr_g, dw_used) : null;
-    if (dw_rem && (await approxKm2(dw_rem)) >= 120.0) {
-      de2_items.push({
-        geom: dw_rem,
-        name: "Bromberg Region",
-        endonym: "Regierungsbezirk Bromberg",
-        t_start: ts(1939, 10, 8),
-        t_end: t_ve,
-        group_key: "DW_Bromberg_rem"
-      });
-    }
-  }
-  if (warthe_g) {
-    let wr_cov = await unionGeoms([posen_rb_g, kalisch_rb_g, litz_rb_g].filter(Boolean));
-    let hoh_g = wr_cov ? await diffGeom(warthe_g, wr_cov) : null;
-    if (hoh_g && (await approxKm2(hoh_g)) >= 120.0) {
-      de2_items.push({
-        geom: hoh_g,
-        name: "Hohensalza Region",
-        endonym: "Regierungsbezirk Hohensalza",
-        t_start: ts(1939, 10, 26),
-        t_end: t_ve,
-        group_key: "WR_Hohensalza"
-      });
-    }
-  }
-  if (grenzmark_de1_g) {
-    let gm_g = l5_weimar_u ? await diffGeom(grenzmark_de1_g, l5_weimar_u) : grenzmark_de1_g;
-    if (gm_g && (await approxKm2(gm_g)) >= 40.0) {
-      de2_items.push({ geom: gm_g, name: "Schneidemühl Region", endonym: "Regierungsbezirk Schneidemühl", t_start: ts(1920, 1, 10), t_end: ts(1938, 10, 1), group_key: "Schneidemuehl_GM" });
-    }
-  }
-  let al_arr39_clipped = [];
-  if (elsass_cdz_g || loth_cdz_g) {
-    let fr_arr39 = loadGeojsonFeatures(findGeojson("fr_trfgis_arrondissements_1939.geojson"));
-    let al_mask = await unionGeoms([elsass_cdz_g, loth_cdz_g].filter(Boolean));
-    let al_buf = al_mask ? await GeosFramework.buffer(al_mask, 0.15) : null;
-    for (let i = 0; i < fr_arr39.length; i++) {
-      let anm = cleanName((fr_arr39[i].properties || {}).ar_name || "").toLowerCase().replace(/\b\w/g, (arg0_c) => arg0_c.toUpperCase());
-      let g = await cleanSimpleGeom(fr_arr39[i].geometry);
-      if (!anm || !g || !al_buf || !(await GeosFramework.intersects(al_buf, g))) continue;
-      let gc = await clipGeom(g, al_buf);
-      if (gc && (await approxKm2(gc)) >= 15.0) {
-        al_arr39_clipped.push([i, anm, gc]);
-        if ((await approxKm2(gc)) >= 25.0) de2_items.push({ geom: gc, name: `${anm} District`, endonym: `Kreis ${anm}`, t_start: ts(1940, 6, 25), t_end: t_ve, group_key: `AL_${anm}_${i}` });
-      }
-    }
-  }
-  let t_r_chk = ts(1942, 7, 1);
-  let r2_gs = de2_items.filter((arg0_d) => Number(arg0_d.t_start) <= t_r_chk && t_r_chk < Number(arg0_d.t_end)).map((arg0_d) => arg0_d.geom).filter(Boolean);
-  let de2_reich_u = await unionGeoms(r2_gs);
-  if (de2_reich_u) {
-    for (let i = 0; i < cz30_pol.length; i++) {
-      let nm = cleanName((cz30_pol[i].properties || {}).NAZEV || "");
-      let g = await cleanSimpleGeom(cz30_pol[i].geometry);
-      let rem = (nm && g) ? await diffGeom(g, de2_reich_u) : null;
-      if (rem && (await approxKm2(rem)) >= 15.0) de2_items.push({ geom: rem, name: `${nm} District`, endonym: `Landkreis ${nm}`, t_start: ts(1938, 10, 10), t_end: t_ve, group_key: `SUD_REM_${nm}_${i}` });
-    }
-  }
-
-  await emitDefactoClippedSlice(
-    out, excluded, proxy, meta, de2_items, "MAG_DE_IW_ADM2",
-    t_start_iw, t_ve, 2, de_rb_src, [7049, 4934, 3709, 5490, 6973, 7139, 7100, 7122, 7097, 7200, 7227, 7071], 0.003, 5.0
-  );
-
   //Germany post-war ADM2 (1945-05-08..1949-01-01) from BKG 1955 Bezirke/Regierungsbezirke
-  let bkg55 = loadGeojsonFeatures(findGeojson("de_frg_rb_gdr_bezirke_1955_bkg.geojson"));
-  let gdr_map = meta.bkg_gdr_bezirke || {};
+  let sbz_45_map = {
+    "QQB": { name: "East Berlin", endonym: "Berlin (Sowjetischer Sektor)" },
+    "QQC": { name: "Brandenburg", endonym: "Provinz Mark Brandenburg" },
+    "QQD": { name: "Saxony", endonym: "Land Sachsen" },
+    "QQE": { name: "Thuringia", endonym: "Land Thüringen" },
+    "QQF": { name: "Brandenburg", endonym: "Provinz Mark Brandenburg" },
+    "QQG": { name: "Thuringia", endonym: "Land Thüringen" },
+    "QQH": { name: "Saxony-Anhalt", endonym: "Provinz Sachsen-Anhalt" },
+    "QQK": { name: "Saxony", endonym: "Land Sachsen" },
+    "QQL": { name: "Saxony", endonym: "Land Sachsen" },
+    "QQM": { name: "Saxony-Anhalt", endonym: "Provinz Sachsen-Anhalt" },
+    "QQN": { name: "Mecklenburg-Western Pomerania", endonym: "Land Mecklenburg-Vorpommern" },
+    "QQP": { name: "Brandenburg", endonym: "Provinz Mark Brandenburg" },
+    "QQR": { name: "Mecklenburg-Western Pomerania", endonym: "Land Mecklenburg-Vorpommern" },
+    "QQS": { name: "Mecklenburg-Western Pomerania", endonym: "Land Mecklenburg-Vorpommern" },
+    "QQU": { name: "Thuringia", endonym: "Land Thüringen" }
+  };
   let frg_l_map = meta.bkg_frg_laender || {};
   let frg_r_map = meta.bkg_frg_regbez || {};
   let bkg_by_key = new Map();
@@ -581,10 +424,11 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     if (!stg_ok.has(stg)) continue;
     let g = await repairGeom(bkg55[i].geometry);
     if (!g) continue;
+    de_post_env_gs.push(g);
     let v2 = String(pr.VGHID2_LAND_BEZIRK || "");
     let v3 = String(pr.VGHID3_REGBEZ || "");
     let info = null;
-    if ((stg === "DDR" || stg === "XOB") && gdr_map[v2]) info = gdr_map[v2];
+    if ((stg === "DDR" || stg === "XOB") && sbz_45_map[v2]) info = sbz_45_map[v2];
     else if (frg_r_map[v3]) info = frg_r_map[v3];
     else if (frg_l_map[v2]) info = frg_l_map[v2];
     if (!info) continue;
@@ -592,17 +436,23 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     if (!bkg_by_key.has(bk)) bkg_by_key.set(bk, [info.name, info.endonym, []]);
     bkg_by_key.get(bk)[2].push(g);
   }
+  let de_post45_raw_u = de_post_env_gs.length > 0 ? await unionGeoms(de_post_env_gs) : null;
+  let de_post45_env = (de_post45_raw_u && de_ex_union) ? await diffGeom(de_post45_raw_u, de_ex_union) : de_post45_raw_u;
+  let de_post45_masks = de_post45_env
+    ? { 7150: de_post45_env, 7168: de_post45_env, 4934: de_post45_env, 5490: de_post45_env, 3709: de_post45_env, 7227: de_post45_env, 7313: de_post45_env }
+    : de_sid_masks;
   let bkg2_items = [];
   for (let [en, endo, gs] of bkg_by_key.values()) {
     let ug = await unionGeoms(gs);
     if (ug) bkg2_items.push([ug, en, endo, false]);
   }
+  await iwb.fillEnvelopeHoles(bkg2_items, de_post45_env, 0.12);
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, bkg2_items, "MAG_DE_POST45_RB",
-    t_ve, ts(1949, 1, 1), 2, bkg_src, [7227, 7150, 4934, 5490, 3709, 7168, 7313], 0.003, 5.0, de_sid_masks
+    t_ve, ts(1949, 1, 1), 2, bkg_src, [7227, 7150, 4934, 5490, 3709, 7168, 7313], 0.003, 5.0, de_post45_masks
   );
 
-  //Austria ADM2 (1919-1955-07-27) from 1910 Cisleithania + Vienna/Burgenland NUTS3 fallback, strictly clipped to at_union
+  //Austria ADM2 (1919-1955-07-27) split across First Republic, Anschluss pre-Gau, and Allied Occupation
   let at_bez10 = loadGeojsonFeatures(findGeojson("univie_cisleithania_austria_1910_pol_bez.geojson"));
   let at2_items = [];
   let at_bez10_gs = [];
@@ -632,13 +482,38 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
       at2_items.push([diff_g, `${rnm} Region`, rnm, false]);
     }
   }
+  await iwb.fillEnvelopeHoles(at2_items, at_union, 0.12);
+  let at_src_c = sc.cleanSourceString(meta.sources.ah_crownlands);
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, at2_items, "MAG_AT_IW_ADM2_PRE", t_start_iw, ts(1938, 3, 12), 2, at_src_c, [6995, 7089], 0.003, 5.0);
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, at2_items, "MAG_AT_IW_ADM2_ANS", ts(1938, 3, 12), ts(1938, 5, 24), 2, at_src_c, [7200], 0.003, 5.0);
   await emitDefactoClippedSlice(
-    out, excluded, proxy, meta, at2_items, "MAG_AT_IW_ADM2",
-    t_start_iw, ts(1955, 7, 27), 2, sc.cleanSourceString(meta.sources.ah_crownlands),
-    [6995, 7089, 7200, 7150, 7168, 4934, 5490, 3709, 7227], 0.003, 5.0, { 7150: at_union, 7168: at_union }
+    out, excluded, proxy, meta, at2_items, "MAG_AT_IW_ADM2_OCC",
+    ts(1945, 3, 29), ts(1955, 7, 27), 2, at_src_c,
+    [7150, 7168, 4934, 5490, 3709, 7227], 0.003, 5.0, at_occ_masks
   );
 
   // 3. Germany ADM3 (1919-1949)
+  let mpidr_all_cleaned = [];
+  for (let i = 0; i < mp_1871.length; i++) {
+    let ft = mp_1871[i];
+    let p = ft.properties || {};
+    let g = await cleanSimpleGeom(ft.geometry);
+    if (!g) continue;
+    mpidr_all_cleaned.push({ geom: g, name: cleanMpidrName(p.NAME || "", spell_fix), land: Number(p.LAND || 0), id: p.ID });
+  }
+  let de7200_42 = await getBasePolityUnion(proxy, 7200, ts(1942, 6, 1));
+  let al_arr39_clipped = [];
+  if (elsass_cdz_g || loth_cdz_g || de7200_42) {
+    let fr_arr39 = loadGeojsonFeatures(findGeojson("fr_trfgis_arrondissements_1939.geojson"));
+    let al_mask = await unionGeoms([elsass_cdz_g, loth_cdz_g, de7200_42].filter(Boolean));
+    for (let i = 0; i < fr_arr39.length; i++) {
+      let anm = cleanName((fr_arr39[i].properties || {}).ar_name || "").toLowerCase().replace(/\b\w/g, (arg0_c) => arg0_c.toUpperCase());
+      let g = await cleanSimpleGeom(fr_arr39[i].geometry);
+      if (!anm || !g || !al_mask || !(await GeosFramework.intersects(al_mask, g))) continue;
+      let gc = await clipGeom(g, al_mask);
+      if (gc && (await approxKm2(gc)) >= 15.0) al_arr39_clipped.push([i, anm, gc]);
+    }
+  }
   let ohm_de3 = loadGeojsonFeatures(findGeojson("ohm_de_1919_1945_adm3_kreise.geojson"));
   let de3_by_nm = new Map();
   let de3_items = [];
@@ -650,7 +525,7 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     if (!g) continue;
     let sd = Math.max(t_start_iw, parseOhmTs(p.start_date, ts(1900)));
     let ed = parseOhmTs(p.end_date, t_ve);
-    if (ed >= ts(1945, 3, 1)) ed = t_ve;
+    if (ed >= ts(1944, 1, 1)) ed = t_ve;
     ed = Math.min(t_ve, ed);
     if (ed <= sd) continue;
     if (!de3_by_nm.has(nm)) de3_by_nm.set(nm, []);
@@ -710,18 +585,45 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let cnm = cleanName((lu_com20[i].properties || {}).COMMUNE || "");
     let g = await cleanSimpleGeom(lu_com20[i].geometry);
     if (cnm && g) {
-      de3_items.push({ geom: g, name: cnm, endonym: cnm, t_start: ts(1942, 8, 30), t_end: ts(1944, 9, 10), group_key: `LU3_${cnm}_${i}` });
+      de3_items.push({ geom: g, name: cnm, endonym: cnm, t_start: ts(1940, 5, 10), t_end: ts(1944, 9, 10), group_key: `LU3_${cnm}_${i}` });
+    }
+  }
+  let at3_items = [];
+  for (let [g_a, en_a, end_a] of at2_items) {
+    let rem_a = de3_cov_u ? await diffGeom(g_a, de3_cov_u) : g_a;
+    if (rem_a && (await approxKm2(rem_a)) >= 1.0) at3_items.push([rem_a, en_a, end_a, false]);
+  }
+  let de3_env_42 = await unionGeoms([
+    await getBasePolityUnion(proxy, 7200, ts(1939, 11, 15)),
+    de7200_42,
+    await getBasePolityUnion(proxy, 7200, ts(1944, 7, 1))
+  ].filter(Boolean));
+  if (de3_env_42) {
+    let t_probe_42 = ts(1942, 12, 15);
+    let fill_tups = [];
+    let fill_refs = [];
+    for (let i = 0; i < de3_items.length; i++) {
+      let it = de3_items[i];
+      if (Number(it.t_start) <= t_probe_42 && Number(it.t_end) > t_probe_42) {
+        fill_tups.push([it.geom, it.name, it.endonym, false]);
+        fill_refs.push(["de3", i]);
+      }
+    }
+    for (let i = 0; i < at3_items.length; i++) {
+      fill_tups.push([at3_items[i][0], at3_items[i][1], at3_items[i][2], false]);
+      fill_refs.push(["at3", i]);
+    }
+    await iwb.fillEnvelopeHoles(fill_tups, de3_env_42, 0.25, 4000.0);
+    for (let i = 0; i < fill_refs.length; i++) {
+      let [kind, idx] = fill_refs[i];
+      if (kind === "de3") de3_items[idx].geom = fill_tups[i][0];
+      else at3_items[idx][0] = fill_tups[i][0];
     }
   }
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, de3_items, "MAG_DE_KR_IW",
     t_start_iw, t_ve, 3, de_kr_src, [7049, 4934, 3709, 5490, 6973, 7139, 7100, 7122, 7097, 7200, 7227, 7071], 0.004, 0.5
   );
-  let at3_items = [];
-  for (let [g_a, en_a, end_a] of at2_items) {
-    let rem_a = de3_cov_u ? await diffGeom(g_a, de3_cov_u) : g_a;
-    if (rem_a && (await approxKm2(rem_a)) >= 1.0) at3_items.push([rem_a, en_a, end_a, false]);
-  }
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, at3_items, "MAG_AT_REICH_KR",
     t_start_iw, t_ve, 3, sc.cleanSourceString(meta.sources.ah_crownlands), [6995, 7089, 7200], 0.004, 0.5
@@ -734,9 +636,10 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await repairGeom(bkg55_kr[i].geometry);
     if (gnm && g) kr55_items.push([g, gnm, gnm, false]);
   }
+  await iwb.fillEnvelopeHoles(kr55_items, de_post45_env, 0.12);
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, kr55_items, "MAG_DE_POST45_KR",
-    t_ve, ts(1949, 1, 1), 3, bkg_src, [7227, 7150, 4934, 5490, 3709, 7168, 7313], 0.004, 0.5, de_sid_masks
+    t_ve, ts(1949, 1, 1), 3, bkg_src, [7227, 7150, 4934, 5490, 3709, 7168, 7313], 0.004, 0.5, de_post45_masks
   );
 
   // 4. Czechoslovakia & Protectorate (7218)
@@ -745,7 +648,6 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     "Morava": ["Moravia", "Land Mähren / Země moravská"],
     "Slezsko": ["Moravia", "Land Mähren / Země moravská"]
   };
-  let cz1921_zeme = loadGeojsonFeatures(findGeojson("cz_1921_zeme.geojson"));
   let cz_prot1 = [];
   for (let i = 0; i < cz1921_zeme.length; i++) {
     let nm = cleanName((cz1921_zeme[i].properties || {}).NAZEV || "");
@@ -762,6 +664,7 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     [7218], 0.002, 10.0
   );
 
+  let prot_pol_7218 = await getBasePolityUnion(proxy, 7218, ts(1942, 6, 1));
   let prot_kraje = loadGeojsonFeatures(findGeojson("cz_1942_1945_protektorat_kraje.geojson"));
   let prot2_items = [];
   for (let i = 0; i < prot_kraje.length; i++) {
@@ -771,6 +674,7 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await cleanSimpleGeom(prot_kraje[i].geometry);
     if (nm_de && g) prot2_items.push([g, `${nm_de} District`, `Oberlandratsbezirk ${nm_de} / ${nm_cz}`, false]);
   }
+  if (prot_pol_7218) await iwb.fillEnvelopeHoles(prot2_items, prot_pol_7218, 0.15);
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, prot2_items, "MAG_CZ_PROT_L2",
     ts(1939, 3, 15), ts(1945, 5, 11), 2, cz_src, [7218], 0.002, 5.0
@@ -785,6 +689,7 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await cleanSimpleGeom(prot_okr[i].geometry);
     if (nm_de && g) prot3_items.push([g, `${nm_de} District`, `${nm_de} / ${nm_cz}`, false]);
   }
+  if (prot_pol_7218) await iwb.fillEnvelopeHoles(prot3_items, prot_pol_7218, 0.15);
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, prot3_items, "MAG_CZ_PROT_L3",
     ts(1939, 3, 15), ts(1945, 5, 11), 3, cz_src, [7218], 0.002, 1.0
@@ -803,9 +708,19 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await cleanSimpleGeom(cz30_pol[i].geometry);
     if (nm && g) cz30_items.push([g, `${nm} District`, `Okres ${nm}`, false]);
   }
+  let cz45_items = cz30_items.map((arg0_r) => arg0_r.slice());
+  let sk_kraje_gs = [];
+  for (let f of loadGeojsonFeatures(findGeojson("csr_1949_1960_sr_kraje_1949_1960_simpl2000.geojson"))) {
+    let g = await cleanSimpleGeom(f.geometry);
+    if (g) sk_kraje_gs.push(g);
+  }
+  let sk_u = sk_kraje_gs.length > 0 ? await unionGeoms(sk_kraje_gs) : null;
+  let csr46_pol = await getBasePolityUnion(proxy, 7036, ts(1946, 7, 1));
+  let cz45_env = (csr46_pol && sk_u) ? await diffGeom(csr46_pol, sk_u) : (cz_all_u || csr46_pol);
+  if (cz45_env) await iwb.fillEnvelopeHoles(cz45_items, cz45_env, 0.15);
   await emitDefactoClippedSlice(out, excluded, proxy, meta, cz21_items, "MAG_CZ_OKR21", t_start_iw, ts(1931), 2, cz_src, [7036], 0.002, 2.0);
   await emitDefactoClippedSlice(out, excluded, proxy, meta, cz30_items, "MAG_CZ_OKR30", ts(1931), ts(1939, 3, 15), 2, cz_src, [7036], 0.002, 2.0);
-  await emitDefactoClippedSlice(out, excluded, proxy, meta, cz30_items, "MAG_CZ_OKR45", ts(1945, 5, 11), ts(1949, 2, 1), 2, cz_src, [7036, 7150], 0.002, 2.0, { 7150: GeosFramework.makeBox(12.0, 48.5, 22.6, 51.1) });
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, cz45_items, "MAG_CZ_OKR45", ts(1945, 5, 11), ts(1949, 2, 1), 2, cz_src, [7036, 7150], 0.002, 2.0, cz45_env ? { 7150: cz45_env, 7036: cz45_env } : null);
 
   // 5. Poland: Second Republic ADM2, General Government (7224), Bialystok (7266), 1945-46 Recovered Territories
   let ihpan_21 = loadGeojsonFeatures(findGeojson("ihpan_iirp_1921_powiaty_stats.geojson"));
@@ -876,10 +791,26 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
       if (gal_en) gal_en.geom = await unionGeoms([gal_en.geom, stan_u]) || gal_en.geom;
     }
   }
+  let gg_pol40 = await getBasePolityUnion(proxy, 7224, ts(1940, 10, 1));
+  let fillObjSubset = async (arg0_arr, arg1_pred, arg2_env, arg3_deg) => {
+    let sel = arg0_arr.filter(arg1_pred);
+    if (sel.length === 0 || !arg2_env) return;
+    let tups = sel.map((arg0_o) => [arg0_o.geom, arg0_o.name, arg0_o.endonym, false]);
+    await iwb.fillEnvelopeHoles(tups, arg2_env, arg3_deg);
+    for (let x = 0; x < sel.length; x++) sel[x].geom = tups[x][0];
+  };
+  await fillObjSubset(gg1_items, (arg0_o) => arg0_o.t_start < ts(1941, 1, 1), gg_pol40, 0.16);
+  await fillObjSubset(gg1_items, () => true, gg_pol, 0.16);
+  await fillObjSubset(gg2_items, (arg0_o) => arg0_o.t_start < ts(1941, 1, 1), gg_pol40, 0.16);
+  await fillObjSubset(gg2_items, () => true, gg_pol, 0.16);
   await emitDefactoClippedSlice(out, excluded, proxy, meta, gg1_items, "MAG_GG_DIST", ts(1939, 10, 12), ts(1945, 1, 20), 1, gg_src, [7224], 0.002, 10.0);
   await emitDefactoClippedSlice(out, excluded, proxy, meta, gg2_items, "MAG_GG_KREIS", ts(1939, 10, 12), ts(1945, 1, 20), 2, gg_src, [7224], 0.002, 3.0);
 
   //District of Bialystok (7266) ADM1 & ADM2
+  let bia_pol_7266 = await unionGeoms([
+    await getBasePolityUnion(proxy, 7266, ts(1942, 6, 1)),
+    await getBasePolityUnion(proxy, 7266, ts(1944, 7, 1))
+  ].filter(Boolean));
   let bia1_items = [];
   for (let i = 0; i < ohm_occ.length; i++) {
     let pr = ohm_occ[i].properties || {};
@@ -887,22 +818,34 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await cleanSimpleGeom(ohm_occ[i].geometry);
     if (g) bia1_items.push([g, "Białystok District", "Bezirk Bialystok", false]);
   }
-  if (bia1_items.length > 0) {
-    let ug_b = await unionGeoms(bia1_items.map((arg0_x) => arg0_x[0]));
+  if (bia1_items.length > 0 || bia_pol_7266) {
+    let ug_b = await unionGeoms(bia1_items.map((arg0_x) => arg0_x[0]).concat(bia_pol_7266 ? [bia_pol_7266] : []));
     await emitDefactoClippedSlice(
       out, excluded, proxy, meta,
       [[ug_b, "Białystok District", "Bezirk Bialystok", false]], "MAG_BIA_L1",
       ts(1941, 7, 1), ts(1944, 8, 15), 1, ohm_src, [7266], 0.002, 10.0
     );
   }
+  let bia2_items = [];
+  for (let i = 0; i < pl31_items.length; i++) {
+    if (!bia_pol_7266 || (await GeosFramework.intersects(bia_pol_7266, pl31_items[i][0]))) {
+      bia2_items.push(pl31_items[i].slice());
+    }
+  }
+  if (bia_pol_7266 && bia2_items.length > 0) await iwb.fillEnvelopeHoles(bia2_items, bia_pol_7266, 0.30, 8000.0);
   await emitDefactoClippedSlice(
-    out, excluded, proxy, meta, pl31_items, "MAG_BIA_L2",
+    out, excluded, proxy, meta, bia2_items, "MAG_BIA_L2",
     ts(1941, 7, 1), ts(1944, 8, 15), 2, pl_src, [7266], 0.003, 3.0
   );
 
-  //Poland 1945-1946 Recovered Territories + Restored Voivodeships (covering 7150 Soviet & 7051 Poland)
-  let pl_mask = { 7150: pl_post45_u, 7051: pl_post45_u };
+  //Poland 1945-1950 Recovered Territories + 14/17 Voivodeships (covering 7150 Soviet & 7051 Poland)
+  let tables_main = mc.getMagneticTables();
+  let pl46_pol_7051 = await getBasePolityUnion(proxy, 7051, ts(1946, 7, 1));
+  let pl_7051_mask = await unionGeoms([pl_post45_u, pl46_pol_7051].filter(Boolean));
+  let pl_mask = { 7150: pl_post45_u, 7051: pl_7051_mask };
   let pl45_1_items = [];
+  let pl45_tups = [];
+  let pl45_meta = [];
   let seen_rec = new Set();
   for (let i = 0; i < ohm_occ.length; i++) {
     let pr = ohm_occ[i].properties || {};
@@ -916,32 +859,73 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await cleanSimpleGeom(ohm_occ[i].geometry);
     if (g) {
       let s0 = (sd <= ts(1945, 5, 1)) ? ts(1945, 1, 12) : sd;
-      pl45_1_items.push({ geom: g, name: nm, endonym: nm, t_start: s0, t_end: ed, group_key: nm });
+      pl45_tups.push([g, nm, nm, false]);
+      pl45_meta.push({ endonym: nm, group_key: nm, name: nm, source: ohm_src, t_end: ed, t_start: s0 });
     }
   }
+  let skip_45_woj = new Set(["olsztyńskie", "szczecińskie", "wrocławskie", "koszalińskie", "zielonogórskie", "opolskie"]);
   let woj_en_map = tables_main.woj_en_map || {};
+  let pre50_merge = {
+    "koszalińskie": ["Szczecin Voivodeship", "Województwo szczecińskie", "Szczecin"],
+    "zielonogórskie": ["Wrocław Voivodeship", "Województwo wrocławskie", "Wrocław"],
+    "opolskie": ["Silesia Voivodeship", "Województwo śląskie", "Silesia"]
+  };
+  let pre50_gs = {};
   for (let i = 0; i < pl_prl50.length; i++) {
     let pr = pl_prl50[i].properties || {};
     let raw_w = cleanName(pr._1950_woj || "");
+    let low_w = raw_w.toLowerCase();
     let g = await cleanSimpleGeom(pl_prl50[i].geometry);
     if (!raw_w || !g) continue;
+    let target = pre50_merge[low_w] || [`${woj_en_map[low_w] || raw_w} Voivodeship`, `Województwo ${low_w}`, woj_en_map[low_w] || raw_w];
+    if (low_w === "szczecińskie") target = ["Szczecin Voivodeship", "Województwo szczecińskie", "Szczecin"];
+    else if (low_w === "wrocławskie") target = ["Wrocław Voivodeship", "Województwo wrocławskie", "Wrocław"];
+    else if (low_w === "katowickie") target = ["Silesia Voivodeship", "Województwo śląskie", "Silesia"];
+    if (!pre50_gs[target[2]]) pre50_gs[target[2]] = [target[0], target[1], []];
+    pre50_gs[target[2]][2].push(g);
+    if (skip_45_woj.has(low_w)) continue;
     let gr = pl_rec_u ? await diffGeom(g, pl_rec_u) : g;
     if (gr && (await approxKm2(gr)) >= 150.0) {
-      let w_en = woj_en_map[raw_w.toLowerCase()] || raw_w;
-      pl45_1_items.push({
-        geom: gr,
-        name: `${w_en} Voivodeship`,
-        endonym: `Województwo ${raw_w.toLowerCase()}`,
-        t_start: ts(1945, 1, 12),
-        t_end: ts(1946, 6, 28),
+      let w_en = woj_en_map[low_w] || raw_w;
+      pl45_tups.push([gr, `${w_en} Voivodeship`, `Województwo ${low_w}`, false]);
+      pl45_meta.push({
+        endonym: `Województwo ${low_w}`,
         group_key: w_en,
-        source: prl_src
+        name: `${w_en} Voivodeship`,
+        source: prl_src,
+        t_end: ts(1946, 6, 28),
+        t_start: ts(1945, 1, 12)
       });
     }
   }
+  await iwb.fillEnvelopeHoles(pl45_tups, pl_post45_u, 0.15);
+  for (let i = 0; i < pl45_tups.length; i++) {
+    pl45_1_items.push(Object.assign({}, pl45_meta[i], { geom: pl45_tups[i][0] }));
+  }
+  let pl46_tups = [];
+  let pl46_keys = [];
+  for (let [gk, [en, endo, gs]] of Object.entries(pre50_gs)) {
+    let ug = await unionGeoms(gs);
+    if (ug) {
+      pl46_tups.push([ug, en, endo, false]);
+      pl46_keys.push(gk);
+    }
+  }
+  await iwb.fillEnvelopeHoles(pl46_tups, pl_7051_mask, 0.15);
+  for (let i = 0; i < pl46_tups.length; i++) {
+    pl45_1_items.push({
+      geom: pl46_tups[i][0],
+      name: pl46_tups[i][1],
+      endonym: pl46_tups[i][2],
+      t_start: ts(1946, 6, 28),
+      t_end: ts(1950, 7, 6),
+      group_key: `PL46_${pl46_keys[i]}`,
+      source: prl_src
+    });
+  }
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, pl45_1_items, "MAG_PL_45_L1",
-    ts(1945, 1, 12), ts(1946, 6, 28), 1, ohm_src, [7150, 7051], 0.002, 20.0, pl_mask
+    ts(1945, 1, 12), ts(1950, 7, 6), 1, ohm_src, [7150, 7051], 0.002, 20.0, pl_mask
   );
 
   let pl50_pow = loadGeojsonFeatures(findGeojson("ihpan_prl_1950_powiaty.geojson"));

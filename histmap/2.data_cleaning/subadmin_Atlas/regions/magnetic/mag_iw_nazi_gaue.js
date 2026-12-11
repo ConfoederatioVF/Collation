@@ -5,8 +5,10 @@
  * @module magnetic/mag_iw_nazi_gaue
  */
 
+let adm_core = require("./mag_adm23_core");
 let lib = require("../region_extractor_lib");
 let mc = require("./mag_common");
+let iwb = require("./mag_iw_bridges");
 let iwc = require("./mag_iw_common");
 
 let GeosFramework = lib.GeosFramework;
@@ -34,6 +36,105 @@ let GAU_ORDER = [
   "Danzig-West Prussia", "Wartheland", "Salzburg", "Upper Danube", "Lower Danube",
   "Styria", "Carinthia"
 ];
+
+
+/**
+ * Builds the historical 15 October 1938 Greater Vienna (Groß-Wien) polygon from Austrian LAU municipalities.
+ * @alias magnetic.mag_iw_nazi_gaue.buildGrossWienGeom
+ * @returns {Promise<Object|null>}
+ */
+async function buildGrossWienGeom () {
+  //Declare local instance variables.
+  let gw_ids = new Set([
+    "90001",
+    "30802", "30819", "30821", "30822", "30834", "30849", "31235",
+    "30729", "30730", "30731", "30732", "30733", "30734", "30735", "30736",
+    "30737", "30738", "30739", "30740", "30741",
+    "31949", "31950", "31951", "31952", "31953", "31954",
+    "32144", "31201", "31214"
+  ]);
+  let gs = [];
+  let lau_at = await adm_core.loadLauRows("LAU_RG_01M_2021_4326.gpkg", "LAU_RG_01M_2021_4326", ["AT"]);
+  let rows = lau_at.AT || [];
+
+  for (let i = 0; i < rows.length; i++) {
+    let lid = String(rows[i][0] || "");
+    if (gw_ids.has(lid) || lid.startsWith("317")) gs.push(rows[i][2]);
+  }
+
+  //Return statement
+  return gs.length > 0 ? await unionGeoms(gs) : null;
+}
+
+
+/**
+ * Splits annexed 1941-1945 CdZ Slovenia (`Ostmark 1941 - Ostmark 1939`) into Upper Carniola (Carinthia) and Lower Styria (Styria) using 1910 Gerichtsbezirke, closing internal/border holes inside 6607.
+ * @alias magnetic.mag_iw_nazi_gaue.buildSloveniaCdzSplit
+ * @param {Object|null} arg0_ostm41
+ * @param {Object|null} arg1_ostm39
+ * @param {Object} [arg2_proxy]
+ * @returns {Promise<Object>}
+ */
+async function buildSloveniaCdzSplit (arg0_ostm41, arg1_ostm39, arg2_proxy) {
+  //Convert from parameters
+  let ostm39 = arg1_ostm39;
+  let ostm41 = arg0_ostm41;
+  let proxy = arg2_proxy;
+
+  //Declare local instance variables.
+  let di = loadGeojsonFeatures(findGeojson("mpidr_austria_hungary_1910_districts.geojson"));
+  let oberkrain_gb = new Set([
+    "Kronau/Kranjska Gora", "Radmannsdorf/Radovljica", "Bischoflack/skofja Loka",
+    "Krainburg/Kranj", "Neumarktl/Trszic", "Stein/Kamnik", "Egg/Brdo (ceplje )",
+    "Laibach Umgebung/Ljublja"
+  ]);
+  let ok_gs = [];
+
+  for (let i = 0; i < di.length; i++) {
+    let ft = di[i];
+    let p = ft.properties || {};
+    let ld = String(p.LAND || "");
+    let nm = String(p.NAME || "");
+    if (ld === "KAERNTEN" || (ld === "KRAIN" && oberkrain_gb.has(nm))) {
+      let g = await cleanSimpleGeom(ft.geometry);
+      if (g) ok_gs.push(g);
+    }
+  }
+
+  let ok_mask = await unionGeoms(ok_gs);
+  let svn_raw = (ostm41 && ostm39) ? await diffGeom(ostm41, ostm39) : null;
+  let uc = (svn_raw && ok_mask) ? await clipGeom(svn_raw, ok_mask) : null;
+  let ls = (svn_raw && uc) ? await diffGeom(svn_raw, uc) : svn_raw;
+
+  if (proxy && svn_raw) {
+    let p6607_u = await unionGeoms([
+      await iwc.getBasePolityUnion(proxy, 6607, ts(1942, 6, 1)),
+      await iwc.getBasePolityUnion(proxy, 6607, ts(1944, 6, 1))
+    ].filter(Boolean));
+    if (p6607_u) {
+      let comps = mc.splitPolygons(p6607_u);
+      let env_parts = [];
+      for (let i = 0; i < comps.length; i++) {
+        if (await GeosFramework.intersects(comps[i], svn_raw)) env_parts.push(comps[i]);
+      }
+      let svn_env = env_parts.length > 0 ? await unionGeoms(env_parts) : null;
+      if (svn_env) {
+        let cdz_tups = [];
+        if (uc) cdz_tups.push([uc, "uc", "uc", false, "uc"]);
+        if (ls) cdz_tups.push([ls, "ls", "ls", false, "ls"]);
+        await iwb.fillEnvelopeHoles(cdz_tups, svn_env, 0.30, 8000.0);
+        for (let i = 0; i < cdz_tups.length; i++) {
+          if (cdz_tups[i][4] === "uc") uc = cdz_tups[i][0];
+          else ls = cdz_tups[i][0];
+        }
+      }
+    }
+  }
+  let svn_full_cdz = await unionGeoms([uc, ls].filter(Boolean)) || svn_raw;
+
+  //Return statement
+  return { ls: ls, svn_full_cdz: svn_full_cdz, uc: uc };
+}
 
 
 /**
@@ -144,13 +245,15 @@ async function partitionProvinceByCutters (arg0_prov_geom, arg1_cutters) {
 
 
 /**
- * Enforces strict zero internal overlap across all Gau slices on every atomic temporal interval `[t0, t1)`.
+ * Enforces strict zero internal overlap and polity-bounded hole filling across all Gau slices on every atomic temporal interval `[t0, t1)`.
  * @alias magnetic.mag_iw_nazi_gaue.enforceDisjointGaueByEra
  * @param {Array<Object>} arg0_items
+ * @param {Object} [arg1_proxy]
  * @returns {Promise<Array<Object>>}
  */
-async function enforceDisjointGaueByEra (arg0_items) {
+async function enforceDisjointGaueByEra (arg0_items, arg1_proxy) {
   //Convert from parameters
+  let proxy = arg1_proxy;
   let raw_items = arg0_items || [];
 
   //Declare local instance variables.
@@ -193,17 +296,19 @@ async function enforceDisjointGaueByEra (arg0_items) {
       seen_u = seen_u ? await unionGeoms([seen_u, g_rem]) : g_rem;
       era_placed.push({ geom: g_rem, item: it });
     }
-    if (t0 >= ts(1938, 10, 1) && seen_u) {
-      let frontier_set = new Set(["Baden", "Westmark", "Bayreuth", "Sudetenland", "Upper Silesia"]);
-      for (let x = 0; x < era_placed.length; x++) {
-        let ep = era_placed[x];
-        if (!frontier_set.has(ep.item.group_key)) continue;
-        let bf = await GeosFramework.buffer(ep.geom, 0.16);
-        let ext = bf ? await diffGeom(bf, seen_u) : null;
-        if (ext && (await approxKm2(ext)) >= 5.0) {
-          ep.geom = await unionGeoms([ep.geom, ext]) || ep.geom;
-          seen_u = await unionGeoms([seen_u, ext]) || seen_u;
-        }
+    if (proxy && era_placed.length > 0) {
+      let sample_ts = [Math.floor((t0 + t1)/2)];
+      if ((t1 - t0) > 15*1440) sample_ts.push(t0 + 1440, t1 - 1440);
+      let env_parts = [];
+      for (let st of sample_ts) {
+        let pg = await iwc.getBasePolityUnion(proxy, 7200, st);
+        if (pg) env_parts.push(pg);
+      }
+      let era_env = env_parts.length > 0 ? await unionGeoms(env_parts) : null;
+      if (era_env) {
+        let era_tups = era_placed.map((arg0_ep) => [arg0_ep.geom, arg0_ep.item.name, arg0_ep.item.endonym, false]);
+        await iwb.fillEnvelopeHoles(era_tups, era_env, 0.30, 8000.0);
+        for (let x = 0; x < era_placed.length; x++) era_placed[x].geom = era_tups[x][0];
       }
     }
     for (let x = 0; x < era_placed.length; x++) {
@@ -318,7 +423,7 @@ async function emitNaziGaueAdm1 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta,
   let at_n2_by_id = ctx.at_n2_by_id || {};
   let by_nm = await indexOhmFeatures(ctx.ohm_de1);
   let cut = await buildGauCutters(ctx.de_1914, ctx.mp_1871);
-  let gau_src = sc.cleanSourceString([meta.sources.ohm_adm_boundaries, meta.sources.de_empire_1871]);
+  let gau_src = sc.cleanSourceString([meta.sources.ohm_adm_boundaries, meta.sources.de_empire_1871, meta.sources.eurostat_lau, meta.sources.ah_crownlands]);
   let items = [];
   let ohm_src = sc.cleanSourceString(meta.sources.ohm_adm_boundaries);
 
@@ -555,11 +660,17 @@ async function emitNaziGaueAdm1 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta,
   let ostm_41 = pickOhmGeom(by_nm, "Ostmark", "1941");
   let other5_u = await unionGeoms([rg_od, rg_sb, rg_tv, rg_st39, rg_kt39].filter(Boolean));
   let rest_ost = (ostm_39 && other5_u) ? await diffGeom(ostm_39, other5_u) : null;
+  let svn_split = await buildSloveniaCdzSplit(ostm_41, ostm_39, proxy);
+  if (svn_split.uc) rg_kt41 = await unionGeoms([rg_kt41, svn_split.uc].filter(Boolean));
+  if (svn_split.ls) rg_st41 = await unionGeoms([rg_st41, svn_split.ls].filter(Boolean));
+  let gw_raw = await buildGrossWienGeom();
   let wien_g = null;
   let ndon_g = rest_ost;
-  if (rest_ost && at_n2_by_id.AT13) {
-    wien_g = await clipGeom(rest_ost, await GeosFramework.buffer(at_n2_by_id.AT13[1], 0.08));
+  if (rest_ost && gw_raw) {
+    wien_g = await clipGeom(rest_ost, gw_raw);
     if (wien_g && (await approxKm2(wien_g)) >= 100.0) ndon_g = await diffGeom(rest_ost, wien_g);
+  } else if (gw_raw) {
+    wien_g = gw_raw;
   }
   for (let [gkey, en_38, end_38, en_39, end_39, g39, g41] of [
     ["Vienna", "Gau Vienna", "Gau Wien", "Reichsgau Vienna", "Reichsgau Wien", wien_g, wien_g],
@@ -579,7 +690,7 @@ async function emitNaziGaueAdm1 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta,
     }
   }
 
-  let clean_gaue = await enforceDisjointGaueByEra(items);
+  let clean_gaue = await enforceDisjointGaueByEra(items, proxy);
   await emitDefactoClippedSlice(out, excluded, proxy, meta, clean_gaue, "MAG_DE_GAU", t_nazi, t_end, 1, gau_src, [7200], 0.002, 12.0);
 
   //Strict 6607 CdZ continuations (Luxembourg 1940-42, Lower Styria & Upper Carniola 1941-45)
@@ -588,31 +699,12 @@ async function emitNaziGaueAdm1 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta,
     cdz6607_items.push({ geom: lux_g, name: "Gau Koblenz-Trier", endonym: "Gau Koblenz-Trier", t_start: ts(1940, 5, 10), t_end: t_mos_rn, group_key: "LU_MOS_6607" });
     cdz6607_items.push({ geom: lux_g, name: "Gau Moselland", endonym: "Gau Moselland", t_start: t_mos_rn, t_end: ts(1942, 8, 30), group_key: "LU_MOS_6607" });
   }
-  let svn_gs = [];
-  for (let ft of loadGeojsonFeatures(findGeojson("geoboundaries_svn_adm1.geojson"))) {
-    let g = await cleanSimpleGeom(ft.geometry);
-    if (g) svn_gs.push(g);
+  let svn_full_cdz = svn_split.svn_full_cdz;
+  if (svn_split.uc && (await approxKm2(svn_split.uc)) >= 50.0) {
+    cdz6607_items.push({ geom: svn_split.uc, name: "Reichsgau Carinthia", endonym: "Reichsgau Kärnten", t_start: t_yu_cdz, t_end: ts(1945, 5, 8), group_key: "UC_CDZ_6607" });
   }
-  let it_gs = [];
-  for (let ft of loadGeojsonFeatures(findGeojson("istat_it_1936_provincie.geojson"))) {
-    let g = await cleanSimpleGeom(ft.geometry);
-    if (g) it_gs.push(g);
-  }
-  let svn_u = await unionGeoms(svn_gs);
-  let it_u = await unionGeoms(it_gs);
-  let svn_cdz_base = (svn_u && it_u) ? await diffGeom(svn_u, it_u) : svn_u;
-  let ostm_cdz = (ostm_41 && ostm_39) ? await diffGeom(ostm_41, ostm_39) : null;
-  let svn_full_cdz = await unionGeoms([svn_cdz_base, ostm_cdz].filter(Boolean));
-  if (svn_full_cdz) {
-    let uc = await clipGeom(svn_full_cdz, GeosFramework.makeBox(13.3, 45.3, 14.80, 46.8));
-    let ls_raw = await clipGeom(svn_full_cdz, GeosFramework.makeBox(14.80, 45.3, 16.75, 46.8));
-    let ls = (ls_raw && uc) ? await diffGeom(ls_raw, uc) : ls_raw;
-    if (uc && (await approxKm2(uc)) >= 50.0) {
-      cdz6607_items.push({ geom: uc, name: "Reichsgau Carinthia", endonym: "Reichsgau Kärnten", t_start: t_yu_cdz, t_end: ts(1945, 5, 8), group_key: "UC_CDZ_6607" });
-    }
-    if (ls && (await approxKm2(ls)) >= 50.0) {
-      cdz6607_items.push({ geom: ls, name: "Reichsgau Styria", endonym: "Reichsgau Steiermark", t_start: t_yu_cdz, t_end: ts(1945, 5, 8), group_key: "LS_CDZ_6607" });
-    }
+  if (svn_split.ls && (await approxKm2(svn_split.ls)) >= 50.0) {
+    cdz6607_items.push({ geom: svn_split.ls, name: "Reichsgau Styria", endonym: "Reichsgau Steiermark", t_start: t_yu_cdz, t_end: ts(1945, 5, 8), group_key: "LS_CDZ_6607" });
   }
   if (cdz6607_items.length > 0 && (lux_g || svn_full_cdz)) {
     let mask_6607 = await unionGeoms([lux_g, svn_full_cdz].filter(Boolean));
@@ -622,6 +714,8 @@ async function emitNaziGaueAdm1 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta,
 
 module.exports = {
   buildGauCutters: buildGauCutters,
+  buildGrossWienGeom: buildGrossWienGeom,
+  buildSloveniaCdzSplit: buildSloveniaCdzSplit,
   emitNaziGaueAdm1: emitNaziGaueAdm1,
   enforceDisjointGaueByEra: enforceDisjointGaueByEra,
   indexOhmFeatures: indexOhmFeatures,

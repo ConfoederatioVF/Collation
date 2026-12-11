@@ -1,6 +1,8 @@
 //Import modules
+let child_process = require("node:child_process");
 let crypto = require("node:crypto");
 let fs = require("node:fs");
+let os = require("node:os");
 let path = require("node:path");
 let GeosFramework = require(path.resolve(__dirname, "../../../UF/js/geospatiale/geos_framework.js"));
 let { approxKm2, DefactoIndex, repairGeom } = require(path.join(__dirname, "A_build_defacto_index.js"));
@@ -51,6 +53,227 @@ let HARMONISED_JSONL = path.join(sc.REPORTS_DIR, "harmonised_entities.jsonl");
     compileChunk (arg0_task, arg1_handles) {
       //Return statement
       return helpers.compileChunk(arg0_task, arg1_handles);
+    },
+
+    /**
+     * Executes seam clipping and chunk compilation for a single dirty `(adm_level, region)` chunk.
+     * @alias harmonise_engine.processSingleDirtyChunk
+     *
+     * @param {Object} arg0_payload
+     * @param {Map} arg1_handles
+     *
+     * @returns {Promise<Object>}
+     */
+    async processSingleDirtyChunk (arg0_payload, arg1_handles) {
+      let { adm_lvl, cands_by_pos, cit_pairs, ckey, cpath, items_pos, map_settings, pm_by_pos, reg } = arg0_payload;
+      let cit_to_id = new Map(cit_pairs);
+      let chunk_with_peers = [];
+      let unclipped_list = [];
+
+      for (let ii = 0; ii < items_pos.length; ii++) {
+        let pos_i = items_pos[ii];
+        let pm_i = pm_by_pos[pos_i];
+        let peers = cands_by_pos[pos_i];
+        if (!peers || peers.length === 0) {
+          if (pm_i.kind === "disk") {
+            unclipped_list.push({ kind: "disk", length: pm_i.length, offset: pm_i.offset, path: pm_i.path, unique_key: pm_i.unique_key });
+          } else {
+            unclipped_list.push({ kind: "mem", rec: pm_i.rec, unique_key: pm_i.unique_key });
+          }
+        } else {
+          chunk_with_peers.push([pos_i, pm_i, peers]);
+        }
+      }
+
+      let peer_ivs_cache = new Map();
+      let getPeerIvsCached = async function (arg_p_pos) {
+        if (peer_ivs_cache.has(arg_p_pos)) {
+          let val = peer_ivs_cache.get(arg_p_pos);
+          peer_ivs_cache.delete(arg_p_pos);
+          peer_ivs_cache.set(arg_p_pos, val);
+          return val;
+        }
+        let pm_p = pm_by_pos[arg_p_pos];
+        let rec_p = (pm_p.kind === "mem") ? pm_p.rec : helpers.readRecordAt(arg1_handles, pm_p.path, pm_p.offset, pm_p.length);
+        let ivs_p = await helpers.materialiseIntervals(rec_p);
+        peer_ivs_cache.set(arg_p_pos, ivs_p);
+        if (peer_ivs_cache.size > 2500) {
+          let oldest = peer_ivs_cache.keys().next().value;
+          peer_ivs_cache.delete(oldest);
+        }
+        return ivs_p;
+      };
+
+      let scr_delta = { device: "none", elapsed_sec: 0.0, may_overlap: 0, pruned_disjoint: 0, screened: 0 };
+      let overlap_fixes = 0;
+      let seam_entities_ck = [];
+
+      for (let b0 = 0; b0 < chunk_with_peers.length; b0 += 48) {
+        let sub_peers = chunk_with_peers.slice(b0, b0 + 48);
+        let ent_ivs_batch = new Map();
+        let pairs_batch = [];
+        let pair_lookup = [];
+
+        for (let sp_i = 0; sp_i < sub_peers.length; sp_i++) {
+          let [pos_i, pm_i, peers] = sub_peers[sp_i];
+          let rec_i = (pm_i.kind === "mem") ? pm_i.rec : helpers.readRecordAt(arg1_handles, pm_i.path, pm_i.offset, pm_i.length);
+          let ent_ivs = await helpers.materialiseIntervals(rec_i);
+          ent_ivs_batch.set(pos_i, [pm_i.unique_key, ent_ivs]);
+          for (let iv_idx = 0; iv_idx < ent_ivs.length; iv_idx++) {
+            let iv = ent_ivs[iv_idx];
+            let t0_iv = iv.t_start;
+            let t1_iv = iv.t_end;
+            let b_ent = GeosFramework.bounds(iv.geom);
+            if (!b_ent) continue;
+            for (let pi = 0; pi < peers.length; pi++) {
+              let p_pos = peers[pi];
+              let pm_p = pm_by_pos[p_pos];
+              if (pm_p.t_max <= t0_iv || pm_p.t_min >= t1_iv) continue;
+              let peer_ivs = await getPeerIvsCached(p_pos);
+              for (let p_iv_idx = 0; p_iv_idx < peer_ivs.length; p_iv_idx++) {
+                let p_iv = peer_ivs[p_iv_idx];
+                if (p_iv.t_end > t0_iv && p_iv.t_start < t1_iv) {
+                  let b_p = GeosFramework.bounds(p_iv.geom);
+                  if (b_p && b_ent[0] <= b_p[2] && b_ent[2] >= b_p[0] && b_ent[1] <= b_p[3] && b_ent[3] >= b_p[1]) {
+                    let pid = pairs_batch.length;
+                    pairs_batch.push([pid, iv.geom, p_iv.geom]);
+                    pair_lookup.push([pos_i, iv_idx, p_pos, p_iv_idx]);
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        let { may_overlap, stats: b_stats } = await topology_screen.screenPolygonPairs(pairs_batch);
+        if (b_stats.device && b_stats.device !== "none") scr_delta.device = b_stats.device;
+        scr_delta.elapsed_sec = Number((scr_delta.elapsed_sec + (b_stats.elapsed_sec || 0)).toFixed(3));
+        scr_delta.screened += (b_stats.screened || 0);
+        scr_delta.may_overlap += (b_stats.may_overlap || 0);
+        scr_delta.pruned_disjoint += (b_stats.pruned_disjoint || 0);
+
+        let surviving_by_ent_iv = new Map();
+        for (let pid of may_overlap) {
+          let [pos_i, iv_idx, p_pos, p_iv_idx] = pair_lookup[pid];
+          let lk = `${pos_i}:${iv_idx}`;
+          if (!surviving_by_ent_iv.has(lk)) surviving_by_ent_iv.set(lk, []);
+          surviving_by_ent_iv.get(lk).push([p_pos, p_iv_idx]);
+        }
+
+        for (let sp_i = 0; sp_i < sub_peers.length; sp_i++) {
+          let [pos_i] = sub_peers[sp_i];
+          let [ent_uid, ent_ivs] = ent_ivs_batch.get(pos_i);
+          let new_ivs = [];
+          let any_clipped = false;
+
+          for (let iv_idx = 0; iv_idx < ent_ivs.length; iv_idx++) {
+            let iv = ent_ivs[iv_idx];
+            let surv = surviving_by_ent_iv.get(`${pos_i}:${iv_idx}`);
+            if (!surv || surv.length === 0) {
+              appendCoalescedInterval(new_ivs, Object.assign({}, iv));
+              continue;
+            }
+            let g_cur = iv.geom;
+            let t0_iv = iv.t_start;
+            let t1_iv = iv.t_end;
+            let p_ivs = [];
+            for (let s_i = 0; s_i < surv.length; s_i++) {
+              let [p_pos, p_iv_idx] = surv[s_i];
+              let p_iv = (await getPeerIvsCached(p_pos))[p_iv_idx];
+              if (await GeosFramework.intersects(g_cur, p_iv.geom)) p_ivs.push(p_iv);
+            }
+            if (p_ivs.length === 0) {
+              appendCoalescedInterval(new_ivs, Object.assign({}, iv));
+              continue;
+            }
+
+            let bp_set = new Set([t0_iv, t1_iv]);
+            for (let pi = 0; pi < p_ivs.length; pi++) {
+              bp_set.add(Math.max(t0_iv, Math.min(t1_iv, p_ivs[pi].t_start)));
+              bp_set.add(Math.max(t0_iv, Math.min(t1_iv, p_ivs[pi].t_end)));
+            }
+            let bps = Array.from(bp_set).sort(function (a, b) { return a - b; });
+            let cutter_cache = new Map();
+
+            for (let s_idx = 0; s_idx < bps.length - 1; s_idx++) {
+              let seg_t0 = bps[s_idx];
+              let seg_t1 = bps[s_idx + 1];
+              if (seg_t1 <= seg_t0) continue;
+              let active_cutters = [];
+              let c_ids = [];
+              for (let pi = 0; pi < p_ivs.length; pi++) {
+                if (p_ivs[pi].t_start <= seg_t0 && seg_t1 <= p_ivs[pi].t_end) {
+                  active_cutters.push(p_ivs[pi].geom);
+                  c_ids.push(pi);
+                }
+              }
+              if (active_cutters.length === 0) {
+                appendCoalescedInterval(new_ivs, Object.assign({}, iv, { t_end: seg_t1, t_start: seg_t0 }));
+                continue;
+              }
+              let c_key = c_ids.join(",");
+              let cached = cutter_cache.get(c_key);
+              if (!cached) {
+                try {
+                  let cutter_u = (active_cutters.length === 1) ? active_cutters[0] : await GeosFramework.unionGeoms(active_cutters);
+                  let inter_g = cutter_u ? await GeosFramework.intersection(g_cur, cutter_u) : null;
+                  let inter_km2 = inter_g ? await approxKm2(inter_g) : 0.0;
+                  if (inter_km2 > 1.0) {
+                    let raw_diff = await GeosFramework.difference(g_cur, cutter_u);
+                    let diff_g = raw_diff ? await sc.repairAndNormaliseGeom(raw_diff) : null;
+                    if (!diff_g || (await approxKm2(diff_g)) < 0.2) cached = ["erased", null];
+                    else cached = ["clipped", diff_g];
+                  } else {
+                    cached = ["unchanged", null];
+                  }
+                } catch (e) {
+                  cached = ["unchanged", null];
+                }
+                cutter_cache.set(c_key, cached);
+              }
+
+              let [c_status, c_geom] = cached;
+              if (c_status === "erased") {
+                overlap_fixes++;
+                any_clipped = true;
+              } else if (c_status === "clipped") {
+                overlap_fixes++;
+                any_clipped = true;
+                appendCoalescedInterval(new_ivs, Object.assign({}, iv, { geom: c_geom, t_end: seg_t1, t_start: seg_t0 }));
+              } else {
+                appendCoalescedInterval(new_ivs, Object.assign({}, iv, { t_end: seg_t1, t_start: seg_t0 }));
+              }
+            }
+          }
+
+          if (!any_clipped) {
+            let pm_i = pm_by_pos[pos_i];
+            if (pm_i.kind === "disk") {
+              unclipped_list.push({ kind: "disk", length: pm_i.length, offset: pm_i.offset, path: pm_i.path, unique_key: ent_uid });
+            } else {
+              unclipped_list.push({ kind: "mem", rec: pm_i.rec, unique_key: ent_uid });
+            }
+          } else {
+            let snaps = helpers.intervalsToSnapshots(new_ivs);
+            if (snaps.length > 0) seam_entities_ck.push([ent_uid, snaps]);
+          }
+        }
+      }
+
+      let res = await helpers.compileChunk({
+        adm_lvl: adm_lvl,
+        chunk_key: ckey,
+        chunk_path: cpath,
+        cit_to_id: cit_to_id,
+        map_settings: map_settings,
+        precomputed_seam_entities: seam_entities_ck,
+        reg: reg,
+        unclipped_items: unclipped_list
+      }, arg1_handles);
+      peer_ivs_cache.clear();
+
+      //Return statement
+      return { overlap_fixes: overlap_fixes, res: res, scr_totals: scr_delta };
     },
 
     /**
@@ -381,219 +604,67 @@ let HARMONISED_JSONL = path.join(sc.REPORTS_DIR, "harmonised_entities.jsonl");
         console.log(`[C_harmonise_and_join] Chunks total=${sorted_ckeys.length}: dirty=${dirty_chunks.length}, cached_clean=${clean_chunks.length}`);
 
         let map_settings = helpers.extractMapSettingsFast();
-        let peer_ivs_cache = new Map();
-        let getPeerIvsCached = async function (arg_p_pos) {
-          if (peer_ivs_cache.has(arg_p_pos)) {
-            let val = peer_ivs_cache.get(arg_p_pos);
-            peer_ivs_cache.delete(arg_p_pos);
-            peer_ivs_cache.set(arg_p_pos, val);
-            return val;
-          }
-          let pm_p = pool_meta[arg_p_pos];
-          let rec_p = (pm_p.kind === "mem") ? merged_pool[pm_p.m_idx].rec : helpers.readRecordAt(handles, pm_p.path, pm_p.offset, pm_p.length);
-          let ivs_p = await helpers.materialiseIntervals(rec_p);
-          peer_ivs_cache.set(arg_p_pos, ivs_p);
-          if (peer_ivs_cache.size > 2500) {
-            let oldest = peer_ivs_cache.keys().next().value;
-            peer_ivs_cache.delete(oldest);
-          }
-          return ivs_p;
-        };
-
         let scr_totals = { device: "none", elapsed_sec: 0.0, may_overlap: 0, pruned_disjoint: 0, screened: 0 };
         let overlap_fixes = 0;
         let manifest_chunks = {};
         for (let i = 0; i < clean_chunks.length; i++) manifest_chunks[clean_chunks[i]] = prev_chunks[clean_chunks[i]];
         let all_rebuilt_uids = new Set();
+        let cit_pairs = Array.from(cit_to_id.entries());
 
-        for (let ci = 0; ci < dirty_chunks.length; ci++) {
-          let ckey = dirty_chunks[ci];
+        let buildChunkPayload = function (arg0_ckey) {
+          let ckey = arg0_ckey;
           let us_idx = ckey.indexOf("_");
           let adm_lvl = parseInt(ckey.slice(3, us_idx), 10);
           let reg = ckey.slice(us_idx + 1);
           let cpath = path.join(helpers.CHUNKS_DIR, `${ckey}.naissance`);
-          let unclipped_list = [];
-          let chunk_with_peers = [];
           let items_pos = chunks_items.get(ckey);
-
+          let cands_by_pos = {};
+          let pm_by_pos = {};
+          let addPm = function (arg0_p) {
+            if (pm_by_pos[arg0_p]) return;
+            let pm = pool_meta[arg0_p];
+            if (pm.kind === "disk") {
+              pm_by_pos[arg0_p] = {
+                kind: "disk", length: pm.length, offset: pm.offset, path: pm.path,
+                t_max: pm.t_max, t_min: pm.t_min, unique_key: pm.unique_key
+              };
+            } else {
+              pm_by_pos[arg0_p] = {
+                kind: "mem", rec: merged_pool[pm.m_idx].rec,
+                t_max: pm.t_max, t_min: pm.t_min, unique_key: pm.unique_key
+              };
+            }
+          };
           for (let ii = 0; ii < items_pos.length; ii++) {
             let pos_i = items_pos[ii];
-            let pm_i = pool_meta[pos_i];
+            addPm(pos_i);
             let peers = sorted_cands.get(pos_i);
-            if (!peers || peers.length === 0) {
-              if (pm_i.kind === "disk") {
-                unclipped_list.push({ kind: "disk", length: pm_i.length, offset: pm_i.offset, path: pm_i.path, unique_key: pm_i.unique_key });
-              } else {
-                unclipped_list.push({ kind: "mem", rec: merged_pool[pm_i.m_idx].rec, unique_key: pm_i.unique_key });
-              }
-            } else {
-              chunk_with_peers.push([pos_i, pm_i, peers]);
+            if (peers && peers.length > 0) {
+              cands_by_pos[pos_i] = peers;
+              for (let pi = 0; pi < peers.length; pi++) addPm(peers[pi]);
             }
           }
-
-          let seam_entities_ck = [];
-          for (let b0 = 0; b0 < chunk_with_peers.length; b0 += 48) {
-            let sub_peers = chunk_with_peers.slice(b0, b0 + 48);
-            let ent_ivs_batch = new Map();
-            let pairs_batch = [];
-            let pair_lookup = [];
-
-            for (let sp_i = 0; sp_i < sub_peers.length; sp_i++) {
-              let [pos_i, pm_i, peers] = sub_peers[sp_i];
-              let rec_i = (pm_i.kind === "mem") ? merged_pool[pm_i.m_idx].rec : helpers.readRecordAt(handles, pm_i.path, pm_i.offset, pm_i.length);
-              let ent_ivs = await helpers.materialiseIntervals(rec_i);
-              ent_ivs_batch.set(pos_i, [pm_i.unique_key, ent_ivs]);
-              for (let iv_idx = 0; iv_idx < ent_ivs.length; iv_idx++) {
-                let iv = ent_ivs[iv_idx];
-                let t0_iv = iv.t_start;
-                let t1_iv = iv.t_end;
-                let b_ent = GeosFramework.bounds(iv.geom);
-                if (!b_ent) continue;
-                for (let pi = 0; pi < peers.length; pi++) {
-                  let p_pos = peers[pi];
-                  let pm_p = pool_meta[p_pos];
-                  if (pm_p.t_max <= t0_iv || pm_p.t_min >= t1_iv) continue;
-                  let peer_ivs = await getPeerIvsCached(p_pos);
-                  for (let p_iv_idx = 0; p_iv_idx < peer_ivs.length; p_iv_idx++) {
-                    let p_iv = peer_ivs[p_iv_idx];
-                    if (p_iv.t_end > t0_iv && p_iv.t_start < t1_iv) {
-                      let b_p = GeosFramework.bounds(p_iv.geom);
-                      if (b_p && b_ent[0] <= b_p[2] && b_ent[2] >= b_p[0] && b_ent[1] <= b_p[3] && b_ent[3] >= b_p[1]) {
-                        let pid = pairs_batch.length;
-                        pairs_batch.push([pid, iv.geom, p_iv.geom]);
-                        pair_lookup.push([pos_i, iv_idx, p_pos, p_iv_idx]);
-                      }
-                    }
-                  }
-                }
-              }
-            }
-
-            let { may_overlap, stats: b_stats } = await topology_screen.screenPolygonPairs(pairs_batch);
-            if (b_stats.device && b_stats.device !== "none") scr_totals.device = b_stats.device;
-            scr_totals.elapsed_sec = Number((scr_totals.elapsed_sec + (b_stats.elapsed_sec || 0)).toFixed(3));
-            scr_totals.screened += (b_stats.screened || 0);
-            scr_totals.may_overlap += (b_stats.may_overlap || 0);
-            scr_totals.pruned_disjoint += (b_stats.pruned_disjoint || 0);
-
-            let surviving_by_ent_iv = new Map();
-            for (let pid of may_overlap) {
-              let [pos_i, iv_idx, p_pos, p_iv_idx] = pair_lookup[pid];
-              let lk = `${pos_i}:${iv_idx}`;
-              if (!surviving_by_ent_iv.has(lk)) surviving_by_ent_iv.set(lk, []);
-              surviving_by_ent_iv.get(lk).push([p_pos, p_iv_idx]);
-            }
-
-            for (let sp_i = 0; sp_i < sub_peers.length; sp_i++) {
-              let [pos_i, pm_i] = sub_peers[sp_i];
-              let [ent_uid, ent_ivs] = ent_ivs_batch.get(pos_i);
-              let new_ivs = [];
-              let any_clipped = false;
-
-              for (let iv_idx = 0; iv_idx < ent_ivs.length; iv_idx++) {
-                let iv = ent_ivs[iv_idx];
-                let surv = surviving_by_ent_iv.get(`${pos_i}:${iv_idx}`);
-                if (!surv || surv.length === 0) {
-                  appendCoalescedInterval(new_ivs, Object.assign({}, iv));
-                  continue;
-                }
-                let g_cur = iv.geom;
-                let t0_iv = iv.t_start;
-                let t1_iv = iv.t_end;
-                let p_ivs = [];
-                for (let s_i = 0; s_i < surv.length; s_i++) {
-                  let [p_pos, p_iv_idx] = surv[s_i];
-                  let p_iv = (await getPeerIvsCached(p_pos))[p_iv_idx];
-                  if (await GeosFramework.intersects(g_cur, p_iv.geom)) p_ivs.push(p_iv);
-                }
-                if (p_ivs.length === 0) {
-                  appendCoalescedInterval(new_ivs, Object.assign({}, iv));
-                  continue;
-                }
-
-                let bp_set = new Set([t0_iv, t1_iv]);
-                for (let pi = 0; pi < p_ivs.length; pi++) {
-                  bp_set.add(Math.max(t0_iv, Math.min(t1_iv, p_ivs[pi].t_start)));
-                  bp_set.add(Math.max(t0_iv, Math.min(t1_iv, p_ivs[pi].t_end)));
-                }
-                let bps = Array.from(bp_set).sort(function (a, b) { return a - b; });
-                let cutter_cache = new Map();
-
-                for (let s_idx = 0; s_idx < bps.length - 1; s_idx++) {
-                  let seg_t0 = bps[s_idx];
-                  let seg_t1 = bps[s_idx + 1];
-                  if (seg_t1 <= seg_t0) continue;
-                  let active_cutters = [];
-                  let c_ids = [];
-                  for (let pi = 0; pi < p_ivs.length; pi++) {
-                    if (p_ivs[pi].t_start <= seg_t0 && seg_t1 <= p_ivs[pi].t_end) {
-                      active_cutters.push(p_ivs[pi].geom);
-                      c_ids.push(pi);
-                    }
-                  }
-                  if (active_cutters.length === 0) {
-                    appendCoalescedInterval(new_ivs, Object.assign({}, iv, { t_end: seg_t1, t_start: seg_t0 }));
-                    continue;
-                  }
-                  let c_key = c_ids.join(",");
-                  let cached = cutter_cache.get(c_key);
-                  if (!cached) {
-                    try {
-                      let cutter_u = (active_cutters.length === 1) ? active_cutters[0] : await GeosFramework.unionGeoms(active_cutters);
-                      let inter_g = cutter_u ? await GeosFramework.intersection(g_cur, cutter_u) : null;
-                      let inter_km2 = inter_g ? await approxKm2(inter_g) : 0.0;
-                      if (inter_km2 > 1.0) {
-                        let raw_diff = await GeosFramework.difference(g_cur, cutter_u);
-                        let diff_g = raw_diff ? await sc.repairAndNormaliseGeom(raw_diff) : null;
-                        if (!diff_g || (await approxKm2(diff_g)) < 0.2) cached = ["erased", null];
-                        else cached = ["clipped", diff_g];
-                      } else {
-                        cached = ["unchanged", null];
-                      }
-                    } catch (e) {
-                      cached = ["unchanged", null];
-                    }
-                    cutter_cache.set(c_key, cached);
-                  }
-
-                  let [c_status, c_geom] = cached;
-                  if (c_status === "erased") {
-                    overlap_fixes++;
-                    any_clipped = true;
-                  } else if (c_status === "clipped") {
-                    overlap_fixes++;
-                    any_clipped = true;
-                    appendCoalescedInterval(new_ivs, Object.assign({}, iv, { geom: c_geom, t_end: seg_t1, t_start: seg_t0 }));
-                  } else {
-                    appendCoalescedInterval(new_ivs, Object.assign({}, iv, { t_end: seg_t1, t_start: seg_t0 }));
-                  }
-                }
-              }
-
-              if (!any_clipped) {
-                if (pm_i.kind === "disk") {
-                  unclipped_list.push({ kind: "disk", length: pm_i.length, offset: pm_i.offset, path: pm_i.path, unique_key: ent_uid });
-                } else {
-                  unclipped_list.push({ kind: "mem", rec: merged_pool[pm_i.m_idx].rec, unique_key: ent_uid });
-                }
-              } else {
-                let snaps = helpers.intervalsToSnapshots(new_ivs);
-                if (snaps.length > 0) seam_entities_ck.push([ent_uid, snaps]);
-              }
-            }
-          }
-
-          let res = await helpers.compileChunk({
+          return {
             adm_lvl: adm_lvl,
-            chunk_key: ckey,
-            chunk_path: cpath,
-            cit_to_id: cit_to_id,
+            cands_by_pos: cands_by_pos,
+            cit_pairs: cit_pairs,
+            ckey: ckey,
+            cpath: cpath,
+            items_pos: items_pos,
             map_settings: map_settings,
-            precomputed_seam_entities: seam_entities_ck,
-            reg: reg,
-            unclipped_items: unclipped_list
-          }, handles);
+            pm_by_pos: pm_by_pos,
+            reg: reg
+          };
+        };
 
+        let mergeChunkOutcome = function (arg0_out) {
+          let { overlap_fixes: o_fix, res, scr_totals: b_scr } = arg0_out;
+          overlap_fixes += (o_fix || 0);
+          if (b_scr.device && b_scr.device !== "none") scr_totals.device = b_scr.device;
+          scr_totals.elapsed_sec = Number((scr_totals.elapsed_sec + (b_scr.elapsed_sec || 0)).toFixed(3));
+          scr_totals.screened += (b_scr.screened || 0);
+          scr_totals.may_overlap += (b_scr.may_overlap || 0);
+          scr_totals.pruned_disjoint += (b_scr.pruned_disjoint || 0);
           for (let u_i = 0; u_i < res.uids.length; u_i++) {
             if (all_rebuilt_uids.has(res.uids[u_i])) throw new Error(`Duplicate entity_uid across chunks: ${res.uids[u_i]}`);
             all_rebuilt_uids.add(res.uids[u_i]);
@@ -611,7 +682,57 @@ let HARMONISED_JSONL = path.join(sc.REPORTS_DIR, "harmonised_entities.jsonl");
             region: res.region,
             used_source_ids: res.used_source_ids
           };
-          peer_ivs_cache.clear();
+        };
+
+        let self = this;
+        if (dirty_chunks.length <= 1) {
+          for (let ci = 0; ci < dirty_chunks.length; ci++) {
+            let outcome = await self.processSingleDirtyChunk(buildChunkPayload(dirty_chunks[ci]), handles);
+            mergeChunkOutcome(outcome);
+          }
+        } else {
+          let max_workers = Math.min(dirty_chunks.length, Math.min(10, Math.max(2, Math.floor(os.cpus().length/2))));
+          let tmp_dir = path.join(helpers.CHUNKS_DIR, `.tmp_tasks_${process.pid}`);
+          let ordered_dirty = dirty_chunks.slice().sort(function (a, b) {
+            return (chunks_items.get(b) || []).length - (chunks_items.get(a) || []).length;
+          });
+          let outcomes = new Map();
+          fs.mkdirSync(tmp_dir, { recursive: true });
+          try {
+            let next_ci = 0;
+            let runWorker = async function () {
+              while (next_ci < ordered_dirty.length) {
+                let ci = next_ci++;
+                let ckey = ordered_dirty[ci];
+                let task_fp = path.join(tmp_dir, `task_${ckey}.json`);
+                let res_fp = path.join(tmp_dir, `res_${ckey}.json`);
+                fs.writeFileSync(task_fp, JSON.stringify(buildChunkPayload(ckey)), "utf8");
+                await new Promise(function (resolve, reject) {
+                  let ch = child_process.fork(__filename, ["--chunk-worker", task_fp, res_fp], {
+                    execArgv: ["--max-old-space-size=4096"],
+                    stdio: "inherit"
+                  });
+                  ch.on("exit", function (code) {
+                    if (code === 0) resolve();
+                    else reject(new Error(`Chunk worker ${ckey} failed with code ${code}`));
+                  });
+                  ch.on("error", reject);
+                });
+                let out_obj = JSON.parse(fs.readFileSync(res_fp, "utf8"));
+                outcomes.set(ckey, out_obj);
+                try { fs.unlinkSync(task_fp); } catch (e) {}
+                try { fs.unlinkSync(res_fp); } catch (e) {}
+              }
+            };
+            let pool = [];
+            for (let wi = 0; wi < max_workers; wi++) pool.push(runWorker());
+            await Promise.all(pool);
+          } finally {
+            try { fs.rmSync(tmp_dir, { force: true, recursive: true }); } catch (e) {}
+          }
+          for (let ci = 0; ci < dirty_chunks.length; ci++) {
+            mergeChunkOutcome(outcomes.get(dirty_chunks[ci]));
+          }
         }
 
         console.log(`[C_harmonise_and_join] Polygon disjoint screen total: ${JSON.stringify(scr_totals)}`);
@@ -711,10 +832,31 @@ let HARMONISED_JSONL = path.join(sc.REPORTS_DIR, "harmonised_entities.jsonl");
   if (typeof global !== "undefined") global.harmonise_engine = harmonise_engine;
   if (typeof module !== "undefined" && module.exports) module.exports = harmonise_engine;
   if (require.main === module) {
-    let force_all = process.argv.includes("--force-all");
-    harmonise_engine.runHarmonise(force_all).catch(function (err) {
-      console.error(err);
-      process.exit(1);
-    });
+    let cw_idx = process.argv.indexOf("--chunk-worker");
+    if (cw_idx !== -1 && process.argv[cw_idx + 1] && process.argv[cw_idx + 2]) {
+      let task_fp = process.argv[cw_idx + 1];
+      let res_fp = process.argv[cw_idx + 2];
+      let w_handles = new Map();
+      let payload = JSON.parse(fs.readFileSync(task_fp, "utf8"));
+      harmonise_engine.processSingleDirtyChunk(payload, w_handles).then(function (out_obj) {
+        fs.writeFileSync(res_fp, JSON.stringify(out_obj), "utf8");
+        for (let fh of w_handles.values()) {
+          try { fs.closeSync(fh); } catch (e) {}
+        }
+        process.exit(0);
+      }).catch(function (err) {
+        console.error(err);
+        for (let fh of w_handles.values()) {
+          try { fs.closeSync(fh); } catch (e) {}
+        }
+        process.exit(1);
+      });
+    } else {
+      let force_all = process.argv.includes("--force-all");
+      harmonise_engine.runHarmonise(force_all).catch(function (err) {
+        console.error(err);
+        process.exit(1);
+      });
+    }
   }
 }

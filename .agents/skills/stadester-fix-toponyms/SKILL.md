@@ -1,6 +1,7 @@
 ---
 name: stadester-fix-toponyms
 description: Runs the VISCOUNT-STEER v2.0 indefinite historical toponymy remediation loop with blind Pro visual auditors, adversarial Red-Team verification, and a non-blocking FIFO diff-queue Reconciler for parallel multi-swarm execution.
+disable-model-invocation: true
 ---
 
 # `/stadester-fix-toponyms` — Parallel Non-Blocking Historical Toponymy Steering Skill

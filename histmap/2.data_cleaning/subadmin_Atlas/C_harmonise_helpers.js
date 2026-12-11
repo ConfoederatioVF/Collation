@@ -671,9 +671,22 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
       };
 
       let fd = fs.openSync(tmp_path, "w");
+      let write_buf = [];
+      let write_len = 0;
+      let flushWrite = function () {
+        if (write_len === 0) return;
+        fs.writeSync(fd, write_buf.join(""));
+        write_buf.length = 0;
+        write_len = 0;
+      };
+      let pushWrite = function (arg0_str) {
+        write_buf.push(arg0_str);
+        write_len += arg0_str.length;
+        if (write_len >= 4*1024*1024) flushWrite();
+      };
       try {
-        fs.writeSync(fd, "{\n");
-        fs.writeSync(fd, `"map_settings":${JSON.stringify(map_settings)}`);
+        pushWrite("{\n");
+        pushWrite(`"map_settings":${JSON.stringify(map_settings)}`);
         let next_id = 1;
 
         for (let i = 0; i < unclipped_items.length; i++) {
@@ -692,7 +705,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
           chunk_uids.push(u_key);
           layer_refs.push({ class_name: "GeometryPolygon", id: eid });
           let ent_obj = { class_name: "GeometryPolygon", history: kfs, id: eid, metadata: {}, type: "geometry" };
-          fs.writeSync(fd, `,\n"${eid}":${JSON.stringify(ent_obj)}`);
+          pushWrite(`,\n"${eid}":${JSON.stringify(ent_obj)}`);
         }
 
         for (let i = 0; i < precomputed_seam_entities.length; i++) {
@@ -708,7 +721,7 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
           chunk_uids.push(ent_uid);
           layer_refs.push({ class_name: "GeometryPolygon", id: eid });
           let ent_obj = { class_name: "GeometryPolygon", history: kfs, id: eid, metadata: {}, type: "geometry" };
-          fs.writeSync(fd, `,\n"${eid}":${JSON.stringify(ent_obj)}`);
+          pushWrite(`,\n"${eid}":${JSON.stringify(ent_obj)}`);
         }
 
         let lid = String(90000000000 + parseInt(adm_lvl, 10));
@@ -727,7 +740,8 @@ let SVEA_ROOT = path.resolve(__dirname, "../../..");
           type: "feature",
           value: JSON.stringify(layer_val)
         };
-        fs.writeSync(fd, `,\n"${lid}":${JSON.stringify(layer_obj)}\n}`);
+        pushWrite(`,\n"${lid}":${JSON.stringify(layer_obj)}\n}`);
+        flushWrite();
         fs.closeSync(fd);
         fd = null;
         fs.renameSync(tmp_path, chunk_path);

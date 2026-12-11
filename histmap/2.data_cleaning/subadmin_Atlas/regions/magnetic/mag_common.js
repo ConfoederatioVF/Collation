@@ -826,7 +826,7 @@ async function resolveAndAppend (arg0_out, arg1_excluded, arg2_uid, arg3_interva
   let is_rem = Boolean(arg7_allow_remote) || arg3_intervals.some((arg0_iv) => Boolean(arg0_iv.allow_remote));
   let adm_lvl = Number(arg3_intervals[0].adm_level);
   let [events, reason] = await sc.resolveTimelineWithDefacto(arg3_intervals, arg4_proxy, is_isl, is_rem, true);
-  if (!events) {
+  if (!events || events.length === 0) {
     arg1_excluded.push({ entity_uid: arg2_uid, reason: reason || "empty_events" });
     return;
   }

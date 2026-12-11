@@ -1,5 +1,5 @@
 //Import modules
-let { execFileSync } = require("node:child_process");
+let { execFileSync, fork } = require("node:child_process");
 let fs = require("node:fs");
 let path = require("node:path");
 let readline = require("node:readline");
@@ -714,11 +714,46 @@ let SPOTCHECK_DIR = path.join(sc.REPORTS_DIR, "spotchecks");
       let all_sids = new Set();
       let all_ok = true;
 
-      for (let i = 0; i < paths.length; i++) {
-        let res = this.auditSingleCompiled(paths[i], defacto_idx, banned_regs);
-        let sids_sub = res.state_ids_set;
+      if (paths.length <= 1) {
+        for (let i = 0; i < paths.length; i++) {
+          per_file.push(this.auditSingleCompiled(paths[i], defacto_idx, banned_regs));
+        }
+      } else {
+        let tmp_dir = path.join(sc.REPORTS_DIR, `.tmp_audit_${process.pid}`);
+        fs.mkdirSync(tmp_dir, { recursive: true });
+        per_file = new Array(paths.length);
+        let next_i = 0;
+        let max_w = Math.min(8, paths.length);
+        try {
+          let runWorker = async function () {
+            while (next_i < paths.length) {
+              let idx = next_i++;
+              let out_fp = path.join(tmp_dir, `audit_${idx}.json`);
+              await new Promise(function (resolve, reject) {
+                let ch = fork(__filename, ["--audit-compiled-single", paths[idx], out_fp], { stdio: "inherit" });
+                ch.on("exit", function (code) {
+                  if (code === 0) resolve();
+                  else reject(new Error(`Audit worker failed (${code}) for ${paths[idx]}`));
+                });
+                ch.on("error", reject);
+              });
+              per_file[idx] = JSON.parse(fs.readFileSync(out_fp, "utf8"));
+            }
+          };
+          let pool = [];
+          for (let wi = 0; wi < max_w; wi++) pool.push(runWorker());
+          await Promise.all(pool);
+        } finally {
+          try { fs.rmSync(tmp_dir, { force: true, recursive: true }); } catch (e) {}
+        }
+      }
+
+      for (let i = 0; i < per_file.length; i++) {
+        let res = per_file[i];
+        let sids_arr = Array.isArray(res.state_ids_arr) ? res.state_ids_arr : Array.from(res.state_ids_set || []);
         delete res.state_ids_set;
-        for (let s of sids_sub) all_sids.add(s);
+        delete res.state_ids_arr;
+        for (let s of sids_arr) all_sids.add(s);
         total_layers += res.layer_count;
         total_geoms += res.geometry_count;
         total_redundant += res.redundant_property_keyframes;
@@ -731,7 +766,6 @@ let SPOTCHECK_DIR = path.join(sc.REPORTS_DIR, "spotchecks");
         if (!(res.has_map_settings && res.geometry_count > 0 && res.error_count === 0 && res.redundant_property_keyframes === 0 && res.invalid_state_ids === 0 && res.missing_props === 0 && res.bad_names === 0 && res.banned_sources === 0)) {
           all_ok = false;
         }
-        per_file.push(res);
       }
 
       let report = (per_file.length === 1) ? Object.assign({}, per_file[0]) : {
@@ -965,6 +999,19 @@ let SPOTCHECK_DIR = path.join(sc.REPORTS_DIR, "spotchecks");
       let r_spot = getFlag("--random-spotcheck");
       let r_regs = getFlag("--render-regions");
       let yrs = getFlag("--years");
+      let ac_single = getFlag("--audit-compiled-single");
+      if (ac_single && argv.includes("--audit-compiled-single")) {
+        let si = argv.indexOf("--audit-compiled-single");
+        let out_fp = argv[si + 2];
+        let cfg = sc.loadConfig();
+        let banned_regs = sc.getBannedSourceRegexes(cfg);
+        let defacto_idx = await DefactoIndex.load();
+        let res = subadmin_audit.auditSingleCompiled(ac_single, defacto_idx, banned_regs);
+        res.state_ids_arr = Array.from(res.state_ids_set || []);
+        delete res.state_ids_set;
+        fs.writeFileSync(out_fp, JSON.stringify(res), "utf8");
+        process.exit(0);
+      }
       if (a_shard) rc |= await subadmin_audit.auditShard(a_shard, { skip_plots: skip_plots });
       if (a_comp) rc |= await subadmin_audit.auditCompiled(a_comp);
       if (r_spot) rc |= await subadmin_audit.randomSpotcheck(r_spot, getFlag("--n") || 42, getFlag("--seed") || 42, { skip_plots: skip_plots });

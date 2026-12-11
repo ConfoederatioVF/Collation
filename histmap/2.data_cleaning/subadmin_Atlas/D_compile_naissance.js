@@ -81,9 +81,22 @@ let OUTPUT_PREFIX = "atlas_adm";
 
       let out_fd = fs.openSync(tmp_path, "w");
       arg0_guard.registerHandle(out_fd);
+      let write_buf = [];
+      let write_len = 0;
+      let flushOut = function () {
+        if (write_len === 0) return;
+        fs.writeSync(out_fd, write_buf.join(""));
+        write_buf.length = 0;
+        write_len = 0;
+      };
+      let pushOut = function (arg0_str) {
+        write_buf.push(arg0_str);
+        write_len += arg0_str.length;
+        if (write_len >= 4*1024*1024) flushOut();
+      };
       try {
-        fs.writeSync(out_fd, "{\n");
-        fs.writeSync(out_fd, `"map_settings":${JSON.stringify(arg3_map_settings)}`);
+        pushOut("{\n");
+        pushOut(`"map_settings":${JSON.stringify(arg3_map_settings)}`);
 
         for (let ci = 0; ci < arg2_chunks.length; ci++) {
           let [ckey, cmeta] = arg2_chunks[ci];
@@ -95,7 +108,7 @@ let OUTPUT_PREFIX = "atlas_adm";
           let seen_in_chunk = 0;
           let rl = readline.createInterface({
             crlfDelay: Infinity,
-            input: fs.createReadStream(cpath, { encoding: "utf8" })
+            input: fs.createReadStream(cpath, { encoding: "utf8", highWaterMark: 4*1024*1024 })
           });
           for await (let raw_line of rl) {
             let idx = raw_line.indexOf(geom_marker);
@@ -103,7 +116,7 @@ let OUTPUT_PREFIX = "atlas_adm";
               let line_body = raw_line.slice(idx).replace(/,\s*$/, "");
               let ent_id = String(next_id++);
               seen_in_chunk++;
-              fs.writeSync(out_fd, `,\n"${ent_id}":{"id":"${ent_id}"${line_body}`);
+              pushOut(`,\n"${ent_id}":{"id":"${ent_id}"${line_body}`);
               layer_entities.push({ class_name: "GeometryPolygon", id: ent_id });
               continue;
             }
@@ -113,7 +126,7 @@ let OUTPUT_PREFIX = "atlas_adm";
               let raw_body = raw_line.slice(alt_idx).replace(/,\s*$/, "");
               let clean_body = raw_body.replace(/,"id":"\d+",(?="metadata":)/, `,"id":"${ent_id}",`);
               seen_in_chunk++;
-              fs.writeSync(out_fd, `,\n"${ent_id}":${clean_body}`);
+              pushOut(`,\n"${ent_id}":${clean_body}`);
               layer_entities.push({ class_name: "GeometryPolygon", id: ent_id });
             }
           }
@@ -138,7 +151,8 @@ let OUTPUT_PREFIX = "atlas_adm";
           type: "feature",
           value: JSON.stringify(layer_val)
         };
-        fs.writeSync(out_fd, `,\n"${lid}":${JSON.stringify(layer_obj)}\n}`);
+        pushOut(`,\n"${lid}":${JSON.stringify(layer_obj)}\n}`);
+        flushOut();
         fs.closeSync(out_fd);
         out_fd = null;
         fs.renameSync(tmp_path, arg1_out_path);
@@ -193,46 +207,68 @@ let OUTPUT_PREFIX = "atlas_adm";
       let total_bytes = 0;
       let guard = new ResourceGuard("D_compile_naissance").enter();
 
+      let runPool = async function (arg0_jobs, arg1_concurrency, arg2_fn) {
+        let idx = 0;
+        let workers = [];
+        let n_w = Math.min(arg1_concurrency, arg0_jobs.length);
+        for (let wi = 0; wi < n_w; wi++) {
+          workers.push((async function () {
+            while (idx < arg0_jobs.length) {
+              let cur_i = idx++;
+              await arg2_fn(arg0_jobs[cur_i], cur_i);
+            }
+          })());
+        }
+        await Promise.all(workers);
+      };
+
       try {
         let lvls = Array.from(by_level.keys()).sort(function (a, b) { return a - b; });
+        let jobs = [];
         for (let li = 0; li < lvls.length; li++) {
           let adm_lvl = lvls[li];
           let level_chunks = by_level.get(adm_lvl).sort(function (a, b) {
             return String(a[1].region).localeCompare(String(b[1].region));
           });
           if (adm_lvl <= 2) {
-            let t_lvl = Date.now();
-            let out_path = path.join(out_dir, `${prefix}${adm_lvl}.naissance`);
-            let lid = String(base_layer_id + adm_lvl);
-            let lname = `Subadministrative Divisions — Admin Level ${adm_lvl}`;
-            let [n_ent, n_kf, lvl_bytes] = await this.streamChunksToNaissance(guard, out_path, level_chunks, map_settings, lid, lname);
-            written_paths.push(out_path);
-            total_entities += n_ent;
-            total_keyframes += n_kf;
-            total_bytes += lvl_bytes;
-            console.log(
-              `[D_compile_naissance] L${adm_lvl}: composited ${level_chunks.length} chunks into ${out_path} ` +
-              `in ${((Date.now() - t_lvl)/1000.0).toFixed(2)}s (entities=${n_ent}, keyframes=${n_kf}, size=${(lvl_bytes/1048576.0).toFixed(2)} MB)`
-            );
+            jobs.push({
+              adm_lvl: adm_lvl,
+              chunks: level_chunks,
+              label: `L${adm_lvl}`,
+              lid: String(base_layer_id + adm_lvl),
+              lname: `Subadministrative Divisions — Admin Level ${adm_lvl}`,
+              out_path: path.join(out_dir, `${prefix}${adm_lvl}.naissance`)
+            });
           } else {
             for (let ri = 0; ri < level_chunks.length; ri++) {
               let [ckey, cmeta] = level_chunks[ri];
-              let t_reg = Date.now();
               let reg_name = String(cmeta.region).toUpperCase();
-              let out_path = path.join(out_dir, `${prefix}${adm_lvl}_${reg_name.toLowerCase()}.naissance`);
-              let lid = String(base_layer_id + adm_lvl*100 + ri + 1);
-              let lname = `Subadministrative Divisions — Admin Level ${adm_lvl} (${reg_name})`;
-              let [n_ent, n_kf, r_bytes] = await this.streamChunksToNaissance(guard, out_path, [[ckey, cmeta]], map_settings, lid, lname);
-              written_paths.push(out_path);
-              total_entities += n_ent;
-              total_keyframes += n_kf;
-              total_bytes += r_bytes;
-              console.log(
-                `[D_compile_naissance] L${adm_lvl} (${reg_name}): streamed chunk into ${out_path} ` +
-                `in ${((Date.now() - t_reg)/1000.0).toFixed(2)}s (entities=${n_ent}, keyframes=${n_kf}, size=${(r_bytes/1048576.0).toFixed(2)} MB)`
-              );
+              jobs.push({
+                adm_lvl: adm_lvl,
+                chunks: [[ckey, cmeta]],
+                label: `L${adm_lvl} (${reg_name})`,
+                lid: String(base_layer_id + adm_lvl*100 + ri + 1),
+                lname: `Subadministrative Divisions — Admin Level ${adm_lvl} (${reg_name})`,
+                out_path: path.join(out_dir, `${prefix}${adm_lvl}_${reg_name.toLowerCase()}.naissance`)
+              });
             }
           }
+        }
+        let job_results = new Array(jobs.length);
+        let self = this;
+        await runPool(jobs, 6, async function (arg0_job, arg1_ji) {
+          let t_j = Date.now();
+          let [n_ent, n_kf, j_bytes] = await self.streamChunksToNaissance(guard, arg0_job.out_path, arg0_job.chunks, map_settings, arg0_job.lid, arg0_job.lname);
+          job_results[arg1_ji] = [arg0_job.out_path, n_ent, n_kf, j_bytes, ((Date.now() - t_j)/1000.0).toFixed(2), arg0_job.label, arg0_job.adm_lvl, arg0_job.chunks.length];
+        });
+        for (let ji = 0; ji < job_results.length; ji++) {
+          let [op, n_ent, n_kf, j_bytes, sec_s, lbl, alvl, n_ck] = job_results[ji];
+          written_paths.push(op);
+          total_entities += n_ent;
+          total_keyframes += n_kf;
+          total_bytes += j_bytes;
+          let msg = (alvl <= 2) ? `composited ${n_ck} chunks into ${op}` : `streamed chunk into ${op}`;
+          console.log(`[D_compile_naissance] ${lbl}: ${msg} in ${sec_s}s (entities=${n_ent}, keyframes=${n_kf}, size=${(j_bytes/1048576.0).toFixed(2)} MB)`);
         }
       } finally {
         guard.exit();
@@ -242,16 +278,17 @@ let OUTPUT_PREFIX = "atlas_adm";
 
       let dv_exists = fs.existsSync(DATAVIEW_ATLAS_DIR);
       if (dv_exists) {
-        for (let i = 0; i < written_paths.length; i++) {
-          let src_fp = written_paths[i];
-          let fname = path.basename(src_fp);
-          if (fname.toLowerCase().includes("defacto") || fname.toLowerCase().includes("dejure")) continue;
-          let dst_fp = path.join(DATAVIEW_ATLAS_DIR, fname);
+        let copy_list = written_paths.filter(function (arg0_fp) {
+          let fname = path.basename(arg0_fp).toLowerCase();
+          return !fname.includes("defacto") && !fname.includes("dejure");
+        });
+        await runPool(copy_list, 6, async function (arg0_src) {
+          let dst_fp = path.join(DATAVIEW_ATLAS_DIR, path.basename(arg0_src));
           let tmp_dst = `${dst_fp}.tmp_${process.pid}`;
-          fs.copyFileSync(src_fp, tmp_dst);
-          fs.renameSync(tmp_dst, dst_fp);
-        }
-        console.log(`[D_compile_naissance] Mirrored ${written_paths.length} subadmin .naissance files to ${DATAVIEW_ATLAS_DIR}`);
+          await fs.promises.copyFile(arg0_src, tmp_dst);
+          await fs.promises.rename(tmp_dst, dst_fp);
+        });
+        console.log(`[D_compile_naissance] Mirrored ${copy_list.length} subadmin .naissance files to ${DATAVIEW_ATLAS_DIR}`);
       }
 
       if (fs.existsSync(GLOBAL_SOURCES_JSON)) {

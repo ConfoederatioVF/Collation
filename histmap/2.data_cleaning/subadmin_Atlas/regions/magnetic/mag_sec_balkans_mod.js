@@ -825,6 +825,15 @@ async function extractBalkansModernPartB (arg0_out, arg1_excluded, arg2_proxy, a
       ], proxy, meta);
     }
   }
+  let el_lau_rows = await adm_core.loadLauRows("LAU_RG_01M_2021_4326.gpkg", "LAU_RG_01M_2021_4326", ["EL"]);
+  let athos_row = (el_lau_rows.EL || []).find((arg0_r) => String(arg0_r[0] || "") === "99010000");
+  if (athos_row && athos_row[2]) {
+    let athos_src = sc.cleanSourceString(meta.sources.eurostat_lau);
+    await resolveAndAppend(out, excluded, "MAG_EL_ATHOS", [{
+      t_start: ts(1912, 11, 2), t_end: null, geom: athos_row[2],
+      name: "Mount Athos", endonym: "Άγιον Όρος", adm_level: 1, source: athos_src
+    }], proxy, meta);
+  }
 
   //Bosnia & Herzegovina Entities (1995+) & Cantons/Regions
   let ba_ne = ne1_feats.filter((arg0_ft) => (arg0_ft.properties || {}).iso_a2 === "BA");

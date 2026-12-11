@@ -7,6 +7,7 @@ if (
   require.main === module
 ) {
   (function () {
+    let { fork } = require("node:child_process");
     let fs = require("node:fs");
     let path = require("node:path");
     let readline = require("node:readline");
@@ -88,12 +89,12 @@ if (
           return 1;
         }
 
-        //Verify History.cleanKeyframes produces zero additional removals
-        let cloned = JSON.parse(JSON.stringify(kfs));
+        //Verify History.cleanKeyframes produces zero additional removals without deep geometry cloning
         let wrapped = {};
         for (let i = 0; i < timestamps.length; i++) {
           let ts = timestamps[i];
-          let arr = cloned[ts];
+          let orig = kfs[ts];
+          let arr = Array.isArray(orig) ? orig.slice() : orig;
           if (Array.isArray(arr)) {
             if (arr[0] === "undefined") arr[0] = undefined;
             if (arr.length >= 2 && arr[1] === "undefined") arr[1] = undefined;
@@ -124,20 +125,31 @@ if (
         }
       }
 
-      console.log(JSON.stringify({
+      let report_obj = {
         file: file_path,
         has_map_settings: has_map_settings,
         feature_layers: feature_layers,
         geometries: geometries,
         redundant_keyframes_found_by_history_clean: redundant_deltas,
         active_counts_by_probe_ts: active_by_probe
-      }, null, 2));
+      };
+      console.log(JSON.stringify(report_obj, null, 2));
 
       if (!has_map_settings || feature_layers === 0 || geometries === 0 || redundant_deltas > 0) return 1;
       return 0;
     }
 
-    let targets = process.argv.slice(2).filter((arg0_v) => Boolean(arg0_v && String(arg0_v).trim()));
+    let raw_argv = process.argv.slice(2);
+    let single_idx = raw_argv.indexOf("--single");
+    if (single_idx !== -1 && raw_argv[single_idx + 1]) {
+      verifyNaissance(raw_argv[single_idx + 1]).then((arg0_rc) => process.exit(arg0_rc)).catch((arg0_err) => {
+        console.error("[F_verify_naissance_node] Error:", arg0_err);
+        process.exit(1);
+      });
+      return;
+    }
+
+    let targets = raw_argv.filter((arg0_v) => Boolean(arg0_v && String(arg0_v).trim()));
     if (targets.length === 0) {
       let saves_dir = path.join(svea_root, "saves");
       let uni_targets = fs.readdirSync(saves_dir)
@@ -159,9 +171,42 @@ if (
     }
 
     (async function () {
-      for (let i = 0; i < targets.length; i++) {
-        let code = await verifyNaissance(targets[i]);
-        if (code !== 0) process.exit(code);
+      if (targets.length <= 1) {
+        for (let i = 0; i < targets.length; i++) {
+          let code = await verifyNaissance(targets[i]);
+          if (code !== 0) process.exit(code);
+        }
+        process.exit(0);
+      }
+      let outputs = new Array(targets.length);
+      let codes = new Array(targets.length).fill(1);
+      let next_i = 0;
+      let max_w = Math.min(8, targets.length);
+      let runWorker = async function () {
+        while (next_i < targets.length) {
+          let idx = next_i++;
+          await new Promise((resolve, reject) => {
+            let chunks = [];
+            let ch = fork(__filename, ["--single", targets[idx]], { stdio: ["ignore", "pipe", "pipe", "ipc"] });
+            ch.stdout.on("data", (d) => chunks.push(d));
+            ch.stderr.on("data", (d) => process.stderr.write(d));
+            ch.on("exit", (code) => {
+              outputs[idx] = Buffer.concat(chunks).toString("utf8").trim();
+              codes[idx] = code;
+              resolve();
+            });
+            ch.on("error", reject);
+          });
+        }
+      };
+      let pool = [];
+      for (let wi = 0; wi < max_w; wi++) pool.push(runWorker());
+      await Promise.all(pool);
+      for (let i = 0; i < outputs.length; i++) {
+        if (outputs[i]) console.log(outputs[i]);
+      }
+      for (let i = 0; i < codes.length; i++) {
+        if (codes[i] !== 0) process.exit(codes[i]);
       }
       process.exit(0);
     })().catch((arg0_err) => {

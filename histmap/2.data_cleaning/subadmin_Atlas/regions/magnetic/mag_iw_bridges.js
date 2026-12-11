@@ -24,29 +24,100 @@ let unionGeoms = mc.unionGeoms;
 
 
 /**
- * Disjointedly expands polygons in `[geom, name, endo, ...]` tuples outward up to `arg1_buf_deg` to close border seams.
+ * Deprecated no-op shim retained only if external callers import `snapPolygonListOutward`.
  * @alias magnetic.mag_iw_bridges.snapPolygonListOutward
- * @param {Array<Array>} arg0_items
- * @param {number} [arg1_buf_deg=0.14]
  * @returns {Promise<void>}
  */
-async function snapPolygonListOutward (arg0_items, arg1_buf_deg) {
+async function snapPolygonListOutward () {
+  return;
+}
+
+
+/**
+ * Fills interior and boundary holes inside `arg1_envelope` strictly without inflating exterior borders.
+ * @alias magnetic.mag_iw_bridges.fillEnvelopeHoles
+ * @param {Array<Array>} arg0_items
+ * @param {Object|null} arg1_envelope
+ * @param {number} [arg2_max_dist_deg=0.15]
+ * @param {number} [arg3_max_hole_km2=Infinity]
+ * @returns {Promise<void>}
+ */
+async function fillEnvelopeHoles (arg0_items, arg1_envelope, arg2_max_dist_deg, arg3_max_hole_km2) {
   //Convert from parameters
-  let buf_deg = arg1_buf_deg || 0.14;
+  let envelope = arg1_envelope;
   let items = arg0_items || [];
+  let max_dist = (arg2_max_dist_deg !== undefined && arg2_max_dist_deg !== null) ? Number(arg2_max_dist_deg) : 0.15;
+  let max_hole_km2 = (arg3_max_hole_km2 !== undefined && arg3_max_hole_km2 !== null) ? Number(arg3_max_hole_km2) : Infinity;
+
+  //Guard clauses
+  if (items.length === 0 || !envelope) return;
 
   //Declare local instance variables.
-  if (items.length === 0) return;
-  let seen_snap = await unionGeoms(items.map((arg0_x) => arg0_x[0]).filter(Boolean));
-  if (!seen_snap) return;
+  let cov = await unionGeoms(items.map((arg0_x) => arg0_x[0]).filter(Boolean));
+  if (!cov) return;
+  let raw_holes = await strictDiffGeom(envelope, cov);
+  if (!raw_holes) return;
 
-  for (let i = 0; i < items.length; i++) {
-    let bf = await GeosFramework.buffer(items[i][0], buf_deg);
-    let snap = bf ? await strictDiffGeom(bf, seen_snap) : null;
-    if (snap && (await approxKm2(snap)) >= 5.0) {
-      items[i][0] = await unionGeoms([items[i][0], snap]) || items[i][0];
-      seen_snap = await unionGeoms([seen_snap, snap]) || seen_snap;
+  let hole_polys = [];
+  if (raw_holes.type === "Polygon") {
+    hole_polys.push(raw_holes);
+  } else if (raw_holes.type === "MultiPolygon") {
+    for (let i = 0; i < (raw_holes.coordinates || []).length; i++) {
+      hole_polys.push({ type: "Polygon", coordinates: raw_holes.coordinates[i] });
     }
+  }
+  if (hole_polys.length === 0) return;
+
+  let valid_idx = [];
+  let item_bbs = [];
+  for (let i = 0; i < items.length; i++) {
+    let bb = GeosFramework.bounds(items[i][0]);
+    if (!bb) continue;
+    valid_idx.push(i);
+    item_bbs.push(bb);
+  }
+  if (item_bbs.length === 0) return;
+
+  let tree = GeosFramework.buildSpatialIndex(item_bbs);
+
+  let additions = new Map();
+  for (let hi = 0; hi < hole_polys.length; hi++) {
+    let hp = hole_polys[hi];
+    let area_km2 = await approxKm2(hp);
+    if (area_km2 < 0.2 || area_km2 > max_hole_km2) continue;
+    let hbb = GeosFramework.bounds(hp);
+    if (!hbb) continue;
+    let cands = tree.search(hbb[0] - max_dist, hbb[1] - max_dist, hbb[2] + max_dist, hbb[3] + max_dist);
+    if (cands.length === 0) continue;
+
+    let best_k = -1;
+    let best_dist = Infinity;
+    let best_shared = -1.0;
+    for (let ci = 0; ci < cands.length; ci++) {
+      let item_i = valid_idx[cands[ci]];
+      let d = await GeosFramework.distance(hp, items[item_i][0]);
+      if (!Number.isFinite(d) || d > max_dist) continue;
+      if (d <= 1e-4) {
+        let sl = await GeosFramework.sharedBoundaryLength(hp, items[item_i][0]);
+        if (best_dist > 1e-4 || sl > best_shared) {
+          best_dist = d;
+          best_shared = sl;
+          best_k = item_i;
+        }
+      } else if (best_dist > 1e-4 && d < best_dist) {
+        best_dist = d;
+        best_k = item_i;
+      }
+    }
+    if (best_k !== -1) {
+      if (!additions.has(best_k)) additions.set(best_k, []);
+      additions.get(best_k).push(hp);
+    }
+  }
+
+  for (let [item_i, hs] of additions.entries()) {
+    let merged = await unionGeoms([items[item_i][0]].concat(hs));
+    if (merged) items[item_i][0] = merged;
   }
 }
 
@@ -153,6 +224,7 @@ async function emitIwPartABridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
     }
     let sc_src = ctx.ukr_src || ctx.cz_src;
     if (sc2_items.length > 0) {
+      await fillEnvelopeHoles(sc2_items, podk_u, 0.15);
       await emitDefactoClippedSlice(out, excluded, proxy, meta, sc2_items, "MAG_CS_SUBCARP_L2", ts(1919, 1, 1), ts(1939, 3, 15), 2, sc_src, [7036], 0.003, 2.0, { 7036: podk_u });
       await emitDefactoClippedSlice(out, excluded, proxy, meta, sc2_items, "MAG_CS_SUBCARP45_L2", ts(1945, 5, 8), ts(1945, 11, 22), 2, sc_src, [7036], 0.003, 2.0, { 7036: podk_u });
     }
@@ -176,7 +248,7 @@ async function emitIwPartABridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
     await emitDefactoClippedSlice(
       out, excluded, proxy, meta, at_occ3, "MAG_AT_OCC45_KR",
       ts(1945, 5, 8), ts(1955, 7, 27), 3, ctx.at_src, [7150, 7168, 4934, 5490, 3709, 7227], 0.004, 0.5,
-      { 7150: ctx.at_union, 7168: ctx.at_union }
+      { 7150: ctx.at_union, 7168: ctx.at_union, 4934: ctx.at_union, 5490: ctx.at_union, 3709: ctx.at_union, 7227: ctx.at_union }
     );
   }
 
@@ -231,12 +303,6 @@ async function emitIwPartABridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
   if (zaol2_items.length > 0) {
     await emitDefactoClippedSlice(out, excluded, proxy, meta, zaol2_items, "MAG_PL_ZAOL38_L2", ts(1938, 10, 2), ts(1939, 9, 28), 2, ctx.cz_src, [7051], 0.002, 2.0);
     await emitDefactoClippedSlice(out, excluded, proxy, meta, zaol2_items, "MAG_PL_ZAOL38_L3", ts(1938, 10, 2), ts(1939, 9, 28), 3, ctx.cz_src, [7051], 0.002, 2.0);
-  }
-  let olsz_buf = ctx.pl_rec_u ? await GeosFramework.buffer(ctx.pl_rec_u, 0.14) : null;
-  let olsz_gap_raw = (olsz_buf && ctx.pl_prl_u) ? await strictDiffGeom(olsz_buf, ctx.pl_prl_u) : null;
-  let olsz_gap = olsz_gap_raw ? await clipGeom(olsz_gap_raw, GeosFramework.makeBox(19.0, 53.3, 23.0, 54.7)) : null;
-  if (olsz_gap && (await approxKm2(olsz_gap)) >= 40.0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, [[olsz_gap, "Olsztyn Voivodeship", "Województwo olsztyńskie", false]], "MAG_PL_MAZ46_L1", ts(1946, 6, 28), ts(1950, 1, 1), 1, ctx.pl_src, [7051], 0.002, 10.0);
   }
 }
 
@@ -356,6 +422,7 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
       wr_items.push([wr_east, "Minsk District", "Gebietskommissariat Minsk", false]);
     }
     if (wr_items.length > 0) {
+      await fillEnvelopeHoles(wr_items, rk_blr_mask, 0.30, 8000.0);
       await emitDefactoClippedSlice(out, excluded, proxy, meta, wr_items, "MAG_RK_BLR_A2", ts(1941, 6, 22), ts(1944, 11, 1), 2, ctx.ohm_src, [6607], 0.004, 10.0, { 6607: rk_blr_mask });
     }
   }
@@ -396,7 +463,8 @@ async function emitAlbaniaWw2 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, a
     let info = al_map[raw] || { name: `${raw} County`, endonym: `Qarku i ${raw}` };
     al_items.push([g, info.name, info.endonym, false]);
   }
-  await snapPolygonListOutward(al_items, 0.08);
+  let al_pol30 = await getBasePolityUnion(proxy, 6691, ts(1930, 7, 1));
+  if (al_pol30) await fillEnvelopeHoles(al_items, al_pol30, 0.08);
   let al_snap_self = await unionGeoms(al_items.map((arg0_x) => arg0_x[0]));
   let al_ex_sids = al_snap_self ? { 3709: al_snap_self, 6206: al_snap_self, 6990: al_snap_self } : {};
   if (ctx.kos_u) {
@@ -412,6 +480,11 @@ async function emitAlbaniaWw2 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, a
     let al_ex_u = await unionGeoms([al_snap_self, ctx.kos_u].filter(Boolean));
     let mne_al = al_ex_u ? await strictDiffGeom(ctx.mne_u, al_ex_u) : ctx.mne_u;
     if (mne_al && (await approxKm2(mne_al)) >= 50.0) al_items.push([mne_al, "Ulcinj-Plav Prefecture", "Prefektura e Ulqinit dhe Plavës", false]);
+  }
+  if (ctx.sandzak_u) {
+    let al_ex_s = await unionGeoms([al_snap_self, ctx.kos_u, ctx.mne_u].filter(Boolean));
+    let snd_al = al_ex_s ? await strictDiffGeom(ctx.sandzak_u, al_ex_s) : ctx.sandzak_u;
+    if (snd_al && (await approxKm2(snd_al)) >= 50.0) al_items.push([snd_al, "Novi Pazar Prefecture", "Prefektura e Pazarit të Ri", false]);
   }
   await emitDefactoClippedSlice(out, excluded, proxy, meta, al_items, "MAG_AL_WW2", ts(1912, 11, 28), ts(1945, 1, 1), 1, ctx.nuts_src, al_sids, 0.002, 10.0, al_ex_sids);
 }
@@ -454,7 +527,8 @@ async function emitGreeceAndIomBridges (arg0_out, arg1_excluded, arg2_proxy, arg
     }
   }
   if (gr_occ_items.length > 0) {
-    await snapPolygonListOutward(gr_occ_items, 0.12);
+    let gr_pol21 = await getBasePolityUnion(proxy, 6833, ts(1921, 7, 1));
+    if (gr_pol21) await fillEnvelopeHoles(gr_occ_items, gr_pol21, 0.12);
     await emitDefactoClippedSlice(out, excluded, proxy, meta, gr_occ_items, "MAG_GR_OCC19", ts(1919, 5, 15), ts(1922, 10, 11), 1, sc.cleanSourceString(meta.sources.tr_nuts), [6833], 0.002, 15.0);
   }
   if (lt023_g) {
@@ -463,32 +537,57 @@ async function emitGreeceAndIomBridges (arg0_out, arg1_excluded, arg2_proxy, arg
     await emitDefactoClippedSlice(out, excluded, proxy, meta, [[lt023_g, "Klaipėda County", "Klaipėdos apskritis", false]], "MAG_LT_KLAIP_39", ts(1939, 3, 23), ts(1940, 6, 15), 1, lt_src, [7221], 0.002, 15.0);
   }
   let it36 = mc.loadGeojsonFeatures(mc.findGeojson("province_1936.geojson"));
-  let pied_gs = [];
+  let it51 = mc.loadGeojsonFeatures(mc.findGeojson("province_1951.geojson"));
+  let all_it_gs = [];
+  let tor_g = null;
+  let cun_g = null;
   for (let i = 0; i < it36.length; i++) {
     let nm = cleanName((it36[i].properties || {}).DEN_PROV || "");
-    if (nm === "Torino" || nm === "Cuneo") {
-      let g = await cleanSimpleGeom(it36[i].geometry);
-      if (g) pied_gs.push([nm, g]);
-    }
+    let g = await cleanSimpleGeom(it36[i].geometry);
+    if (!g) continue;
+    all_it_gs.push(g);
+    if (nm === "Torino") tor_g = g;
+    else if (nm === "Cuneo") cun_g = g;
   }
-  if (pied_gs.length > 0) {
-    let pied_all_u = await unionGeoms(pied_gs.map((arg0_x) => arg0_x[1]));
-    let pied_buf = pied_all_u ? await GeosFramework.buffer(pied_all_u, 0.35) : null;
-    let pied_west = (pied_buf && pied_all_u) ? await strictDiffGeom(pied_buf, pied_all_u) : null;
-    if (pied_west) {
-      pied_west = await clipGeom(pied_west, GeosFramework.makeBox(6.2, 43.7, 7.9, 45.6));
+  for (let i = 0; i < it51.length; i++) {
+    let g = await cleanSimpleGeom(it51[i].geometry);
+    if (g) all_it_gs.push(g);
+  }
+  let it_pol41 = await getBasePolityUnion(proxy, 6520, ts(1941, 6, 1));
+  let all_it_u = all_it_gs.length > 0 ? await unionGeoms(all_it_gs) : null;
+  let raw_alpine = (it_pol41 && all_it_u) ? await strictDiffGeom(it_pol41, all_it_u) : null;
+  if (raw_alpine && (tor_g || cun_g)) {
+    let gap_polys = [];
+    if (raw_alpine.type === "Polygon") gap_polys.push(raw_alpine);
+    else if (raw_alpine.type === "MultiPolygon") {
+      for (let i = 0; i < (raw_alpine.coordinates || []).length; i++) {
+        gap_polys.push({ type: "Polygon", coordinates: raw_alpine.coordinates[i] });
+      }
     }
+    let tor_gaps = [];
+    let cun_gaps = [];
+    for (let i = 0; i < gap_polys.length; i++) {
+      let gp = gap_polys[i];
+      if ((await approxKm2(gp)) < 10.0) continue;
+      let dt = tor_g ? await GeosFramework.distance(gp, tor_g) : Infinity;
+      let dc = cun_g ? await GeosFramework.distance(gp, cun_g) : Infinity;
+      if (Math.min(dt, dc) > 0.05) continue;
+      if (dt <= dc) tor_gaps.push(gp);
+      else cun_gaps.push(gp);
+    }
+    let tor_w = tor_gaps.length > 0 ? await unionGeoms(tor_gaps) : null;
+    let cun_w = cun_gaps.length > 0 ? await unionGeoms(cun_gaps) : null;
+    let pied_west = await unionGeoms([tor_w, cun_w].filter(Boolean));
     if (pied_west && (await approxKm2(pied_west)) >= 20.0) {
       let it_src = sc.cleanSourceString(meta.sources.italy_demopast);
-      await emitDefactoClippedSlice(out, excluded, proxy, meta, [[pied_west, "Piedmont", "Piemonte", false]], "MAG_IT_ALPINE_SEAM", ts(1940, 6, 25), ts(1947, 2, 10), 1, it_src, [6520, 7285, 7321, 7227], 0.002, 10.0, { 7227: pied_west });
-      let tor_w = await clipGeom(pied_west, GeosFramework.makeBox(6.2, 44.85, 7.9, 45.6));
-      let cun_w = await strictDiffGeom(pied_west, tor_w);
+      let it_masks = { 6520: pied_west, 7285: pied_west, 7321: pied_west, 7227: pied_west };
+      await emitDefactoClippedSlice(out, excluded, proxy, meta, [[pied_west, "Piedmont", "Piemonte", false]], "MAG_IT_ALPINE_SEAM", ts(1940, 6, 25), ts(1947, 2, 10), 1, it_src, [6520, 7285, 7321, 7227], 0.002, 10.0, it_masks);
       let pied_23 = [];
       if (tor_w && (await approxKm2(tor_w)) >= 10.0) pied_23.push([tor_w, "Torino", "Provincia di Torino", false]);
       if (cun_w && (await approxKm2(cun_w)) >= 10.0) pied_23.push([cun_w, "Cuneo", "Provincia di Cuneo", false]);
       if (pied_23.length > 0) {
-        await emitDefactoClippedSlice(out, excluded, proxy, meta, pied_23, "MAG_IT_ALPINE_L2", ts(1940, 6, 25), ts(1947, 2, 10), 2, it_src, [6520, 7285, 7321, 7227], 0.002, 5.0, { 7227: pied_west });
-        await emitDefactoClippedSlice(out, excluded, proxy, meta, pied_23, "MAG_IT_ALPINE_L3", ts(1940, 6, 25), ts(1947, 2, 10), 3, it_src, [6520, 7285, 7321, 7227], 0.002, 5.0, { 7227: pied_west });
+        await emitDefactoClippedSlice(out, excluded, proxy, meta, pied_23, "MAG_IT_ALPINE_L2", ts(1940, 6, 25), ts(1947, 2, 10), 2, it_src, [6520, 7285, 7321, 7227], 0.002, 5.0, it_masks);
+        await emitDefactoClippedSlice(out, excluded, proxy, meta, pied_23, "MAG_IT_ALPINE_L3", ts(1940, 6, 25), ts(1947, 2, 10), 3, it_src, [6520, 7285, 7321, 7227], 0.002, 5.0, it_masks);
       }
     }
   }
@@ -510,5 +609,6 @@ module.exports = {
   emitGreeceAndIomBridges: emitGreeceAndIomBridges,
   emitIwPartABridges: emitIwPartABridges,
   emitIwPartBBridges: emitIwPartBBridges,
+  fillEnvelopeHoles: fillEnvelopeHoles,
   snapPolygonListOutward: snapPolygonListOutward
 };

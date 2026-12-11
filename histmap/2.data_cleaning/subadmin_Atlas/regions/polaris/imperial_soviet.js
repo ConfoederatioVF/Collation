@@ -293,15 +293,21 @@ let {
       let ivs_cw = [];
       let t_c19 = lib.ts(1919, 1, 1);
       let t_c20 = lib.ts(1920, 5, 1);
+      let t_riga = lib.ts(1921, 3, 18);
       for (let x = 0; x < segs_cw.length; x++) {
         let [sa, sb, gs] = segs_cw[x];
         let sub_wins = is_w_border
-          ? [[sa, Math.min(sb, t_c19), false], [Math.max(sa, t_c19), Math.min(sb, t_c20), true], [Math.max(sa, t_c20), sb, true]]
-          : [[sa, sb, false]];
+          ? [
+            [sa, Math.min(sb, t_c19), 0],
+            [Math.max(sa, t_c19), Math.min(sb, t_c20), lib.ts(1919, 7, 1)],
+            [Math.max(sa, t_c20), Math.min(sb, t_riga), lib.ts(1920, 11, 20)],
+            [Math.max(sa, t_riga), sb, lib.ts(1922, 1, 1)]
+          ]
+          : [[sa, sb, 0]];
         for (let z = 0; z < sub_wins.length; z++) {
-          let [wa, wb, do_clip] = sub_wins[z];
+          let [wa, wb, clip_ts] = sub_wins[z];
           if (wb <= wa) continue;
-          let gw = do_clip ? await clipToPolitiesAtTs(gs, df, Math.floor((wa + wb)/2), [7076, 6992, 7113, 7150]) : gs;
+          let gw = clip_ts ? await clipToPolitiesAtTs(gs, df, clip_ts, [7076, 7056, 6992, 7113, 7150]) : gs;
           if (!gw || (await lib.approxKm2(gw)) < 25.0) continue;
           let ivc = { t_start: wa, t_end: wb, geom: gw, name: m.name, endonym: m.endonym, adm_level: 1, source: src_cw };
           let bs = lib.GeosFramework.bounds(gw);
@@ -480,7 +486,7 @@ let {
       let m = meta.ukraine_1929_meta[raw];
       if (m) ukr29_entries.push({ idx: i, raw: raw, m: m, geom: ukr29[i].geometry });
     }
-    ukr29_entries = await closePlateSeams(ukr29_entries, 0.06, blr26_u_s);
+    ukr29_entries = await closePlateSeams(ukr29_entries, 0.25, blr26_u_s);
     let mold_assr_7150 = null;
     for (let i = 0; i < ukr29_entries.length; i++) {
       let e = ukr29_entries[i];
@@ -678,7 +684,7 @@ let {
       else if (oid === "2854336" || oid === "2854338") t1 = Math.min(t1, lib.ts(1925, 6, 3));
       else if (oid === "2696488") t0 = Math.min(t0, lib.ts(1932, 10, 15));
       else if (oid === "2960465" || oid === "2960633") t1 = lib.ts(1941, 6, 22);
-      else if (oid === "2960595" || oid === "2960631") t0 = Math.max(t0, lib.ts(1944, 7, 27));
+      else if (oid === "2960595" || oid === "2960631") t0 = Math.max(t0, lib.ts(1944, 4, 15));
       if (t1 <= t0) continue;
 
       let yr0 = lib.uf_time.tsToDate(t0)[0];
@@ -808,7 +814,7 @@ let {
           if (s0 < t_v19) pushOhmGrp(era_tag, adm_l, grp_name, [s0, t_v19, seg_g, seg_en, seg_nl, is_remote, crk]);
           for (let [va, vb, vt] of [[Math.max(s0, t_v19), Math.min(s1, t_v20), lib.ts(1919, 7, 1)], [Math.max(s0, t_v20), s1, lib.ts(1920, 11, 20)]]) {
             if (vb <= va) continue;
-            let gv = await clipToPolitiesAtTs(seg_g, df, vt, [7076, 6992, 7113, 7150]);
+            let gv = await clipToPolitiesAtTs(seg_g, df, vt, [7076, 7056, 6992, 7113, 7150]);
             if (gv && (await lib.approxKm2(gv)) >= 25.0) pushOhmGrp(era_tag, adm_l, grp_name, [va, vb, gv, seg_en, seg_nl, is_remote, crk]);
           }
         } else if (era_tag === "USSR" && adm_l === 1 && oid === "2958171") {
