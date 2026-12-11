@@ -21,6 +21,7 @@ let clipGeom = mc.clipGeom;
 let diffGeom = iwc.strictDiffGeom;
 let emitDefactoClippedSlice = iwc.emitDefactoClippedSlice;
 let findGeojson = mc.findGeojson;
+let getBasePolityUnion = iwc.getBasePolityUnion;
 let getIwTables = iwc.getIwTables;
 let loadGeojsonFeatures = mc.loadGeojsonFeatures;
 let parseOhmTs = iwc.parseOhmTs;
