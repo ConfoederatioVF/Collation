@@ -38,7 +38,7 @@ Whenever scholarly datasets provide mixed **metropolitan**, **city proper**, and
 1. **Separate Datapoints**: Major cities may carry BOTH a separate `"metro"` datapoint ($P_{\text{metro}}(t)$) AND a persistent municipal `"city_proper"` datapoint ($P_0(t)$), alongside independent `"suburb"` datapoints ($P_1(t), \dots, P_k(t)$).
 2. **Membership Weights $u_{i,m}(t) \in [0, 1]$** ($\sum_m u_{i,m}(t) \le 1$ across multi-metro corridors):
    - **`1975–2025`**: Exact 5-year-interpolated GHSL DEGURBA urban-centre polygon membership (`stadester_ghsl.js`).
-   - **`-10000..1974`**: Explicit `metro_parent_key` / `metro_members` links plus transport-era allometric radial envelope (`t < 1830`: `<= 12 km`; `1830..1944`: `<= 28 km`; `1945..1974`: smooth `1965–1975` taper into `1975` DEGURBA).
+   - **`-10000..1974`**: Explicit `metro_parent_key` / `metro_members` links and historical municipal/sub-administrative boundary membership (NEVER use arbitrary circular, rectangular bbox, or Voronoi clipping rules).
 3. **3-Phase Reconciliation**:
    - **Phase 1 (Subtract Constituents)**: $S_{\text{sys}}(t) = \sum_{i \in \mathcal{S}} u_{i,m}(t) P_i(t)$, $R_{\text{metro}}(t) = P_{\text{metro}}(t) - S_{\text{sys}}(t)$. If $R_{\text{metro}}(t) > 0$, the separate `Metro` datapoint stays active holding **only** the positive unenumerated remainder $R_{\text{metro}}(t)$, whilst `City proper` and `Suburbs` keep their exact $P_i(t)$.
    - **Phase 2 (System Shares)**: $w_i(t) = u_{i,m}(t) P_i(t) / S_{\text{sys}}(t)$ ($\sum w_i = 1$).

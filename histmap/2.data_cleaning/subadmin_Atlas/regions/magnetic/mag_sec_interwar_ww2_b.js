@@ -544,8 +544,10 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
   await emitDefactoClippedSlice(out, excluded, proxy, meta, it_reg_full, "MAG_IT_AMG45_L1", ts(1945, 5, 2), ts(1946, 1, 1), 1, it_src, [6520, 7227], 0.002, 15.0);
   await emitDefactoClippedSlice(out, excluded, proxy, meta, it36_items, "MAG_IT_AMG45_L2", ts(1945, 5, 2), ts(1946, 1, 1), 2, it_src, [6520, 7227], 0.002, 3.0);
 
-  if (svn_u && it36_u) {
-    let ljub_g = await diffGeom(svn_u, it36_u);
+  let vg27_f = ohm_occ.find((arg0_f) => cleanName((arg0_f.properties || {}).name || "") === "Venezia Giulia" && String((arg0_f.properties || {}).start_date || "").startsWith("1927"));
+  let it_vg_ex = await unionGeoms([it36_u, vg27_f ? await cleanSimpleGeom(vg27_f.geometry) : null].filter(Boolean));
+  if (svn_u && it_vg_ex) {
+    let ljub_g = await diffGeom(svn_u, it_vg_ex);
     if (ljub_g) {
       await emitDefactoClippedSlice(
         out, excluded, proxy, meta, [[ljub_g, "Province of Ljubljana", "Provincia di Lubiana", false]],
@@ -554,8 +556,8 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
     }
   }
   let hrv_mne_u = await unionGeoms([hrv_u, mne_u].filter(Boolean));
-  if (hrv_mne_u && it36_u) {
-    let dal_g = await diffGeom(hrv_mne_u, it36_u);
+  if (hrv_mne_u && it_vg_ex) {
+    let dal_g = await diffGeom(hrv_mne_u, it_vg_ex);
     if (dal_g) {
       await emitDefactoClippedSlice(
         out, excluded, proxy, meta, [[dal_g, "Governorate of Dalmatia", "Governatorato della Dalmazia", false]],
@@ -671,6 +673,13 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
     if (jnm && g) { ro30_all_gs.push(g); ro1_items.push([g, `${jnm} County`, `Județul ${jnm}`, false]); }
   }
   let ro30_full_u = await unionGeoms(ro30_all_gs);
+  await iwb.snapPolygonListOutward(ro1_items, 0.15);
+  let ro_bess_seam = [];
+  for (let [g_r, en_r, end_r] of ro1_items) {
+    let dr = ro30_full_u ? await diffGeom(g_r, ro30_full_u) : null;
+    if (dr && (await approxKm2(dr)) >= 20.0) ro_bess_seam.push([dr, en_r, end_r, false]);
+  }
+  if (ro_bess_seam.length > 0) await emitDefactoClippedSlice(out, excluded, proxy, meta, ro_bess_seam, "MAG_RO_BESS_SEAM", ts(1918, 12, 1), ts(1940, 6, 28), 1, ro_src, [6650], 0.002, 10.0);
   await emitDefactoClippedSlice(
     out, excluded, proxy, meta, ro1_items, "MAG_RO_40_68",
     ts(1940, 6, 28), ts(1968, 1, 1), 1, ro_src, ro_sids, 0.002, 10.0, { 7150: ro50_mask }
@@ -808,10 +817,11 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
   let ndh_res = await dissolveYugGroups(yug_by_key, iw.ndh_velike_zupe || {});
   let ndh_items = [];
   for (let [nm, entry] of ndh_res.groups.entries()) ndh_items.push([entry.geom, nm, entry.endonym, false]);
+  let bia_u = await unionGeoms((await Promise.all(ohm_occ.filter((arg0_f) => cleanName((arg0_f.properties || {}).name || "") === "Bezirk Bialystok").map((arg0_f) => cleanSimpleGeom(arg0_f.geometry)))).filter(Boolean));
   await iwb.emitIwPartBBridges(out, excluded, proxy, meta, {
-    balt_all: balt_all, balt_src: balt_src, ee_items: ee_items, hrv_u: hrv_u, hu1_items: hu1_items, it36_u: it36_u,
+    balt_all: balt_all, balt_src: balt_src, bia_u: bia_u, ee_items: ee_items, hrv_u: hrv_u, hu1_items: hu1_items, it36_u: it36_u,
     ohm_occ: ohm_occ, ohm_src: ohm_src, ost_balt_u: ost_balt_u, rk_ukr_u: rk_ukr_u, rk_wr_u: rk_wr_u,
-    ro_30: ro_30, ro_src: ro_src, svn_u: svn_u, ukr_a2_u: ukr_a2_u, yu2_items: yu2_items, yu_src: yu_src
+    ro_30: ro_30, ro50_mask: ro50_mask, ro_src: ro_src, svn_u: svn_u, ukr_a2_u: ukr_a2_u, yu2_items: yu2_items, yu_src: yu_src
   });
 
   await emitDefactoClippedSlice(out, excluded, proxy, meta, ndh_items, "MAG_NDH_ZUPA", ts(1941, 4, 10), ts(1945, 5, 8), 1, yu_src, [7259, 7281, 7275], 0.002, 10.0);
@@ -887,10 +897,6 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
   };
   let bg_ok_19 = await buildBgGroups(iw.bg_okrazi_1919);
   let bg_ob_34 = await buildBgGroups(iw.bg_oblasti_1934);
-  await emitDefactoClippedSlice(out, excluded, proxy, meta, bg_ok_19, "MAG_BG_OKR19", ts(1913, 8, 10), ts(1934, 5, 19), 1, nuts_src, [6917, 6692], 0.002, 15.0);
-  await emitDefactoClippedSlice(out, excluded, proxy, meta, bg_ob_34, "MAG_BG_OBL34", ts(1934, 5, 19), ts(1949, 1, 1), 1, nuts_src, [6917, 6692, 7150, 7291, 7325], 0.002, 15.0, { 7150: bg50_mask });
-
-  //Bulgaria 1941-1944 Annexed Oblasti (Skopje, Bitola, Belomorie)
   let bg40_pol = await getBasePolityUnion(proxy, 6917, ts(1940, 10, 1));
   let mk_srb_annex = [];
   for (let [, rec] of yug_by_key.entries()) {
@@ -927,6 +933,10 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
   if (bel_u && (await approxKm2(bel_u)) >= 150.0) {
     bg_annex_items.push([bel_u, "Belomorie Oblast", "Беломорска област", false]);
   }
+  let bg_annex_u = await unionGeoms(bg_annex_items.map((arg0_x) => arg0_x[0]));
+  for (let x of bg_ob_34) if (bg_annex_u) x[0] = (await diffGeom(x[0], bg_annex_u)) || x[0];
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, bg_ok_19, "MAG_BG_OKR19", ts(1913, 8, 10), ts(1934, 5, 19), 1, nuts_src, [6917, 6692], 0.002, 15.0);
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, bg_ob_34, "MAG_BG_OBL34", ts(1934, 5, 19), ts(1949, 1, 1), 1, nuts_src, [6917, 6692, 7150, 7291, 7325], 0.002, 15.0, { 7150: bg50_mask });
   await emitDefactoClippedSlice(out, excluded, proxy, meta, bg_annex_items, "MAG_BG_ANNEX41", ts(1941, 4, 20), ts(1944, 9, 9), 1, nuts_src, [6917, 6692], 0.002, 25.0);
 
   //Greece Axis Occupation (1941-04-27..1944-10-18) & Dodecanese Islands (1919-1947)
@@ -942,7 +952,7 @@ async function extractInterwarWw2PartB (arg0_out, arg1_excluded, arg2_proxy, arg
     let g = await cleanSimpleGeom(n3_24[i].geometry);
     if (!g) continue;
     el_all_gs.push(g);
-    if (nid === "EL421") dodec_gs.push(g);
+    if (nid === "EL421") { dodec_gs.push(g); continue; }
     if (nid.startsWith("EL30")) { el_att_gs.push(g); continue; }
     let raw = cleanName(pr.NUTS_NAME || "");
     let en = el3_map[nid] ? el3_map[nid].name : raw;

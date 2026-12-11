@@ -65,6 +65,7 @@ Use for multi-unit, multi-round campaigns requiring OS/harness enforcement via `
 4. **Anti-Fabrication Over False Precision:** When primary evidence does not establish a quantitative field or date, record explicit `null` or `"unattested"` alongside a concrete `evidence_basis` (citation, primary archive, or explicit gap note). Never invent exact figures, extrapolate unverified series, or stamp uniform placeholder distributions (`PLACEHOLDER_OR_UNIFORM`).
 5. **Anti-Skimming Gate:** Blind auditors must transcribe/verify `>= 85%` of items against a hidden ground-truth sidecar manifest (when present) OR supply distinct item-specific justifications of `>= 45` characters (`SKIM_REJECTED`).
 6. **Anti-Oscillation & Round `>= 3` Escalation:** On rejection (`--reject-unit`), re-prompt workers ONLY on failing items (`PRIOR AUDIT DIRECTIVE` persisted in lock findings so subsequent auditors see what failed previously without reading worker excuses). If `round >= 3`, flag `escalate: true` for Coordinator intervention or in-place model upgrade.
+7. **No Regular Geometric Shapes or Synthetic Spatial Heuristics (`SC-31`):** Never use rectangular bounding boxes, circles, annuli, radial cutoffs, Voronoi/Thiessen polygons, regular lattices, or any shape unaligned with contemporaneous historical or biophysical reality for spatial selection, clipping, culling, filtering, or automated batching. Enforced by `.agents/hooks/no_geometric_clipping_guard.js` and `generic_perm_guard.js`.
 
 ---
 

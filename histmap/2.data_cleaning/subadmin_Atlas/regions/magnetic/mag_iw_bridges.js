@@ -287,6 +287,7 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
     if (nbuk_set.has(jnm)) nbuk_gs.push(g);
   }
   let nbuk_u = await unionGeoms(nbuk_gs);
+  if (nbuk_u && ctx.ro50_mask) nbuk_u = await strictDiffGeom(nbuk_u, ctx.ro50_mask);
   if (nbuk_u) {
     let ch_items = [
       { geom: nbuk_u, name: "Chernivtsi Oblast", endonym: "Чернівецька область", t_start: ts(1940, 6, 28), t_end: ts(1941, 7, 5), group_key: "NBUK_SSR" },
@@ -330,7 +331,7 @@ async function emitIwPartBBridges (arg0_out, arg1_excluded, arg2_proxy, arg3_met
       ts(1919, 1, 1), ts(1940, 8, 6), 2, ctx.balt_src, [7045, 7058, 7059, 7079, 7120, 7221, 7223], 0.002, 15.0
     );
   }
-  let rk_all_u = await unionGeoms([ctx.rk_wr_u, ctx.rk_ukr_u, ctx.ost_balt_u].filter(Boolean));
+  let rk_all_u = await unionGeoms([ctx.rk_wr_u, ctx.rk_ukr_u, ctx.ost_balt_u, ctx.bia_u].filter(Boolean));
   let balt_u_b = await unionGeoms((ctx.balt_all || []).map((arg0_x) => arg0_x[0]));
   let rk_ex_u = await unionGeoms([ctx.ukr_a2_u, balt_u_b].filter(Boolean));
   let rk_blr_mask = (rk_all_u && rk_ex_u) ? await strictDiffGeom(rk_all_u, rk_ex_u) : ctx.rk_wr_u;
@@ -383,39 +384,36 @@ async function emitAlbaniaWw2 (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, a
   let proxy = arg2_proxy;
 
   //Declare local instance variables.
-  let al_sids = await collectSidsAtPointsExact(proxy, [[19.82, 41.33], [19.49, 40.47], [20.78, 40.62], [20.14, 40.08]], ts(1912, 11, 28), ts(1946, 1, 11));
+  let al_sids = await collectSidsAtPointsExact(proxy, [[19.82, 41.33], [19.49, 40.47], [20.78, 40.62], [20.14, 40.08]], ts(1912, 11, 28), ts(1945, 1, 1));
   let al_map = ctx.al_map || {};
   let al_items = [];
-  let al_base_gs = [];
   for (let i = 0; i < (ctx.n3_24 || []).length; i++) {
     let pr = ctx.n3_24[i].properties || {};
     if (pr.CNTR_CODE !== "AL") continue;
     let raw = cleanName(pr.NUTS_NAME || "");
     let g = await cleanSimpleGeom(ctx.n3_24[i].geometry);
     if (!raw || !g) continue;
-    al_base_gs.push(g);
     let info = al_map[raw] || { name: `${raw} County`, endonym: `Qarku i ${raw}` };
     al_items.push([g, info.name, info.endonym, false]);
   }
   await snapPolygonListOutward(al_items, 0.08);
-  let al_base_u = await unionGeoms(al_base_gs);
-  let al_snap_u = al_base_u ? await GeosFramework.buffer(al_base_u, 0.08) : null;
-  let al_ex_sids = al_snap_u ? { 3709: al_snap_u, 6206: al_snap_u, 6990: al_snap_u } : {};
+  let al_snap_self = await unionGeoms(al_items.map((arg0_x) => arg0_x[0]));
+  let al_ex_sids = al_snap_self ? { 3709: al_snap_self, 6206: al_snap_self, 6990: al_snap_self } : {};
   if (ctx.kos_u) {
-    let k_al = al_base_u ? await strictDiffGeom(ctx.kos_u, al_base_u) : ctx.kos_u;
+    let k_al = al_snap_self ? await strictDiffGeom(ctx.kos_u, al_snap_self) : ctx.kos_u;
     if (k_al) al_items.push([k_al, "Kosovo Prefecture", "Prefektura e Kosovës", false]);
   }
   if (ctx.mkd_u) {
     let deb_al = await clipGeom(ctx.mkd_u, GeosFramework.makeBox(20.4, 40.8, 21.3, 42.3));
-    if (deb_al && al_base_u) deb_al = await strictDiffGeom(deb_al, al_base_u);
+    if (deb_al && al_snap_self) deb_al = await strictDiffGeom(deb_al, al_snap_self);
     if (deb_al && (await approxKm2(deb_al)) >= 100.0) al_items.push([deb_al, "Debar Prefecture", "Prefektura e Dibrës", false]);
   }
   if (ctx.mne_u) {
-    let al_ex_u = await unionGeoms([al_base_u, ctx.kos_u].filter(Boolean));
+    let al_ex_u = await unionGeoms([al_snap_self, ctx.kos_u].filter(Boolean));
     let mne_al = al_ex_u ? await strictDiffGeom(ctx.mne_u, al_ex_u) : ctx.mne_u;
     if (mne_al && (await approxKm2(mne_al)) >= 50.0) al_items.push([mne_al, "Ulcinj-Plav Prefecture", "Prefektura e Ulqinit dhe Plavës", false]);
   }
-  await emitDefactoClippedSlice(out, excluded, proxy, meta, al_items, "MAG_AL_WW2", ts(1912, 11, 28), ts(1946, 1, 11), 1, ctx.nuts_src, al_sids, 0.002, 10.0, al_ex_sids);
+  await emitDefactoClippedSlice(out, excluded, proxy, meta, al_items, "MAG_AL_WW2", ts(1912, 11, 28), ts(1945, 1, 1), 1, ctx.nuts_src, al_sids, 0.002, 10.0, al_ex_sids);
 }
 
 

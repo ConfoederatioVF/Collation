@@ -129,7 +129,8 @@ async function extractUkIrelandNordics (arg0_out, arg1_excluded, arg2_proxy, arg
   let ni_parts = [];
   for (let i = 0; i < ie_32.length; i++) {
     let ft = ie_32[i];
-    if (ni_set.has(cleanName((ft.properties || {}).NAME_EN || "")) && ft.geometry) {
+    let cnm_ni = cleanName((ft.properties || {}).NAME_EN || "").replace(/^County\s+/i, "");
+    if (ni_set.has(cnm_ni) && ft.geometry) {
       let gp = await cleanSimpleGeom(ft.geometry);
       if (gp) ni_parts.push(gp);
     }

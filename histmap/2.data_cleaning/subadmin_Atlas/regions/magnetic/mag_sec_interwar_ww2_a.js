@@ -855,27 +855,21 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     });
   }
   let gg_src = sc.cleanSourceString([meta.sources.ihpan_iirp, meta.sources.ohm_adm_boundaries]);
-  let stanislawow_gs = [];
-  for (let i = 0; i < ihpan_31.length; i++) {
-    let p = ihpan_31[i].properties || {};
-    let wk = cleanName(p.P2_stat_B || "").toLowerCase();
-    let pnm = cleanName(p.nazwa || p.powiat || "");
-    if (wk === "stanisławowskie" && ihpan_31[i].geometry) {
-      let gp = await cleanSimpleGeom(ihpan_31[i].geometry);
-      if (gp) stanislawow_gs.push([gp, pnm]);
-    }
-  }
+  let gg_pol = await getBasePolityUnion(proxy, 7224, ts(1942, 6, 1));
   let gg_all_u = await unionGeoms(Array.from(gg_dist_gs.values()).flat());
-  if (stanislawow_gs.length > 0 && gg_all_u) {
-    let rem_stan = [];
-    for (let [gp, pnm] of stanislawow_gs) {
-      let dg = await diffGeom(gp, gg_all_u);
-      if (dg && (await approxKm2(dg)) >= 15.0) {
-        rem_stan.push(dg);
-        gg2_items.push({ geom: dg, name: `${pnm || "Kolomea"} District`, endonym: `Kreishauptmannschaft ${pnm || "Kolomea"}`, t_start: ts(1941, 8, 1), t_end: ts(1945, 1, 20), group_key: `Galizien_REM_${pnm}` });
+  if (gg_pol && gg_all_u) {
+    let rem_gal = [];
+    for (let uft of loadGeojsonFeatures(findGeojson("geoboundaries_ukr_adm2.geojson"))) {
+      let unm = cleanName((uft.properties || {}).shapeName || "");
+      let ug = await cleanSimpleGeom(uft.geometry);
+      if (!unm || !ug || !(await GeosFramework.intersects(gg_pol, ug))) continue;
+      let cg = await diffGeom(await clipGeom(ug, gg_pol), gg_all_u);
+      if (cg && (await approxKm2(cg)) >= 15.0) {
+        rem_gal.push(cg);
+        gg2_items.push({ geom: cg, name: `${unm} District`, endonym: `Kreishauptmannschaft ${unm}`, t_start: ts(1941, 8, 1), t_end: ts(1945, 1, 20), group_key: `Galizien_REM_${unm}` });
       }
     }
-    let stan_u = await unionGeoms(rem_stan);
+    let stan_u = await unionGeoms(rem_gal);
     if (stan_u) {
       let gal_en = gg1_items.find((arg0_x) => arg0_x.group_key === "Galizien");
       if (gal_en) gal_en.geom = await unionGeoms([gal_en.geom, stan_u]) || gal_en.geom;

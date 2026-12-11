@@ -114,7 +114,10 @@ async function emitDeAdm2Fixes (arg0_ctx) {
  * Builds cleaned historical geometries shared across 1919-1946 ADM2/ADM3 fill layers.
  * @alias magnetic.mag_iw_adm23_fill.collectAdm23FillInputs
  */
-async function collectAdm23FillInputs () {
+async function collectAdm23FillInputs (arg0_proxy) {
+  //Convert from parameters
+  let proxy = arg0_proxy;
+
   //Declare local instance variables.
   let at_u_gs = [];
   for (let f of loadGeojsonFeatures(findGeojson("eurostat_nuts2_2021_10m.geojson"))) {
@@ -151,12 +154,13 @@ async function collectAdm23FillInputs () {
   let kg_u = await unionGeoms(kg_gs);
   let kg_g = (kg_u && pl_post45_u) ? await strictDiffGeom(kg_u, pl_post45_u) : kg_u;
 
+  let ep_clip = await unionGeoms([kg_g, pl_post45_u].filter(Boolean));
   let mpidr_ep = [];
   for (let f of loadGeojsonFeatures(findGeojson("mpidr_german_empire_1871_districts.geojson"))) {
     let p = f.properties || {};
-    if (String(p.PROV || "") === "OSTPREUSSEN" && f.geometry) {
-      let g = await cleanSimpleGeom(f.geometry);
-      if (g) mpidr_ep.push([g, cleanName(p.NAME || ""), cleanName(p.NAME || ""), false]);
+    let g = await cleanSimpleGeom(f.geometry);
+    if (g && ep_clip && (await GeosFramework.intersects(ep_clip, g))) {
+      mpidr_ep.push([g, cleanName(p.NAME || ""), cleanName(p.NAME || ""), false]);
     }
   }
   let pl50_items = [];
@@ -210,16 +214,15 @@ async function collectAdm23FillInputs () {
     gg_items.push({ geom: g, name: `${knm} District`, endonym: `Kreishauptmannschaft ${knm}`, t_start: sd_gg, t_end: ts(1945, 1, 20), group_key: `${dnm}_${knm}` });
   }
   let gg_all_u = await unionGeoms(gg_gs);
-  if (gg_all_u) {
-    for (let f of ih31) {
-      let p = f.properties || {};
-      let wk = cleanName(p.P2_stat_B || "").toLowerCase();
-      let pnm = cleanName(p.nazwa || p.powiat || "");
-      if (wk !== "stanisławowskie" || !f.geometry) continue;
-      let gp = await cleanSimpleGeom(f.geometry);
-      let dg = gp ? await strictDiffGeom(gp, gg_all_u) : null;
-      if (dg && (await approxKm2(dg)) >= 15.0) {
-        gg_items.push({ geom: dg, name: `${pnm || "Kolomea"} District`, endonym: `Kreishauptmannschaft ${pnm || "Kolomea"}`, t_start: ts(1941, 8, 1), t_end: ts(1945, 1, 20), group_key: `Galizien_REM_${pnm}` });
+  let gg_pol = proxy ? await getBasePolityUnion(proxy, 7224, ts(1942, 6, 1)) : null;
+  if (gg_all_u && gg_pol) {
+    for (let uft of loadGeojsonFeatures(findGeojson("geoboundaries_ukr_adm2.geojson"))) {
+      let unm = cleanName((uft.properties || {}).shapeName || "");
+      let ug = await cleanSimpleGeom(uft.geometry);
+      if (!unm || !ug || !(await GeosFramework.intersects(gg_pol, ug))) continue;
+      let cg = await strictDiffGeom(await clipGeom(ug, gg_pol), gg_all_u);
+      if (cg && (await approxKm2(cg)) >= 15.0) {
+        gg_items.push({ geom: cg, name: `${unm} District`, endonym: `Kreishauptmannschaft ${unm}`, t_start: ts(1941, 8, 1), t_end: ts(1945, 1, 20), group_key: `Galizien_REM_${unm}` });
       }
     }
   }
@@ -255,7 +258,7 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
   //Declare local instance variables.
   let balt_all = ctx.balt_all || [];
   let balt_u = await unionGeoms(balt_all.map((arg0_x) => arg0_x[0]));
-  let inp = await collectAdm23FillInputs();
+  let inp = await collectAdm23FillInputs(proxy);
   let t_iw0 = ts(1919, 1, 1);
   let t_end_all = ts(1950, 1, 1);
   let t_ussr_end = ts(1947, 1, 1);
@@ -304,13 +307,28 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
   }
   let ukr2_u = await unionGeoms(ukr2_gs);
   let ukr_7150_mask = (ukr2_u && central_non_ussr_ex) ? await strictDiffGeom(ukr2_u, central_non_ussr_ex) : ukr2_u;
+  let non_ussr_39_ex = await unionGeoms([inp.at_union, ctx.sk_full_u, ctx.hu46_mask, ctx.ro50_mask, ctx.yug_all_u, ctx.bg50_mask, ctx.dk_mask_u, de_7150_only].filter(Boolean));
+  let ukr_39_mask = (ukr2_u && non_ussr_39_ex) ? await strictDiffGeom(ukr2_u, non_ussr_39_ex) : ukr2_u;
+  let t_s39 = ts(1939, 9, 17);
+  let t_barb = ts(1941, 6, 22);
+  let t_lib44 = ts(1944, 7, 1);
+  let ukr_src = sc.cleanSourceString(meta.sources.gb_ukr_adm2);
   if (ukr2_items.length > 0 && ukr_7150_mask) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR_A2", t_iw0, t_ussr_end, 2, sc.cleanSourceString(meta.sources.gb_ukr_adm2), [7150], 0.004, 5.0, { 7150: ukr_7150_mask });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR_A2", t_iw0, t_s39, 2, ukr_src, [7150], 0.004, 5.0, { 7150: ukr_7150_mask });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR44_A2", t_lib44, t_ussr_end, 2, ukr_src, [7150], 0.004, 5.0, { 7150: ukr_7150_mask });
+  }
+  if (ukr2_items.length > 0 && ukr_39_mask) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR39_A2", t_s39, t_barb, 2, ukr_src, [7150], 0.004, 5.0, { 7150: ukr_39_mask });
   }
   let wblr_ex = await unionGeoms([ukr2_u, balt_u, central_non_ussr_ex].filter(Boolean));
   let wblr_mask = inp.pl31_u ? (wblr_ex ? await strictDiffGeom(inp.pl31_u, wblr_ex) : inp.pl31_u) : null;
+  let wblr_39_ex = await unionGeoms([ukr2_u, balt_u, non_ussr_39_ex].filter(Boolean));
+  let wblr_39_mask = inp.pl31_u ? (wblr_39_ex ? await strictDiffGeom(inp.pl31_u, wblr_39_ex) : inp.pl31_u) : null;
+  if (wblr_39_mask && (await approxKm2(wblr_39_mask)) >= 50.0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR39_A2", t_s39, t_barb, 2, pl_src, [7150], 0.003, 5.0, { 7150: wblr_39_mask });
+  }
   if (wblr_mask && (await approxKm2(wblr_mask)) >= 50.0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR_A2", ts(1939, 9, 17), t_ussr_end, 2, pl_src, [7150], 0.003, 5.0, { 7150: wblr_mask });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR_A2", t_lib44, t_ussr_end, 2, pl_src, [7150], 0.003, 5.0, { 7150: wblr_mask });
   }
   if (balt_all.length > 0 && balt_u) {
     await emitDefactoClippedSlice(out, excluded, proxy, meta, balt_all, "MAG_USSR_BALT_A2", ts(1940, 8, 6), t_ussr_end, 2, ctx.balt_src, [7150], 0.003, 5.0, { 7150: balt_u });
@@ -432,13 +450,21 @@ async function emitIwAdm23Fill (arg0_out, arg1_excluded, arg2_proxy, arg3_meta, 
     await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl50_items, "MAG_PL_45_L3", ts(1945, 1, 12), t_end_all, 3, prl_src, [7051, 7150], 0.003, 2.0, { 7150: inp.pl_post45_u, 7051: inp.pl_post45_u });
   }
   let ussr_a3_box = GeosFramework.makeBox(19.0, 47.0, 23.2, 56.0);
+  let wblr_39_l3_m = wblr_39_mask ? await clipGeom(wblr_39_mask, ussr_a3_box) : null;
   let wblr_l3_m = wblr_mask ? await clipGeom(wblr_mask, ussr_a3_box) : null;
+  let ukr_39_l3_m = ukr_39_mask ? await clipGeom(ukr_39_mask, ussr_a3_box) : null;
   let ukr_l3_m = ukr_7150_mask ? await clipGeom(ukr_7150_mask, ussr_a3_box) : null;
+  if (wblr_39_l3_m && (await approxKm2(wblr_39_l3_m)) >= 30.0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR39_L3", t_s39, t_barb, 3, pl_src, [7150], 0.003, 2.0, { 7150: wblr_39_l3_m });
+  }
   if (wblr_l3_m && (await approxKm2(wblr_l3_m)) >= 30.0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR_L3", ts(1939, 9, 17), t_ussr_end, 3, pl_src, [7150], 0.003, 2.0, { 7150: wblr_l3_m });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, inp.pl31_items, "MAG_USSR_WBLR_L3", t_lib44, t_ussr_end, 3, pl_src, [7150], 0.003, 2.0, { 7150: wblr_l3_m });
+  }
+  if (ukr_39_l3_m && (await approxKm2(ukr_39_l3_m)) >= 30.0) {
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR39_L3", t_s39, t_barb, 3, ukr_src, [7150], 0.004, 2.0, { 7150: ukr_39_l3_m });
   }
   if (ukr_l3_m && (await approxKm2(ukr_l3_m)) >= 30.0) {
-    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR_L3", ts(1939, 9, 17), t_ussr_end, 3, sc.cleanSourceString(meta.sources.gb_ukr_adm2), [7150], 0.004, 2.0, { 7150: ukr_l3_m });
+    await emitDefactoClippedSlice(out, excluded, proxy, meta, ukr2_items, "MAG_USSR_UKR_L3", t_lib44, t_ussr_end, 3, ukr_src, [7150], 0.004, 2.0, { 7150: ukr_l3_m });
   }
 
   if (ctx.yu2_items && ctx.yu2_items.length > 0) {

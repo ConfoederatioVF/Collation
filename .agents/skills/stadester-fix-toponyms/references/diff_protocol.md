@@ -25,8 +25,11 @@ This specification defines the local IPC API exposed by `StadesterReconciler` (`
 | `POST` | `/lease/heartbeat` | Extends an active lease TTL. | `200`, `400`, `401`, `404` |
 | `POST` | `/lease/release` | Immediately frees leased cells so future swarms may revisit them. | `200`, `400`, `401` |
 | `POST` | `/queue/diff` | Assigns monotonic `seq`, persists WAL `<state_dir>/queue/<seq>_<job_id>.diff.json`, triggers async FIFO drain. | `202`, `400`, `401` |
-| `GET` | `/queue/job/:id` | Polls execution state (`queued` \| `processing` \| `committed` \| `rejected_stale` \| `failed`) and conflict receipt. | `200`, `401`, `404` |
+| `GET` | `/queue/job/:id` | Polls execution state (`queued` \| `processing` \| `committed` \| `rejected_stale` \| `rejected_geometric_clipping` \| `failed`) and conflict receipt. | `200`, `401`, `404` |
 | `POST` | `/shutdown` | Gracefully finishes in-flight drain, clears timers, removes `daemon.json`, and exits `0`. | `200`, `401` |
+
+### Geometric Clipping Gate (`SC-31`)
+`POST /queue/diff` rejects payloads carrying prohibited geometric-clipping properties (`bbox_clip`, `circle_clip`, `voronoi_clip`, `radius_clip`, `radial_clip`, `rect_clip`) with HTTP `400`, and `reconciler_diff_engine.applyBatch` rejects any job deleting or wiping a synthetic geometric cluster (`circle_or_annulus`, `rectangular_bbox`, `regular_grid_lattice`) with status `rejected_geometric_clipping`.
 
 ---
 

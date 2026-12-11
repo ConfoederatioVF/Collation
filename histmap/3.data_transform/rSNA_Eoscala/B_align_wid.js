@@ -109,6 +109,7 @@ async function runStageB () {
   let us_cpi_2000 = us_cpi_by_year.get(2000) || 0.5637990236282349
 
   let data_by_iso2 = {}
+  let fx_cpi_by_iso2 = {}
   let total_points = 0
 
   for (let f_idx = 0; f_idx < wid_files.length; f_idx++) {
@@ -249,9 +250,23 @@ async function runStageB () {
       total_points++
     })
 
+    if (fx_by_year.size > 0 || cpi_by_year.size > 0) {
+      fx_cpi_by_iso2[iso2] = {
+        cpi: Object.fromEntries(cpi_by_year),
+        fx: Object.fromEntries(fx_by_year),
+      }
+    }
+
     if (Object.keys(country_obj).length > 0)
       data_by_iso2[iso2] = country_obj
   }
+
+  let fx_cpi_path = path.join(cfg.staging_dir, 'wid_fx_cpi.json')
+  fs.writeFileSync(fx_cpi_path, JSON.stringify({
+    countries: fx_cpi_by_iso2,
+    us_cpi: Object.fromEntries(us_cpi_by_year),
+    us_cpi_2000: us_cpi_2000,
+  }))
 
   let out_path = path.join(cfg.staging_dir, 'wid_aligned.json')
   fs.writeFileSync(out_path, JSON.stringify({

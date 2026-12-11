@@ -1,6 +1,7 @@
 //Import modules
 let fs = require("node:fs");
 let path = require("node:path");
+let no_geometric_clipping_guard = require(path.resolve(__dirname, "../../../hooks/no_geometric_clipping_guard.js"));
 
 //Initialise functions
 {
@@ -120,6 +121,10 @@ let path = require("node:path");
 
       //Function body
       if (tool_name === "write_file" || tool_name === "edit_file") {
+        let geo_verdict = no_geometric_clipping_guard.evaluatePayload(payload);
+        if (geo_verdict && geo_verdict.decision === "deny") {
+          return geo_verdict;
+        }
         raw_path = String(tool_args.Path || tool_args.path || tool_args.TargetFile || "");
         if (raw_path) {
           let norm_path = path.resolve(raw_path).replace(/\\/g, "/").toLowerCase();

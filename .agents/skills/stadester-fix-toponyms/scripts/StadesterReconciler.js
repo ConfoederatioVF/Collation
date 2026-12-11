@@ -332,7 +332,7 @@ class StadesterReconciler {
           recpt.binary_rev = this.engine_state.binary_rev;
           recpt.compile_pending = Boolean(res.needs_compile && this.config.paths.compile_enabled);
           this.jobs.set(job.job_id, recpt);
-          if (recpt.status === "rejected_stale") this.jobs_rejected_stale++;
+          if (recpt.status === "rejected_stale" || recpt.status === "rejected_geometric_clipping") this.jobs_rejected_stale++;
           else this.jobs_committed++;
         }
         if (job.wal_path && fs.existsSync(job.wal_path)) {
@@ -633,6 +633,14 @@ class StadesterReconciler {
         let history_ops = Array.isArray(body.history_ops) ? body.history_ops : [];
         if (shard_ops.length === 0 && meta_ops.length === 0 && history_ops.length === 0) {
           this.sendJson(arg1_res, 400, { error: "Diff must contain shard_ops, meta_ops, or history_ops", ok: false });
+          return;
+        }
+
+        if (body.bbox_clip !== undefined || body.circle_clip !== undefined || body.voronoi_clip !== undefined || body.radius_clip !== undefined || body.radial_clip !== undefined || body.rect_clip !== undefined) {
+          this.sendJson(arg1_res, 400, {
+            error: "SC-31 / NO-GEOMETRIC-CLIPPING violation: prohibited geometric clipping parameters rejected.",
+            ok: false
+          });
           return;
         }
 

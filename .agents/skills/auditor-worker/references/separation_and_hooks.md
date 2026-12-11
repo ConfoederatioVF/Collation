@@ -22,6 +22,7 @@
 2. **Shell Write-Bypass Blocking:** Read-only auditors invoking `run_command` are blocked from shell redirection (`>`), `Set-Content`, `Out-File`, `Add-Content`, `Remove-Item`, `Move-Item`, `Copy-Item`, `rm`, `mv`, `cp`, `tee`, `sed -i`, `python -c`, and `node -e`.
 3. **Single-Use Auditor Retirement:** Both `steering_controller.js` (`--approve-unit`, `--reject-unit`) and `validate_signoff_gate.js` append consumed `conversationId` values to `auditor_history.jsonl` and reject any attempt to reuse them.
 4. **Cryptographic Sign-Off Protection:** No agent (not even the Coordinator) can directly `write_file` or `edit_file` `<state_dir>/auditor_signoff.json`; only `validate_signoff_gate.js` may write it once `validateAndSign()` verifies zero defects, recall `>= 85%`, and fresh auditor IDs.
+5. **No Geometric Clipping Enforcement:** Both `.agents/hooks/no_geometric_clipping_guard.js` and `generic_perm_guard.js` deny `write_file`/`edit_file` scripts performing spatial clipping, culling, or filtering with bboxes, rectangles, circles, radial cutoffs, Voronoi/Thiessen polygons, or regular grids (`SC-31`).
 
 ---
 

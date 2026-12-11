@@ -35,11 +35,20 @@ let EXTENSIVE_HARMONISABLE_INDICATORS = new Set([
   'population_total',
 ])
 
+let MONETARY_FY2000_TABLES = new Set([
+  'E_TRADE_TOTALS',
+  'G_GOV_EXPENDITURE',
+  'G_GOV_REVENUE',
+  'J_BALANCE_OF_PAYMENTS',
+  'J_NATIONAL_ACCOUNTS',
+])
+
 let HARMONISABLE_TABLES = new Set([
   'A_CENSUS_POP',
   'A_MIDYEAR_POP',
   'B_ACTIVE_POP',
   'B_UNEMPLOYMENT',
+  'E_TRADE_PARTNERS',
   'E_TRADE_TOTALS',
   'G_GOV_EXPENDITURE',
   'G_GOV_REVENUE',
@@ -250,7 +259,8 @@ function resolveHumanIndicatorName (arg0_bucket, arg1_ind_id, arg2_cfg, arg3_wid
 
   let m_partner = ik.match(/^partner_(.+)_(exports|imports)$/)
   if (m_partner) {
-    let p_name = m_partner[1].replace(/_/g, ' ').replace(/\b\w/g, (arg0_c) => arg0_c.toUpperCase()).replace(/\bUssr\b/g, 'USSR')
+    let custom_partner = arg2_cfg.trade_partner_norm?.partner_display_names?.[m_partner[1]]
+    let p_name = custom_partner || m_partner[1].replace(/_/g, ' ').replace(/\b\w/g, (arg0_c) => arg0_c.toUpperCase()).replace(/\bUssr\b/g, 'USSR')
     return `${m_partner[2] === 'exports' ? 'Exports to' : 'Imports from'} ${p_name}`
   }
 
@@ -264,15 +274,605 @@ function resolveHumanIndicatorName (arg0_bucket, arg1_ind_id, arg2_cfg, arg3_wid
 
 
 /**
- * Computes ratio-spliced harmonised composite series linking WID, BR Mitchell, and GC across spatial equivalents
- * and composite historical constituent masks, emitting harmonised series directly onto every eligible BRM mask.
+ * Loads shared WID FX/CPI conversion tables, Euro legacy currency factors, and WID GDP sanity lookup helpers.
+ *
+ * @param {object} arg0_cfg
+ * @param {object} arg1_store
+ * @param {Map<string, any>} arg2_reg_by_id
+ *
+ * @returns {object}
+ */
+function loadWidFxCpiContext (arg0_cfg, arg1_store, arg2_reg_by_id) {
+  let fx_path = path.join(arg0_cfg.staging_dir, 'wid_fx_cpi.json')
+  let wid_fx_cpi = fs.existsSync(fx_path)
+    ? JSON.parse(fs.readFileSync(fx_path, 'utf8'))
+    : { countries: {}, us_cpi: {}, us_cpi_2000: 0.5637990236282349 }
+  let us_cpi_entries = Object.entries(wid_fx_cpi.us_cpi || {})
+    .map(([arg0_y, arg1_v]) => [Number(arg0_y), Number(arg1_v)])
+    .filter((arg0_p) => Number.isFinite(arg0_p[0]) && arg0_p[1] > 0)
+    .sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+  let us_cpi_2000 = Number(wid_fx_cpi.us_cpi_2000) || 0.5637990236282349
+
+  let getUsCpiRatioTo2000 = function (arg0_year) {
+    if (us_cpi_entries.length === 0)
+      return 1
+    let exact = wid_fx_cpi.us_cpi?.[String(arg0_year)]
+    if (exact > 0)
+      return us_cpi_2000 / Number(exact)
+    if (arg0_year <= us_cpi_entries[0][0])
+      return us_cpi_2000 / us_cpi_entries[0][1]
+    if (arg0_year >= us_cpi_entries[us_cpi_entries.length - 1][0])
+      return us_cpi_2000 / us_cpi_entries[us_cpi_entries.length - 1][1]
+    for (let i = 1; i < us_cpi_entries.length; i++) {
+      let [y0, c0] = us_cpi_entries[i - 1]
+      let [y1, c1] = us_cpi_entries[i]
+      if (arg0_year >= y0 && arg0_year <= y1) {
+        let cpi_interp = c0 + (c1 - c0) * ((arg0_year - y0) / (y1 - y0))
+        return us_cpi_2000 / cpi_interp
+      }
+    }
+    return 1
+  }
+
+  let trade_norm = arg0_cfg.trade_partner_norm || {}
+  let iso_overrides = trade_norm.territory_iso_overrides || {}
+  let euro_legacy = trade_norm.euro_legacy_factors || {}
+  let wid_fx_min_year = trade_norm.wid_fx_min_year || {}
+
+  let fx_sorted_by_iso = new Map()
+  for (let [iso, rec] of Object.entries(wid_fx_cpi.countries || {})) {
+    let pairs = Object.entries(rec.fx || {})
+      .map(([arg0_y, arg1_v]) => [Number(arg0_y), Number(arg1_v)])
+      .filter((arg0_p) => Number.isFinite(arg0_p[0]) && arg0_p[1] > 0)
+      .sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+    if (pairs.length > 0)
+      fx_sorted_by_iso.set(iso, pairs)
+  }
+
+  let getWidFx = function (arg0_iso, arg1_year) {
+    let min_yr = wid_fx_min_year[arg0_iso]
+    if (min_yr && arg1_year < min_yr)
+      return null
+    let pairs = fx_sorted_by_iso.get(arg0_iso)
+    if (!pairs || pairs.length === 0)
+      return null
+    let y_min = pairs[0][0]
+    let y_max = pairs[pairs.length - 1][0]
+    if (arg1_year < y_min || arg1_year > y_max)
+      return null
+    let raw_fx = null
+    for (let i = 0; i < pairs.length; i++) {
+      if (pairs[i][0] === arg1_year) {
+        raw_fx = pairs[i][1]
+        break
+      }
+      if (i > 0 && arg1_year < pairs[i][0]) {
+        let [y0, f0] = pairs[i - 1]
+        let [y1, f1] = pairs[i]
+        raw_fx = f0 + (f1 - f0) * ((arg1_year - y0) / (y1 - y0))
+        break
+      }
+    }
+    if (!raw_fx || raw_fx <= 0)
+      return null
+
+    let anchor_fx = wid_fx_cpi.countries?.[arg0_iso]?.fx?.['2000'] || pairs[pairs.length - 1][1]
+    if (arg1_year <= 1995 && anchor_fx > 0 && raw_fx < anchor_fx * 1e-3 && !(arg0_iso === 'GR' && arg1_year >= 1948))
+      return null
+
+    let leg_rules = euro_legacy[arg0_iso] || []
+    for (let i = 0; i < leg_rules.length; i++) {
+      let r = leg_rules[i]
+      let ok_start = r.start === undefined || arg1_year >= r.start
+      let ok_end = r.end === undefined || arg1_year <= r.end
+      if (ok_start && ok_end) {
+        raw_fx *= Number(r.factor)
+        break
+      }
+    }
+    return raw_fx
+  }
+
+  let resolveTerritoryIso = function (arg0_tid) {
+    if (iso_overrides[arg0_tid])
+      return iso_overrides[arg0_tid]
+    let reg = arg2_reg_by_id.get(arg0_tid)
+    if (reg?.iso2)
+      return String(reg.iso2).toUpperCase()
+    let eqs = reg?.spatial_equivalents || []
+    for (let i = 0; i < eqs.length; i++) {
+      if (String(eqs[i].id || '').startsWith('wid_'))
+        return String(eqs[i].id).slice(4).toUpperCase()
+    }
+    let constits = reg?.constituent_wid_ids || []
+    if (constits.length > 0 && String(constits[0]).startsWith('wid_'))
+      return String(constits[0]).slice(4).toUpperCase()
+    return null
+  }
+
+  let gdp_store = arg1_store.J_NATIONAL_ACCOUNTS?.gdp_fy2000 || {}
+  let gdp_cache = new Map()
+  let getWidGdpSorted = function (arg0_tid, arg1_iso) {
+    let key = `${arg0_tid}|${arg1_iso || ''}`
+    if (gdp_cache.has(key))
+      return gdp_cache.get(key)
+    let pts = gdp_store[arg0_tid]?.wid || (arg1_iso ? gdp_store[`wid_${arg1_iso.toLowerCase()}`]?.wid : null) || null
+    let sorted = []
+    if (Array.isArray(pts)) {
+      for (let i = 0; i < pts.length; i++) {
+        if (Number.isFinite(pts[i][0]) && Number.isFinite(pts[i][1]) && pts[i][1] > 0)
+          sorted.push([Number(pts[i][0]), Number(pts[i][1])])
+      }
+      sorted.sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+    }
+    gdp_cache.set(key, sorted)
+    return sorted
+  }
+  let getWidGdpAtYear = function (arg0_tid, arg1_iso, arg2_year) {
+    let sorted = getWidGdpSorted(arg0_tid, arg1_iso)
+    if (sorted.length === 0)
+      return null
+    if (arg2_year < sorted[0][0])
+      return (sorted[0][0] - arg2_year) <= 15 ? sorted[0][1] : null
+    if (arg2_year > sorted[sorted.length - 1][0])
+      return (arg2_year - sorted[sorted.length - 1][0]) <= 15 ? sorted[sorted.length - 1][1] : null
+    for (let i = 0; i < sorted.length; i++) {
+      if (sorted[i][0] === arg2_year)
+        return sorted[i][1]
+      if (i > 0 && arg2_year < sorted[i][0]) {
+        let [y0, g0] = sorted[i - 1]
+        let [y1, g1] = sorted[i]
+        if ((y1 - y0) <= 20)
+          return g0 + (g1 - g0) * ((arg2_year - y0) / (y1 - y0))
+        return (arg2_year - y0) <= (y1 - arg2_year)
+          ? ((arg2_year - y0) <= 15 ? g0 : null)
+          : ((y1 - arg2_year) <= 15 ? g1 : null)
+      }
+    }
+    return null
+  }
+
+  let isMacroSane = function (arg0_bk, arg1_ik, arg2_val, arg3_gdp_yr, arg4_is_entrepot) {
+    let val = arg2_val
+    let g = arg3_gdp_yr
+    if (!Number.isFinite(val))
+      return false
+    if (arg0_bk === 'J_NATIONAL_ACCOUNTS') {
+      if (arg1_ik === 'gdp_fy2000' || arg1_ik === 'nni_fy2000')
+        return val >= 0 && val <= 3e13 && (!g || (val <= g * 5.0 && val >= g * 0.05))
+      if (arg1_ik === 'stocks_raw')
+        return Math.abs(val) <= 5e12 && (!g || Math.abs(val) <= g * 0.8)
+      if (arg1_ik === 'gfcf_raw')
+        return val >= 0 && val <= 1.5e13 && (!g || (val <= g * 1.5 && val >= g * 0.005))
+      return val >= 0 && val <= 1.5e13 && (!g || val <= g * 1.5)
+    }
+    if (arg0_bk === 'G_GOV_REVENUE')
+      return val >= 0 && val <= 1e13 && (!g || val <= g * 2.5)
+    if (arg0_bk === 'G_GOV_EXPENDITURE')
+      return val >= 0 && val <= 1.2e13 && (!g || val <= g * 3.5)
+    if (arg0_bk === 'E_TRADE_TOTALS') {
+      let mult = arg4_is_entrepot ? 5.0 : 3.5
+      return val >= 0 && val <= 5e12 && (!g || val <= g * mult)
+    }
+    if (arg0_bk === 'J_BALANCE_OF_PAYMENTS')
+      return Math.abs(val) <= 5e12 && (!g || Math.abs(val) <= g * 3.0)
+    return true
+  }
+
+  //Return statement
+  return {
+    getUsCpiRatioTo2000: getUsCpiRatioTo2000,
+    getWidFx: getWidFx,
+    getWidGdpAtYear: getWidGdpAtYear,
+    isMacroSane: isMacroSane,
+    resolveTerritoryIso: resolveTerritoryIso,
+  }
+}
+
+
+/**
+ * Converts monetary BR Mitchell series in National Accounts, Fiscal, Trade Totals, and Balance of Payments
+ * into genuine FY$2000 USD using shared WID FX + CPI context, tagging non-FX historical LCU points cleanly.
  *
  * @param {object} arg0_store
- * @param {Map<string, any>} arg1_reg_by_id
+ * @param {object} arg1_fx_ctx
  *
  * @returns {void}
  */
-function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
+function normaliseMonetaryBrmTablesToFy2000Usd (arg0_store, arg1_fx_ctx) {
+  let converted_count = 0
+  let dropped_macro = 0
+  let tagged_unconverted = 0
+
+  MONETARY_FY2000_TABLES.forEach((arg0_bk) => {
+    let tbl_slot = arg0_store[arg0_bk]
+    if (!tbl_slot)
+      return
+    let ind_keys = Object.keys(tbl_slot)
+    for (let i_idx = 0; i_idx < ind_keys.length; i_idx++) {
+      let ik = ind_keys[i_idx]
+      let tid_map = tbl_slot[ik]
+      for (let tid of Object.keys(tid_map)) {
+        let arr = tid_map[tid]?.br_mitchell
+        if (!Array.isArray(arr) || arr.length === 0)
+          continue
+        let iso = arg1_fx_ctx.resolveTerritoryIso(tid)
+        let is_ent = ['SG', 'HK', 'NL', 'BE'].includes(String(iso || ''))
+        let next_arr = []
+        let tryCalibrateJ1Scale = function (arg0_cand, arg1_gdp_yr) {
+          if (arg1_fx_ctx.isMacroSane(arg0_bk, ik, arg0_cand, arg1_gdp_yr, is_ent))
+            return arg0_cand
+          if (arg0_bk === 'J_NATIONAL_ACCOUNTS' && arg1_gdp_yr > 0 && (ik === 'gdp_fy2000' || ik === 'nni_fy2000' || ik === 'gfcf_raw')) {
+            let mult_factors = [1e3, 1e6, 1e9, 1e-3]
+            let min_m = ik === 'gfcf_raw' ? 0.02 : 0.2
+            let max_m = ik === 'gfcf_raw' ? 0.8 : 3.0
+            for (let mf = 0; mf < mult_factors.length; mf++) {
+              let scaled_c = arg0_cand * mult_factors[mf]
+              if (scaled_c >= arg1_gdp_yr * min_m && scaled_c <= arg1_gdp_yr * max_m && arg1_fx_ctx.isMacroSane(arg0_bk, ik, scaled_c, arg1_gdp_yr, is_ent))
+                return scaled_c
+            }
+          }
+          return null
+        }
+
+        for (let k = 0; k < arr.length; k++) {
+          let pt = arr[k]
+          let yr = Number(pt[0])
+          let val = Number(pt[1])
+          let raw_tag = String(pt[3] || 'lcu_nominal')
+          if (!Number.isFinite(yr) || !Number.isFinite(val))
+            continue
+          if (raw_tag === 'lcu_constant') {
+            pt[3] = 'lcu_unconverted'
+            tagged_unconverted++
+            next_arr.push(pt)
+            continue
+          }
+          let cpi_u = arg1_fx_ctx.getUsCpiRatioTo2000(yr)
+          let gdp_yr = arg1_fx_ctx.getWidGdpAtYear(tid, iso, yr)
+
+          if (raw_tag === 'usd_nominal') {
+            let cand = tryCalibrateJ1Scale(val * cpi_u, gdp_yr)
+            if (cand !== null) {
+              pt[1] = cand
+              pt[3] = 'fy2000_usd'
+              converted_count++
+              next_arr.push(pt)
+            } else {
+              dropped_macro++
+            }
+          } else if (raw_tag === 'fy2000_usd') {
+            if (arg1_fx_ctx.isMacroSane(arg0_bk, ik, val, gdp_yr, is_ent))
+              next_arr.push(pt)
+            else
+              dropped_macro++
+          } else {
+            let fx = iso ? arg1_fx_ctx.getWidFx(iso, yr) : null
+            if (fx && fx > 0) {
+              let raw_cand = (val / fx) * cpi_u
+              let cand = tryCalibrateJ1Scale(raw_cand, gdp_yr)
+              if (cand !== null && !(Math.abs(val) >= 1e5 && Math.abs(cand) < 1000)) {
+                pt[1] = cand
+                pt[3] = 'fy2000_usd'
+                converted_count++
+                next_arr.push(pt)
+              } else {
+                dropped_macro++
+              }
+            } else {
+              pt[3] = 'lcu_unconverted'
+              tagged_unconverted++
+              next_arr.push(pt)
+            }
+          }
+        }
+        if (arg0_bk === 'J_NATIONAL_ACCOUNTS' && next_arr.length >= 3) {
+          next_arr.sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+          let usd_indices = []
+          for (let k = 0; k < next_arr.length; k++) {
+            if (next_arr[k][3] === 'fy2000_usd')
+              usd_indices.push(k)
+          }
+          let drop_idx_set = new Set()
+          for (let u = 1; u < usd_indices.length - 1; u++) {
+            let p_pt = next_arr[usd_indices[u - 1]]
+            let c_pt = next_arr[usd_indices[u]]
+            let n_pt = next_arr[usd_indices[u + 1]]
+            if ((n_pt[0] - p_pt[0]) > 10 || p_pt[1] <= 0 || c_pt[1] <= 0 || n_pt[1] <= 0)
+              continue
+            let adj_min = Math.min(p_pt[1], n_pt[1])
+            let adj_max = Math.max(p_pt[1], n_pt[1])
+            let adj_ratio = adj_max / adj_min
+            if (adj_ratio <= 2.5 && (c_pt[1] / adj_max >= 10 || c_pt[1] / adj_min <= 0.1)) {
+              drop_idx_set.add(usd_indices[u])
+              dropped_macro++
+            }
+          }
+          if (drop_idx_set.size > 0)
+            next_arr = next_arr.filter((arg0_p, arg1_idx) => !drop_idx_set.has(arg1_idx))
+        }
+        tid_map[tid].br_mitchell = next_arr
+      }
+    }
+  })
+
+  console.log(`[Stage E] Normalised monetary BRM tables to FY$2000 USD (${converted_count} converted, ${tagged_unconverted} tagged historical LCU for splice, ${dropped_macro} macro-outliers pruned).`)
+}
+
+
+/**
+ * Converts BR Mitchell E_TRADE_PARTNERS series from scaled LCU / nominal USD into genuine FY$2000 USD
+ * using verified WID market FX + Euro legacy factors (guarded against hyperinflation) and bilateral mirror-trade calibration.
+ *
+ * @param {object} arg0_store
+ * @param {Map<string, any>} arg1_reg_by_id
+ * @param {object} arg2_cfg
+ * @param {object} [arg3_fx_ctx]
+ *
+ * @returns {void}
+ */
+function normaliseTradePartnersToFy2000Usd (arg0_store, arg1_reg_by_id, arg2_cfg, arg3_fx_ctx) {
+  let e2 = arg0_store.E_TRADE_PARTNERS
+  if (!e2)
+    return
+
+  let fx_ctx = arg3_fx_ctx || loadWidFxCpiContext(arg2_cfg, arg0_store, arg1_reg_by_id)
+  let getUsCpiRatioTo2000 = fx_ctx.getUsCpiRatioTo2000
+  let getWidFx = fx_ctx.getWidFx
+  let getWidGdpAtYear = fx_ctx.getWidGdpAtYear
+  let resolveTerritoryIso = fx_ctx.resolveTerritoryIso
+
+  let trade_norm = arg2_cfg.trade_partner_norm || {}
+  let partner_to_tids = trade_norm.partner_to_territory_ids || {}
+  let tid_to_slugs = new Map()
+  for (let [slug, tid_list] of Object.entries(partner_to_tids)) {
+    for (let i = 0; i < tid_list.length; i++) {
+      let t = tid_list[i]
+      if (!tid_to_slugs.has(t))
+        tid_to_slugs.set(t, [])
+      tid_to_slugs.get(t).push(slug)
+    }
+  }
+
+  //Pass 1: Direct USD + verified WID FX (weighted median verified factor per territory-year stored in mirror index)
+  let verified_factors = new Map() // tid -> array of { yr, factor, cpi_u, unit }
+  let mirror_obs = new Map() // `${tid}|${partner_slug}|${dir}` -> Map<year, fy2000>
+  let pending_records = []
+
+  let ind_keys = Object.keys(e2)
+  for (let i_idx = 0; i_idx < ind_keys.length; i_idx++) {
+    let ik = ind_keys[i_idx]
+    let m_ik = ik.match(/^partner_(.+)_(exports|imports)$/)
+    if (!m_ik)
+      continue
+    let partner_slug = m_ik[1]
+    let dir = m_ik[2]
+    let tid_map = e2[ik]
+    let tids = Object.keys(tid_map)
+
+    for (let t_idx = 0; t_idx < tids.length; t_idx++) {
+      let tid = tids[t_idx]
+      let arr = tid_map[tid]?.br_mitchell
+      if (!Array.isArray(arr) || arr.length === 0)
+        continue
+      let iso = resolveTerritoryIso(tid)
+      let is_entrepot = ['SG', 'HK', 'NL', 'BE'].includes(String(iso || ''))
+      let gdp_mult = is_entrepot ? 2.5 : 1.5
+
+      for (let p_idx = 0; p_idx < arr.length; p_idx++) {
+        let pt = arr[p_idx]
+        let yr = Number(pt[0])
+        let val = Number(pt[1])
+        let raw_val = Number(pt[2] ?? val)
+        let raw_tag = String(pt[3] || 'lcu_nominal')
+        if (!Number.isFinite(yr) || !Number.isFinite(val) || val < 0)
+          continue
+
+        let cpi_u = getUsCpiRatioTo2000(yr)
+        let fy2000 = null
+        let gdp_yr = getWidGdpAtYear(tid, iso, yr)
+
+        if (raw_tag === 'usd_nominal') {
+          let cand = val * cpi_u
+          if ((!gdp_yr || cand <= gdp_yr * gdp_mult) && !(yr < 1995 && cand > 1e12)) {
+            fy2000 = cand
+          } else {
+            pt[1] = NaN
+            continue
+          }
+        } else if (iso) {
+          let fx = getWidFx(iso, yr)
+          if (fx && fx > 0) {
+            let cand = (val / fx) * cpi_u
+            if ((!gdp_yr || cand <= gdp_yr * gdp_mult) && !(yr < 1995 && cand > 1e12) && !(val >= 1e5 && cand < 1000))
+              fy2000 = cand
+          }
+        }
+
+        if (fy2000 !== null && Number.isFinite(fy2000)) {
+          pt[1] = fy2000
+          pt[3] = raw_tag === 'usd_nominal' ? 'fy2000_usd' : 'fy2000_usd'
+          if (val > 0) {
+            if (!verified_factors.has(tid))
+              verified_factors.set(tid, [])
+            verified_factors.get(tid).push({ cpi_u: cpi_u, factor: fy2000 / val, tag: raw_tag, yr: yr })
+          }
+          let m_key = `${tid}|${partner_slug}|${dir}`
+          if (!mirror_obs.has(m_key))
+            mirror_obs.set(m_key, new Map())
+          mirror_obs.get(m_key).set(yr, fy2000)
+        } else {
+          pending_records.push({ gdp_yr: gdp_yr, iso: iso, partner_slug: partner_slug, dir: dir, pt: pt, raw_tag: raw_tag, tid: tid, val: val, yr: yr })
+        }
+      }
+    }
+  }
+
+  //Helper: median of numeric array
+  let medianVal = function (arg0_arr) {
+    if (!arg0_arr || arg0_arr.length === 0)
+      return null
+    let sorted = [...arg0_arr].sort((arg0_a, arg1_b) => arg0_a - arg1_b)
+    return sorted[Math.floor(sorted.length / 2)]
+  }
+
+  //Pass 2: Bilateral mirror-trade calibration for LCU periods lacking verified WID FX
+  let mirror_factor_by_tid_yr = new Map()
+  let pending_by_tid_yr = new Map()
+  for (let i = 0; i < pending_records.length; i++) {
+    let rec = pending_records[i]
+    let k = `${rec.tid}|${rec.yr}`
+    if (!pending_by_tid_yr.has(k))
+      pending_by_tid_yr.set(k, [])
+    pending_by_tid_yr.get(k).push(rec)
+  }
+
+  pending_by_tid_yr.forEach((arg0_recs, arg1_key) => {
+    let [tid, yr_str] = arg1_key.split('|')
+    let yr = Number(yr_str)
+    let own_slugs = tid_to_slugs.get(tid) || []
+    let ratios_exact = []
+    let ratios_win = []
+
+    for (let i = 0; i < arg0_recs.length; i++) {
+      let rec = arg0_recs[i]
+      if (!(rec.val > 0))
+        continue
+      let partner_tids = partner_to_tids[rec.partner_slug] || []
+      let opp_dir = rec.dir === 'exports' ? 'imports' : 'exports'
+
+      for (let pt_idx = 0; pt_idx < partner_tids.length; pt_idx++) {
+        let p_tid = partner_tids[pt_idx]
+        for (let s_idx = 0; s_idx < own_slugs.length; s_idx++) {
+          let m_map = mirror_obs.get(`${p_tid}|${own_slugs[s_idx]}|${opp_dir}`)
+          if (!m_map)
+            continue
+          if (m_map.has(yr)) {
+            let r = m_map.get(yr) / rec.val
+            if (Number.isFinite(r) && r > 0)
+              ratios_exact.push(r)
+          } else {
+            for (let d = 1; d <= 3; d++) {
+              let mv = m_map.get(yr - d) ?? m_map.get(yr + d)
+              if (mv !== undefined) {
+                let r = mv / rec.val
+                if (Number.isFinite(r) && r > 0)
+                  ratios_win.push(r)
+                break
+              }
+            }
+          }
+        }
+      }
+    }
+
+    let chosen = ratios_exact.length > 0 ? medianVal(ratios_exact) : medianVal(ratios_win)
+    if (chosen !== null && chosen > 0)
+      mirror_factor_by_tid_yr.set(arg1_key, chosen)
+  })
+
+  //Resolve pending points using bilateral mirror factor (with nearest-verified fallback)
+  let converted_pass2 = 0
+  let dropped_unconverted = 0
+  for (let i = 0; i < pending_records.length; i++) {
+    let rec = pending_records[i]
+    let factor = mirror_factor_by_tid_yr.get(`${rec.tid}|${rec.yr}`)
+    if (!factor) {
+      //Check nearby years (+/-3 yrs) within same territory if local ratio didn't cross a >5x jump
+      let cand_factors = []
+      for (let d = 1; d <= 3; d++) {
+        let f_prev = mirror_factor_by_tid_yr.get(`${rec.tid}|${rec.yr - d}`)
+        let f_next = mirror_factor_by_tid_yr.get(`${rec.tid}|${rec.yr + d}`)
+        if (f_prev) cand_factors.push(f_prev)
+        if (f_next) cand_factors.push(f_next)
+      }
+      if (cand_factors.length > 0)
+        factor = medianVal(cand_factors)
+    }
+    if (!factor) {
+      let vf_list = (verified_factors.get(rec.tid) || []).filter((arg0_v) => arg0_v.tag === rec.raw_tag && arg0_v.yr < 1994)
+      if (vf_list.length > 0) {
+        let best_vf = vf_list[0]
+        let best_d = Math.abs(best_vf.yr - rec.yr)
+        for (let x = 1; x < vf_list.length; x++) {
+          let d = Math.abs(vf_list[x].yr - rec.yr)
+          if (d < best_d) {
+            best_d = d
+            best_vf = vf_list[x]
+          }
+        }
+        let cpi_u = getUsCpiRatioTo2000(rec.yr)
+        factor = best_vf.factor * (cpi_u / (best_vf.cpi_u || 1))
+      }
+    }
+
+    if (factor && Number.isFinite(factor) && factor > 0) {
+      let cand_p2 = rec.val * factor
+      let is_entrepot = ['SG', 'HK', 'NL', 'BE'].includes(String(rec.iso || ''))
+      let gdp_mult = is_entrepot ? 2.5 : 1.5
+      if ((!(rec.gdp_yr > 0 && cand_p2 > rec.gdp_yr * gdp_mult)) && !(rec.yr < 1995 && cand_p2 > 1e12)) {
+        rec.pt[1] = cand_p2
+        rec.pt[3] = 'fy2000_usd'
+        converted_pass2++
+      } else {
+        rec.pt[1] = NaN
+        dropped_unconverted++
+      }
+    } else {
+      rec.pt[1] = NaN
+      dropped_unconverted++
+    }
+  }
+
+  //Prune NaN points and any surviving post-conversion isolated single-year >= 15x interior spikes
+  for (let i_idx = 0; i_idx < ind_keys.length; i_idx++) {
+    let ik = ind_keys[i_idx]
+    let tid_map = e2[ik]
+    for (let tid of Object.keys(tid_map)) {
+      let arr = tid_map[tid]?.br_mitchell
+      if (!Array.isArray(arr))
+        continue
+      let finite_arr = arr
+        .filter((arg0_p) => Number.isFinite(arg0_p[1]))
+        .sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+      let cleaned_arr = []
+      for (let k = 0; k < finite_arr.length; k++) {
+        let curr_pt = finite_arr[k]
+        let prev_pt = k > 0 ? finite_arr[k - 1] : null
+        let next_pt = k + 1 < finite_arr.length ? finite_arr[k + 1] : null
+        let is_post_spike = false
+        if (prev_pt && next_pt && curr_pt[1] > 0 && prev_pt[1] > 0 && next_pt[1] > 0 && (next_pt[0] - prev_pt[0]) <= 6) {
+          let adj_ratio = Math.max(prev_pt[1] / next_pt[1], next_pt[1] / prev_pt[1])
+          let spike_ratio = curr_pt[1] / Math.max(prev_pt[1], next_pt[1])
+          if (adj_ratio <= 3.0 && spike_ratio >= 15.0)
+            is_post_spike = true
+        }
+        if (!is_post_spike)
+          cleaned_arr.push(curr_pt)
+      }
+      tid_map[tid].br_mitchell = cleaned_arr
+      if (tid_map[tid].br_mitchell.length === 0)
+        delete tid_map[tid]
+    }
+    if (Object.keys(tid_map).length === 0)
+      delete e2[ik]
+  }
+
+  console.log(`[Stage E] Normalised E_TRADE_PARTNERS to FY$2000 USD (${converted_pass2} mirror-calibrated, ${dropped_unconverted} dropped).`)
+}
+
+
+/**
+ * Computes anchored ratio-spliced harmonised composite series linking WID, BR Mitchell, and GC across spatial equivalents
+ * and composite historical constituent masks, stopping backward splicing at currency breaks and enforcing macro bounds.
+ *
+ * @param {object} arg0_store
+ * @param {Map<string, any>} arg1_reg_by_id
+ * @param {object} arg2_fx_ctx
+ *
+ * @returns {void}
+ */
+function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id, arg2_fx_ctx) {
   let all_brm_polities = []
   arg1_reg_by_id.forEach((arg0_tr) => {
     if (
@@ -284,10 +884,29 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
       all_brm_polities.push(arg0_tr)
   })
 
+  let checkBounds = function (arg0_bk, arg1_ik, arg2_tid, arg3_yr, arg4_val) {
+    if (!Number.isFinite(arg4_val))
+      return false
+    if (arg0_bk === 'J_SECTOR_ORIGIN')
+      return arg4_val >= 0 && arg4_val <= 105
+    if (arg0_bk === 'A_MIDYEAR_POP' && arg1_ik === 'population_total')
+      return arg4_val >= 0 && arg4_val <= 2e9
+    if (arg0_bk === 'B_UNEMPLOYMENT' && arg1_ik === 'b2_unemp_pct')
+      return arg4_val >= 0 && arg4_val <= 100
+    if (MONETARY_FY2000_TABLES.has(arg0_bk) && arg2_fx_ctx) {
+      let iso = arg2_fx_ctx.resolveTerritoryIso(arg2_tid)
+      let is_ent = ['SG', 'HK', 'NL', 'BE'].includes(String(iso || ''))
+      let gdp_yr = arg2_fx_ctx.getWidGdpAtYear(arg2_tid, iso, arg3_yr)
+      return arg2_fx_ctx.isMacroSane(arg0_bk, arg1_ik, arg4_val, gdp_yr, is_ent)
+    }
+    return true
+  }
+
   let all_buckets = Object.keys(arg0_store)
   for (let b_idx = 0; b_idx < all_buckets.length; b_idx++) {
     let bk = all_buckets[b_idx]
     let is_harm = HARMONISABLE_TABLES.has(bk)
+    let is_monetary_tbl = MONETARY_FY2000_TABLES.has(bk)
     let ind_keys = Object.keys(arg0_store[bk])
 
     for (let i_idx = 0; i_idx < ind_keys.length; i_idx++) {
@@ -379,45 +998,100 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id) {
           }
 
           let emit_mask = reg?.corpus === 'brm' ? tid : null
-          if (peer_wid.length > 0 && peer_brm.length > 0) {
+          if (peer_wid.length > 0 && peer_brm.length > 0 && bk !== 'J_SECTOR_ORIGIN') {
+            peer_wid.sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+            peer_brm.sort((arg0_a, arg1_b) => arg0_a[0] - arg1_b[0])
+            let min_wid_yr = peer_wid[0][0]
             let wid_by_y = new Map(peer_wid.map((arg0_p) => [arg0_p[0], arg0_p[1]]))
-            let ratios = []
+            let overlap_pairs = []
             for (let m = 0; m < peer_brm.length; m++) {
               let wv = wid_by_y.get(peer_brm[m][0])
-              if (wv && peer_brm[m][1] > 0)
-                ratios.push(wv / peer_brm[m][1])
+              if (wv > 0 && peer_brm[m][1] > 0)
+                overlap_pairs.push({ brm: peer_brm[m][1], ratio: wv / peer_brm[m][1], yr: peer_brm[m][0] })
             }
-            ratios.sort((arg0_a, arg1_b) => arg0_a - arg1_b)
-            let splice = ratios.length > 0 ? ratios[Math.floor(ratios.length / 2)] : 1
-            for (let m = 0; m < peer_brm.length; m++) {
-              let p = peer_brm[m]
-              own_pts.set(p[0], [p[0], p[1] * splice, 'harmonised', p[2], p[3], emit_mask || p[4]])
+
+            if (overlap_pairs.length > 0) {
+              let anchor_slice = overlap_pairs.slice(0, 5)
+              let ratios_sorted = anchor_slice.map((arg0_o) => arg0_o.ratio).sort((arg0_a, arg1_b) => arg0_a - arg1_b)
+              let anchor_spread = ratios_sorted[0] > 0 ? (ratios_sorted[ratios_sorted.length - 1] / ratios_sorted[0]) : 1
+              let splice = (anchor_spread > 4.0) ? anchor_slice[0].ratio : ratios_sorted[Math.floor(ratios_sorted.length / 2)]
+
+              //Walk backwards strictly from the earliest overlap anchor, stopping at currency-reform step breaks
+              let pre_brm = peer_brm.filter((arg0_p) => arg0_p[0] < min_wid_yr).sort((arg0_a, arg1_b) => arg1_b[0] - arg0_a[0])
+              let prev_brm_yr = anchor_slice[0].yr
+              let prev_brm_val = anchor_slice[0].brm
+              let step_limit = (is_monetary_tbl || bk === 'H_CONSUMER_PRICES') ? 5.0 : 20.0
+              for (let m = 0; m < pre_brm.length; m++) {
+                let p = pre_brm[m]
+                if (prev_brm_val > 0 && p[1] > 0 && (prev_brm_yr - p[0]) <= 5) {
+                  let step_ratio = prev_brm_val / p[1]
+                  if (step_ratio > step_limit || step_ratio < (1 / step_limit))
+                    break
+                }
+                let spliced_v = p[1] * splice
+                if (!checkBounds(bk, ik, tid, p[0], spliced_v))
+                  break
+                own_pts.set(p[0], [p[0], spliced_v, 'harmonised', p[2], p[3], emit_mask || p[4]])
+                prev_brm_yr = p[0]
+                prev_brm_val = p[1]
+              }
+            } else {
+              //No WID overlap: keep only BRM points already converted to target unit
+              for (let m = 0; m < peer_brm.length; m++) {
+                let p = peer_brm[m]
+                if (is_monetary_tbl && p[3] === 'lcu_unconverted')
+                  continue
+                if (!checkBounds(bk, ik, tid, p[0], p[1]))
+                  continue
+                own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
+              }
             }
             for (let m = 0; m < peer_wid.length; m++) {
               let p = peer_wid[m]
-              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
+              if (checkBounds(bk, ik, tid, p[0], p[1]))
+                own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
           } else {
             for (let m = 0; m < peer_gc.length; m++) {
               let p = peer_gc[m]
-              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
+              if (checkBounds(bk, ik, tid, p[0], p[1]))
+                own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
             for (let m = 0; m < peer_brm.length; m++) {
               let p = peer_brm[m]
-              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
+              if (is_monetary_tbl && p[3] === 'lcu_unconverted')
+                continue
+              if (checkBounds(bk, ik, tid, p[0], p[1]))
+                own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
             for (let m = 0; m < peer_wid.length; m++) {
               let p = peer_wid[m]
-              own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
+              if (checkBounds(bk, ik, tid, p[0], p[1]))
+                own_pts.set(p[0], [p[0], p[1], 'harmonised', p[2], p[3], emit_mask || p[4]])
             }
           }
         } else {
-          for (let m = 0; m < gc_arr.length; m++)
-            own_pts.set(gc_arr[m][0], [gc_arr[m][0], gc_arr[m][1], 'harmonised', gc_arr[m][2], gc_arr[m][3], tid])
-          for (let m = 0; m < brm_arr.length; m++)
-            own_pts.set(brm_arr[m][0], [brm_arr[m][0], brm_arr[m][1], 'harmonised', brm_arr[m][2], brm_arr[m][3], tid])
-          for (let m = 0; m < wid_arr.length; m++)
-            own_pts.set(wid_arr[m][0], [wid_arr[m][0], wid_arr[m][1], 'harmonised', wid_arr[m][2], wid_arr[m][3], tid])
+          for (let m = 0; m < gc_arr.length; m++) {
+            if (checkBounds(bk, ik, tid, gc_arr[m][0], gc_arr[m][1]))
+              own_pts.set(gc_arr[m][0], [gc_arr[m][0], gc_arr[m][1], 'harmonised', gc_arr[m][2], gc_arr[m][3], tid])
+          }
+          for (let m = 0; m < brm_arr.length; m++) {
+            if (is_monetary_tbl && brm_arr[m][3] === 'lcu_unconverted')
+              continue
+            if (checkBounds(bk, ik, tid, brm_arr[m][0], brm_arr[m][1]))
+              own_pts.set(brm_arr[m][0], [brm_arr[m][0], brm_arr[m][1], 'harmonised', brm_arr[m][2], brm_arr[m][3], tid])
+          }
+          for (let m = 0; m < wid_arr.length; m++) {
+            if (checkBounds(bk, ik, tid, wid_arr[m][0], wid_arr[m][1]))
+              own_pts.set(wid_arr[m][0], [wid_arr[m][0], wid_arr[m][1], 'harmonised', wid_arr[m][2], wid_arr[m][3], tid])
+          }
+        }
+
+        //Filter un-convertible raw LCU points out of monetary FY$2000 br_mitchell slices after harmonised splicing
+        if (is_monetary_tbl && Array.isArray(src_map.br_mitchell)) {
+          src_map.br_mitchell = src_map.br_mitchell.filter((arg0_p) => arg0_p[3] !== 'lcu_unconverted' && checkBounds(bk, ik, tid, arg0_p[0], arg0_p[1]))
+          if (src_map.br_mitchell.length === 0)
+            delete src_map.br_mitchell
         }
 
         if (own_pts.size > 0 && is_harm)
@@ -577,8 +1251,11 @@ function runStageE () {
     }
   }
 
-  //5. Build harmonised ratio-spliced composites with exact mask attribution
-  buildHarmonisedSeriesWithMasks(store, reg_by_id)
+  //5. Convert E_TRADE_PARTNERS + monetary BRM tables to genuine FY$2000 USD, then build anchored harmonised composites
+  let fx_ctx = loadWidFxCpiContext(cfg, store, reg_by_id)
+  normaliseTradePartnersToFy2000Usd(store, reg_by_id, cfg, fx_ctx)
+  normaliseMonetaryBrmTablesToFy2000Usd(store, fx_ctx)
+  buildHarmonisedSeriesWithMasks(store, reg_by_id, fx_ctx)
 
   //6. Compute derived gdp_per_capita_fy2000 inside J_NATIONAL_ACCOUNTS
   let pop_tids = store.A_MIDYEAR_POP?.population_total || store.A_CENSUS_POP?.population_total || {}
@@ -590,11 +1267,19 @@ function runStageE () {
     let p_harm = pop_tids[tid]?.harmonised || store.A_CENSUS_POP?.population_total?.[tid]?.harmonised
     if (g_harm && p_harm) {
       let pop_map = new Map(p_harm.map((arg0_p) => [arg0_p[0], arg0_p[1]]))
-      let pc_arr = ensureSlot('J_NATIONAL_ACCOUNTS', 'gdp_per_capita_fy2000', tid, 'harmonised')
+      let pc_pts = []
       for (let m = 0; m < g_harm.length; m++) {
         let pv = pop_map.get(g_harm[m][0])
-        if (pv && pv > 0)
-          pc_arr.push([g_harm[m][0], g_harm[m][1] / pv, 'harmonised', g_harm[m][1] / pv, 'fy2000_usd_per_cap', g_harm[m][5] || tid])
+        if (pv && pv > 0) {
+          let pc_v = g_harm[m][1] / pv
+          if (Number.isFinite(pc_v) && pc_v > 0 && pc_v <= 250000)
+            pc_pts.push([g_harm[m][0], pc_v, 'harmonised', pc_v, 'fy2000_usd_per_cap', g_harm[m][5] || tid])
+        }
+      }
+      if (pc_pts.length > 0) {
+        let pc_arr = ensureSlot('J_NATIONAL_ACCOUNTS', 'gdp_per_capita_fy2000', tid, 'harmonised')
+        for (let m = 0; m < pc_pts.length; m++)
+          pc_arr.push(pc_pts[m])
       }
     }
   }

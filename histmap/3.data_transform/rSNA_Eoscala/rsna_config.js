@@ -75,6 +75,7 @@ function loadRsnaConfigs () {
     staging_dir: staging_dir,
     tables_dir: tables_dir,
     temporal_envelopes: readJson5('temporal_envelopes.json5'),
+    trade_partner_norm: readOptionalJson5(path.join(config_dir, 'trade_partner_normalisation.json5')),
     unit_rules: readJson5('unit_and_currency_normalisation.json5'),
     wid_crosswalk: readJson5('wid_to_mitchell_crosswalk.json5'),
     wid_regional_fallbacks: readJson5('wid_regional_fallbacks.json5'),

@@ -23,6 +23,7 @@
 | `RANGE_IMPLAUSIBLE` | Mechanical / Auditor | Numeric magnitude violates domain bounds or internal consistency constraints. |
 | `ENTITY_DUPLICATE` | Mechanical / Auditor | Duplicate canonical entity encoded under conflicting keys or coordinates. |
 | `HYGIENE_DEFECT` | Mechanical / Hook | Malformed file, unapproved path write, leaked staging residue, or broken reference. |
+| `GEOMETRIC_CLIPPING` | Mechanical / Hook | Spatial selection, clipping, or culling via regular geometric shapes or synthetic heuristics (bboxes, rectangles, circles, radial cutoffs, Voronoi/Thiessen, regular lattices) unaligned with historical reality. |
 | `SKIM_REJECTED` | Sign-Off Gate | Auditor receipt transcribed `< 85%` of ground-truth items or submitted short/duplicate item justifications (`< 45` chars). |
 
 ---

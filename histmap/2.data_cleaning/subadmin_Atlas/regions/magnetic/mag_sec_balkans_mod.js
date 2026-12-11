@@ -819,10 +819,10 @@ async function extractBalkansModernPartB (arg0_out, arg1_excluded, arg2_proxy, a
   if (el_attica_gs.length > 0) {
     let att_u = await unionGeoms(el_attica_gs);
     if (att_u) {
-      await resolveAndAppend(out, excluded, "MAG_EL_HIST_EL30", [{
-        t_start: ts(1830, 2, 3), t_end: ts(1987, 1, 1), geom: att_u,
-        name: "Attica", endonym: "Αττική", adm_level: 1, source: nuts_src
-      }], proxy, meta);
+      await resolveAndAppend(out, excluded, "MAG_EL_HIST_EL30", [
+        { t_start: ts(1830, 2, 3), t_end: ts(1941, 4, 27), geom: att_u, name: "Attica", endonym: "Αττική", adm_level: 1, source: nuts_src },
+        { t_start: ts(1944, 10, 18), t_end: ts(1987, 1, 1), geom: att_u, name: "Attica", endonym: "Αττική", adm_level: 1, source: nuts_src }
+      ], proxy, meta);
     }
   }
 

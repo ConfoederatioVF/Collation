@@ -652,6 +652,263 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
     },
 
     /**
+     * Computes planar 2D convex hull area via Andrew's monotone chain for read-only shape detection.
+     * @alias reconciler_diff_engine.computeHullAreaDeg2
+     *
+     * @param {Array<Array<number>>} arg0_coords
+     *
+     * @returns {number}
+     */
+    computeHullAreaDeg2 (arg0_coords) {
+      //Convert from parameters
+      let raw = Array.isArray(arg0_coords) ? arg0_coords : [];
+
+      //Guard clauses
+      if (raw.length < 3) return 0;
+
+      //Declare local instance variables
+      let pts = raw.map(function (arg0_c) {
+        return [Number(arg0_c[1]), Number(arg0_c[0])];
+      }).sort(function (arg0_a, arg1_b) {
+        return (arg0_a[0] !== arg1_b[0]) ? (arg0_a[0] - arg1_b[0]) : (arg0_a[1] - arg1_b[1]);
+      });
+      let cross = function (arg0_o, arg1_a, arg2_b) {
+        return (arg1_a[0] - arg0_o[0])*(arg2_b[1] - arg0_o[1]) - (arg1_a[1] - arg0_o[1])*(arg2_b[0] - arg0_o[0]);
+      };
+      let lower = [];
+      let upper = [];
+
+      //Function body
+      for (let i = 0; i < pts.length; i++) {
+        let p = pts[i];
+        while (lower.length >= 2 && cross(lower[lower.length - 2], lower[lower.length - 1], p) <= 0) lower.pop();
+        lower.push(p);
+      }
+      for (let i = pts.length - 1; i >= 0; i--) {
+        let p = pts[i];
+        while (upper.length >= 2 && cross(upper[upper.length - 2], upper[upper.length - 1], p) <= 0) upper.pop();
+        upper.push(p);
+      }
+      lower.pop();
+      upper.pop();
+      let hull = lower.concat(upper);
+      if (hull.length < 3) return 0;
+
+      let area2 = 0;
+      for (let i = 0; i < hull.length; i++) {
+        let j = (i + 1) % hull.length;
+        area2 += hull[i][0]*hull[j][1] - hull[j][0]*hull[i][1];
+      }
+
+      //Return statement
+      return Math.abs(area2)/2;
+    },
+
+    /**
+     * Computes spherical great-circle distance in km between two lat/lon pairs.
+     * @alias reconciler_diff_engine.greatCircleKm
+     *
+     * @param {number} arg0_lat1
+     * @param {number} arg1_lon1
+     * @param {number} arg2_lat2
+     * @param {number} arg3_lon2
+     *
+     * @returns {number}
+     */
+    greatCircleKm (arg0_lat1, arg1_lon1, arg2_lat2, arg3_lon2) {
+      //Convert from parameters
+      let lat1 = Number(arg0_lat1)*Math.PI/180;
+      let lat2 = Number(arg2_lat2)*Math.PI/180;
+      let lon1 = Number(arg1_lon1)*Math.PI/180;
+      let lon2 = Number(arg3_lon2)*Math.PI/180;
+
+      //Declare local instance variables
+      let d_lat = lat2 - lat1;
+      let d_lon = lon2 - lon1;
+      let s_lat = Math.sin(d_lat/2);
+      let s_lon = Math.sin(d_lon/2);
+      let a = s_lat*s_lat + Math.cos(lat1)*Math.cos(lat2)*s_lon*s_lon;
+
+      //Return statement
+      return 2*6371.0088*Math.asin(Math.min(1, Math.sqrt(Math.max(0, a))));
+    },
+
+    /**
+     * Read-only detector that rejects synthetic geometric clipping patterns (circles, bboxes, grids).
+     * @alias reconciler_diff_engine.detectSyntheticGeometricClipping
+     *
+     * @param {Array<Array<number>>} arg0_coords_array
+     *
+     * @returns {{ detected: boolean, metrics?: Object, shape?: string }}
+     */
+    detectSyntheticGeometricClipping (arg0_coords_array) {
+      //Convert from parameters
+      let coords = Array.isArray(arg0_coords_array) ? arg0_coords_array : [];
+
+      //Guard clauses
+      if (coords.length < 40)
+        return { detected: false };
+
+      //Declare local instance variables
+      let max_lat = -Infinity;
+      let max_lon = -Infinity;
+      let min_lat = Infinity;
+      let min_lon = Infinity;
+      let sum_lat = 0;
+      let sum_lon = 0;
+      let valid = [];
+
+      //Function body
+      for (let i = 0; i < coords.length; i++) {
+        let pt = coords[i];
+        if (!Array.isArray(pt) || pt.length < 2) continue;
+        let lat = Number(pt[0]);
+        let lon = Number(pt[1]);
+        if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+        valid.push([lat, lon]);
+        sum_lat += lat;
+        sum_lon += lon;
+        if (lat < min_lat) min_lat = lat;
+        if (lat > max_lat) max_lat = lat;
+        if (lon < min_lon) min_lon = lon;
+        if (lon > max_lon) max_lon = lon;
+      }
+      if (valid.length < 40)
+        return { detected: false };
+
+      let c_lat = sum_lat/valid.length;
+      let c_lon = sum_lon/valid.length;
+      let cos_lat = Math.max(0.15, Math.cos(c_lat*Math.PI/180));
+      let span_lat = max_lat - min_lat;
+      let span_lon = max_lon - min_lon;
+
+      // Check 1: Circular / annular envelope detection via 12 azimuthal sectors
+      let sector_max_r = new Array(12).fill(0);
+      let sector_occ = new Array(12).fill(false);
+      let global_max_r = 0;
+
+      for (let i = 0; i < valid.length; i++) {
+        let lat = valid[i][0];
+        let lon = valid[i][1];
+        let r_km = this.greatCircleKm(c_lat, c_lon, lat, lon);
+        if (r_km > global_max_r) global_max_r = r_km;
+        let ang = Math.atan2(lat - c_lat, (lon - c_lon)*cos_lat);
+        if (ang < 0) ang += 2*Math.PI;
+        let sec = Math.min(11, Math.floor(ang/(2*Math.PI)*12));
+        sector_occ[sec] = true;
+        if (r_km > sector_max_r[sec]) sector_max_r[sec] = r_km;
+      }
+
+      let occ_vals = [];
+      for (let i = 0; i < 12; i++) {
+        if (sector_occ[i]) occ_vals.push(sector_max_r[i]);
+      }
+      if (occ_vals.length >= 10 && global_max_r >= 15) {
+        let mean_r = occ_vals.reduce(function (arg0_s, arg1_v) { return arg0_s + arg1_v; }, 0)/occ_vals.length;
+        let var_r = occ_vals.reduce(function (arg0_s, arg1_v) {
+          let d = arg1_v - mean_r;
+          return arg0_s + d*d;
+        }, 0)/occ_vals.length;
+        let cv_r = (mean_r > 0) ? (Math.sqrt(var_r)/mean_r) : 1;
+        let min_sec_r = Math.min.apply(null, occ_vals);
+        let max_sec_r = Math.max.apply(null, occ_vals);
+        let ratio_r = (max_sec_r > 0) ? (min_sec_r/max_sec_r) : 0;
+
+        if (cv_r <= 0.14 && ratio_r >= 0.70) {
+          return {
+            detected: true,
+            metrics: {
+              count: valid.length,
+              cv_sector_max: Number(cv_r.toFixed(4)),
+              min_max_ratio: Number(ratio_r.toFixed(4)),
+              occupied_sectors: occ_vals.length
+            },
+            shape: "circle_or_annulus"
+          };
+        }
+      }
+
+      // Check 2: Axis-aligned rectangular bbox fill & corner occupancy
+      if (span_lat >= 0.5 && span_lon >= 0.5) {
+        let cells = new Set();
+        for (let i = 0; i < valid.length; i++) {
+          let gy = Math.min(3, Math.floor(((valid[i][0] - min_lat)/span_lat)*4));
+          let gx = Math.min(3, Math.floor(((valid[i][1] - min_lon)/span_lon)*4));
+          cells.add(`${gy}_${gx}`);
+        }
+        let corners_ok = cells.has("0_0") && cells.has("0_3") && cells.has("3_0") && cells.has("3_3");
+        let bbox_area = span_lat*span_lon;
+        let hull_area = this.computeHullAreaDeg2(valid);
+        let hull_ratio = (bbox_area > 0) ? (hull_area/bbox_area) : 0;
+
+        if (corners_ok && cells.size >= 14 && hull_ratio >= 0.84) {
+          return {
+            detected: true,
+            metrics: {
+              count: valid.length,
+              hull_bbox_ratio: Number(hull_ratio.toFixed(4)),
+              occupied_cells: cells.size
+            },
+            shape: "rectangular_bbox"
+          };
+        }
+      }
+
+      // Check 3: Regular square/rectangular lattice detection
+      let lat_set = new Set();
+      let lon_set = new Set();
+      for (let i = 0; i < valid.length; i++) {
+        lat_set.add(Math.round(valid[i][0]*10000)/10000);
+        lon_set.add(Math.round(valid[i][1]*10000)/10000);
+      }
+      let uniq_lats = Array.from(lat_set).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+      let uniq_lons = Array.from(lon_set).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
+      if (uniq_lats.length >= 5 && uniq_lons.length >= 5) {
+        let computeModeShare = function (arg0_arr) {
+          let diffs = [];
+          let counts = new Map();
+          for (let i = 1; i < arg0_arr.length; i++) {
+            let d = Math.round((arg0_arr[i] - arg0_arr[i - 1])*1000)/1000;
+            if (d <= 0) continue;
+            diffs.push(arg0_arr[i] - arg0_arr[i - 1]);
+            counts.set(d, (counts.get(d) || 0) + 1);
+          }
+          if (diffs.length < 4) return 0;
+          let best_d = 0;
+          let best_c = -1;
+          for (let [k, c] of counts.entries()) {
+            if (c > best_c) {
+              best_c = c;
+              best_d = k;
+            }
+          }
+          let near_c = 0;
+          for (let i = 0; i < diffs.length; i++) {
+            if (Math.abs(diffs[i] - best_d) <= 0.0005) near_c++;
+          }
+          return near_c/diffs.length;
+        };
+        let lat_share = computeModeShare(uniq_lats);
+        let lon_share = computeModeShare(uniq_lons);
+        if (lat_share >= 0.65 && lon_share >= 0.65) {
+          return {
+            detected: true,
+            metrics: {
+              count: valid.length,
+              lat_mode_share: Number(lat_share.toFixed(4)),
+              lon_mode_share: Number(lon_share.toFixed(4))
+            },
+            shape: "regular_grid_lattice"
+          };
+        }
+      }
+
+      //Return statement
+      return { detected: false };
+    },
+
+    /**
      * Collects all shard entry keys (plus tombstone targets) needed before streaming extraction.
      * @alias reconciler_diff_engine.collectTargetKeys
      *
@@ -798,6 +1055,7 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       }
 
       // Process city shards strictly one shard at a time via streaming patcher
+      let blocked_jobs = new Set();
       let transfer_sources = new Map();
       let city_deltas = new Map();
       let max_city_passes = 3;
@@ -834,8 +1092,68 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
             let inserted_keys = [];
             let replaced_keys = new Set();
 
+            // Pre-flight SC-31 geometric-clipping check per job before mutating this shard
+            let job_removed_coords = new Map();
             for (let x = 0; x < ops.length; x++) {
               let item = ops[x];
+              let jid = item.job_id;
+              if (blocked_jobs.has(jid)) continue;
+              let sop = item.op || {};
+              let op_t = String(sop.op || "");
+              let rk = String(sop.key || "");
+              let rec = arg0_extracted[rk];
+              if (!rec || !Array.isArray(rec.coords) || rec.coords.length < 2) continue;
+
+              let removes_record = (op_t === "delete_city");
+              if (!removes_record && op_t === "patch_population" && rec.population && sop.years) {
+                let rem_pos = false;
+                let existing_yrs = Object.keys(rec.population);
+                for (let y_i = 0; y_i < existing_yrs.length; y_i++) {
+                  let yk = existing_yrs[y_i];
+                  let next_v = Object.prototype.hasOwnProperty.call(sop.years, yk) ? sop.years[yk] : rec.population[yk];
+                  if (next_v !== null && Number(next_v) > 0) {
+                    rem_pos = true;
+                    break;
+                  }
+                }
+                let new_yrs = Object.keys(sop.years);
+                for (let y_i = 0; y_i < new_yrs.length; y_i++) {
+                  let yk = new_yrs[y_i];
+                  if (sop.years[yk] !== null && Number(sop.years[yk]) > 0) {
+                    rem_pos = true;
+                    break;
+                  }
+                }
+                if (!rem_pos) removes_record = true;
+              }
+
+              if (removes_record) {
+                if (!job_removed_coords.has(jid)) job_removed_coords.set(jid, []);
+                job_removed_coords.get(jid).push(rec.coords);
+              }
+            }
+
+            for (let [jid, coord_list] of job_removed_coords.entries()) {
+              let geo_chk = self.detectSyntheticGeometricClipping(coord_list);
+              if (geo_chk.detected) {
+                blocked_jobs.add(jid);
+                let recpt = receipts.get(jid);
+                if (recpt) {
+                  recpt.status = "rejected_geometric_clipping";
+                  recpt.conflicts.push({
+                    metrics: geo_chk.metrics,
+                    reason: "SC-31 / NO-GEOMETRIC-CLIPPING violation: synthetic geometric deletion or clipping pattern detected",
+                    shape: geo_chk.shape,
+                    shard: sf,
+                    type: "geometric_clipping_rejected"
+                  });
+                }
+              }
+            }
+
+            for (let x = 0; x < ops.length; x++) {
+              let item = ops[x];
+              if (blocked_jobs.has(item.job_id)) continue;
               let recpt = receipts.get(item.job_id);
               let did_mutate = self.applySingleCityOp(
                 arg0_extracted,
@@ -962,6 +1280,7 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
 
             for (let x = 0; x < ops.length; x++) {
               let item = ops[x];
+              if (blocked_jobs.has(item.job_id)) continue;
               let recpt = receipts.get(item.job_id);
               let changed = self.applySingleMetaOp(
                 arg0_extracted,
@@ -1083,6 +1402,13 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       }
 
       for (let recpt of receipts.values()) {
+        let has_geo_reject = recpt.conflicts.some(function (arg0_c) {
+          return arg0_c.type === "geometric_clipping_rejected";
+        });
+        if (has_geo_reject) {
+          recpt.status = "rejected_geometric_clipping";
+          continue;
+        }
         let all_rejected = recpt.ops_applied === 0 && recpt.conflicts.some(function (arg0_c) {
           return arg0_c.resolution === "rejected_stale";
         });
