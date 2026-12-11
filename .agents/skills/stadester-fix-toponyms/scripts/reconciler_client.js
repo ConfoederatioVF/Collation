@@ -344,7 +344,11 @@ let { reconciler_lease_manager } = require("./reconciler_lease_manager");
           let resp = await this.httpRequest(daemon_res.daemon, "GET", `/queue/job/${encodeURIComponent(job_id)}`, null, 15000);
           if (resp.status === 200 && resp.body && resp.body.job) {
             let st = resp.body.job.status;
-            let done_status = st === "committed" || st === "rejected_stale" || st === "failed";
+            let done_status = st === "committed" ||
+              st === "rejected_stale" ||
+              st === "rejected_geometric_clipping" ||
+              st === "rejected_mass_culling_terminated" ||
+              st === "failed";
             if (done_status && (!wait_compile || !resp.body.compile_pending)) {
               return resp.body;
             }
@@ -434,6 +438,15 @@ let { reconciler_lease_manager } = require("./reconciler_lease_manager");
         throw new Error(`Unknown reconciler_client command: ${cmd}`);
       }
       console.log(JSON.stringify(out, null, 2));
+      if (out && (
+        out.terminated === true ||
+        out.status === "rejected_mass_culling_terminated" ||
+        (out.job && out.job.status === "rejected_mass_culling_terminated") ||
+        out.violation_code === "SC-32"
+      )) {
+        console.error(`[FATAL SC-32 ANTI-CULLING TERMINATION] ${out.error || (out.job && out.job.conflicts && out.job.conflicts[0] && out.job.conflicts[0].reason) || "Swarm terminated and blacklisted."}`);
+        process.exit(42);
+      }
       if (out && out.ok === false) process.exit(1);
     };
 

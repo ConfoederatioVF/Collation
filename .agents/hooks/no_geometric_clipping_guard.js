@@ -9,12 +9,19 @@ let path = require("path");
   let BANNED_LAT_RANGE_REGEX = /\blat\s*>=?\s*-?\d+(?:\.\d+)?\s*(?:&&|and)\s*lat\s*<=?\s*-?\d+(?:\.\d+)?/i;
   let BANNED_LON_RANGE_REGEX = /\b(?:lon|lng)\s*>=?\s*-?\d+(?:\.\d+)?\s*(?:&&|and)\s*(?:lon|lng)\s*<=?\s*-?\d+(?:\.\d+)?/i;
   let BANNED_VORONOI_GRID_REGEX = /\b(?:voronoi_diagram|scipy\.spatial\.Voronoi|d3\.Delaunay|d3\.voronoi|Thiessen|voronoiClip|clip_voronoi|voronoi_partition|hex_grid_clip|square_grid_clip|regular_grid_clip)\b|\bVoronoi\s*\(/i;
-  let CULL_CLIP_VERBS_REGEX = /\b(?:delete_city|cull|prune|decimate|thin|clip|ring|annul|circle|radial)\b/i;
+  let CULL_CLIP_VERBS_REGEX = /\b(?:delete_city|cull|prune|decimate|thin|clip|ring|annul|circle|radial|trimmedBefore|__trim_lt|drop1532|drop1800|queryPeers|density_cap|density_cliff)\b/i;
   let DIST_METRIC_REGEX = /\b(?:haversine|hav_km|havKm|dist_km|distKm|greatCircle|geodesic|Math\.hypot)\b/i;
-  let EXEMPT_BASENAME_PREFIX_REGEX = /^(?:audit_|verify_|render_|export_live_|check_|scan_|inspect_|test_no_geometric_)/i;
-  let EXEMPT_EXACT_BASENAME = "no_geometric_clipping_guard.js";
+  let EXEMPT_BASENAME_PREFIX_REGEX = /^(?:audit_|verify_|render_|export_live_|check_|scan_|inspect_|test_no_geometric_|stadester_anti_culling)/i;
   let EXEMPT_CV_KRIGING_REGEX = /(?:^|\/)(?:harbinger_|ViscountMaternKriging)/i;
+  let EXEMPT_EXACT_BASENAMES = new Set([
+    "anti_mass_culling_guard.js",
+    "no_geometric_clipping_guard.js",
+    "reconciler_diff_engine.js",
+    "reconciler_retention_guard.js",
+    "test_skill_parity.js"
+  ]);
   let HAS_WRITE_INTENT_REGEX = /\b(?:delete_city|patch_population|patch_fields|upsert_city|shard_ops|meta_ops|submitDiff)\b|writeFileSync|fs\.writeFile|\.to_file\s*\(|rasterio\.open\s*\([^)]*["']w|cv2\.imwrite|commit-diff/i;
+  let PEER_DENSITY_CULL_REGEX = /(?:queryPeers\s*\(|havKm\s*\([^)]*\)\s*<=?\s*\d+)[\s\S]{0,6000}?(?:trimmedBefore|__trim_lt|delete_city|patch_population|delete\s+pop\[|yPatch\[[^\]]+\]\s*=\s*null)/i;
   let RADIUS_CUTOFF_REGEX = /(?:<=?|>=?)\s*(?:\d+(?:\.\d+)?|[a-zA-Z_]*(?:radius|max_km|min_km|cutoff|ring)[a-zA-Z_]*)/i;
   let SCRIPT_EXT_REGEX = /\.(?:js|mjs|cjs|ts|py|r|sh|ps1)$/i;
 
@@ -83,7 +90,9 @@ let path = require("path");
 
       if (!SCRIPT_EXT_REGEX.test(base_name))
         return { decision: "allow" };
-      if (base_name === EXEMPT_EXACT_BASENAME || EXEMPT_BASENAME_PREFIX_REGEX.test(base_name))
+      if (EXEMPT_EXACT_BASENAMES.has(base_name) || EXEMPT_BASENAME_PREFIX_REGEX.test(base_name))
+        return { decision: "allow" };
+      if (norm_path.includes("/tests/regression/") && base_name.endsWith(".test.js"))
         return { decision: "allow" };
       if (EXEMPT_CV_KRIGING_REGEX.test(norm_path))
         return { decision: "allow" };
@@ -101,6 +110,7 @@ let path = require("path");
         violation_category = "voronoi_or_regular_grid_clipping";
       } else if (
         BANNED_CIRCLE_HELPERS_REGEX.test(src) ||
+        PEER_DENSITY_CULL_REGEX.test(src) ||
         (DIST_METRIC_REGEX.test(src) && RADIUS_CUTOFF_REGEX.test(src) && CULL_CLIP_VERBS_REGEX.test(src))
       ) {
         violation_category = "circular_or_radial_clipping";

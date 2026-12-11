@@ -34,6 +34,7 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
       let global_scan_path = path.join(sandbox_dir, "global_toponymy_scan_report.json");
       let history_path = path.join(sandbox_dir, "auditor_history.jsonl");
       let meta_dir = path.join(dv_dir, "city_metadata");
+      let retention_audit_path = path.join(sandbox_dir, "retention_baseline_audit.json");
       let sandbox_dirs_json = path.join(sandbox_dir, "sandbox_dirs.json");
       let signoff_path = path.join(sandbox_dir, "auditor_signoff.json");
       let state_dir = path.join(sandbox_dir, "reconciler_state");
@@ -205,6 +206,10 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
         ok: true,
         total_defects: 0
       }, null, 2), "utf8");
+      fs.writeFileSync(retention_audit_path, JSON.stringify({
+        ok: true,
+        total_defects: 0
+      }, null, 2), "utf8");
       fs.writeFileSync(history_path, "", "utf8");
 
       fs.writeFileSync(sandbox_dirs_json, JSON.stringify({
@@ -240,6 +245,7 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
         global_scan_path: global_scan_path,
         history_path: history_path,
         meta_dir: meta_dir,
+        retention_audit_path: retention_audit_path,
         sandbox_dirs_json: sandbox_dirs_json,
         signoff_path: signoff_path,
         state_dir: state_dir,
@@ -449,7 +455,9 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
           history_path: fix.history_path,
           manifest_audit_path: r1_prep.manifest_audit_path,
           png_dir: r1_prep.png_dir,
-          signoff_path: fix.signoff_path
+          retention_audit_path: fix.retention_audit_path,
+          signoff_path: fix.signoff_path,
+          state_dir: fix.state_dir
         }));
         assert.strictEqual(r1_gate.ok, false, "validate_steering_gate must block sign-off on Round 1");
         assert.strictEqual(fs.existsSync(fix.signoff_path), false, "auditor_signoff.json must not be written in Round 1");
@@ -462,7 +470,9 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
           history_path: fix.history_path,
           manifest_audit_path: r1_prep.manifest_audit_path,
           png_dir: r1_prep.png_dir,
-          signoff_path: fix.signoff_path
+          retention_audit_path: fix.retention_audit_path,
+          signoff_path: fix.signoff_path,
+          state_dir: fix.state_dir
         }));
         assert.ok(skim_gate.errors.some(function (arg0_e) { return arg0_e.includes("Skim rejected"); }), "Anti-skim gate must reject <85% recall");
 
@@ -476,7 +486,9 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
           history_path: fix.history_path,
           manifest_audit_path: r1_prep.manifest_audit_path,
           png_dir: r1_prep.png_dir,
-          signoff_path: fix.signoff_path
+          retention_audit_path: fix.retention_audit_path,
+          signoff_path: fix.signoff_path,
+          state_dir: fix.state_dir
         }));
         assert.ok(reuse_gate.errors.some(function (arg0_e) { return arg0_e.includes("Reused/banned visual auditor conversationId"); }), "Must block retired ID reuse");
 
@@ -567,6 +579,7 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
           png_dir: r2_prep.png_dir,
           redteam_receipt: rt_path,
           release_lease: true,
+          retention_audit_path: fix.retention_audit_path,
           sandbox_dirs_path: fix.sandbox_dirs_json,
           signoff_path: fix.signoff_path,
           swarm_id: "cert_swarm",
@@ -712,6 +725,19 @@ let { manifest_verifier } = require(path.join(SVEA_ROOT, "tests/alignment/verify
         assert.ok(canon_meta.other_names.includes("RedirectedAlias"));
 
         results.fifo_merge_conflict_tombstone = { ack_ms: ack_ms, status: "PASS" };
+
+        // 7. SC-32 Anti-Mass-Culling rejection + blacklist assertion
+        let rogue_res = await reconciler_client.submitDiff({
+          shard_ops: [{ fields: { population: { "2025": 10 } }, key: "CanonSite-KZ", op: "patch_fields", shard: "08_saray.json" }],
+          swarm_id: "rogue_cull_swarm"
+        }, c_opts);
+        assert.strictEqual(rogue_res.http_status, 403, "SC-32 violation must reject with HTTP 403");
+        assert.strictEqual(rogue_res.terminated, true, "SC-32 violation must terminate rogue swarm");
+        assert.strictEqual(rogue_res.fatal_exit_code, 42, "SC-32 violation must carry fatal_exit_code 42");
+        let rogue_lease = await reconciler_client.acquireLease({ count: 1, mode: "parallel_slice", swarm_id: "rogue_cull_swarm" }, c_opts);
+        assert.strictEqual(rogue_lease.http_status, 403, "Blacklisted rogue swarm must be denied leases");
+        results.sc32_anti_culling = "PASS";
+
         results.ok = true;
         console.log(JSON.stringify(results, null, 2));
       } finally {

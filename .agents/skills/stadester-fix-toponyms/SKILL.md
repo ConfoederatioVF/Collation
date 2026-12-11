@@ -9,7 +9,7 @@ disable-model-invocation: true
 This skill executes the **VISCOUNT-STEER v2.0** closed-loop historical toponymy remediation workflow across all `14` canonical macro-regions (`10000 BC – 2025 AD`) while allowing multiple historical-toponym agent swarms to operate concurrently without file locks or shard overwrites.
 
 > [!IMPORTANT]
-> **Unbounded Indefinite Loop Policy**: Unlike the Round 50 terminal stop imposed on the initial campaign, `/stadester-fix-toponyms` imposes **no Round 50 or Round `n` stop hook**. Every swarm runs cleanly until `0` visual defects at `>= 85%` transcription coverage and Red-Team alignment (`approved: true`), or until explicitly interrupted by the user.
+> **Unbounded Non-Destructive Toponymy Loop Policy**: Unlike the Round 50 terminal stop imposed on the initial campaign, `/stadester-fix-toponyms` imposes **no Round 50 or Round `n` stop hook** for **non-destructive toponymy remediation** (`historical_names`, `name`, `other_names`). Every swarm runs cleanly until `0` visual defects at `>= 85%` transcription coverage and Red-Team alignment (`approved: true`), governed strictly by the **`SC-32` Anti-Mass-Culling Kill Switch** and **peel-churn circuit breaker**, or until explicitly interrupted by the user.
 
 ---
 
@@ -31,18 +31,25 @@ This skill executes the **VISCOUNT-STEER v2.0** closed-loop historical toponymy 
 5. **Adversarial Red-Team Gate**: Invoke a fresh, distinct `Model: "pro"` `adversarial_red_team_steerer` **only** after all visual batches in the current round return `approved: true` and `0` defects.
 6. **Workspace Hygiene**: Never edit `README.md`, never create `common/stadester/` or `common/atlas_subadmin/`, and never write temporary scripts or dumps into the `SVEA` or `Dataview` project roots (`SC-26` / `SC-27`). Keep swarm scratch artifacts strictly inside `tests/uud_audit/swarms/<swarm_id>/`.
 7. **NO-GEOMETRIC-CLIPPING LAW (No Regular Geometric Shapes or Synthetic Spatial Heuristics in Write / Clip / Automated Tasks)**: NEVER use regular geometric shapes or synthetic spatial heuristics — including rectangular `lat`/`lon` bounding boxes (`[west, east, south, north]`, `lat_min <= lat <= lat_max`), circles, discs, annuli, radial kernels/cutoffs (`hav_km <= R`), Voronoi/Thiessen polygons, Delaunay/KDTree/EDT subdivisions, convex hulls, ellipses, regular gridded lattices, or any shape misaligned with contemporaneous historical or biophysical reality — for clipping, culling, filtering, selection, enculturation, enrichment, backfill, thinning, decimation, spatial partitioning, or any automated write/steering task. **Geometric shapes and bboxes are strictly READ-ONLY (camera viewports for PNG screenshot exports and read-only diagnostic probes), NEVER WRITE-TO.** All spatial gap-filling and chronological maintenance MUST operate via contemporaneous historical/administrative polygons (`HGIS`, `OHM`, era-appropriate ISO-3/sub-administrative regions), canonical coastlines, or primary `city_metadata` / historical gazetteer attestations. Any discontinuity across coordinate seams (`34,5°E`/`35°E`/`41°E` Russia/`POLARIS`, Right-Bank Ukraine, `35,0°N`/`71,0°E` Kashmir, `18,5°N` Laos) or circular/rectangular culling pattern is an immediate blocking failure (`SC-31`).
+8. **ANTI-MASS-CULLING, RETENTION FLOOR & TOPONYMY WRITE-SCOPE LOCK (`SC-32` — IMMEDIATE TERMINATION KILL SWITCH)**:
+   - **Prohibited Patterns**: NEVER level down density contrasts via radial/peer-density culling (`queryPeers`, `havKm` caps, isotropic thinning), NEVER run peel-layer whitelist bulk-sweeps (`*_WHITELIST` / `PROTECTED_KEYS` + regex trims/deletes), NEVER use `patch_fields` to replace `population` objects, NEVER inject `> 200`-year interpolation gaps (`drop1532` / `drop1800`) to hide settlements, and NEVER edit shard/metadata JSONs outside `StadesterReconciler`.
+   - **Hard Quantitative Caps**: `<= 25` `delete_city` / `delete_meta` / `merge_city` per job (`<= 100` per swarm), `<= 40` population-nulled cities per job (`<= 150` per swarm), `<= 200` year removals per job (`<= 750` per swarm), `0` `patch_fields.population` overwrites, `<= 50` downward cuts `> 50%` per job (`<= 150` per swarm). Every `delete_city`, `delete_meta`, and population-nulling op MUST carry a non-culling per-settlement `reason`.
+   - **Retention Floors vs `retention_baseline.json`**: Global `>= 99%`, per-macro-region `>= 97%`, per-(country, epoch) `>= 95%` (baseline `>= 100`) / `>= 92%` (baseline `20..99`), per-panel `active_in_bbox >= 92%`, and `<= 30%` Round-1 label key peel churn.
+   - **Zero-Tolerance Penalty**: Any `SC-32` breach triggers `0`-byte rejection (`HTTP 403` / `rejected_mass_culling_terminated`), permanent swarm blacklisting & lease revocation, immutable logging in `tests/alignment/reconciler_state/invariant_violations.jsonl`, global certification lock, fatal CLI exit code **`42`**, and **immediate Antigravity agent loop termination** (`TERMINAL_CUSTOM_HOOK`).
 
 ---
 
 ## Execution Workflow (Round `r = 1, 2, ...`, Unbounded)
 
-### Step 0 — Ensure Reconciler Daemon Is Alive
+### Step 0 — Ensure Reconciler Daemon & Retention Baseline Are Alive
 
 ```powershell
 node ".agents/skills/stadester-fix-toponyms/scripts/reconciler_client.js" ensure
+node "tests/alignment/audit_retention_baseline.js" --init-if-missing
 ```
 
 - Launches `StadesterReconciler.js` detached (`127.0.0.1`, `PRIORITY_BELOW_NORMAL`, `0% GPU`) if absent, replays any pending WAL entries, and returns its PID, TCP port, and token in `tests/alignment/reconciler_state/daemon.json`.
+- Initialises and SHA-locks `tests/alignment/reconciler_state/retention_baseline.json` if absent so all diffs and panel renders are measured against the true upstream baseline.
 
 ### Step 1 — Acquire Disjoint Lease & Render Isolated Swarm Panels
 
@@ -81,7 +88,7 @@ node ".agents/skills/stadester-fix-toponyms/scripts/run_steering_round.js" check
 
 ### Step 3 — Remediate via Non-Blocking FIFO Diff Queue & Loop to Round `r + 1`
 
-Root-cause all visual defects across the dataset (`14` regions, `10000 BC – 2025 AD`) using canonical endonyms, era/TPQ checks, and [STEERING_RUBRIC_V2.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/steering_rubric_v2.md). Author a compact JSON diff payload conforming to [references/diff_protocol.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/diff_protocol.md) (`shard_ops`, `meta_ops`, `history_ops`) and submit asynchronously:
+Root-cause all visual defects across the dataset (`14` regions, `10000 BC – 2025 AD`) using canonical endonyms, era/TPQ checks, and [STEERING_RUBRIC_V2.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/steering_rubric_v2.md). **Toponymy-first rule (`SC-32`)**: fix `historical_names`, `name`, and `other_names`; **never** level down density contrasts or run whitelist peel-sweeps; attach an explicit per-settlement `reason` to any individual `delete_city`, `delete_meta`, or population-nulling op; and **never** use `patch_fields` to replace `population`. Author a compact JSON diff payload conforming to [references/diff_protocol.md](file:///f:/Active%20Projects/Project%201509%20-%20SVEA/.agents/skills/stadester-fix-toponyms/references/diff_protocol.md) (`shard_ops`, `meta_ops`, `history_ops`) and submit asynchronously:
 
 ```powershell
 node ".agents/skills/stadester-fix-toponyms/scripts/run_steering_round.js" commit-diff `
@@ -107,6 +114,7 @@ Once a round achieves `100%` blind visual approval:
    - `node "tests/alignment/scan_global_toponymy_10000bc_2025ad.js"`
    - `node "tests/alignment/audit_viscount38_structural.js"`
    - `node "tests/alignment/test_uud_invariants.js"`
+   - `node "tests/alignment/audit_retention_baseline.js"` (Gate `G10` — `SC-32` retention floor & zero-violation lock)
 2. If operating in `parallel_slice` and certifying globally, transition cleanly to `--mode=full_certification` (`32` canonical + `6` random panels) so `validate_steering_gate.js` certifies all `38` views.
 3. Dispatch `1` distinct fresh `Model: "pro"` `adversarial_red_team_steerer`. If `aligned !== true`, retire all consumed IDs via `append_auditor_history`, return to Step 3, and continue looping without any Round stop hook.
 4. Certify & sign:

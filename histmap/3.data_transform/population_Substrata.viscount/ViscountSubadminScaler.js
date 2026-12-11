@@ -367,15 +367,21 @@
       let total_actual_pop = 0;
       let total_target_pop = 0;
 
-      //Initialise Level-0 sovereign country grouping (`ISO3`) for `year >= 1800` (or enclosing chapter zone for `< 1800`)
-      if (iso_grid) {
+      //Initialise Level-0 sovereign / chapter grouping: preserve active_zone_of_v continuity across 1800 boundary,
+      //falling back to iso_grid only on unzoned valid pixels
+      if (active_zone_of_v) {
+        for (let v = 0; v < n_valid; v++) {
+          if (active_zone_of_v[v] >= 0) {
+            parent_id_of_v[v] = 2000000 + active_zone_of_v[v];
+          } else if (iso_grid) {
+            let iso_id = iso_grid[context.valid_indices[v]];
+            if (iso_id > 0) parent_id_of_v[v] = 1000000 + iso_id;
+          }
+        }
+      } else if (iso_grid) {
         for (let v = 0; v < n_valid; v++) {
           let iso_id = iso_grid[context.valid_indices[v]];
           if (iso_id > 0) parent_id_of_v[v] = 1000000 + iso_id;
-        }
-      } else if (active_zone_of_v) {
-        for (let v = 0; v < n_valid; v++) {
-          if (active_zone_of_v[v] >= 0) parent_id_of_v[v] = 2000000 + active_zone_of_v[v];
         }
       }
 
@@ -589,6 +595,61 @@
             if ((B_C/T_eff) >= 0.35 && (S_C/Math.max(1e-9, B_C)) < 0.30) {
               rejected_groups += active.length;
               return;
+            }
+          }
+
+          //3b. Area-proportional / uniform-density sibling corruption guard (`pop ~ area^alpha` or constant density)
+          if (active.length >= 4) {
+            let dens_base = [];
+            let dens_tgt = [];
+            let log_pts = [];
+
+            for (let j = 0; j < active.length; j++) {
+              let u = active[j];
+              let pc_u = Math.max(1, u.f_val);
+
+              if (u.raw_target > 0 && pc_u > 2) {
+                dens_tgt.push(u.raw_target/pc_u);
+                if (u.base_prior_sum > 0) dens_base.push(u.base_prior_sum/pc_u);
+                log_pts.push({ x: Math.log(pc_u), y: Math.log(u.raw_target) });
+              }
+            }
+            if (log_pts.length >= 4) {
+              let mx = 0;
+              let my = 0;
+              let sxx = 0;
+              let sxy = 0;
+              let syy = 0;
+
+              for (let j = 0; j < log_pts.length; j++) {
+                mx += log_pts[j].x;
+                my += log_pts[j].y;
+              }
+              mx /= log_pts.length;
+              my /= log_pts.length;
+              for (let j = 0; j < log_pts.length; j++) {
+                let dx = log_pts[j].x - mx;
+                let dy = log_pts[j].y - my;
+                sxx += dx*dx;
+                syy += dy*dy;
+                sxy += dx*dy;
+              }
+              let r2_area = (sxx > 0 && syy > 0) ? (sxy*sxy)/(sxx*syy) : 0;
+              let slope_area = (sxx > 0) ? sxy/sxx : 0;
+              let mt = dens_tgt.reduce((a, b) => a + b, 0)/dens_tgt.length;
+              let sdt = Math.sqrt(dens_tgt.reduce((a, b) => a + (b - mt)*(b - mt), 0)/dens_tgt.length);
+              let cv_tgt = (mt > 0) ? (sdt/mt) : 0;
+              let cv_base = 0;
+
+              if (dens_base.length >= 4) {
+                let mb = dens_base.reduce((a, b) => a + b, 0)/dens_base.length;
+                let sdb = Math.sqrt(dens_base.reduce((a, b) => a + (b - mb)*(b - mb), 0)/dens_base.length);
+                cv_base = (mb > 0) ? (sdb/mb) : 0;
+              }
+              if ((r2_area > 0.96 && slope_area > 0.35) || (cv_tgt < 0.08 && cv_base > 0.40)) {
+                rejected_groups += active.length;
+                return;
+              }
             }
           }
 
@@ -922,28 +983,35 @@
       let n_valid = context.n_valid;
 
       //Function body
-      //Prefer split adm1/adm2/adm3 snapshots (`finest_split_level >= 1`) as anchors when present in 1950..1974 so
-      //coarse `legacy`-fallback years (`finest_split_level === 0`) smoothly interpolate between full split snapshots
-      let has_split_anchors = false;
+      //Prefer finer split adm1/adm2/adm3 snapshots (`finest_split_level >= 2`, or `>= 1` if no >=2 exists) as anchors
+      //across all historical & modern subadmin spans (`1800..1974`) so coarse or lower-level years smoothly interpolate
+      let max_split_lvl = 0;
       for (let i = 0; i < hyde_years.length; i++) {
-        if (hyde_years[i] >= 1950 && hyde_years[i] < 1975 && Number(applied_flags[i]) >= 1 && pre_series[i] && calibrated_series[i]) {
-          has_split_anchors = true;
-          break;
+        if (hyde_years[i] >= 1800 && hyde_years[i] < 1975 && pre_series[i] && calibrated_series[i]) {
+          let fl = Number(applied_flags[i]);
+          if (fl > max_split_lvl) max_split_lvl = fl;
         }
       }
+      let anchor_min_lvl = (max_split_lvl >= 2) ? 2 : ((max_split_lvl >= 1) ? 1 : 0);
+
       for (let i = 0; i < hyde_years.length; i++) {
         if (hyde_years[i] < 1975 && pre_series[i] && calibrated_series[i]) {
-          let is_anchor = has_split_anchors ? (Number(applied_flags[i]) >= 1) : (Number(applied_flags[i]) >= 0);
-          if (is_anchor) attested_indices.push(i);
+          if (Number(applied_flags[i]) >= anchor_min_lvl) attested_indices.push(i);
+        }
+      }
+      if (attested_indices.length === 0) {
+        for (let i = 0; i < hyde_years.length; i++) {
+          if (hyde_years[i] < 1975 && pre_series[i] && calibrated_series[i] && Number(applied_flags[i]) >= 0)
+            attested_indices.push(i);
         }
       }
       if (attested_indices.length === 0) return 0;
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
-        let is_anchor = has_split_anchors ? (Number(applied_flags[i]) >= 1) : (Number(applied_flags[i]) >= 0);
+        let is_anchor = (Number(applied_flags[i]) >= anchor_min_lvl);
 
-        if (yr < 1950 || yr >= 1975 || is_anchor || !pre_series[i] || !calibrated_series[i]) continue;
+        if (yr < 1800 || yr >= 1975 || is_anchor || !pre_series[i] || !calibrated_series[i]) continue;
 
         let i0 = -1;
         let i1 = -1;
@@ -1085,7 +1153,7 @@
       }
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
-        if (yr < 1800 || yr >= 1975 || !pre_series[i] || !calibrated_series[i]) continue;
+        if (yr >= 1975 || !pre_series[i] || !calibrated_series[i]) continue;
         let is_anchor = (yr < 1950) ?
           (Number(applied_flags[i]) >= 0) :
           (has_split_anchors ? (Number(applied_flags[i]) >= 1) : (Number(applied_flags[i]) >= 0));
@@ -1097,17 +1165,18 @@
       for (let k = 0; k < anchors.length; k++)
         orig_cal.push(Float32Array.from(calibrated_series[anchors[k]]));
 
-      let tau_high = Math.log(1.50);
-      let tau_low = Math.log(1.25);
-      let tau_s_high = Math.log(2.00);
-      let tau_s_low = Math.log(1.50);
+      let tau_high = Math.log(1.30);
+      let tau_low = Math.log(1.20);
+      let tau_s_high = Math.log(1.60);
+      let tau_s_low = Math.log(1.35);
 
       for (let k = 1; k < anchors.length - 1; k++) {
         let ia = anchors[k - 1];
         let ib = anchors[k];
         let ic = anchors[k + 1];
+        let max_dt = (hyde_years[ib] <= 0) ? 250 : 25;
 
-        if ((hyde_years[ib] - hyde_years[ia]) > 15 || (hyde_years[ic] - hyde_years[ib]) > 15) continue;
+        if ((hyde_years[ib] - hyde_years[ia]) > max_dt || (hyde_years[ic] - hyde_years[ib]) > max_dt) continue;
 
         let c0_arr = orig_cal[k - 1];
         let c1_arr = orig_cal[k];
@@ -1195,10 +1264,24 @@
         }
 
         if (touched_px > 0) {
+          let dt_span = Math.max(1, hyde_years[ic] - hyde_years[ia]);
+          let w_frac = (hyde_years[ib] - hyde_years[ia])/dt_span;
           let grp_sc = new Map();
+
           grp_before.forEach(function (arg0_pre, arg1_g) {
             let post_s = grp_after.get(arg1_g) || 0;
-            grp_sc.set(arg1_g, (post_s > 0 && arg0_pre > 0) ? (arg0_pre/post_s) : 1.0);
+            let t0_g = t0_map.get(arg1_g) || 0;
+            let t2_g = t2_map.get(arg1_g) || 0;
+            let target_g = arg0_pre;
+
+            //When an entire sovereign/ISO group experiences a single-year A->B->A glitch (>25% vs bracketing anchor trend,
+            //such as NICETHI 1960 Burkina Faso / Cote d'Ivoire), conserve the interpolated bracket trend rather than reverting!
+            if (t0_g > 0 && t2_g > 0 && arg0_pre > 0) {
+              let exp_g = Math.exp((1.0 - w_frac)*Math.log(t0_g) + w_frac*Math.log(t2_g));
+              if (Math.abs(Math.log(arg0_pre/exp_g)) > Math.log(1.25))
+                target_g = exp_g;
+            }
+            grp_sc.set(arg1_g, (post_s > 0 && target_g > 0) ? (target_g/post_s) : 1.0);
           });
           for (let v = 0; v < n_valid; v++) {
             if (!(out_arr[v] > 0)) continue;

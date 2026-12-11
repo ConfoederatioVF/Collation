@@ -1455,6 +1455,7 @@
     let na_thresh = Number.isFinite(cfg.na_threshold) ? Number(cfg.na_threshold) : 0.01;
     let n_items;
     let num_masks = Math.max(1, Math.floor(Number(params.num_masks) || 1));
+    let parent_ids = params.parent_ids || null;
     let r_f32 = params.r_f32;
     let sub_f32 = params.sub_f32;
     let subu_f32 = params.subu_f32;
@@ -1469,11 +1470,7 @@
     is_post_1ad = (!Number.isFinite(year) || year > 0);
 
     let computeEffectiveSub5k = function (arg0_s, arg1_su) {
-      if (is_post_1ad) {
-        if (arg0_s <= 0 && arg1_su > 0) return arg1_su;
-        return 0;
-      }
-      if (arg1_su > arg0_s) return arg1_su - arg0_s;
+      if (arg0_s <= 0 && arg1_su > 0) return arg1_su;
       return 0;
     };
 
@@ -1512,6 +1509,34 @@
 
     for (let m = 0; m < num_masks; m++)
       mask_k[m] = population_Stadester_rasters.computeAdditiveReconciliationScalar(m_sub[m], m_u0[m], m_v0[m], fb_k);
+
+    if (parent_ids && parent_ids.length >= num_masks) {
+      let p_sub = new Float64Array(num_masks);
+      let p_u0 = new Float64Array(num_masks);
+      let p_v0 = new Float64Array(num_masks);
+
+      for (let m = 0; m < num_masks; m++) {
+        let pid = parent_ids[m];
+        if (pid >= 0 && pid < num_masks) {
+          p_sub[pid] += m_sub[m];
+          p_u0[pid] += m_u0[m];
+          p_v0[pid] += m_v0[m];
+        }
+      }
+      for (let m = 0; m < num_masks; m++) {
+        if (m_sub[m] > 0 && (m_u0[m] + m_v0[m]) > 0.85*m_sub[m]) {
+          let pid = parent_ids[m];
+          if (pid >= 0 && pid < num_masks && p_sub[pid] > m_sub[m]) {
+            mask_k[m] = population_Stadester_rasters.computeAdditiveReconciliationScalar(
+              p_sub[pid],
+              p_u0[pid],
+              p_v0[pid],
+              fb_k
+            );
+          }
+        }
+      }
+    }
 
     //Propagate coastal `log(mask_k)` harmonically onto unmasked antiquity palaeoshelf cells (`year <= 0 && mid < 0`)
     //so exposed Hollinger shelves never exhibit a step discontinuity against adjacent coastal masks (`fb_k` vs `mask_k[m]`)

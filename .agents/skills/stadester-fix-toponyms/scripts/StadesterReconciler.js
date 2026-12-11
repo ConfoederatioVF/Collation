@@ -10,6 +10,7 @@ let SVEA_DEFAULT_ROOT = "f:/Active Projects/Project 1509 - SVEA";
 let JSON5 = require(path.join(SVEA_DEFAULT_ROOT, "node_modules/json5"));
 let { reconciler_diff_engine } = require("./reconciler_diff_engine");
 let { reconciler_lease_manager } = require("./reconciler_lease_manager");
+let { reconciler_retention_guard } = require("./reconciler_retention_guard");
 
 class StadesterReconciler {
   /**
@@ -37,6 +38,7 @@ class StadesterReconciler {
     this.diff_bytes_received = 0;
     this.io_bytes_written = 0;
     this.jobs_committed = 0;
+    this.jobs_rejected_mass_culling = 0;
     this.jobs_rejected_stale = 0;
     this.compile_runs = 0;
     this.compile_pending = false;
@@ -59,6 +61,8 @@ class StadesterReconciler {
     this.engine_state = this.loadEngineState();
     this.lease_state = reconciler_lease_manager.loadState(this.state_dir);
     this.universe = reconciler_lease_manager.buildUniverse(this.config);
+    this.retention_baseline_status = reconciler_retention_guard.loadOrInitBaseline(this.state_dir, this.config, { allow_build: true });
+    this.retention_baseline = (this.retention_baseline_status && this.retention_baseline_status.baseline) ? this.retention_baseline_status.baseline : null;
   }
 
   /**
@@ -105,8 +109,11 @@ class StadesterReconciler {
     let state_obj = {
       binary_rev: 0,
       key_revs: {},
+      retention_live: null,
       revision: 0,
       seq: 0,
+      swarm_destructive_totals: {},
+      terminated_swarms: {},
       tombstones: {}
     };
     let state_path = path.join(this.state_dir, "state.json");
@@ -118,8 +125,11 @@ class StadesterReconciler {
         state_obj = {
           binary_rev: Number(parsed.binary_rev || 0),
           key_revs: (parsed.key_revs && typeof parsed.key_revs === "object") ? parsed.key_revs : {},
+          retention_live: (parsed.retention_live && typeof parsed.retention_live === "object") ? parsed.retention_live : null,
           revision: Number(parsed.revision || 0),
           seq: Number(parsed.seq || 0),
+          swarm_destructive_totals: (parsed.swarm_destructive_totals && typeof parsed.swarm_destructive_totals === "object") ? parsed.swarm_destructive_totals : {},
+          terminated_swarms: (parsed.terminated_swarms && typeof parsed.terminated_swarms === "object") ? parsed.terminated_swarms : {},
           tombstones: (parsed.tombstones && typeof parsed.tombstones === "object") ? parsed.tombstones : {}
         };
       } catch (err) {
@@ -210,9 +220,12 @@ class StadesterReconciler {
     let mem = this.sampleMemory();
     let uptime_ms = Date.now() - this.started_at_ms;
 
+    let policy = reconciler_retention_guard.getPolicy(this.config);
+
     //Return statement
     return {
       active_leases: this.lease_state.active_leases.length,
+      anti_culling_enabled: Boolean(policy.enabled),
       binary_rev: this.engine_state.binary_rev,
       compile_last_error: this.compile_last_error,
       compile_last_ms: this.compile_last_ms,
@@ -227,6 +240,7 @@ class StadesterReconciler {
       host: this.host,
       io_bytes_written: this.io_bytes_written,
       jobs_committed: this.jobs_committed,
+      jobs_rejected_mass_culling: this.jobs_rejected_mass_culling,
       jobs_rejected_stale: this.jobs_rejected_stale,
       ok: true,
       peak_rss_mb: mem.peak_rss_mb,
@@ -238,8 +252,77 @@ class StadesterReconciler {
       rss_mb: mem.rss_mb,
       seq: this.engine_state.seq,
       state_dir: this.state_dir,
+      terminated_swarm_count: Object.keys(this.engine_state.terminated_swarms || {}).length,
       uptime_ms: uptime_ms
     };
+  }
+
+
+  /**
+   * Executes the SC-32 kill switch: permanently blacklists swarm, revokes leases, logs penalty, and arms tripwire.
+   * @alias StadesterReconciler#triggerMassCullingTermination
+   *
+   * @param {string} arg0_swarm_id
+   * @param {string} arg1_job_id
+   * @param {Object} arg2_violation
+   *
+   * @returns {Object}
+   */
+  triggerMassCullingTermination (arg0_swarm_id, arg1_job_id, arg2_violation) {
+    //Convert from parameters
+    let job_id = String(arg1_job_id || "");
+    let swarm_id = String(arg0_swarm_id || "unknown");
+    let violation = (arg2_violation) ? arg2_violation : {};
+
+    //Declare local instance variables
+    let policy = reconciler_retention_guard.getPolicy(this.config);
+    let now_iso = new Date().toISOString();
+    let penalty = {
+      category: String(violation.category || "mass_culling"),
+      counts: violation.counts || {},
+      fatal_exit_code: Number(policy.fatal_exit_code || 42),
+      job_id: job_id,
+      reason: String(violation.reason || "SC-32 Anti-Mass-Culling violation"),
+      revoked_lease: null,
+      swarm_id: swarm_id,
+      terminated_at_gmt0: now_iso,
+      thresholds: violation.thresholds || {},
+      violation_code: "SC-32"
+    };
+
+    //Function body
+    if (!this.engine_state.terminated_swarms || typeof this.engine_state.terminated_swarms !== "object") {
+      this.engine_state.terminated_swarms = {};
+    }
+    if (policy.terminate_swarm_on_violation) {
+      this.engine_state.terminated_swarms[swarm_id] = {
+        category: penalty.category,
+        job_id: job_id,
+        reason: penalty.reason,
+        terminated_at_gmt0: now_iso,
+        violation_code: "SC-32"
+      };
+      penalty.revoked_lease = reconciler_lease_manager.revokeSwarmLease(this.lease_state, this.state_dir, swarm_id, penalty.reason);
+    }
+
+    reconciler_retention_guard.recordViolationAndTripwire(this.state_dir, {
+      category: penalty.category,
+      counts: penalty.counts,
+      job_id: job_id,
+      reason: penalty.reason,
+      source: "reconciler",
+      swarm_id: swarm_id,
+      thresholds: penalty.thresholds
+    }, {
+      arm_tripwire: Boolean(policy.arm_agent_tripwire_on_violation),
+      fatal_exit_code: penalty.fatal_exit_code
+    });
+
+    this.jobs_rejected_mass_culling++;
+    this.saveEngineState();
+
+    //Return statement
+    return penalty;
   }
 
   /**
@@ -319,10 +402,18 @@ class StadesterReconciler {
       }
 
       this.sampleMemory();
-      let res = await reconciler_diff_engine.applyBatch(batch, this.engine_state, this.config);
+      let res = await reconciler_diff_engine.applyBatch(batch, this.engine_state, this.config, this.retention_baseline);
       this.sampleMemory();
       this.io_bytes_written += Number(res.io_bytes_written || 0);
       this.last_activity_ms = Date.now();
+
+      let term_map = new Map();
+      let term_list = Array.isArray(res.terminated_jobs) ? res.terminated_jobs : [];
+      for (let i = 0; i < term_list.length; i++) {
+        let t = term_list[i];
+        let pen = this.triggerMassCullingTermination(t.swarm_id, t.job_id, t.violation);
+        term_map.set(t.job_id, pen);
+      }
 
       for (let i = 0; i < batch.length; i++) {
         let job = batch[i];
@@ -331,9 +422,20 @@ class StadesterReconciler {
           recpt.committed_at = new Date().toISOString();
           recpt.binary_rev = this.engine_state.binary_rev;
           recpt.compile_pending = Boolean(res.needs_compile && this.config.paths.compile_enabled);
+          if (term_map.has(job.job_id)) {
+            recpt.fatal_exit_code = term_map.get(job.job_id).fatal_exit_code;
+            recpt.penalty = term_map.get(job.job_id);
+            recpt.terminated = true;
+            recpt.violation_code = "SC-32";
+          }
           this.jobs.set(job.job_id, recpt);
-          if (recpt.status === "rejected_stale" || recpt.status === "rejected_geometric_clipping") this.jobs_rejected_stale++;
-          else this.jobs_committed++;
+          if (recpt.status === "rejected_mass_culling_terminated") {
+            // Counted inside triggerMassCullingTermination
+          } else if (recpt.status === "rejected_stale" || recpt.status === "rejected_geometric_clipping") {
+            this.jobs_rejected_stale++;
+          } else {
+            this.jobs_committed++;
+          }
         }
         if (job.wal_path && fs.existsSync(job.wal_path)) {
           try { fs.unlinkSync(job.wal_path); } catch (e) {}
@@ -591,6 +693,20 @@ class StadesterReconciler {
           this.sendJson(arg1_res, 400, { error: `Invalid JSON: ${arg0_err.message}`, ok: false });
           return;
         }
+        let sid = String((arg1_body && arg1_body.swarm_id) || "").trim();
+        let term_rec = sid && this.engine_state.terminated_swarms ? this.engine_state.terminated_swarms[sid] : null;
+        if (term_rec) {
+          let policy = reconciler_retention_guard.getPolicy(this.config);
+          this.sendJson(arg1_res, 403, {
+            error: `SWARM_TERMINATED_SC32_MASS_CULLING: Swarm '${sid}' is permanently blacklisted (${term_rec.reason}).`,
+            fatal_exit_code: Number(policy.fatal_exit_code || 42),
+            ok: false,
+            penalty: term_rec,
+            terminated: true,
+            violation_code: "SC-32"
+          });
+          return;
+        }
         let res = reconciler_lease_manager.acquireLease(this.lease_state, this.universe, this.config, this.state_dir, arg1_body);
         this.sendJson(arg1_res, res.status || (res.ok ? 200 : 400), res);
       });
@@ -601,6 +717,20 @@ class StadesterReconciler {
       this.readJsonBody(arg0_req, (arg0_err, arg1_body) => {
         if (arg0_err) {
           this.sendJson(arg1_res, 400, { error: `Invalid JSON: ${arg0_err.message}`, ok: false });
+          return;
+        }
+        let sid = String((arg1_body && arg1_body.swarm_id) || "").trim();
+        let term_rec = sid && this.engine_state.terminated_swarms ? this.engine_state.terminated_swarms[sid] : null;
+        if (term_rec) {
+          let policy = reconciler_retention_guard.getPolicy(this.config);
+          this.sendJson(arg1_res, 403, {
+            error: `SWARM_TERMINATED_SC32_MASS_CULLING: Swarm '${sid}' is permanently blacklisted (${term_rec.reason}).`,
+            fatal_exit_code: Number(policy.fatal_exit_code || 42),
+            ok: false,
+            penalty: term_rec,
+            terminated: true,
+            violation_code: "SC-32"
+          });
           return;
         }
         let res = reconciler_lease_manager.heartbeatLease(this.lease_state, this.config, this.state_dir, arg1_body);
@@ -644,8 +774,44 @@ class StadesterReconciler {
           return;
         }
 
-        let seq = ++this.engine_state.seq;
         let job_id = String(body.job_id || crypto.randomUUID());
+        let swarm_id = String(body.swarm_id || "unknown");
+
+        if (this.retention_baseline_status && this.retention_baseline_status.tampered) {
+          let tamper_pen = this.triggerMassCullingTermination(swarm_id, job_id, {
+            category: "baseline_tampered",
+            reason: this.retention_baseline_status.reason
+          });
+          this.sendJson(arg1_res, 403, {
+            error: tamper_pen.reason,
+            fatal_exit_code: tamper_pen.fatal_exit_code,
+            job_id: job_id,
+            ok: false,
+            penalty: tamper_pen,
+            status: "rejected_mass_culling_terminated",
+            terminated: true,
+            violation_code: "SC-32"
+          });
+          return;
+        }
+
+        let preflight = reconciler_retention_guard.validateDiffPreflight(body, this.engine_state, this.config);
+        if (!preflight.ok) {
+          let pen = this.triggerMassCullingTermination(swarm_id, job_id, preflight.violation);
+          this.sendJson(arg1_res, 403, {
+            error: preflight.violation.reason,
+            fatal_exit_code: pen.fatal_exit_code,
+            job_id: job_id,
+            ok: false,
+            penalty: pen,
+            status: "rejected_mass_culling_terminated",
+            terminated: true,
+            violation_code: "SC-32"
+          });
+          return;
+        }
+
+        let seq = ++this.engine_state.seq;
         let safe_jid = job_id.replace(/[^A-Za-z0-9_.-]+/g, "_").slice(0, 48);
         let wal_name = `${String(seq).padStart(10, "0")}_${safe_jid}.diff.json`;
         let wal_path = path.join(this.queue_dir, wal_name);

@@ -295,13 +295,46 @@ loadEqualEarthBasemap <- function (arg0_crs_cfg) {
   #Declare local instance variables
   coastlines_sf <- rnaturalearth::ne_coastline(scale = "medium", returnclass = "sf")
   graticules_sf <- sf::st_graticule(lat = seq(-80, 80, 20), lon = seq(-180, 180, 30))
-  land_sf <- rnaturalearth::ne_countries(scale = "medium", returnclass = "sf")
+  prev_s2 <- sf::sf_use_s2(FALSE)
+  on.exit(sf::sf_use_s2(prev_s2), add = TRUE)
+  raw_countries <- sf::st_make_valid(rnaturalearth::ne_countries(scale = "medium", returnclass = "sf"))
+  land_unioned <- tryCatch({
+    sf::st_union(sf::st_buffer(raw_countries, 0))
+  }, error = function (arg0_e) {
+    raw_countries
+  })
+  lakes_df <- data.frame(x = numeric(0), y = numeric(0))
+
+  #Load precomputed topological inland-lake coordinates (`land_area <= 0` disconnected from ocean)
+  script_dir <- resolveVelkscalaScriptDir()
+  lake_candidates <- c(
+    file.path(script_dir, "config", "inland_lakes_coords.csv"),
+    file.path(getwd(), "histmap", "5.data_visualisation", "velkscala", "config", "inland_lakes_coords.csv")
+  )
+  lake_path <- lake_candidates[file.exists(lake_candidates)][1L]
+
+  if (!is.na(lake_path)) {
+    lake_raw <- utils::read.csv(lake_path, stringsAsFactors = FALSE)
+    if (nrow(lake_raw) > 0L) {
+      xy_lake <- sf::sf_project(
+        from = crs_cfg$wgs84,
+        to = crs_cfg$equal_earth,
+        pts = as.matrix(lake_raw[, c("lon", "lat")])
+      )
+      keep_lake <- is.finite(xy_lake[, 1L]) & is.finite(xy_lake[, 2L])
+      if (any(keep_lake)) {
+        lakes_df <- data.frame(x = xy_lake[keep_lake, 1L], y = xy_lake[keep_lake, 2L])
+      }
+    }
+    rm(lake_raw)
+  }
 
   #Return statement
   return(list(
     coastlines = sf::st_transform(coastlines_sf, crs = crs_cfg$equal_earth),
     graticules = sf::st_transform(graticules_sf, crs = crs_cfg$equal_earth),
-    land = sf::st_transform(land_sf, crs = crs_cfg$equal_earth)
+    lakes = lakes_df,
+    land = sf::st_transform(land_unioned, crs = crs_cfg$equal_earth)
   ))
 }
 
@@ -398,13 +431,26 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
     ggplot2::geom_sf(
       data = basemap$land,
       fill = "black",
-      color = NA
+      color = "black",
+      linewidth = 0.25
     ) +
     ggplot2::geom_sf(
       data = basemap$coastlines,
       color = "gray20",
       linewidth = 0.2
     ) +
+    {
+      if (!is.null(basemap$lakes) && nrow(basemap$lakes) > 0L) {
+        ggplot2::geom_point(
+          data = basemap$lakes,
+          ggplot2::aes(x = x, y = y),
+          color = "white",
+          shape = 15,
+          size = layer_cfg$point_size,
+          inherit.aes = FALSE
+        )
+      }
+    } +
     ggplot2::geom_point(
       data = anchor_df,
       ggplot2::aes(x = x, y = y, color = value),
@@ -453,8 +499,9 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
       plot.subtitle = ggplot2::element_text(hjust = 0.5)
     )
 
+  tmp_output_path <- paste0(output_path, ".tmp.png")
   ggplot2::ggsave(
-    filename = output_path,
+    filename = tmp_output_path,
     plot = p,
     device = ragg::agg_png,
     width = config$plot$width_in,
@@ -463,6 +510,7 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
     dpi = config$plot$dpi,
     limitsize = FALSE
   )
+  file.rename(tmp_output_path, output_path)
 
   rm(decoded, pixel_data, p)
 
@@ -604,12 +652,13 @@ runVelkscalaLayerPipeline <- function (arg0_layer_key, arg1_options = list()) {
     if (length(jobs) >= 4L && n_workers > 1L) {
       message(sprintf("[Velkscala:%s] Launching %d parallel R workers...", layer_key, n_workers))
       pipeline_path <- file.path(base_dir, "velkscala_gif_pipeline.R")
+      .velkscala_basemap <- loadEqualEarthBasemap(config$crs)
       cl <- parallel::makeCluster(n_workers)
       on.exit(try(parallel::stopCluster(cl), silent = TRUE), add = TRUE)
 
       parallel::clusterExport(
         cl,
-        varlist = c("config", "layer_cfg", "pipeline_path"),
+        varlist = c("config", "layer_cfg", "pipeline_path", ".velkscala_basemap"),
         envir = environment()
       )
       parallel::clusterEvalQ(cl, {
@@ -623,7 +672,6 @@ runVelkscalaLayerPipeline <- function (arg0_layer_key, arg1_options = list()) {
           library(sf)
         })
         source(pipeline_path, local = FALSE)
-        .velkscala_basemap <- loadEqualEarthBasemap(config$crs)
         NULL
       })
 

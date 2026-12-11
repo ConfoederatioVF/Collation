@@ -851,30 +851,33 @@
           let target_rural = Math.max(basin_sub_urb, watershed_rurals[yr][b] || 0);
           if (target_rural <= 0) continue;
 
-          let scalable_rural = Math.max(0, target_rural - basin_sub_urb);
-
-          //Sum WLS weights within this basin
-          let weight_sum = 0;
-          if (wls_raster)
+          //Uniform additive-divide reconciliation prevents hard subtraction cavities around sub-urban settlements
+          let wls_sum = 0;
+          if (wls_raster) {
             for (let k = 0; k < pixels.length; k++) {
               let p_idx = pixels[k];
-              let w_val = wls_raster.data[p_idx];
               let settled_p = ((urban_raster) ? urban_raster.data[p_idx] : 0) + sub_urb_data[p_idx];
+              let w_val = wls_raster.data[p_idx];
+
               if (w_val <= 0 && settled_p > 0)
                 w_val = Math.max(1e-4, settled_p*0.05);
-              weight_sum += w_val;
+              wls_sum += w_val;
             }
+          }
 
-          if (weight_sum > 0) {
-            let factor = scalable_rural/weight_sum;
-            basin_factors[b] = factor;
+          if (wls_sum > 0) {
+            let basin_raw = wls_sum + basin_sub_urb;
+            let scale_add_div = (basin_raw > 0) ? (target_rural/basin_raw) : 1.0;
+
+            basin_factors[b] = scale_add_div;
             for (let k = 0; k < pixels.length; k++) {
               let p_idx = pixels[k];
-              let w_val = wls_raster.data[p_idx];
               let settled_p = ((urban_raster) ? urban_raster.data[p_idx] : 0) + sub_urb_data[p_idx];
+              let w_val = wls_raster.data[p_idx];
+
               if (w_val <= 0 && settled_p > 0)
                 w_val = Math.max(1e-4, settled_p*0.05);
-              rurc_data[p_idx] = sub_urb_data[p_idx] + w_val*factor;
+              rurc_data[p_idx] = (sub_urb_data[p_idx] + w_val)*scale_add_div;
             }
           } else {
             //Fallback to habitable land area if basin has zero WLS weight
@@ -883,18 +886,21 @@
               let p_idx = pixels[k];
               let p_area = Math.max(0, land_area_raster.data[p_idx] || 0);
               let settled_p = ((urban_raster) ? urban_raster.data[p_idx] : 0) + sub_urb_data[p_idx];
+
               if (p_area <= 0 && settled_p > 0) p_area = 1;
               area_sum += p_area;
             }
 
             if (area_sum > 0) {
-              let factor = scalable_rural/area_sum;
+              let basin_raw = area_sum + basin_sub_urb;
+              let scale_add_div = (basin_raw > 0) ? (target_rural/basin_raw) : 1.0;
+
               for (let k = 0; k < pixels.length; k++) {
                 let p_idx = pixels[k];
                 let p_area = Math.max(0, land_area_raster.data[p_idx] || 0);
                 let settled_p = ((urban_raster) ? urban_raster.data[p_idx] : 0) + sub_urb_data[p_idx];
                 if (p_area <= 0 && settled_p > 0) p_area = 1;
-                rurc_data[p_idx] = sub_urb_data[p_idx] + p_area*factor;
+                rurc_data[p_idx] = (sub_urb_data[p_idx] + p_area)*scale_add_div;
               }
             } else {
               for (let k = 0; k < pixels.length; k++) {

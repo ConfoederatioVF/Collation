@@ -174,7 +174,8 @@ let path = require("path");
           let parsed = JSON.parse(fs.readFileSync(lease_path, "utf8"));
           return {
             active_leases: Array.isArray(parsed.active_leases) ? parsed.active_leases : [],
-            cell_history: parsed.cell_history && typeof parsed.cell_history === "object" ? parsed.cell_history : {}
+            cell_history: parsed.cell_history && typeof parsed.cell_history === "object" ? parsed.cell_history : {},
+            revoked_swarms: parsed.revoked_swarms && typeof parsed.revoked_swarms === "object" ? parsed.revoked_swarms : {}
           };
         } catch (err) {
           console.error(`[LeaseManager] Failed reading leases.json, re-initialising: ${err.message}`);
@@ -184,7 +185,8 @@ let path = require("path");
       //Return statement
       return {
         active_leases: [],
-        cell_history: {}
+        cell_history: {},
+        revoked_swarms: {}
       };
     },
 
@@ -558,6 +560,76 @@ let path = require("path");
         }, []),
         released_count: released.length,
         status: 200
+      };
+    },
+
+
+    /**
+     * Immediately revokes all active leases for a swarm terminated by SC-32 and records revocation.
+     * @alias reconciler_lease_manager.revokeSwarmLease
+     *
+     * @param {Object} arg0_state
+     * @param {string} arg1_state_dir
+     * @param {string} arg2_swarm_id
+     * @param {string} [arg3_reason]
+     *
+     * @returns {{ released_cells: Array<string>, revoked_count: number }}
+     */
+    revokeSwarmLease (arg0_state, arg1_state_dir, arg2_swarm_id, arg3_reason) {
+      //Convert from parameters
+      let reason = String(arg3_reason || "SC-32 Anti-Mass-Culling violation");
+      let state = arg0_state;
+      let state_dir = arg1_state_dir;
+      let swarm_id = String(arg2_swarm_id || "").trim();
+
+      //Guard clauses
+      if (!state || !swarm_id)
+        return { released_cells: [], revoked_count: 0 };
+
+      //Declare local instance variables
+      let next_active = [];
+      let now_iso = new Date().toISOString();
+      let now_ms = Date.now();
+      let released_cells = [];
+      let revoked_count = 0;
+
+      //Function body
+      if (!state.revoked_swarms || typeof state.revoked_swarms !== "object") {
+        state.revoked_swarms = {};
+      }
+      state.revoked_swarms[swarm_id] = {
+        reason: reason,
+        revoked_at: now_iso,
+        revoked_at_ms: now_ms,
+        status: "revoked_sc32"
+      };
+
+      for (let i = 0; i < (state.active_leases || []).length; i++) {
+        let l = state.active_leases[i];
+        if (l && l.swarm_id === swarm_id) {
+          revoked_count++;
+          let keys = Array.isArray(l.cell_keys) ? l.cell_keys : [];
+          for (let x = 0; x < keys.length; x++) {
+            let ck = keys[x];
+            released_cells.push(ck);
+            let rec = state.cell_history[ck] || { audit_count: 0 };
+            rec.last_released_at = now_iso;
+            rec.last_released_at_ms = now_ms;
+            rec.last_swarm_id = swarm_id;
+            state.cell_history[ck] = rec;
+          }
+        } else {
+          next_active.push(l);
+        }
+      }
+
+      state.active_leases = next_active;
+      this.atomicWriteJsonSync(path.join(state_dir, "leases.json"), state);
+
+      //Return statement
+      return {
+        released_cells: released_cells,
+        revoked_count: revoked_count
       };
     }
   };

@@ -19,6 +19,11 @@
             "type": "command",
             "command": "node ./hooks/no_geometric_clipping_guard.js",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node ./hooks/anti_mass_culling_guard.js",
+            "timeout": 10
           }
         ]
       },
@@ -34,8 +39,49 @@
             "type": "command",
             "command": "node ./hooks/no_geometric_clipping_guard.js",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node ./hooks/anti_mass_culling_guard.js",
+            "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/anti_mass_culling_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./hooks/anti_mass_culling_guard.js",
+            "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/anti_mass_culling_guard.js",
+        "timeout": 10
+      }
+    ],
+    "PostInvocation": [
+      {
+        "type": "command",
+        "command": "node ./hooks/anti_mass_culling_guard.js",
+        "timeout": 10
       }
     ]
   },

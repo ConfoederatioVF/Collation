@@ -19,6 +19,38 @@
   // Deterministic FIFO conflict resolution: "fifo_first_wins" | "fifo_last_wins" | "reject_on_stale"
   conflict_policy: "fifo_first_wins",
 
+  // SC-32 Anti-Mass-Culling, Retention Floor & Toponymy Write-Scope Lock
+  anti_culling: {
+    enabled: true,
+    default_mode: "toponymy_only",
+    max_delete_city_per_job: 25,
+    max_delete_meta_per_job: 25,
+    max_merge_city_per_job: 25,
+    max_pop_null_cities_per_job: 40,
+    max_pop_year_removals_per_job: 200,
+    max_pop_fields_overwrite_per_job: 0,
+    max_pop_downward_cut_cities_per_job: 50,
+    max_delete_city_per_swarm: 100,
+    max_delete_meta_per_swarm: 100,
+    max_merge_city_per_swarm: 100,
+    max_pop_null_cities_per_swarm: 150,
+    max_pop_year_removals_per_swarm: 750,
+    max_pop_downward_cut_cities_per_swarm: 150,
+    min_global_city_retention_ratio: 0.99,
+    min_region_city_retention_ratio: 0.97,
+    min_country_epoch_retention_ratio: 0.92,
+    min_country_epoch_large_retention_ratio: 0.95,
+    country_epoch_min_baseline: 20,
+    country_epoch_large_baseline: 100,
+    min_panel_active_retention_ratio: 0.92,
+    max_round_label_peel_churn_ratio: 0.30,
+    retention_epochs: [-8000, -2000, -588, 100, 1000, 1300, 1532, 1800, 1814, 1950, 2025],
+    require_reason_on_destructive_ops: true,
+    terminate_swarm_on_violation: true,
+    arm_agent_tripwire_on_violation: true,
+    fatal_exit_code: 42,
+  },
+
   // Telemetry & benchmark ceilings
   resource_budgets: {
     idle_rss_mb: 120,

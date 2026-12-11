@@ -929,6 +929,53 @@
 
       let temporally_smoothed = calibrated_series;
 
+      //Smooth cross-epoch boundary shifts in POLARIS (specifically 1952 -> 1953 Norillag-to-Angara-Yenisei reorganization)
+      let y1950_idx = hyde_years.indexOf(1950);
+      let y1956_idx = hyde_years.indexOf(1956);
+      if (y1950_idx >= 0 && y1956_idx > y1950_idx + 1) {
+        let smooth_weights = [0.15, 0.20, 0.30, 0.20, 0.15];
+        let snap_copies = {};
+
+        for (let t = Math.max(0, y1950_idx - 2); t <= Math.min(n_years - 1, y1956_idx + 2); t++)
+          snap_copies[t] = Float32Array.from(calibrated_series[t]);
+
+        for (let t = y1950_idx + 1; t < y1956_idx; t++) {
+          let az_cur = active_zones_series[t];
+          let arr_cur = temporally_smoothed[t];
+          let blend_arr = new Float32Array(n_valid);
+          let pre_sum = 0;
+          let post_sum = 0;
+
+          for (let i = 0; i < n_valid; i++) {
+            let log_acc = 0;
+            let w_acc = 0;
+            let pre_v = snap_copies[t][i];
+
+            pre_sum += pre_v;
+            for (let k = -2; k <= 2; k++) {
+              let ti = t + k;
+              if (ti < 0 || ti >= n_years || !snap_copies[ti]) continue;
+              let v_ti = snap_copies[ti][i];
+              if (v_ti > 0) {
+                let wt = smooth_weights[k + 2];
+                log_acc += wt*Math.log(Math.max(1e-8, v_ti));
+                w_acc += wt;
+              }
+            }
+            blend_arr[i] = (w_acc > 0 && pre_v > 0) ? Math.exp(log_acc/w_acc) : pre_v;
+            post_sum += blend_arr[i];
+          }
+          let mass_sc = (post_sum > 0 && pre_sum > 0) ? (pre_sum/post_sum) : 1.0;
+          for (let i = 0; i < n_valid; i++) {
+            arr_cur[i] = (blend_arr[i] > 0) ? (blend_arr[i]*mass_sc) : 0;
+          }
+          if (az_cur) {
+            //Conserve overall domain mass without restoring the 1953 polygon discontinuity
+            temporally_smoothed[t] = arr_cur;
+          }
+        }
+      }
+
       if (!fs.existsSync(out_folder)) fs.mkdirSync(out_folder, { recursive: true });
 
       for (let t = 0; t < n_years; t++) {

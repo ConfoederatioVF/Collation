@@ -150,6 +150,237 @@ let path = require("path");
     },
 
     /**
+     * Scans a top-level JSON Object file descriptor once, indexing entry spans and extracting target keys.
+     * @alias reconciler_stream_patcher.scanJsonObjectFd
+     *
+     * @param {number} arg0_src_fd
+     * @param {Set<string>} arg1_target_keys
+     * @param {Buffer} [arg2_read_buf]
+     *
+     * @returns {Promise<Object>}
+     */
+    async scanJsonObjectFd (arg0_src_fd, arg1_target_keys, arg2_read_buf) {
+      let ends = [];
+      let extracted = {};
+      let read_buf = Buffer.isBuffer(arg2_read_buf) ? arg2_read_buf : Buffer.allocUnsafe(CHUNK_SIZE);
+      let src_fd = arg0_src_fd;
+      let starts = [];
+      let target_idx_by_key = new Map();
+      let target_keys = arg1_target_keys instanceof Set ? arg1_target_keys : new Set();
+
+      let capture_val = false;
+      let chunk_count = 0;
+      let current_key = "";
+      let depth = 0;
+      let entry_start = -1;
+      let escaped = false;
+      let file_pos = 0;
+      let in_str = false;
+      let key_chunks = [];
+      let state = STATE_WAIT_OPEN;
+      let val_chunks = null;
+      let val_mode = "";
+
+      while (state !== STATE_DONE) {
+        let n_read = fs.readSync(src_fd, read_buf, 0, read_buf.length, file_pos);
+        if (n_read <= 0) break;
+
+        let key_slice_start = (state === STATE_IN_KEY) ? 0 : -1;
+        let val_slice_start = (state === STATE_IN_VAL && capture_val) ? 0 : -1;
+
+        for (let p = 0; p < n_read; p++) {
+          let b = read_buf[p];
+          let abs_pos = file_pos + p;
+
+          if (state === STATE_IN_VAL) {
+            if (val_mode === "compound") {
+              if (in_str) {
+                if (escaped) escaped = false;
+                else if (b === 0x5C) escaped = true;
+                else if (b === 0x22) in_str = false;
+              } else if (b === 0x22) {
+                in_str = true;
+              } else if (b === 0x7B || b === 0x5B) {
+                depth++;
+              } else if (b === 0x7D || b === 0x5D) {
+                depth--;
+                if (depth === 1) {
+                  let idx = starts.length;
+                  starts.push(entry_start);
+                  ends.push(abs_pos + 1);
+                  if (capture_val) {
+                    if (val_slice_start >= 0 && p + 1 > val_slice_start) {
+                      val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, p + 1)));
+                    }
+                    extracted[current_key] = JSON.parse(Buffer.concat(val_chunks).toString("utf8"));
+                    target_idx_by_key.set(current_key, idx);
+                    val_chunks = null;
+                    capture_val = false;
+                    val_slice_start = -1;
+                  }
+                  state = STATE_WAIT_KEY;
+                }
+              }
+            } else if (val_mode === "str") {
+              if (escaped) escaped = false;
+              else if (b === 0x5C) escaped = true;
+              else if (b === 0x22) {
+                let idx = starts.length;
+                starts.push(entry_start);
+                ends.push(abs_pos + 1);
+                if (capture_val) {
+                  if (val_slice_start >= 0 && p + 1 > val_slice_start) {
+                    val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, p + 1)));
+                  }
+                  extracted[current_key] = JSON.parse(Buffer.concat(val_chunks).toString("utf8"));
+                  target_idx_by_key.set(current_key, idx);
+                  val_chunks = null;
+                  capture_val = false;
+                  val_slice_start = -1;
+                }
+                in_str = false;
+                state = STATE_WAIT_KEY;
+              }
+            } else {
+              if (b === 0x2C || b === 0x7D || b <= 0x20) {
+                let idx = starts.length;
+                starts.push(entry_start);
+                ends.push(abs_pos);
+                if (capture_val) {
+                  if (val_slice_start >= 0 && p > val_slice_start) {
+                    val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, p)));
+                  }
+                  extracted[current_key] = JSON.parse(Buffer.concat(val_chunks).toString("utf8"));
+                  target_idx_by_key.set(current_key, idx);
+                  val_chunks = null;
+                  capture_val = false;
+                  val_slice_start = -1;
+                }
+                if (b === 0x7D) {
+                  depth = 0;
+                  state = STATE_DONE;
+                  break;
+                }
+                state = STATE_WAIT_KEY;
+              }
+            }
+            continue;
+          }
+
+          if (state === STATE_IN_KEY) {
+            if (escaped) {
+              escaped = false;
+            } else if (b === 0x5C) {
+              escaped = true;
+            } else if (b === 0x22) {
+              if (key_slice_start >= 0 && p + 1 > key_slice_start) {
+                key_chunks.push(Buffer.from(read_buf.subarray(key_slice_start, p + 1)));
+              }
+              current_key = JSON.parse(Buffer.concat(key_chunks).toString("utf8"));
+              key_chunks = [];
+              key_slice_start = -1;
+              capture_val = target_keys.has(current_key);
+              val_chunks = capture_val ? [] : null;
+              in_str = false;
+              state = STATE_WAIT_COLON;
+            }
+            continue;
+          }
+
+          if (state === STATE_WAIT_KEY) {
+            if (b <= 0x20 || b === 0x2C) continue;
+            if (b === 0x7D) {
+              depth = 0;
+              state = STATE_DONE;
+              break;
+            }
+            if (b === 0x22) {
+              entry_start = abs_pos;
+              key_chunks = [];
+              key_slice_start = p;
+              escaped = false;
+              in_str = true;
+              state = STATE_IN_KEY;
+            }
+            continue;
+          }
+
+          if (state === STATE_WAIT_COLON) {
+            if (b === 0x3A) state = STATE_WAIT_VAL;
+            continue;
+          }
+
+          if (state === STATE_WAIT_VAL) {
+            if (b <= 0x20) continue;
+            state = STATE_IN_VAL;
+            if (capture_val) val_slice_start = p;
+            if (b === 0x22) {
+              val_mode = "str";
+              in_str = true;
+              escaped = false;
+            } else if (b === 0x7B || b === 0x5B) {
+              val_mode = "compound";
+              in_str = false;
+              escaped = false;
+              depth = 2;
+            } else {
+              val_mode = "prim";
+            }
+            continue;
+          }
+
+          if (state === STATE_WAIT_OPEN) {
+            if (b === 0x7B) {
+              depth = 1;
+              state = STATE_WAIT_KEY;
+            }
+          }
+        }
+
+        if (state === STATE_IN_KEY && key_slice_start >= 0 && n_read > key_slice_start) {
+          key_chunks.push(Buffer.from(read_buf.subarray(key_slice_start, n_read)));
+        }
+        if (state === STATE_IN_VAL && capture_val && val_slice_start >= 0 && n_read > val_slice_start) {
+          val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, n_read)));
+        }
+
+        file_pos += n_read;
+        chunk_count++;
+        if (chunk_count % YIELD_EVERY_CHUNKS === 0) await this.yieldTick();
+      }
+
+      return {
+        ends: ends,
+        extracted: extracted,
+        starts: starts,
+        target_idx_by_key: target_idx_by_key
+      };
+    },
+
+    /**
+     * Read-only streaming extraction of target keys from a large JSON Object shard without creating temp files.
+     * @alias reconciler_stream_patcher.extractKeysFromJsonObjectFile
+     *
+     * @param {string} arg0_src_path
+     * @param {Set<string>} arg1_target_keys
+     *
+     * @returns {Promise<Object>}
+     */
+    async extractKeysFromJsonObjectFile (arg0_src_path, arg1_target_keys) {
+      let target_keys = arg1_target_keys instanceof Set ? arg1_target_keys : new Set();
+      if (target_keys.size === 0 || !fs.existsSync(arg0_src_path)) return {};
+
+      let read_buf = Buffer.allocUnsafe(CHUNK_SIZE);
+      let src_fd = fs.openSync(arg0_src_path, "r");
+      try {
+        let scan = await this.scanJsonObjectFd(src_fd, target_keys, read_buf);
+        return scan.extracted;
+      } finally {
+        try { fs.closeSync(src_fd); } catch (e) {}
+      }
+    },
+
+    /**
      * Patches a large top-level JSON Object file using streaming index + raw-byte splicing.
      * @alias reconciler_stream_patcher.patchJsonObjectFile
      *
@@ -166,195 +397,16 @@ let path = require("path");
       let target_keys = arg2_target_keys instanceof Set ? arg2_target_keys : new Set();
       let tmp_path = arg1_tmp_path;
 
-      let ends = [];
-      let extracted = {};
       let old_bytes = fs.statSync(src_path).size;
       let read_buf = Buffer.allocUnsafe(CHUNK_SIZE);
       let src_fd = fs.openSync(src_path, "r");
-      let starts = [];
-      let target_idx_by_key = new Map();
 
       try {
-        let capture_val = false;
-        let chunk_count = 0;
-        let current_key = "";
-        let depth = 0;
-        let entry_start = -1;
-        let escaped = false;
-        let file_pos = 0;
-        let in_str = false;
-        let key_chunks = [];
-        let state = STATE_WAIT_OPEN;
-        let val_chunks = null;
-        let val_mode = "";
-
-        while (state !== STATE_DONE) {
-          let n_read = fs.readSync(src_fd, read_buf, 0, read_buf.length, file_pos);
-          if (n_read <= 0) break;
-
-          let key_slice_start = (state === STATE_IN_KEY) ? 0 : -1;
-          let val_slice_start = (state === STATE_IN_VAL && capture_val) ? 0 : -1;
-
-          for (let p = 0; p < n_read; p++) {
-            let b = read_buf[p];
-            let abs_pos = file_pos + p;
-
-            if (state === STATE_IN_VAL) {
-              if (val_mode === "compound") {
-                if (in_str) {
-                  if (escaped) escaped = false;
-                  else if (b === 0x5C) escaped = true;
-                  else if (b === 0x22) in_str = false;
-                } else if (b === 0x22) {
-                  in_str = true;
-                } else if (b === 0x7B || b === 0x5B) {
-                  depth++;
-                } else if (b === 0x7D || b === 0x5D) {
-                  depth--;
-                  if (depth === 1) {
-                    let idx = starts.length;
-                    starts.push(entry_start);
-                    ends.push(abs_pos + 1);
-                    if (capture_val) {
-                      if (val_slice_start >= 0 && p + 1 > val_slice_start) {
-                        val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, p + 1)));
-                      }
-                      extracted[current_key] = JSON.parse(Buffer.concat(val_chunks).toString("utf8"));
-                      target_idx_by_key.set(current_key, idx);
-                      val_chunks = null;
-                      capture_val = false;
-                      val_slice_start = -1;
-                    }
-                    state = STATE_WAIT_KEY;
-                  }
-                }
-              } else if (val_mode === "str") {
-                if (escaped) escaped = false;
-                else if (b === 0x5C) escaped = true;
-                else if (b === 0x22) {
-                  let idx = starts.length;
-                  starts.push(entry_start);
-                  ends.push(abs_pos + 1);
-                  if (capture_val) {
-                    if (val_slice_start >= 0 && p + 1 > val_slice_start) {
-                      val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, p + 1)));
-                    }
-                    extracted[current_key] = JSON.parse(Buffer.concat(val_chunks).toString("utf8"));
-                    target_idx_by_key.set(current_key, idx);
-                    val_chunks = null;
-                    capture_val = false;
-                    val_slice_start = -1;
-                  }
-                  in_str = false;
-                  state = STATE_WAIT_KEY;
-                }
-              } else {
-                if (b === 0x2C || b === 0x7D || b <= 0x20) {
-                  let idx = starts.length;
-                  starts.push(entry_start);
-                  ends.push(abs_pos);
-                  if (capture_val) {
-                    if (val_slice_start >= 0 && p > val_slice_start) {
-                      val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, p)));
-                    }
-                    extracted[current_key] = JSON.parse(Buffer.concat(val_chunks).toString("utf8"));
-                    target_idx_by_key.set(current_key, idx);
-                    val_chunks = null;
-                    capture_val = false;
-                    val_slice_start = -1;
-                  }
-                  if (b === 0x7D) {
-                    depth = 0;
-                    state = STATE_DONE;
-                    break;
-                  }
-                  state = STATE_WAIT_KEY;
-                }
-              }
-              continue;
-            }
-
-            if (state === STATE_IN_KEY) {
-              if (escaped) {
-                escaped = false;
-              } else if (b === 0x5C) {
-                escaped = true;
-              } else if (b === 0x22) {
-                if (key_slice_start >= 0 && p + 1 > key_slice_start) {
-                  key_chunks.push(Buffer.from(read_buf.subarray(key_slice_start, p + 1)));
-                }
-                current_key = JSON.parse(Buffer.concat(key_chunks).toString("utf8"));
-                key_chunks = [];
-                key_slice_start = -1;
-                capture_val = target_keys.has(current_key);
-                val_chunks = capture_val ? [] : null;
-                in_str = false;
-                state = STATE_WAIT_COLON;
-              }
-              continue;
-            }
-
-            if (state === STATE_WAIT_KEY) {
-              if (b <= 0x20 || b === 0x2C) continue;
-              if (b === 0x7D) {
-                depth = 0;
-                state = STATE_DONE;
-                break;
-              }
-              if (b === 0x22) {
-                entry_start = abs_pos;
-                key_chunks = [];
-                key_slice_start = p;
-                escaped = false;
-                in_str = true;
-                state = STATE_IN_KEY;
-              }
-              continue;
-            }
-
-            if (state === STATE_WAIT_COLON) {
-              if (b === 0x3A) state = STATE_WAIT_VAL;
-              continue;
-            }
-
-            if (state === STATE_WAIT_VAL) {
-              if (b <= 0x20) continue;
-              state = STATE_IN_VAL;
-              if (capture_val) val_slice_start = p;
-              if (b === 0x22) {
-                val_mode = "str";
-                in_str = true;
-                escaped = false;
-              } else if (b === 0x7B || b === 0x5B) {
-                val_mode = "compound";
-                in_str = false;
-                escaped = false;
-                depth = 2;
-              } else {
-                val_mode = "prim";
-              }
-              continue;
-            }
-
-            if (state === STATE_WAIT_OPEN) {
-              if (b === 0x7B) {
-                depth = 1;
-                state = STATE_WAIT_KEY;
-              }
-            }
-          }
-
-          if (state === STATE_IN_KEY && key_slice_start >= 0 && n_read > key_slice_start) {
-            key_chunks.push(Buffer.from(read_buf.subarray(key_slice_start, n_read)));
-          }
-          if (state === STATE_IN_VAL && capture_val && val_slice_start >= 0 && n_read > val_slice_start) {
-            val_chunks.push(Buffer.from(read_buf.subarray(val_slice_start, n_read)));
-          }
-
-          file_pos += n_read;
-          chunk_count++;
-          if (chunk_count % YIELD_EVERY_CHUNKS === 0) await this.yieldTick();
-        }
+        let scan = await this.scanJsonObjectFd(src_fd, target_keys, read_buf);
+        let ends = scan.ends;
+        let extracted = scan.extracted;
+        let starts = scan.starts;
+        let target_idx_by_key = scan.target_idx_by_key;
 
         let mod = mutate_fn(extracted);
         if (!mod || !mod.dirty) {

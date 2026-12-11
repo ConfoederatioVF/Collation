@@ -75,6 +75,8 @@
         global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : context.hyde_years)).slice().sort((a, b) => a - b));
       if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
+      let h_helpers = global.ViscountHUResidualHelpers || null;
+      let h_la_cache = new Map();
       let island_arrival = (global.ViscountIslandChronology) ?
         global.ViscountIslandChronology.getPixelArrivalYearGrid(context.width, context.height) : null;
       let modern_land_mask = this.loadModernLandMask(context.root_dir);
@@ -289,13 +291,41 @@
           zone_targets_series.push([]);
           continue;
         }
-        if (!is_ghsl_era && yr <= 1500 && island_arrival) {
-          for (let x = 0; x < n_valid; x++) {
-            let ay = island_arrival[context.valid_indices[x]];
+        if (!is_ghsl_era && yr < 1975) {
+          //Pre-1950/1975 kriged spatial prior continuity guard (fixes AUSTRAL 1920, PRETA 1930, CENTAUR 1880 voids & spikes)
+          if (context._prev_pre_rural && context._prev_pre_rural.length === n_valid) {
+            if (h_la_cache.size > 4) h_la_cache.clear();
+            let h_la_cur = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
+              h_helpers.loadHollingerLandAreaGlobal(context.root_dir, yr, h_la_cache) : null;
 
-            if (ay > -30000 && yr < ay) {
+            for (let x = 0; x < n_valid; x++) {
+              let idx = context.valid_indices[x];
+              let prev_v = context._prev_pre_rural[x];
+
+              if (rural_valid[x] <= 0 && prev_v > 0 && (!h_la_cur || h_la_cur[idx] > 0)) {
+                rural_valid[x] = 0.85*prev_v;
+              } else if (yr >= 1800 && prev_v > 0 && rural_valid[x] > 6.0*prev_v) {
+                rural_valid[x] = 6.0*prev_v;
+              } else if (yr >= 1800 && prev_v <= 0 && rural_valid[x] > 25.0) {
+                rural_valid[x] = 25.0;
+              }
+            }
+          }
+          context._prev_pre_rural = Float32Array.from(rural_valid);
+        } else {
+          context._prev_pre_rural = null;
+        }
+        if (!is_ghsl_era && yr <= 1500 && island_arrival && global.ViscountIslandChronology) {
+          for (let x = 0; x < n_valid; x++) {
+            let idx = context.valid_indices[x];
+            let rw = global.ViscountIslandChronology.getArrivalRampWeight(idx, yr, context.width, context.height);
+
+            if (rw <= 0) {
               rural_valid[x] = 0;
               urban_valid[x] = 0;
+            } else if (rw < 1.0) {
+              rural_valid[x] *= rw;
+              urban_valid[x] *= rw;
             }
           }
         }
@@ -598,9 +628,10 @@
           if (active_v_mask && active_v_mask[i] === 0) continue;
           let az = active_zones[i];
           let idx = context.valid_indices[i];
-          let ay = island_arrival ? island_arrival[idx] : -32000;
+          let rw = (!is_ghsl_era && island_arrival && global.ViscountIslandChronology) ?
+            global.ViscountIslandChronology.getArrivalRampWeight(idx, yr, context.width, context.height) : 1.0;
           let p4 = idx*4;
-          let val = ((!is_ghsl_era && ay > -30000 && yr < ay) || (az >= 0 && z_targets[az].target_pop === 0)) ? 0 : smoothed_r[i];
+          let val = (rw <= 0 || (az >= 0 && z_targets[az].target_pop === 0)) ? 0 : (smoothed_r[i]*rw);
 
           if (val > 0) {
             out_dv.setFloat32(p4, val, false);

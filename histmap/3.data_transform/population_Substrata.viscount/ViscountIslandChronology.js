@@ -100,6 +100,42 @@
 
 
     /**
+     * Returns a smooth raised-cosine settlement arrival ramp weight `[0, 1]` across `[ay - 100, ay + 100]`
+     * (1.0 outside late-settled archipelagos) so island pop-ins never appear as single-frame binary toggles.
+     * @alias ViscountIslandChronology.getArrivalRampWeight
+     *
+     * @param {number} arg0_idx
+     * @param {number} arg1_year
+     * @param {number} [arg2_width=4320]
+     * @param {number} [arg3_height=2160]
+     *
+     * @returns {number}
+     */
+    static getArrivalRampWeight (arg0_idx, arg1_year, arg2_width, arg3_height) {
+      //Convert from parameters
+      let height = (arg3_height !== undefined) ? Number(arg3_height) : 2160;
+      let idx = Number(arg0_idx);
+      let width = (arg2_width !== undefined) ? Number(arg2_width) : 4320;
+      let yr = Number(arg1_year);
+
+      //Guard clauses
+      if (!Number.isFinite(idx) || idx < 0 || !Number.isFinite(yr)) return 1.0;
+
+      //Declare local instance variables
+      let grid = this.getPixelArrivalYearGrid(width, height);
+      if (idx >= grid.length) return 1.0;
+      let ay = grid[idx];
+
+      //Return statement
+      if (ay <= -30000) return 1.0;
+      if (yr <= ay - 100) return 0.0;
+      if (yr >= ay + 100) return 1.0;
+      let u = Math.max(0.0, Math.min(1.0, (yr - (ay - 100))/200.0));
+      return 0.5*(1.0 - Math.cos(Math.PI*u));
+    }
+
+
+    /**
      * Resolves the empirical archaeological settlement arrival year (`AD`, negative for `BC`) for a coordinate
      * and optional country label, or `null` if outside late-settled North Atlantic / Remote Oceanic islands.
      * Evaluation order ensures sub-archipelago boundaries (e.g. Chathams before NZ, Samoa before Cooks).

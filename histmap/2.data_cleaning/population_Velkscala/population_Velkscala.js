@@ -488,6 +488,21 @@
                   year: yr
                 });
               }
+              if (h_la_yr_acc) {
+                let dv_p = new DataView(gpu_res.popc_rgba.buffer, gpu_res.popc_rgba.byteOffset, gpu_res.popc_rgba.byteLength);
+                let dv_r = new DataView(gpu_res.rurc_rgba.buffer, gpu_res.rurc_rgba.byteOffset, gpu_res.rurc_rgba.byteLength);
+                let dv_u = new DataView(gpu_res.urbc_rgba.buffer, gpu_res.urbc_rgba.byteOffset, gpu_res.urbc_rgba.byteLength);
+                let dv_d = new DataView(gpu_res.popd_rgba.buffer, gpu_res.popd_rgba.byteOffset, gpu_res.popd_rgba.byteLength);
+
+                for (let px = 0; px < total_px; px++) {
+                  if (h_la_yr_acc[px] > 0) continue;
+                  let b4 = px*4;
+                  dv_p.setFloat32(b4, 0, false);
+                  dv_r.setFloat32(b4, 0, false);
+                  dv_u.setFloat32(b4, 0, false);
+                  dv_d.setFloat32(b4, 0, false);
+                }
+              }
               await Promise.all([
                 GeoPNG.saveRawRGBAAsync({ data: gpu_res.urbc_rgba, file_path: dst_urbc, height: height, width: width }),
                 GeoPNG.saveRawRGBAAsync({ data: gpu_res.popc_rgba, file_path: dst_popc, height: height, width: width }),
@@ -637,9 +652,9 @@
           }
 
           let u_val = urbc_arr[px] || 0;
-          let p_val = Math.max(0, v_vis);
-          let u_eff = Math.min(u_val, p_val);
           let eff_la = h_la_yr ? (h_la_yr[px] > 0 ? h_la_yr[px] : 0) : land_area[px];
+          let p_val = (eff_la > 0) ? Math.max(0, v_vis) : 0;
+          let u_eff = Math.min(u_val, p_val);
 
           urbc_arr[px] = u_eff;
           popc_arr[px] = p_val;
@@ -667,6 +682,15 @@
             year: yr
           });
         }
+        if (h_la_yr) {
+          for (let px = 0; px < total_px; px++) {
+            if (h_la_yr[px] > 0) continue;
+            popc_arr[px] = 0;
+            rurc_arr[px] = 0;
+            urbc_arr[px] = 0;
+            popd_arr[px] = 0;
+          }
+        }
 
         writeFloatGrid(dst_urbc, urbc_arr);
         writeFloatGrid(dst_popc, popc_arr);
@@ -674,6 +698,69 @@
         writeFloatGrid(dst_popd, popd_arr);
       }
     }
+
+    /**
+     * Builds or retrieves a cached topological inland-lake mask (`1 = landlocked water <= 0 in land_area_2026`,
+     * disconnected from global oceans via 4-connected BFS from North Pole ocean `(0, 0)`).
+     *
+     * @param {string} arg0_root_dir
+     * @param {number} [arg1_width=4320]
+     * @param {number} [arg2_height=2160]
+     *
+     * @returns {Uint8Array|null}
+     */
+    static getTopologicalInlandLakeMask (arg0_root_dir, arg1_width, arg2_height) {
+      if (this._inland_lake_mask_cache) return this._inland_lake_mask_cache;
+      let height = arg2_height || 2160;
+      let width = arg1_width || 4320;
+      let total_px = width*height;
+      let png_cls = global.pngjs?.PNG || require("pngjs").PNG;
+      let la_path = path.join(arg0_root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
+
+      if (!fs.existsSync(la_path)) return null;
+      let la_png = png_cls.sync.read(fs.readFileSync(la_path));
+      let la_dv = new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength);
+      let is_water = new Uint8Array(total_px);
+      let is_ocean = new Uint8Array(total_px);
+      let queue = new Int32Array(total_px);
+      let q_head = 0;
+      let q_tail = 0;
+
+      for (let i = 0; i < total_px; i++) {
+        let v = la_dv.getFloat32(i*4, false);
+        if (!Number.isFinite(v) || v <= 0) is_water[i] = 1;
+      }
+      if (is_water[0] === 1) {
+        is_ocean[0] = 1;
+        queue[q_tail++] = 0;
+      }
+      for (; q_head < q_tail; q_head++) {
+        let cur = queue[q_head];
+        let r = Math.floor(cur/width);
+        let c = cur % width;
+        let nbrs = [
+          (r > 0) ? (cur - width) : -1,
+          (r + 1 < height) ? (cur + width) : -1,
+          r*width + ((c - 1 + width) % width),
+          r*width + ((c + 1) % width)
+        ];
+
+        for (let k = 0; k < 4; k++) {
+          let nb = nbrs[k];
+          if (nb >= 0 && is_water[nb] === 1 && is_ocean[nb] === 0) {
+            is_ocean[nb] = 1;
+            queue[q_tail++] = nb;
+          }
+        }
+      }
+      let lakes = new Uint8Array(total_px);
+      for (let i = 0; i < total_px; i++) {
+        if (is_water[i] === 1 && is_ocean[i] === 0) lakes[i] = 1;
+      }
+      this._inland_lake_mask_cache = lakes;
+      return lakes;
+    }
+
 
     /**
      * Step B: Composites post-1AD demographic rasters from population_Stadester (100 AD to 2025 AD).
@@ -690,6 +777,11 @@
         return;
       }
       let max_year = target_years[target_years.length - 1];
+      let root_dir = (fs.existsSync("./histmap/1.data_raw")) ? path.resolve(".") : path.resolve(__dirname, "../../..");
+      let lakes = this.getTopologicalInlandLakeMask(root_dir, 4320, 2160);
+      let h_helpers = global.ViscountHUResidualHelpers;
+      let h_la_cache = new Map();
+      let png_cls = global.pngjs?.PNG || require("pngjs").PNG;
 
       this.ensureDirectories();
       console.log(`[population_Velkscala] Step B: Compositing ${target_years.length} post-1AD timesteps from population_Stadester ...`);
@@ -710,6 +802,44 @@
         if (fs.existsSync(src_rurc) && (overwrite || !fs.existsSync(dst_rurc))) fs.copyFileSync(src_rurc, dst_rurc);
         if (fs.existsSync(src_urbc) && (overwrite || !fs.existsSync(dst_urbc))) fs.copyFileSync(src_urbc, dst_urbc);
         if (fs.existsSync(src_popd) && (overwrite || !fs.existsSync(dst_popd))) fs.copyFileSync(src_popd, dst_popd);
+
+        //Enforce consistent topological inland-lake & glacier masking on composited post-1AD outputs
+        if (lakes && fs.existsSync(dst_popc)) {
+          if (h_la_cache.size > 4) h_la_cache.clear();
+          let h_la_yr = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
+            h_helpers.loadHollingerLandAreaGlobal(root_dir, yr, h_la_cache) : null;
+          let paths = [dst_popc, dst_rurc, dst_urbc, dst_popd];
+          let imgs = paths.map((p) => (fs.existsSync(p) ? png_cls.sync.read(fs.readFileSync(p)) : null));
+          let pop_img = imgs[0];
+
+          if (pop_img) {
+            let n_px = pop_img.width*pop_img.height;
+            let changed = false;
+
+            for (let px = 0; px < n_px; px++) {
+              let mask_lake = (lakes[px] === 1);
+              let mask_ice = Boolean(h_la_yr && h_la_yr[px] < 0);
+
+              if (!mask_lake && !mask_ice) continue;
+              let b4 = px*4;
+              for (let m = 0; m < imgs.length; m++) {
+                let im = imgs[m];
+                if (im && (im.data[b4] | im.data[b4 + 1] | im.data[b4 + 2] | im.data[b4 + 3]) !== 0) {
+                  im.data[b4] = 0;
+                  im.data[b4 + 1] = 0;
+                  im.data[b4 + 2] = 0;
+                  im.data[b4 + 3] = 0;
+                  if (m === 0) changed = true;
+                }
+              }
+            }
+            if (changed) {
+              for (let m = 0; m < imgs.length; m++) {
+                if (imgs[m]) fs.writeFileSync(paths[m], png_cls.sync.write(imgs[m]));
+              }
+            }
+          }
+        }
 
         if (yr % 500 === 0 || yr === 1800 || yr === max_year)
           console.log(`  - Composited post-1AD year ${yr} to Velkscala.`);

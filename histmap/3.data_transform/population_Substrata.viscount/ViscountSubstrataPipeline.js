@@ -252,6 +252,16 @@
 
       let allowed_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
         new Set(global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years })) : null;
+      let ghsl_1975_path = path.join(root_dir, "histmap/2.data_cleaning/population_GHSL/cleaned_rasters/GHS_POP_1975.png");
+      let ghsl_1975_dv = null;
+      let ghsl_1975_png = null;
+      if (fs.existsSync(ghsl_1975_path)) {
+        ghsl_1975_png = PNG.sync.read(fs.readFileSync(ghsl_1975_path));
+        ghsl_1975_dv = new DataView(ghsl_1975_png.data.buffer, ghsl_1975_png.data.byteOffset, ghsl_1975_png.data.byteLength);
+      }
+      let world_pop_map = (typeof global.population_Global !== "undefined" && typeof global.population_Global.A_getWorldPopulationObject === "function") ?
+        global.population_Global.A_getWorldPopulationObject({ years: allowed_years ? Array.from(allowed_years) : undefined }) : null;
+      let world_pop_1975 = (world_pop_map && world_pop_map[1975] > 0) ? world_pop_map[1975] : 4065780000;
       let h_helpers = global.ViscountHUResidualHelpers;
       let h_la_cache = new Map();
       let target_dirs = [r3_dir, r4_dir];
@@ -276,6 +286,10 @@
           let dst_png = PNG.sync.read(fs.readFileSync(dst_path));
           let r2_dv = new DataView(r2_png.data.buffer, r2_png.data.byteOffset, r2_png.data.byteLength);
           let dst_dv = new DataView(dst_png.data.buffer, dst_png.data.byteOffset, dst_png.data.byteLength);
+          let use_c1_homotopy = Boolean(t_dir === r4_dir && yr >= 1950 && yr < 1975 && ghsl_1975_png && ghsl_1975_dv);
+          let s_hom = use_c1_homotopy ? ((yr - 1950)/25.0) : 0;
+          let w_ghsl = use_c1_homotopy ? (s_hom*s_hom*(3.0 - 2.0*s_hom)) : 0;
+          let yr_global_ratio = (use_c1_homotopy && world_pop_map && world_pop_map[yr] > 0) ? (world_pop_map[yr]/world_pop_1975) : 1.0;
 
           for (let i = 0; i < discovery.contexts.length; i++) {
             let ctx = discovery.contexts[i];
@@ -283,8 +297,13 @@
             for (let x = 0; x < ctx.valid_indices.length; x++) {
               if (active_v_mask && active_v_mask[x] === 0) continue;
               let idx = ctx.valid_indices[x];
-              let val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, idx*4);
               let p4 = idx*4;
+              let val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
+
+              if (use_c1_homotopy) {
+                let g75 = global.ViscountSubstrataMosaic.readPositiveFloat32(ghsl_1975_png.data, ghsl_1975_dv, p4)*yr_global_ratio;
+                val = (1.0 - w_ghsl)*val + w_ghsl*g75;
+              }
               if (val > 0) {
                 dst_dv.setFloat32(p4, val, false);
               } else {

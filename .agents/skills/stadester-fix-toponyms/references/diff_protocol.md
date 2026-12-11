@@ -21,15 +21,24 @@ This specification defines the local IPC API exposed by `StadesterReconciler` (`
 | :--- | :--- | :--- | :--- |
 | `GET` | `/health` | Process liveness, RSS/heap/CPU telemetry, queue depth, active lease count (`gpu_pct: 0`). | `200` |
 | `GET` | `/status` | Full daemon telemetry including active leases, recent jobs, tombstone count, and compile status. | `200`, `401` |
-| `POST` | `/lease/acquire` | Assigns disjoint `(region, epoch, bbox)` panel specs (`parallel_slice` or `full_certification`). | `200`, `400`, `401`, `409` |
-| `POST` | `/lease/heartbeat` | Extends an active lease TTL. | `200`, `400`, `401`, `404` |
+| `POST` | `/lease/acquire` | Assigns disjoint `(region, epoch, bbox)` panel specs (`parallel_slice` or `full_certification`). | `200`, `400`, `401`, `403`, `409` |
+| `POST` | `/lease/heartbeat` | Extends an active lease TTL. | `200`, `400`, `401`, `403`, `404` |
 | `POST` | `/lease/release` | Immediately frees leased cells so future swarms may revisit them. | `200`, `400`, `401` |
-| `POST` | `/queue/diff` | Assigns monotonic `seq`, persists WAL `<state_dir>/queue/<seq>_<job_id>.diff.json`, triggers async FIFO drain. | `202`, `400`, `401` |
-| `GET` | `/queue/job/:id` | Polls execution state (`queued` \| `processing` \| `committed` \| `rejected_stale` \| `rejected_geometric_clipping` \| `failed`) and conflict receipt. | `200`, `401`, `404` |
+| `POST` | `/queue/diff` | Assigns monotonic `seq`, persists WAL `<state_dir>/queue/<seq>_<job_id>.diff.json`, triggers async FIFO drain. | `202`, `400`, `401`, `403` |
+| `GET` | `/queue/job/:id` | Polls execution state (`queued` \| `processing` \| `committed` \| `rejected_stale` \| `rejected_geometric_clipping` \| `rejected_mass_culling_terminated` \| `failed`) and conflict receipt. | `200`, `401`, `404` |
 | `POST` | `/shutdown` | Gracefully finishes in-flight drain, clears timers, removes `daemon.json`, and exits `0`. | `200`, `401` |
 
 ### Geometric Clipping Gate (`SC-31`)
 `POST /queue/diff` rejects payloads carrying prohibited geometric-clipping properties (`bbox_clip`, `circle_clip`, `voronoi_clip`, `radius_clip`, `radial_clip`, `rect_clip`) with HTTP `400`, and `reconciler_diff_engine.applyBatch` rejects any job deleting or wiping a synthetic geometric cluster (`circle_or_annulus`, `rectangular_bbox`, `regular_grid_lattice`) with status `rejected_geometric_clipping`.
+
+### Anti-Mass-Culling & Write-Scope Gate (`SC-32`)
+- **Stage-1 Synchronous Gate (`POST /queue/diff`)**: Immediately rejects with **HTTP `403`** (`status: "rejected_mass_culling_terminated"`, `terminated: true`, `violation_code: "SC-32"`, `fatal_exit_code: 42`) before WAL write if:
+  1. `swarm_id` is already blacklisted in `terminated_swarms` (`SWARM_TERMINATED_SC32_MASS_CULLING`).
+  2. Any `patch_fields` op modifies `population` (`SC-32-POP-OVERWRITE`).
+  3. Any `delete_city`, `delete_meta`, or year-nulling `patch_population` op omits an explicit non-culling `reason` or cites a banned culling/thinning/peel-sweep rationale.
+  4. Per-job or cumulative per-swarm ceilings are exceeded (`delete_city <= 25/100`, `delete_meta <= 25/100`, `merge_city <= 25/100`, `pop_null_cities <= 40/150`, `pop_year_removals <= 200/750`).
+- **Stage-2 Pre-Mutation Simulation Gate (`reconciler_diff_engine.applyBatch`)**: Extracts affected keys read-only prior to any shard write, detects hidden `> 200`-year interpolation gap injections and `> 50%` cohort slashes (`<= 50/150`), and enforces retention floors against `retention_baseline.json` (global `>= 99%`, region `>= 97%`, country×epoch `>= 95%`/`92%`, canonical panel `>= 92%`).
+- **Immediate Termination & Penalty**: Any Stage-1 or Stage-2 breach executes `0`-byte shard mutation, permanently blacklists the swarm, revokes all active leases (`403` on `/lease/acquire` and `/lease/heartbeat`), appends an immutable record to `invariant_violations.jsonl`, arms `anti_cull_tripwire.json` for Antigravity hook termination (`TERMINAL_CUSTOM_HOOK`), and causes `reconciler_client.js` / `run_steering_round.js` to exit **`42`**.
 
 ---
 
@@ -59,12 +68,14 @@ This specification defines the local IPC API exposed by `StadesterReconciler` (`
       "op": "patch_population",
       "shard": "08_saray.json",
       "key": "City-Country",
+      "reason": "Verified pre-TPQ adjustment for City-Country",
       "years": { "-588": null, "1200": 4500 }
     },
     {
       "op": "delete_city",
       "shard": "08_saray.json",
-      "key": "OldJunk-Country"
+      "key": "OldJunk-Country",
+      "reason": "Confirmed non-settlement archaeological survey polygon"
     },
     {
       "op": "merge_city",
@@ -104,7 +115,8 @@ This specification defines the local IPC API exposed by `StadesterReconciler` (`
     {
       "op": "delete_meta",
       "shard": "08_saray.json",
-      "key": "OldJunk-Country"
+      "key": "OldJunk-Country",
+      "reason": "Confirmed non-settlement archaeological survey polygon"
     }
   ],
   "history_ops": [

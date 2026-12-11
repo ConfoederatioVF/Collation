@@ -1,6 +1,7 @@
 //Import modules
 let fs = require("node:fs");
 let path = require("node:path");
+let anti_mass_culling_guard = require(path.resolve(__dirname, "../../../hooks/anti_mass_culling_guard.js"));
 let no_geometric_clipping_guard = require(path.resolve(__dirname, "../../../hooks/no_geometric_clipping_guard.js"));
 
 //Initialise functions
@@ -124,6 +125,10 @@ let no_geometric_clipping_guard = require(path.resolve(__dirname, "../../../hook
         let geo_verdict = no_geometric_clipping_guard.evaluatePayload(payload);
         if (geo_verdict && geo_verdict.decision === "deny") {
           return geo_verdict;
+        }
+        let cull_verdict = anti_mass_culling_guard.evaluatePayload(payload, Object.assign({}, options, { side_effects: false }));
+        if (cull_verdict && cull_verdict.decision === "deny") {
+          return cull_verdict;
         }
         raw_path = String(tool_args.Path || tool_args.path || tool_args.TargetFile || "");
         if (raw_path) {

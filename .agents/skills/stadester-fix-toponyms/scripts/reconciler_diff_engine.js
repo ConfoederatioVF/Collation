@@ -1,6 +1,7 @@
 //Import modules
 let fs = require("fs");
 let path = require("path");
+let { reconciler_retention_guard } = require("./reconciler_retention_guard");
 let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
 
 //Initialise functions
@@ -943,11 +944,13 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
      * @param {Array<Object>} arg0_jobs
      * @param {Object} arg1_engine_state
      * @param {Object} arg2_config
+     * @param {Object} [arg3_baseline]
      *
      * @returns {Promise<Object>}
      */
-    async applyBatch (arg0_jobs, arg1_engine_state, arg2_config) {
+    async applyBatch (arg0_jobs, arg1_engine_state, arg2_config, arg3_baseline) {
       //Convert from parameters
+      let baseline = (arg3_baseline) ? arg3_baseline : null;
       let config = arg2_config;
       let engine_state = arg1_engine_state;
       let jobs = Array.isArray(arg0_jobs) ? [...arg0_jobs] : [];
@@ -958,7 +961,9 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       let history_path = config.paths.history_path;
       let io_bytes_written = 0;
       let meta_dir = config.paths.meta_dir;
+      let policy = reconciler_retention_guard.getPolicy(config);
       let receipts = new Map();
+      let terminated_jobs = [];
       let touched_city_shards = [];
       let touched_meta_shards = [];
       let transform_dir = config.paths.transform_dir;
@@ -967,24 +972,285 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       //Function body
       jobs.sort(function (arg0_a, arg1_b) { return Number(arg0_a.seq || 0) - Number(arg1_b.seq || 0); });
 
+      if (!baseline && policy.enabled && config.paths && config.paths.state_dir) {
+        let loaded_bl = reconciler_retention_guard.loadOrInitBaseline(config.paths.state_dir, config, { allow_build: true });
+        baseline = loaded_bl.baseline || null;
+      }
+
+      let blocked_jobs = new Set();
       let city_ops_by_shard = new Map();
-      let meta_ops_by_shard = new Map();
       let history_records = [];
-      let batch_commit_rev = Number(engine_state.revision || 0) + 1;
+      let meta_ops_by_shard = new Map();
+      let preflight_by_job = new Map();
+
+      // Stage-1 & Stage-2 Pre-flight Guard (before any shard is mutated)
+      let extract_keys_by_shard = new Map();
+      let sim_candidates = [];
 
       for (let i = 0; i < jobs.length; i++) {
         let j = jobs[i];
-        let j_policy = String(j.conflict_policy || default_policy);
-        let j_base_rev = (j.base_rev !== undefined && j.base_rev !== null) ? Number(j.base_rev) : Number(j.enqueued_rev || 0);
+        let pf = reconciler_retention_guard.validateDiffPreflight(j, engine_state, config);
+        preflight_by_job.set(j.job_id, pf.job_counts);
         receipts.set(j.job_id, {
           conflicts: [],
           job_id: j.job_id,
           ops_applied: 0,
-          revision: batch_commit_rev,
+          revision: Number(engine_state.revision || 0) + 1,
           seq: j.seq,
           status: "committed",
           swarm_id: j.swarm_id || "unknown"
         });
+
+        if (!pf.ok) {
+          blocked_jobs.add(j.job_id);
+          let recpt = receipts.get(j.job_id);
+          recpt.fatal_exit_code = policy.fatal_exit_code || 42;
+          recpt.status = "rejected_mass_culling_terminated";
+          recpt.terminated = true;
+          recpt.violation_code = "SC-32";
+          recpt.conflicts.push({
+            category: pf.violation.category,
+            counts: pf.violation.counts,
+            reason: pf.violation.reason,
+            thresholds: pf.violation.thresholds,
+            type: "mass_culling_terminated"
+          });
+          terminated_jobs.push({ job_id: j.job_id, swarm_id: j.swarm_id || "unknown", violation: pf.violation });
+          continue;
+        }
+
+        let s_ops = Array.isArray(j.shard_ops) ? j.shard_ops : [];
+        let needs_stage2 = pf.job_counts.delete_city > 0 || pf.job_counts.delete_meta > 0 || pf.job_counts.merge_city > 0 || pf.job_counts.pop_null_cities > 0 || pf.job_counts.pop_year_removals > 0;
+        for (let x = 0; x < s_ops.length; x++) {
+          let sop = s_ops[x] || {};
+          let op_t = String(sop.op || "");
+          if (op_t === "patch_population" || op_t === "upsert_city" || op_t === "delete_city" || op_t === "merge_city") {
+            needs_stage2 = true;
+          }
+        }
+
+        if (needs_stage2) {
+          sim_candidates.push(j);
+          for (let x = 0; x < s_ops.length; x++) {
+            let sop = s_ops[x] || {};
+            let sh = String(sop.shard || sop.source_shard || "");
+            if (sh) {
+              if (!extract_keys_by_shard.has(sh)) extract_keys_by_shard.set(sh, new Set());
+              for (let k of [sop.key, sop.source_key, sop.target_key]) {
+                if (!k) continue;
+                let sk = String(k);
+                extract_keys_by_shard.get(sh).add(sk);
+                if (engine_state.tombstones && engine_state.tombstones[sk] && engine_state.tombstones[sk].target_key) {
+                  extract_keys_by_shard.get(sh).add(String(engine_state.tombstones[sk].target_key));
+                }
+              }
+            }
+            if (sop.target_shard) {
+              let tsh = String(sop.target_shard);
+              if (!extract_keys_by_shard.has(tsh)) extract_keys_by_shard.set(tsh, new Set());
+              if (sop.target_key) extract_keys_by_shard.get(tsh).add(String(sop.target_key));
+            }
+          }
+        }
+      }
+
+      let committed_deltas_by_job = new Map();
+      if (sim_candidates.length > 0 && policy.enabled) {
+        let sim_shards = new Map();
+        let sim_tombstones = Object.assign({}, engine_state.tombstones || {});
+        for (let [sh, kset] of extract_keys_by_shard.entries()) {
+          let sp = path.join(visu_dir, sh);
+          let extracted = await reconciler_stream_patcher.extractKeysFromJsonObjectFile(sp, kset);
+          sim_shards.set(sh, extracted);
+        }
+
+        let epochs_check = Array.isArray(policy.retention_epochs) ? policy.retention_epochs : [-8000, -2000, -588, 100, 1000, 1300, 1532, 1800, 1814, 1950, 2025];
+        for (let i = 0; i < sim_candidates.length; i++) {
+          let j = sim_candidates[i];
+          let j_id = j.job_id;
+          let j_muts = [];
+          let j_removed_coords = [];
+          let s_ops = Array.isArray(j.shard_ops) ? j.shard_ops : [];
+          let touched_pairs = new Map();
+          let local_snapshots = new Map();
+          let local_tombstones = Object.assign({}, sim_tombstones);
+
+          let getSimRec = function (arg0_sh, arg1_k) {
+            let pk = `${arg0_sh}|${arg1_k}`;
+            if (!local_snapshots.has(pk)) {
+              let sh_obj = sim_shards.get(arg0_sh) || {};
+              let orig = sh_obj[arg1_k] ? JSON.parse(JSON.stringify(sh_obj[arg1_k])) : null;
+              local_snapshots.set(pk, { before: orig ? JSON.parse(JSON.stringify(orig)) : null, current: orig, is_delete: false, shard: arg0_sh, key: arg1_k });
+            }
+            return local_snapshots.get(pk);
+          };
+
+          for (let x = 0; x < s_ops.length; x++) {
+            let sop = s_ops[x] || {};
+            let op_t = String(sop.op || "");
+            if (op_t === "merge_city") {
+              let src_sh = String(sop.source_shard || sop.shard || "");
+              let src_k = String(sop.source_key || "");
+              let tgt_sh = String(sop.target_shard || src_sh);
+              let tgt_k = String(sop.target_key || "");
+              if (!src_sh || !src_k || !tgt_sh || !tgt_k || src_k === tgt_k) continue;
+              let s_entry = getSimRec(src_sh, src_k);
+              let t_entry = getSimRec(tgt_sh, tgt_k);
+              if (s_entry.current) {
+                if (!t_entry.current) {
+                  t_entry.current = JSON.parse(JSON.stringify(s_entry.current));
+                  t_entry.current.key = tgt_k;
+                } else {
+                  if (!t_entry.current.population) t_entry.current.population = {};
+                  let spop = s_entry.current.population || {};
+                  for (let yk of Object.keys(spop)) {
+                    if (t_entry.current.population[yk] === undefined) t_entry.current.population[yk] = spop[yk];
+                  }
+                }
+                s_entry.current = null;
+                local_tombstones[src_k] = { action: "merged", target_key: tgt_k, target_shard: tgt_sh };
+              }
+              continue;
+            }
+
+            let sh = String(sop.shard || "");
+            let rk = String(sop.key || "");
+            if (!sh || !rk) continue;
+            let eff_sh = sh;
+            let eff_k = rk;
+            let tb = local_tombstones[rk];
+            if (tb && tb.action === "merged" && op_t !== "upsert_city" && op_t !== "delete_city") {
+              eff_k = String(tb.target_key || rk);
+              if (tb.target_shard) eff_sh = String(tb.target_shard);
+            }
+            let entry = getSimRec(eff_sh, eff_k);
+            touched_pairs.set(`${eff_sh}|${eff_k}`, entry);
+
+            if (op_t === "delete_city") {
+              if (entry.current) {
+                entry.current = null;
+                entry.is_delete = true;
+              }
+              local_tombstones[eff_k] = { action: "deleted" };
+            } else if (op_t === "upsert_city") {
+              let up_obj = JSON.parse(JSON.stringify(sop.data || {}));
+              up_obj.key = eff_k;
+              entry.current = up_obj;
+              delete local_tombstones[eff_k];
+            } else if (op_t === "patch_population" && entry.current) {
+              if (!entry.current.population || typeof entry.current.population !== "object") entry.current.population = {};
+              let yrs = (sop.years && typeof sop.years === "object") ? sop.years : {};
+              for (let yk of Object.keys(yrs)) {
+                if (yrs[yk] === null) delete entry.current.population[yk];
+                else entry.current.population[yk] = Number(yrs[yk]);
+              }
+            } else if (op_t === "patch_fields" && entry.current && sop.fields && typeof sop.fields === "object") {
+              for (let fk of Object.keys(sop.fields)) {
+                if (sop.fields[fk] === null) delete entry.current[fk];
+                else entry.current[fk] = sop.fields[fk];
+              }
+            }
+          }
+
+          for (let entry of local_snapshots.values()) {
+            let b_rec = entry.before;
+            let a_rec = entry.current;
+            j_muts.push({
+              after_rec: a_rec,
+              before_rec: b_rec,
+              is_delete: entry.is_delete,
+              key: entry.key,
+              shard: entry.shard,
+              stem: entry.shard.replace(/\.json$/, "").replace(/_\d+$/, "")
+            });
+            if (b_rec && Array.isArray(b_rec.coords) && b_rec.coords.length >= 2) {
+              let lost_any_ep = !a_rec;
+              if (!lost_any_ep) {
+                let b_pop = b_rec.population || {};
+                let a_pop = a_rec.population || {};
+                for (let e_i = 0; e_i < epochs_check.length; e_i++) {
+                  let ep = Number(epochs_check[e_i]);
+                  if (reconciler_retention_guard.interpActiveAtEpoch(b_pop, ep) > 0 && reconciler_retention_guard.interpActiveAtEpoch(a_pop, ep) <= 0) {
+                    lost_any_ep = true;
+                    break;
+                  }
+                }
+              }
+              if (lost_any_ep) j_removed_coords.push(b_rec.coords);
+            }
+          }
+
+          let geo_chk = this.detectSyntheticGeometricClipping(j_removed_coords);
+          if (geo_chk.detected) {
+            blocked_jobs.add(j_id);
+            let recpt = receipts.get(j_id);
+            if (recpt) {
+              recpt.status = "rejected_geometric_clipping";
+              recpt.conflicts.push({
+                metrics: geo_chk.metrics,
+                reason: "SC-31 / NO-GEOMETRIC-CLIPPING violation: synthetic geometric deletion or clipping pattern detected",
+                shape: geo_chk.shape,
+                type: "geometric_clipping_rejected"
+              });
+            }
+            continue;
+          }
+
+          let sim_res = reconciler_retention_guard.simulateAndValidateBatch(
+            [{ job_id: j_id, mutations: j_muts, preflight_counts: preflight_by_job.get(j_id), swarm_id: j.swarm_id || "unknown" }],
+            baseline,
+            engine_state,
+            config
+          );
+          if (!sim_res.ok && sim_res.violations_by_job.has(j_id)) {
+            let viol = sim_res.violations_by_job.get(j_id);
+            blocked_jobs.add(j_id);
+            let recpt = receipts.get(j_id);
+            if (recpt) {
+              recpt.fatal_exit_code = policy.fatal_exit_code || 42;
+              recpt.status = "rejected_mass_culling_terminated";
+              recpt.terminated = true;
+              recpt.violation_code = "SC-32";
+              recpt.conflicts.push({
+                category: viol.category,
+                counts: viol.counts,
+                reason: viol.reason,
+                thresholds: viol.thresholds,
+                type: "mass_culling_terminated"
+              });
+            }
+            terminated_jobs.push({ job_id: j_id, swarm_id: j.swarm_id || "unknown", violation: viol });
+            continue;
+          }
+
+          if (sim_res.projected_deltas_by_job.has(j_id)) {
+            let pd = sim_res.projected_deltas_by_job.get(j_id);
+            committed_deltas_by_job.set(j_id, pd);
+            reconciler_retention_guard.commitLiveDeltas(engine_state, j.swarm_id || "unknown", pd.job_counts, pd.retention_delta, baseline);
+          } else {
+            let pf_cnt = preflight_by_job.get(j_id);
+            reconciler_retention_guard.commitLiveDeltas(engine_state, j.swarm_id || "unknown", pf_cnt, null, baseline);
+          }
+
+          for (let entry of local_snapshots.values()) {
+            let sh_map = sim_shards.get(entry.shard);
+            if (!sh_map) continue;
+            if (entry.current === null) delete sh_map[entry.key];
+            else sh_map[entry.key] = entry.current;
+          }
+          sim_tombstones = local_tombstones;
+        }
+        sim_shards.clear();
+      }
+
+      let batch_commit_rev = Number(engine_state.revision || 0) + 1;
+
+      for (let i = 0; i < jobs.length; i++) {
+        let j = jobs[i];
+        if (blocked_jobs.has(j.job_id)) continue;
+
+        let j_policy = String(j.conflict_policy || default_policy);
+        let j_base_rev = (j.base_rev !== undefined && j.base_rev !== null) ? Number(j.base_rev) : Number(j.enqueued_rev || 0);
 
         let s_ops = Array.isArray(j.shard_ops) ? j.shard_ops : [];
         for (let x = 0; x < s_ops.length; x++) {
@@ -1055,7 +1321,6 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       }
 
       // Process city shards strictly one shard at a time via streaming patcher
-      let blocked_jobs = new Set();
       let transfer_sources = new Map();
       let city_deltas = new Map();
       let max_city_passes = 3;
@@ -1402,6 +1667,16 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
       }
 
       for (let recpt of receipts.values()) {
+        let has_sc32_reject = recpt.conflicts.some(function (arg0_c) {
+          return arg0_c.type === "mass_culling_terminated";
+        });
+        if (has_sc32_reject) {
+          recpt.fatal_exit_code = policy.fatal_exit_code || 42;
+          recpt.status = "rejected_mass_culling_terminated";
+          recpt.terminated = true;
+          recpt.violation_code = "SC-32";
+          continue;
+        }
         let has_geo_reject = recpt.conflicts.some(function (arg0_c) {
           return arg0_c.type === "geometric_clipping_rejected";
         });
@@ -1427,6 +1702,7 @@ let { reconciler_stream_patcher } = require("./reconciler_stream_patcher");
         needs_compile: touched_city_shards.length > 0 || touched_meta_shards.length > 0,
         receipts: receipts,
         revision: engine_state.revision,
+        terminated_jobs: terminated_jobs,
         touched_city_shards: touched_city_shards,
         touched_meta_shards: touched_meta_shards
       };

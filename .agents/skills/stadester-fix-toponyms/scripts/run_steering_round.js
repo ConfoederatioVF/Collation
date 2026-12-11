@@ -6,6 +6,7 @@ let path = require("path");
 let SVEA_DEFAULT_ROOT = "f:/Active Projects/Project 1509 - SVEA";
 let JSON5 = require(path.join(SVEA_DEFAULT_ROOT, "node_modules/json5"));
 let { reconciler_client } = require("./reconciler_client");
+let { reconciler_retention_guard } = require("./reconciler_retention_guard");
 
 //Initialise functions
 {
@@ -128,6 +129,10 @@ let { reconciler_client } = require("./reconciler_client");
       if (!lease_res.ok) return lease_res;
 
       let round_dir = path.join(swarms_root, swarm_id, `round_${round_num}`);
+      let swarm_dir = path.join(swarms_root, swarm_id);
+      let state_dir = path.resolve(opts.state_dir || cfg.paths.state_dir);
+      let baseline_path = path.join(state_dir, "retention_baseline.json");
+      let round_baseline_path = path.join(swarm_dir, "round_1_panel_baseline.json");
       let export_dir = path.join(round_dir, "exports");
       let png_dir = path.join(round_dir, "pngs");
       let receipts_dir = path.join(round_dir, "receipts");
@@ -151,17 +156,93 @@ let { reconciler_client } = require("./reconciler_client");
           "--no-prune-rand"
         ], cfg.paths.dataview_root);
 
-        this.runToolSync("python", [
+        let render_args = [
           renderer_path,
           `--export-dir=${export_dir}`,
           `--png-dir=${png_dir}`
-        ], cfg.paths.svea_root);
+        ];
+        if (fs.existsSync(baseline_path)) render_args.push(`--baseline=${baseline_path}`);
+        if (fs.existsSync(round_baseline_path)) render_args.push(`--round-baseline=${round_baseline_path}`);
+        this.runToolSync("python", render_args, cfg.paths.svea_root);
 
         this.runToolSync(process.execPath, [
           verifier_path,
           `--png-dir=${png_dir}`,
           `--out=${man_out_path}`
         ], cfg.paths.svea_root);
+
+        let sidecars = fs.readdirSync(png_dir).filter(function (arg0_f) { return arg0_f.endsWith(".labels.json"); }).sort();
+        if (round_num === 1 && !fs.existsSync(round_baseline_path)) {
+          let r1_bl = {};
+          for (let scf of sidecars) {
+            let sc = JSON.parse(fs.readFileSync(path.join(png_dir, scf), "utf8"));
+            r1_bl[sc.panel_id] = {
+              label_keys: (sc.labels || []).map(function (arg0_l) { return arg0_l.key; }).filter(Boolean),
+              raw_total_active_in_bbox: Number(sc.raw_total_active_in_bbox || sc.total_active_in_bbox || 0),
+              total_active_in_bbox: Number(sc.total_active_in_bbox || 0)
+            };
+          }
+          fs.writeFileSync(round_baseline_path, JSON.stringify(r1_bl, null, 2), "utf8");
+        } else if (round_num > 1) {
+          let policy = reconciler_retention_guard.getPolicy(cfg);
+          let r1_map = fs.existsSync(round_baseline_path) ? JSON.parse(fs.readFileSync(round_baseline_path, "utf8")) : {};
+          for (let scf of sidecars) {
+            let sc = JSON.parse(fs.readFileSync(path.join(png_dir, scf), "utf8"));
+            let base_cnt = Number(sc.baseline_active_in_bbox || (r1_map[sc.panel_id] && r1_map[sc.panel_id].raw_total_active_in_bbox) || 0);
+            let cur_cnt = Number(sc.raw_total_active_in_bbox || sc.total_active_in_bbox || 0);
+            if (base_cnt >= 20 && (cur_cnt/base_cnt) < policy.min_panel_active_retention_ratio) {
+              let reason = `SC-32 panel_retention_floor breached on '${sc.panel_id}' at round ${round_num}: ${cur_cnt}/${base_cnt} (${((cur_cnt/base_cnt)*100).toFixed(1)}%) < ${(policy.min_panel_active_retention_ratio*100).toFixed(0)}%`;
+              reconciler_retention_guard.recordViolationAndTripwire(state_dir, {
+                category: "panel_retention_floor",
+                counts: { baseline: base_cnt, current: cur_cnt, panel: sc.panel_id, round: round_num },
+                reason: reason,
+                source: "run_steering_round",
+                swarm_id: swarm_id
+              }, {
+                arm_tripwire: Boolean(policy.arm_agent_tripwire_on_violation),
+                fatal_exit_code: Number(policy.fatal_exit_code || 42)
+              });
+              return {
+                error: reason,
+                fatal_exit_code: Number(policy.fatal_exit_code || 42),
+                ok: false,
+                terminated: true,
+                violation_code: "SC-32"
+              };
+            }
+            let r1_keys = (r1_map[sc.panel_id] && Array.isArray(r1_map[sc.panel_id].label_keys))
+              ? r1_map[sc.panel_id].label_keys
+              : [];
+            if (r1_keys.length >= 15) {
+              let cur_keys = new Set((sc.labels || []).map(function (arg0_l) { return arg0_l.key; }).filter(Boolean));
+              let peeled = 0;
+              for (let rk of r1_keys) {
+                if (!cur_keys.has(rk)) peeled++;
+              }
+              let churn_ratio = peeled/r1_keys.length;
+              if (churn_ratio > policy.max_round_label_peel_churn_ratio) {
+                let reason = `SC-32 peel_churn_circuit_breaker tripped on '${sc.panel_id}' at round ${round_num}: ${peeled}/${r1_keys.length} (${(churn_ratio*100).toFixed(1)}%) Round-1 label keys disappeared (> ${(policy.max_round_label_peel_churn_ratio*100).toFixed(0)}%)`;
+                reconciler_retention_guard.recordViolationAndTripwire(state_dir, {
+                  category: "peel_churn_circuit_breaker",
+                  counts: { baseline_keys: r1_keys.length, panel: sc.panel_id, peeled_keys: peeled, ratio: Number(churn_ratio.toFixed(4)), round: round_num },
+                  reason: reason,
+                  source: "run_steering_round",
+                  swarm_id: swarm_id
+                }, {
+                  arm_tripwire: Boolean(policy.arm_agent_tripwire_on_violation),
+                  fatal_exit_code: Number(policy.fatal_exit_code || 42)
+                });
+                return {
+                  error: reason,
+                  fatal_exit_code: Number(policy.fatal_exit_code || 42),
+                  ok: false,
+                  terminated: true,
+                  violation_code: "SC-32"
+                };
+              }
+            }
+          }
+        }
       }
 
       let batches = this.partitionBatches(lease_res.panels, 6);
@@ -316,11 +397,19 @@ let { reconciler_client } = require("./reconciler_client");
       let opts = (arg0_opts) ? arg0_opts : {};
       let diff_obj = JSON.parse(fs.readFileSync(opts.file, "utf8"));
       let sub = await reconciler_client.submitDiff(diff_obj, opts);
+      if (sub.http_status === 403 || sub.terminated === true || sub.violation_code === "SC-32") {
+        return sub;
+      }
       let waited = await reconciler_client.waitJob(sub.job_id, {
         config_path: opts.config_path,
         state_dir: opts.state_dir,
         wait_compile: Boolean(opts.wait_compile)
       });
+      if (waited && waited.job && waited.job.status === "rejected_mass_culling_terminated") {
+        waited.fatal_exit_code = Number(waited.job.fatal_exit_code || 42);
+        waited.terminated = true;
+        waited.violation_code = "SC-32";
+      }
       return waited;
     },
 
@@ -348,6 +437,8 @@ let { reconciler_client } = require("./reconciler_client");
       if (opts.signoff_path) cli_args.push(`--signoff=${opts.signoff_path}`);
       if (opts.global_scan_path) cli_args.push(`--global-scan=${opts.global_scan_path}`);
       if (opts.manifest_audit_path) cli_args.push(`--manifest-audit=${opts.manifest_audit_path}`);
+      if (opts.retention_audit_path) cli_args.push(`--retention-audit=${opts.retention_audit_path}`);
+      if (opts.state_dir) cli_args.push(`--state-dir=${opts.state_dir}`);
       if (opts.contract_path) cli_args.push(`--contract=${opts.contract_path}`);
       if (opts.sandbox_dirs_path) cli_args.push(`--sandbox-dirs=${opts.sandbox_dirs_path}`);
 
@@ -394,6 +485,7 @@ let { reconciler_client } = require("./reconciler_client");
       else if (tok.startsWith("--signoff=")) opts.signoff_path = tok.slice(10).trim();
       else if (tok.startsWith("--global-scan=")) opts.global_scan_path = tok.slice(14).trim();
       else if (tok.startsWith("--manifest-audit=")) opts.manifest_audit_path = tok.slice(17).trim();
+      else if (tok.startsWith("--retention-audit=")) opts.retention_audit_path = tok.slice(18).trim();
       else if (tok.startsWith("--contract=")) opts.contract_path = tok.slice(11).trim();
       else if (tok.startsWith("--sandbox-dirs=")) opts.sandbox_dirs_path = tok.slice(15).trim();
       else if (tok.startsWith("--visual-receipts=")) {
@@ -415,6 +507,14 @@ let { reconciler_client } = require("./reconciler_client");
       else throw new Error(`Unknown run_steering_round command: ${cmd}`);
 
       console.log(JSON.stringify(out, null, 2));
+      if (out && (
+        out.terminated === true ||
+        out.violation_code === "SC-32" ||
+        (out.job && out.job.status === "rejected_mass_culling_terminated")
+      )) {
+        console.error(`[FATAL SC-32 ANTI-CULLING TERMINATION] ${out.error || (out.job && out.job.conflicts && out.job.conflicts[0] && out.job.conflicts[0].reason) || "Swarm terminated and blacklisted."}`);
+        process.exit(42);
+      }
       if (out && (out.ok === false || out.passed === false)) process.exit(1);
     };
 

@@ -535,11 +535,12 @@ global.population_Substrata_outlier_removal = class {
 			name: "population_Substrata D_interpolateToGHSL",
 			task_generator: (current_year) => {
 				let fraction = (current_year - GHSL_domain[0])/year_gap;
+				let smooth_threshold_fraction = Math.pow(Math.max(0, Math.min(1, fraction)), 2.0);
 				let local_from_path = `${this.intermediate_rasters_scaled_to_global}popc_${current_year}.png`;
 				let local_ghsl_path = `${this.input_GHSL_rasters}GHS_POP_${current_year}.png`;
 				let local_output_path = `${this.intermediate_rasters_interpolated}popc_${current_year}.png`;
 
-				if (current_year < GHSL1_domain[1]) {
+				if (current_year < GHSL2_domain[1]) {
 					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return null;
 					return {
 						type: "linear_interpolation",
@@ -549,23 +550,7 @@ global.population_Substrata_outlier_removal = class {
 							format: "float32",
 							fraction: fraction,
 							land_area_file: land_area_path,
-							upper_value_threshold: 256
-						},
-						output_file_path: local_output_path,
-						to_file_path: to_path
-					};
-				} else if (current_year >= GHSL2_domain[0] && current_year < GHSL2_domain[1]) {
-					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return null;
-					let threshold_fraction = (current_year - GHSL2_domain[0])/year_gap2;
-					return {
-						type: "linear_interpolation",
-						from_file_path: local_from_path,
-						options: {
-							buffer_distance: 5,
-							format: "float32",
-							fraction: fraction,
-							land_area_file: land_area_path,
-							threshold_fraction: threshold_fraction,
+							threshold_fraction: smooth_threshold_fraction,
 							upper_value_threshold: 256
 						},
 						output_file_path: local_output_path,
@@ -584,28 +569,19 @@ global.population_Substrata_outlier_removal = class {
 			},
 			handler: async (current_year) => {
 				let fraction = (current_year - GHSL_domain[0])/year_gap;
+				let smooth_threshold_fraction = Math.pow(Math.max(0, Math.min(1, fraction)), 2.0);
 				let local_from_path = `${this.intermediate_rasters_scaled_to_global}popc_${current_year}.png`;
 				let local_ghsl_path = `${this.input_GHSL_rasters}GHS_POP_${current_year}.png`;
 				let local_output_path = `${this.intermediate_rasters_interpolated}popc_${current_year}.png`;
 
-				if (current_year < GHSL1_domain[1]) {
+				if (current_year < GHSL2_domain[1]) {
 					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return;
 					GeoPNG.linearInterpolation(local_from_path, to_path, local_output_path, {
 						buffer_distance: 5,
 						format: "float32",
 						fraction: fraction,
 						land_area_file: land_area_path,
-						upper_value_threshold: 256
-					});
-				} else if (current_year >= GHSL2_domain[0] && current_year < GHSL2_domain[1]) {
-					if (!fs.existsSync(local_from_path) || !fs.existsSync(to_path)) return;
-					let threshold_fraction = (current_year - GHSL2_domain[0])/year_gap2;
-					GeoPNG.linearInterpolation(local_from_path, to_path, local_output_path, {
-						buffer_distance: 5,
-						format: "float32",
-						fraction: fraction,
-						land_area_file: land_area_path,
-						threshold_fraction: threshold_fraction,
+						threshold_fraction: smooth_threshold_fraction,
 						upper_value_threshold: 256
 					});
 				} else {

@@ -484,10 +484,18 @@
         let idx = viscount_pixels[k];
         let ay = island_arrival[idx];
 
-        if (ay > -30000 && year < ay) {
-          pop_f32[idx] = 0;
-          subu_visc[idx] = 0;
-          u5_visc[idx] = 0;
+        if (ay > -30000) {
+          let ramp_w = global.ViscountIslandChronology.getArrivalRampWeight(idx, year, width, height);
+
+          if (ramp_w <= 0) {
+            pop_f32[idx] = 0;
+            subu_visc[idx] = 0;
+            u5_visc[idx] = 0;
+          } else if (ramp_w < 1.0) {
+            pop_f32[idx] *= ramp_w;
+            subu_visc[idx] *= ramp_w;
+            u5_visc[idx] *= ramp_w;
+          }
         }
       }
     }
@@ -496,6 +504,7 @@
       indices: viscount_pixels,
       mask_ids: mask_ids,
       num_masks: num_masks,
+      parent_ids: parent_id,
       r_f32: rur_f32,
       sub_f32: pop_f32,
       subu_f32: subu_visc,
@@ -539,16 +548,28 @@
       rur_f32[p_idx] = p_val;
       changed_set.add(p_idx);
     }
-    if (island_arrival) {
+    if (island_arrival || (year <= 0 && hollinger_land_area)) {
       for (let k = 0; k < viscount_pixels.length; k++) {
         let idx = viscount_pixels[k];
-        let ay = island_arrival[idx];
 
-        if (ay > -30000 && year < ay) {
+        if (year <= 0 && hollinger_land_area && !(hollinger_land_area[idx] > 0)) {
           rur_f32[idx] = 0;
           urb_f32[idx] = 0;
           pop_f32[idx] = 0;
           changed_set.add(idx);
+          continue;
+        }
+        if (island_arrival) {
+          let ay = island_arrival[idx];
+          if (ay > -30000) {
+            let ramp_w = global.ViscountIslandChronology.getArrivalRampWeight(idx, year, width, height);
+            if (ramp_w <= 0) {
+              rur_f32[idx] = 0;
+              urb_f32[idx] = 0;
+              pop_f32[idx] = 0;
+              changed_set.add(idx);
+            }
+          }
         }
       }
     }

@@ -432,8 +432,23 @@
       if (n === 0) return 0;
       let min_yr = py[0];
       let max_yr = py[n - 1];
-      if (year < min_yr) return 0;
+      //Symmetric Gaussian taper for isolated antiquity sites & millennial endpoints (prevents 1-frame A->B->A bursts)
+      if (min_yr <= 0 && year < min_yr && (min_yr - year) <= 500 && n === 1) {
+        let dt_a = (min_yr - year)/250.0;
+        return (pv[0] || 0)*Math.exp(-0.5*dt_a*dt_a);
+      }
+      if (year < min_yr) {
+        if (min_yr >= 1650 && min_yr <= 1750 && (min_yr - year) <= 100 && (pv[0] || 0) >= 5000) {
+          let u_col = Math.max(0.0, Math.min(1.0, 1.0 - (min_yr - year)/100.0));
+          return (pv[0] || 0)*(0.35 + 0.65*u_col);
+        }
+        return 0;
+      }
       if (year > max_yr) {
+        if (max_yr <= 0 && (year - max_yr) <= 500 && n === 1) {
+          let dt_b = (year - max_yr)/250.0;
+          return (pv[n - 1] || 0)*Math.exp(-0.5*dt_b*dt_b);
+        }
         if (max_yr >= 1975 && year >= 1975 && (year - max_yr) <= 200)
           return pv[n - 1] || 0;
         return 0;
@@ -452,10 +467,12 @@
       let y1 = py[lo + 1];
       let gap = y1 - y0;
       let max_gap = 200;
-      if (typeof population_Stadester !== "undefined" && population_Stadester.getMaxTemporalProximityGap) {
+      if (y1 <= 0) {
+        max_gap = 2100;
+      } else if (typeof population_Stadester !== "undefined" && population_Stadester.getMaxTemporalProximityGap) {
         max_gap = population_Stadester.getMaxTemporalProximityGap(y0, y1);
       } else {
-        let hyde_int = (y1 <= 0 || y0 < 0) ? 1000 : ((y1 <= 1700 || y0 < 1700) ? 100 : 10);
+        let hyde_int = (y0 < 0) ? 1000 : ((y1 <= 1700 || y0 < 1700) ? 100 : 10);
         max_gap = Math.max(200, hyde_int);
       }
       if (gap <= max_gap && gap > 0) {
@@ -464,6 +481,15 @@
         if (v0 <= 0 || v1 <= 0) return 0;
         if (city._is_eu && y0 <= 410 && y1 >= 750) return 0;
         return v0 + ((year - y0)/gap)*(v1 - v0);
+      }
+      //Gaussian taper near large gaps inside multi-anchor antiquity series
+      if (y1 <= 0) {
+        let d_near = Math.min(year - y0, y1 - year);
+        let v_near = (year - y0 <= y1 - year) ? (pv[lo] || 0) : (pv[lo + 1] || 0);
+        if (d_near <= 500 && v_near > 0) {
+          let dt_g = d_near/250.0;
+          return v_near*Math.exp(-0.5*dt_g*dt_g);
+        }
       }
       return 0;
     }
@@ -484,8 +510,23 @@
 
     min_yr = p_keys[0];
     max_yr = p_keys[p_keys.length - 1];
-    if (year < min_yr) return 0;
+    if (min_yr <= 0 && year < min_yr && (min_yr - year) <= 500 && p_keys.length === 1) {
+      let dt_a = (min_yr - year)/250.0;
+      return (parseFloat(city.population[min_yr]) || 0)*Math.exp(-0.5*dt_a*dt_a);
+    }
+    if (year < min_yr) {
+      let v_min = parseFloat(city.population[min_yr]) || 0;
+      if (min_yr >= 1650 && min_yr <= 1750 && (min_yr - year) <= 100 && v_min >= 5000) {
+        let u_col = Math.max(0.0, Math.min(1.0, 1.0 - (min_yr - year)/100.0));
+        return v_min*(0.35 + 0.65*u_col);
+      }
+      return 0;
+    }
     if (year > max_yr) {
+      if (max_yr <= 0 && (year - max_yr) <= 500 && p_keys.length === 1) {
+        let dt_b = (year - max_yr)/250.0;
+        return (parseFloat(city.population[max_yr]) || 0)*Math.exp(-0.5*dt_b*dt_b);
+      }
       if (max_yr >= 1975 && year >= 1975 && (year - max_yr) <= 200)
         return parseFloat(city.population[max_yr]) || 0;
       return 0;
@@ -497,10 +538,12 @@
       if (year >= y0 && year <= y1) {
         let gap = y1 - y0;
         let max_gap = 200;
-        if (typeof population_Stadester !== "undefined" && population_Stadester.getMaxTemporalProximityGap) {
+        if (y1 <= 0) {
+          max_gap = 2100;
+        } else if (typeof population_Stadester !== "undefined" && population_Stadester.getMaxTemporalProximityGap) {
           max_gap = population_Stadester.getMaxTemporalProximityGap(y0, y1);
         } else {
-          let hyde_int = (y1 <= 0 || y0 < 0) ? 1000 : ((y1 <= 1700 || y0 < 1700) ? 100 : 10);
+          let hyde_int = (y0 < 0) ? 1000 : ((y1 <= 1700 || y0 < 1700) ? 100 : 10);
           max_gap = Math.max(200, hyde_int);
         }
         if (gap <= max_gap && gap > 0) {
@@ -510,6 +553,14 @@
           if (v0 <= 0 || v1 <= 0) return 0;
           if (is_eu && y0 <= 410 && y1 >= 750) return 0;
           return v0 + ((year - y0)/gap)*(v1 - v0);
+        }
+        if (y1 <= 0) {
+          let d_near = Math.min(year - y0, y1 - year);
+          let v_near = parseFloat((year - y0 <= y1 - year) ? city.population[y0] : city.population[y1]) || 0;
+          if (d_near <= 500 && v_near > 0) {
+            let dt_g = d_near/250.0;
+            return v_near*Math.exp(-0.5*dt_g*dt_g);
+          }
         }
         return 0;
       }
