@@ -1135,7 +1135,6 @@
       "City of London-United Kingdom|London-United Kingdom",
       "City of London-United Kingdom|London (agglomeration)-United Kingdom",
       "Buda-Hungary|Pest-Hungary",
-      "Berlin-Germany|West Berlin-Germany",
       "Hamburg-Germany|Harburg-Germany"
     ]);
     let stripTwinTag = function (arg0_raw) {
@@ -1662,15 +1661,19 @@
         }
       }
 
-      //Fix anachronistic early Berlin / twin-town Cölln populations (<1237 charter + 1650 post-war trough)
+      //Fix anachronistic early Berlin / twin-town Cölln populations (<1237 charter + 1650 post-war trough + Cold War unified Greater Berlin)
       let berlin_nm_trim = String(c.name || "").trim();
       let berlin_ctry_trim = String(c.country || "").trim();
+      let berlin_dist_km = (Array.isArray(c.coords) && c.coords.length >= 2) ?
+        haversineKm(c.coords, [52.5194, 13.3989]) : 999;
       if ((/^berlin$/i.test(berlin_nm_trim) && /^germany$/i.test(berlin_ctry_trim)) || k === "Berlin-Germany") {
         if (c.population && typeof c.population === "object") {
           let b_yrs = Object.keys(c.population);
           for (let by = 0; by < b_yrs.length; by++) {
             let byn = parseInt(b_yrs[by], 10);
-            if (Number.isFinite(byn) && byn < 1237)
+            if (!Number.isFinite(byn)) continue;
+            if (byn < 1237) delete c.population[b_yrs[by]];
+            else if (byn >= 1945 && byn <= 1990 && Number(c.population[b_yrs[by]]) < 1800000)
               delete c.population[b_yrs[by]];
           }
           c.population["1300"] = 4000;
@@ -1679,9 +1682,24 @@
           c.population["1500"] = 9000;
           c.population["1600"] = 12000;
           c.population["1650"] = 6500;
+          c.population["1939"] = 4338756;
+          c.population["1945"] = 2807405;
+          c.population["1946"] = 3170832;
+          c.population["1950"] = 3336026;
+          c.population["1960"] = 3274016;
+          c.population["1970"] = 3208719;
+          c.population["1980"] = 3048759;
+          c.population["1990"] = 3433695;
         }
         c["found.yr"] = 1237;
         if (c.foundation_year !== undefined) c.foundation_year = 1237;
+      } else if (
+        (/^(?:west|east)[-\s]*berlin$/i.test(berlin_nm_trim) || /^berlin[-\s]*\((?:west|ost|east)\)$/i.test(berlin_nm_trim)) &&
+        /^germany$/i.test(berlin_ctry_trim) &&
+        berlin_dist_km <= 35.0
+      ) {
+        delete stadester_obj[k];
+        continue;
       } else if (
         /^c[oö]lln(?:\s*\(berlin\)?)?$/i.test(berlin_nm_trim) &&
         /^germany$/i.test(berlin_ctry_trim) &&

@@ -887,6 +887,7 @@
         if (fs.existsSync(src_popd) && (overwrite || !fs.existsSync(dst_popd))) fs.copyFileSync(src_popd, dst_popd);
 
         //Enforce consistent topological inland-lake & glacier masking on composited post-1AD outputs
+        //Redistribute cleared lake-shore bleed onto adjacent same-ISO3 shore land pixels so national mass is 100% conserved
         if (lakes && fs.existsSync(dst_popc)) {
           if (h_la_cache.size > 4) h_la_cache.clear();
           let h_la_yr = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
@@ -896,8 +897,31 @@
           let pop_img = imgs[0];
 
           if (pop_img) {
-            let n_px = pop_img.width*pop_img.height;
+            let h_img = pop_img.height;
+            let iso_rgb = global._velkscala_iso_rgb_grid || null;
+            if (!iso_rgb) {
+              let iso_path = (typeof admin_modern !== "undefined" && admin_modern.input_geocodes_raster) ?
+                admin_modern.input_geocodes_raster : path.join(root_dir, "histmap/1.data_raw/admin_modern/geocodes.png");
+              if (fs.existsSync(iso_path)) {
+                let ipng = png_cls.sync.read(fs.readFileSync(iso_path));
+                iso_rgb = new Int32Array(pop_img.width*h_img);
+                for (let k = 0; k < iso_rgb.length; k++) {
+                  let k4 = k*4;
+                  if (ipng.data[k4 + 3] > 0)
+                    iso_rgb[k] = (ipng.data[k4] << 16) | (ipng.data[k4 + 1] << 8) | ipng.data[k4 + 2];
+                }
+                global._velkscala_iso_rgb_grid = iso_rgb;
+              }
+            }
+            let dvs = imgs.map((im) => (im ? new DataView(im.data.buffer, im.data.byteOffset, im.data.byteLength) : null));
+            let n_px = pop_img.width*h_img;
+            let w_img = pop_img.width;
             let changed = false;
+            let rur_img = imgs[1];
+            let urb_img = imgs[2];
+            let popd_img = imgs[3];
+            let dy_km = (Math.PI/180)*(180/h_img)*6371.0088;
+            let lake_bleed = [];
 
             for (let px = 0; px < n_px; px++) {
               let mask_lake = (lakes[px] === 1);
@@ -905,6 +929,14 @@
 
               if (!mask_lake && !mask_ice) continue;
               let b4 = px*4;
+              let had_pop = ((pop_img.data[b4] | pop_img.data[b4 + 1] | pop_img.data[b4 + 2] | pop_img.data[b4 + 3]) !== 0);
+              if (mask_lake && had_pop) {
+                let d_p = dvs[0].getFloat32(b4, false);
+                let d_r = (dvs[1] && (rur_img.data[b4] | rur_img.data[b4 + 1] | rur_img.data[b4 + 2] | rur_img.data[b4 + 3]) !== 0) ? dvs[1].getFloat32(b4, false) : 0;
+                let d_u = (dvs[2] && (urb_img.data[b4] | urb_img.data[b4 + 1] | urb_img.data[b4 + 2] | urb_img.data[b4 + 3]) !== 0) ? dvs[2].getFloat32(b4, false) : 0;
+                if (Number.isFinite(d_p) && d_p > 0)
+                  lake_bleed.push({ d_p: d_p, d_r: Number.isFinite(d_r) && d_r > 0 ? d_r : 0, d_u: Number.isFinite(d_u) && d_u > 0 ? d_u : 0, px: px });
+              }
               for (let m = 0; m < imgs.length; m++) {
                 let im = imgs[m];
                 if (im && (im.data[b4] | im.data[b4 + 1] | im.data[b4 + 2] | im.data[b4 + 3]) !== 0) {
@@ -916,6 +948,79 @@
                 }
               }
             }
+
+            if (lake_bleed.length > 0) {
+              for (let k = 0; k < lake_bleed.length; k++) {
+                let ent = lake_bleed[k];
+                let r0 = Math.floor(ent.px/w_img);
+                let c0 = ent.px % w_img;
+                let src_iso = iso_rgb ? iso_rgb[ent.px] : 0;
+                let nbs = [];
+
+                for (let rad = 1; rad <= 2 && nbs.length === 0; rad++) {
+                  for (let dy = -rad; dy <= rad; dy++) {
+                    let nr = r0 + dy;
+                    if (nr < 0 || nr >= h_img) continue;
+                    for (let dx = -rad; dx <= rad; dx++) {
+                      if (dy === 0 && dx === 0) continue;
+                      let nb = nr*w_img + ((c0 + dx + w_img) % w_img);
+                      if (lakes[nb] === 1 || (h_la_yr && h_la_yr[nb] < 0)) continue;
+                      let nb4 = nb*4;
+                      if ((pop_img.data[nb4] | pop_img.data[nb4 + 1] | pop_img.data[nb4 + 2] | pop_img.data[nb4 + 3]) === 0) continue;
+                      let pv = dvs[0].getFloat32(nb4, false);
+                      if (!(pv > 0) || !Number.isFinite(pv)) continue;
+                      if (src_iso !== 0 && iso_rgb && iso_rgb[nb] !== src_iso) continue;
+                      nbs.push(nb);
+                    }
+                  }
+                }
+                if (nbs.length === 0) {
+                  for (let rad = 1; rad <= 3 && nbs.length === 0; rad++) {
+                    for (let dy = -rad; dy <= rad; dy++) {
+                      let nr = r0 + dy;
+                      if (nr < 0 || nr >= h_img) continue;
+                      for (let dx = -rad; dx <= rad; dx++) {
+                        if (dy === 0 && dx === 0) continue;
+                        let nb = nr*w_img + ((c0 + dx + w_img) % w_img);
+                        if (lakes[nb] === 1 || (h_la_yr && h_la_yr[nb] < 0)) continue;
+                        let nb4 = nb*4;
+                        if ((pop_img.data[nb4] | pop_img.data[nb4 + 1] | pop_img.data[nb4 + 2] | pop_img.data[nb4 + 3]) === 0) continue;
+                        let pv = dvs[0].getFloat32(nb4, false);
+                        if (pv > 0 && Number.isFinite(pv)) nbs.push(nb);
+                      }
+                    }
+                  }
+                }
+                if (nbs.length > 0) {
+                  let add_p = ent.d_p/nbs.length;
+                  let add_r = ent.d_r/nbs.length;
+                  let add_u = ent.d_u/nbs.length;
+
+                  for (let n_i = 0; n_i < nbs.length; n_i++) {
+                    let nb = nbs[n_i];
+                    let nb4 = nb*4;
+                    let new_p = dvs[0].getFloat32(nb4, false) + add_p;
+
+                    dvs[0].setFloat32(nb4, new_p, false);
+                    if (dvs[1] && add_r > 0) {
+                      let cur_r = ((rur_img.data[nb4] | rur_img.data[nb4 + 1] | rur_img.data[nb4 + 2] | rur_img.data[nb4 + 3]) !== 0) ? dvs[1].getFloat32(nb4, false) : 0;
+                      dvs[1].setFloat32(nb4, cur_r + add_r, false);
+                    }
+                    if (dvs[2] && add_u > 0) {
+                      let cur_u = ((urb_img.data[nb4] | urb_img.data[nb4 + 1] | urb_img.data[nb4 + 2] | urb_img.data[nb4 + 3]) !== 0) ? dvs[2].getFloat32(nb4, false) : 0;
+                      dvs[2].setFloat32(nb4, cur_u + add_u, false);
+                    }
+                    if (dvs[3]) {
+                      let nr = Math.floor(nb/w_img);
+                      let lat_rad = (90 - (nr + 0.5)*(180/h_img))*(Math.PI/180);
+                      let px_area = Math.max(0.05, dy_km*dy_km*Math.cos(lat_rad));
+                      dvs[3].setFloat32(nb4, new_p/px_area, false);
+                    }
+                  }
+                }
+              }
+            }
+
             if (changed) {
               for (let m = 0; m < imgs.length; m++) {
                 if (imgs[m]) fs.writeFileSync(paths[m], png_cls.sync.write(imgs[m]));

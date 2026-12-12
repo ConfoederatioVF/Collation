@@ -25,113 +25,6 @@
    */
   global.ViscountSubstrataMosaic = class {
     /**
-     * Smoothly blends two non-negative densities `arg0_v0` and `arg1_v1` at weight `arg2_w in [0, 1]`
-     * via a continuous shifted-geometric homotopy `(v0 + eps)^(1-w) * (v1 + eps)^w - eps` (`eps = 0.05`),
-     * matching both endpoints identically (`0` at `0`) with zero artificial threshold cliff and staggered
-     * density-ordered crossings of the `0.1` display floor.
-     * @alias ViscountSubstrataMosaic.geomBlendZero
-     *
-     * @param {number} arg0_v0
-     * @param {number} arg1_v1
-     * @param {number} arg2_w
-     *
-     * @returns {number}
-     */
-    static geomBlendZero (arg0_v0, arg1_v1, arg2_w) {
-      //Convert from parameters
-      let v0 = (arg0_v0 > 0) ? arg0_v0 : 0;
-      let v1 = (arg1_v1 > 0) ? arg1_v1 : 0;
-      let w = Math.max(0.0, Math.min(1.0, Number(arg2_w) || 0));
-
-      //Guard clauses
-      if (v0 <= 0 && v1 <= 0) return 0;
-      if (w <= 0) return v0;
-      if (w >= 1) return v1;
-
-      //Function body
-      let eps = 0.10;
-      let val = Math.exp((1.0 - w)*Math.log(v0 + eps) + w*Math.log(v1 + eps)) - eps;
-
-      //Return statement
-      return (val > 1e-6) ? val : 0;
-    }
-
-
-    /**
-     * Applies a mass-conserving $C^2$ smootherstep log-domain temporal homotopy to the raw kriging prior across
-     * documented prior-regime transitions (e.g. `1700 -> 1800`, `1850 -> 1910` in `AUSTRAL`, or `1900 -> 1975`
-     * toward `GHS_POP_1975`), eliminating abrupt single-frame support-expansion or contraction pops whilst
-     * conserving pre-calibration domain mass.
-     * @alias ViscountSubstrataMosaic.applyKrigingRegimePriorHomotopy
-     *
-     * @param {Object} arg0_context
-     * @param {number} arg1_year
-     * @param {Float32Array} arg2_rural_valid
-     * @param {Array<Object>} arg3_anchors
-     * @param {Float32Array|null} [arg4_h_la_cur]
-     *
-     * @returns {boolean} True if an active regime homotopy was applied
-     */
-    static applyKrigingRegimePriorHomotopy (arg0_context, arg1_year, arg2_rural_valid, arg3_anchors, arg4_h_la_cur) {
-      //Convert from parameters
-      let anchors = arg3_anchors;
-      let context = arg0_context;
-      let h_la_cur = arg4_h_la_cur || null;
-      let rural_valid = arg2_rural_valid;
-      let yr = arg1_year;
-
-      //Guard clauses
-      if (!context || !rural_valid || !Array.isArray(anchors) || anchors.length === 0) return false;
-
-      //Declare local instance variables
-      let applied = false;
-      let n_valid = context.n_valid;
-
-      //Function body
-      for (let a = 0; a < anchors.length; a++) {
-        let anc = anchors[a];
-
-        if (!anc || !anc.ref_rural || !(yr > anc.start_yr && yr < anc.end_yr)) continue;
-        let m_cur = 0;
-        let m_ref = 0;
-        let ref = anc.ref_rural;
-        let s = (yr - anc.start_yr)/Math.max(1, anc.end_yr - anc.start_yr);
-        let w = s;
-
-        for (let x = 0; x < n_valid; x++) {
-          let idx = context.valid_indices[x];
-
-          if (rural_valid[x] > 0) m_cur += rural_valid[x];
-          if (ref[x] > 0 && (!h_la_cur || h_la_cur[idx] >= 0)) m_ref += ref[x];
-        }
-        if (!(m_cur > 0) || !(m_ref > 0)) continue;
-
-        let alpha = m_cur/m_ref;
-        let blended_sum = 0;
-
-        for (let x = 0; x < n_valid; x++) {
-          let idx = context.valid_indices[x];
-          let r0 = (rural_valid[x] > 0) ? rural_valid[x] : 0;
-          let r1 = (ref[x] > 0 && (!h_la_cur || h_la_cur[idx] >= 0)) ? (alpha*ref[x]) : 0;
-          let bv = this.geomBlendZero(r0, r1, w);
-
-          rural_valid[x] = bv;
-          blended_sum += bv;
-        }
-        if (blended_sum > 0) {
-          let mass_fix = m_cur/blended_sum;
-          for (let x = 0; x < n_valid; x++)
-            if (rural_valid[x] > 0) rural_valid[x] *= mass_fix;
-        }
-        applied = true;
-      }
-
-      //Return statement
-      return applied;
-    }
-
-
-    /**
      * Applies one-sided isotropic harmonic multiplicative log-ratio seam feathering strictly onto a
      * lower-order project's frontier belt (`z_seam_blend`), reading locked higher-order densities from
      * the active composed raster without single-pixel directional streaking or fine-detail blurring.
@@ -207,7 +100,6 @@
       let is_pre1ad_series = [];
       let pre_subadmin_series = [];
       let source_keys = Object.keys((context.manifest && context.manifest.substrata_sources) ? context.manifest.substrata_sources : {});
-      let regime_anchors = this.detectAndLoadKrigingRegimeAnchors(context, hyde_years, { ccf_cfg: ccf_cfg });
       let subadmin_applied_flags = [];
       let subadmin_disc = (global.ViscountSubadminScaler) ?
         global.ViscountSubadminScaler.A_discoverSubadminRasters(global.ViscountSubadminScaler.resolveProjectDirFromContext(context)) : null;
@@ -305,12 +197,38 @@
         if (!loaded_ghsl) {
           if (!context._visc_avail_years_cache) context._visc_avail_years_cache = {};
           if (!context._visc_knot_cache) context._visc_knot_cache = {};
-          let getCachedBridgedSrc = (arg0_src_dir, arg1_src_dom, arg2_target_y) => {
+          if (!context._visc_raw_anchor_cache) context._visc_raw_anchor_cache = {};
+          let readRawAnchor = (arg0_src_dir, arg1_src_dom, arg2_target_y) => {
             let ck = `${arg0_src_dir}::${arg1_src_dom}::${arg2_target_y}`;
-            if (context._visc_knot_cache[ck] !== undefined) return context._visc_knot_cache[ck];
+            if (context._visc_raw_anchor_cache[ck] !== undefined) return context._visc_raw_anchor_cache[ck];
 
             let fp = path.join(arg0_src_dir, `popc_${arg2_target_y}.png`);
             if (!fs.existsSync(fp)) return null;
+
+            let prefix = `${arg0_src_dir}::${arg1_src_dom}::`;
+            let dir_keys = Object.keys(context._visc_raw_anchor_cache).filter((k) => k.startsWith(prefix));
+            while (dir_keys.length >= 8) {
+              delete context._visc_raw_anchor_cache[dir_keys.shift()];
+            }
+
+            let s_png = PNG.sync.read(fs.readFileSync(fp));
+            let s_dv = new DataView(s_png.data.buffer, s_png.data.byteOffset, s_png.data.byteLength);
+            let out_arr = new Float32Array(n_valid);
+            for (let x = 0; x < n_valid; x++) {
+              let idx = context.valid_indices[x];
+              if (context.pixel_domain[idx] !== arg1_src_dom) continue;
+              let val = this.readPositiveFloat32(s_png.data, s_dv, idx*4);
+              if (val > 0) out_arr[x] = val;
+            }
+            context._visc_raw_anchor_cache[ck] = out_arr;
+            return out_arr;
+          };
+          let getCachedBridgedSrc = (arg0_src_dir, arg1_src_dom, arg2_target_y, arg3_avail) => {
+            let ck = `${arg0_src_dir}::${arg1_src_dom}::${arg2_target_y}`;
+            if (context._visc_knot_cache[ck] !== undefined) return context._visc_knot_cache[ck];
+
+            let base_raw = readRawAnchor(arg0_src_dir, arg1_src_dom, arg2_target_y);
+            if (!base_raw) return null;
 
             let prefix = `${arg0_src_dir}::${arg1_src_dom}::`;
             let dir_keys = Object.keys(context._visc_knot_cache).filter((k) => k.startsWith(prefix));
@@ -318,39 +236,27 @@
               delete context._visc_knot_cache[dir_keys.shift()];
             }
 
-            let s_png = PNG.sync.read(fs.readFileSync(fp));
-            let s_dv = new DataView(s_png.data.buffer, s_png.data.byteOffset, s_png.data.byteLength);
-            let br_prev = null;
-            let br_next = null;
-            if (arg2_target_y < 0 && arg2_target_y % 1000 === 0) {
-              let p_prev = path.join(arg0_src_dir, `popc_${arg2_target_y - 1000}.png`);
-              let p_next = path.join(arg0_src_dir, `popc_${arg2_target_y + 1000}.png`);
-              if (fs.existsSync(p_prev) && fs.existsSync(p_next)) {
-                let gp = PNG.sync.read(fs.readFileSync(p_prev));
-                let gn = PNG.sync.read(fs.readFileSync(p_next));
-                br_prev = { png: gp, dv: new DataView(gp.data.buffer, gp.data.byteOffset, gp.data.byteLength) };
-                br_next = { png: gn, dv: new DataView(gn.data.buffer, gn.data.byteOffset, gn.data.byteLength) };
-              }
-            }
+            let out_arr = Float32Array.from(base_raw);
+            if (arg2_target_y < 1975 && Array.isArray(arg3_avail)) {
+              let k = arg3_avail.indexOf(arg2_target_y);
+              if (k > 0 && k + 1 < arg3_avail.length && (arg3_avail[k + 1] - arg3_avail[k - 1]) <= 2500) {
+                let y_prev = arg3_avail[k - 1];
+                let y_next = arg3_avail[k + 1];
+                let prev_a = readRawAnchor(arg0_src_dir, arg1_src_dom, y_prev);
+                let next_a = readRawAnchor(arg0_src_dir, arg1_src_dom, y_next);
+                if (prev_a && next_a) {
+                  let h_la_anchor = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
+                    h_helpers.loadHollingerLandAreaGlobal(context.root_dir, arg2_target_y, h_la_cache) : null;
+                  let w_lin = (arg2_target_y - y_prev)/(y_next - y_prev);
 
-            let out_arr = new Float32Array(n_valid);
-            for (let x = 0; x < n_valid; x++) {
-              let idx = context.valid_indices[x];
-              if (context.pixel_domain[idx] !== arg1_src_dom) continue;
-              let val = this.readPositiveFloat32(s_png.data, s_dv, idx*4);
-              if (br_prev && br_next) {
-                let vp = this.readPositiveFloat32(br_prev.png.data, br_prev.dv, idx*4);
-                let vn = this.readPositiveFloat32(br_next.png.data, br_next.dv, idx*4);
-                if (val <= 0 && vp > 0 && vn > 0) {
-                  val = Math.sqrt(vp*vn);
-                } else if (val > 0 && vp > 0 && vn > 0) {
-                  let lo = Math.min(vp, vn);
-                  let hi = Math.max(vp, vn);
-                  if (val > 2.2*hi) val = 2.2*hi;
-                  else if (val < lo/2.2) val = lo/2.2;
+                  for (let x = 0; x < n_valid; x++) {
+                    if (out_arr[x] === 0 && prev_a[x] > 0 && next_a[x] > 0) {
+                      if (h_la_anchor && !(h_la_anchor[context.valid_indices[x]] > 0)) continue;
+                      out_arr[x] = (1.0 - w_lin)*prev_a[x] + w_lin*next_a[x];
+                    }
+                  }
                 }
               }
-              if (val > 0) out_arr[x] = val;
             }
             context._visc_knot_cache[ck] = out_arr;
             return out_arr;
@@ -392,7 +298,7 @@
               }
             }
 
-            let b0 = getCachedBridgedSrc(src_dir, src_dom, y0);
+            let b0 = getCachedBridgedSrc(src_dir, src_dom, y0, avail);
             if (!b0) continue;
             if (y0 === y1) {
               for (let x = 0; x < n_valid; x++) {
@@ -402,7 +308,7 @@
                 if (b0[x] > 0) rural_valid[x] = b0[x];
               }
             } else {
-              let b1 = getCachedBridgedSrc(src_dir, src_dom, y1);
+              let b1 = getCachedBridgedSrc(src_dir, src_dom, y1, avail);
               if (!b1) continue;
               let t = (yr - y0)/(y1 - y0);
               for (let x = 0; x < n_valid; x++) {
@@ -411,7 +317,7 @@
                 if (context.pixel_domain[idx] !== src_dom) continue;
                 let v0 = b0[x];
                 let v1 = b1[x];
-                let val = this.geomBlendZero(v0, v1, t);
+                let val = (1.0 - t)*((v0 > 0) ? v0 : 0) + t*((v1 > 0) ? v1 : 0);
                 if (val > 0) rural_valid[x] = val;
               }
             }
@@ -423,36 +329,6 @@
           raw_urban_series[i] = urban_valid;
           continue;
         }
-        if (!is_ghsl_era && yr < 1975) {
-          if (h_la_cache.size > 4) h_la_cache.clear();
-          let h_la_cur = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
-            h_helpers.loadHollingerLandAreaGlobal(context.root_dir, yr, h_la_cache) : null;
-
-          if (regime_anchors && regime_anchors.length > 0)
-            this.applyKrigingRegimePriorHomotopy(context, yr, rural_valid, regime_anchors, h_la_cur);
-
-          //Pre-1900 kriged spatial prior continuity guard (stays active during 1700->1800 expansion; disabled only during 1910 contraction homotopy)
-          let is_contraction_homotopy = Boolean(regime_anchors && regime_anchors.some((a) => a && yr > a.start_yr && yr < a.end_yr && a.end_yr >= 1910));
-          if (!is_contraction_homotopy && yr <= 1900 && context._prev_pre_rural && context._prev_pre_rural.length === n_valid) {
-            let retain_w = (yr <= 0) ? 0.94 : 0.85;
-
-            for (let x = 0; x < n_valid; x++) {
-              let idx = context.valid_indices[x];
-              let prev_v = context._prev_pre_rural[x];
-
-              if (rural_valid[x] <= 0 && prev_v > 0 && (!h_la_cur || h_la_cur[idx] > 0)) {
-                rural_valid[x] = retain_w*prev_v;
-              } else if (yr >= 1800 && prev_v > 0 && rural_valid[x] > 6.0*prev_v) {
-                rural_valid[x] = 6.0*prev_v;
-              } else if (yr >= 1800 && prev_v <= 0 && rural_valid[x] > 25.0) {
-                rural_valid[x] = 25.0;
-              }
-            }
-          }
-          context._prev_pre_rural = Float32Array.from(rural_valid);
-        } else {
-          context._prev_pre_rural = null;
-        }
         if (!is_ghsl_era && yr <= 1950 && island_arrival && global.ViscountIslandChronology) {
           for (let x = 0; x < n_valid; x++) {
             let idx = context.valid_indices[x];
@@ -461,9 +337,6 @@
             if (rw <= 0) {
               rural_valid[x] = 0;
               urban_valid[x] = 0;
-            } else if (rw < 1.0) {
-              rural_valid[x] *= rw;
-              urban_valid[x] *= rw;
             }
           }
         }
@@ -471,10 +344,7 @@
         raw_urban_series[i] = urban_valid;
       }
       context._visc_knot_cache = null;
-      context._prev_pre_rural = null;
-      regime_anchors = null;
-
-      this.despikeAndSmoothRawKrigingPriors(context, hyde_years, raw_rural_series, h_la_cache);
+      context._visc_raw_anchor_cache = null;
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
@@ -725,9 +595,8 @@
         zone_targets_series.push(zone_targets_by_id);
       }
       context._visc_png_cache = null;
-      regime_anchors = null;
 
-      //Pass 2b: Fill temporal uncovered chapter gaps via log-linear scalar interpolation & smooth ahistorical chapter handoffs
+      //Pass 2b: Fill temporal uncovered chapter gaps via log-linear scalar interpolation
       this.interpolateUncoveredTemporalGaps(
         context,
         hyde_years,
@@ -735,25 +604,6 @@
         calibrated_series,
         active_zone_series
       );
-      this.smoothAhistoricalChapterHandoffs(
-        context,
-        hyde_years,
-        base_rural_series,
-        calibrated_series,
-        active_zone_series,
-        chapter_id_series,
-        zone_targets_series
-      );
-      if (ccf_cfg && ccf_cfg.enabled) {
-        this.smoothCountyFrontierEndHandoff(
-          context,
-          hyde_years,
-          calibrated_series,
-          active_zone_series,
-          zone_targets_series,
-          ccf_cfg
-        );
-      }
       base_rural_series = null;
       chapter_id_series = null;
 
@@ -793,17 +643,6 @@
         subadmin_cov_series[i] = (sub_res && sub_res.cov_lvl) ? sub_res.cov_lvl : null;
       }
 
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
-        global.ViscountSubadminScaler.C3_despikeSubadminTransients(
-          context,
-          hyde_years,
-          pre_subadmin_series,
-          calibrated_series,
-          active_zone_series,
-          zone_targets_series,
-          subadmin_applied_flags
-        );
-      }
       if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
         global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
           context,
@@ -813,18 +652,6 @@
           active_zone_series,
           subadmin_applied_flags,
           subadmin_cov_series
-        );
-      }
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C4_smoothSubadminLogScalars === "function") {
-        global.ViscountSubadminScaler.C4_smoothSubadminLogScalars(
-          context,
-          hyde_years,
-          pre_subadmin_series,
-          calibrated_series,
-          active_zone_series,
-          zone_targets_series,
-          subadmin_cov_series,
-          pre_sub_zone_series
         );
       }
       pre_sub_zone_series = null;
@@ -900,10 +727,9 @@
           if (active_v_mask && active_v_mask[i] === 0) continue;
           let az = active_zones[i];
           let idx = context.valid_indices[i];
-          let rw = (!is_ghsl_era && island_arrival && global.ViscountIslandChronology) ?
-            global.ViscountIslandChronology.getArrivalRampWeight(idx, yr, context.width, context.height) : 1.0;
+          let ay = (!is_ghsl_era && yr <= 1950 && island_arrival) ? island_arrival[idx] : -32000;
           let p4 = idx*4;
-          let val = (rw <= 0 || (az >= 0 && z_targets[az].target_pop === 0)) ? 0 : (smoothed_r[i]*rw);
+          let val = ((ay > -30000 && yr < ay) || (az >= 0 && z_targets[az].target_pop === 0)) ? 0 : smoothed_r[i];
 
           if (val > 0) {
             out_dv.setFloat32(p4, val, false);
@@ -1299,8 +1125,7 @@
             let col = zc.colour || zc.color || zc.rgb;
             if (Array.isArray(col) && col.length >= 3) {
               col_map.set(`${col[0]},${col[1]},${col[2]}`, zones.length);
-              let clean_pop = global.ViscountSubstrataMosaic.despikeZonePopulationSeries(zc.population || {}, proj_cfg.key);
-              zones.push({ colour: col, domain: zc.domain || null, domain_fraction: 1.0, key: zc.id || r_keys[x], pixels: [], population: clean_pop });
+              zones.push({ colour: col, domain: zc.domain || null, domain_fraction: 1.0, key: zc.id || r_keys[x], pixels: [], population: zc.population || {} });
             }
           }
           for (let idx = 0; idx < n_pixels; idx++) {
@@ -1310,8 +1135,18 @@
             let z_idx = col_map.get(`${m_png.data[p4]},${m_png.data[p4 + 1]},${m_png.data[p4 + 2]}`);
             if (z_idx !== undefined) zones[z_idx].pixels.push(idx);
           }
-          out.push({ domain: meta.domain || m_json.domain, id: meta.id, zones: zones });
+          out.push({
+            domain: meta.domain || m_json.domain,
+            id: meta.id,
+            orig_idx: i,
+            priority: (meta.priority !== undefined) ? Number(meta.priority) : 0,
+            zones: zones
+          });
         }
+        out.sort(function (arg0_a, arg1_b) {
+          if (arg0_a.priority !== arg1_b.priority) return arg0_a.priority - arg1_b.priority;
+          return arg0_a.orig_idx - arg1_b.orig_idx;
+        });
         return out;
       };
 
@@ -2036,308 +1871,6 @@
 
 
     /**
-     * Detects abrupt raw-kriging spatial-support regime transitions (e.g. `1790 -> 1800` across Viscount
-     * domains or `1870 -> 1880` after `CENTAUR-II` county-frontier completion) and loads their target-regime
-     * raw prior rasters once per project for deterministic $C^2$ smootherstep prior homotopy.
-     * @alias ViscountSubstrataMosaic.detectAndLoadKrigingRegimeAnchors
-     *
-     * @param {Object} arg0_context
-     * @param {Array<number>} arg1_hyde_years
-     * @param {Object} [arg2_options]
-     *
-     * @returns {Array<Object>}
-     */
-    static detectAndLoadKrigingRegimeAnchors (arg0_context, arg1_hyde_years, arg2_options) {
-      //Convert from parameters
-      let context = arg0_context;
-      let hyde_years = arg1_hyde_years;
-      let options = (arg2_options) ? arg2_options : {};
-
-      //Guard clauses
-      if (!context || !Array.isArray(hyde_years) || hyde_years.length === 0) return [];
-
-      //Declare local instance variables
-      let anchors = [];
-      let ccf_cfg = options.ccf_cfg || null;
-      let custom_loader = (typeof options.custom_loader === "function") ? options.custom_loader : null;
-      let n_valid = context.n_valid;
-      let source_keys = Object.keys((context.manifest && context.manifest.substrata_sources) ? context.manifest.substrata_sources : {});
-
-      //Function body
-      let loadRawForYear = (arg0_target_yr) => {
-        if (custom_loader) return custom_loader(arg0_target_yr);
-        let arr = new Float32Array(n_valid);
-        let loaded_any = false;
-
-        for (let s = 0; s < source_keys.length; s++) {
-          let src_cfg = context.manifest.substrata_sources[source_keys[s]];
-          let src_dom = (src_cfg.domain_code !== undefined) ? src_cfg.domain_code : (s + 1);
-          let src_file = path.join(context.root_dir, src_cfg.rasters_folder, `popc_${arg0_target_yr}.png`);
-
-          if (!fs.existsSync(src_file)) continue;
-          let s_png = PNG.sync.read(fs.readFileSync(src_file));
-          let s_dv = new DataView(s_png.data.buffer, s_png.data.byteOffset, s_png.data.byteLength);
-
-          for (let x = 0; x < n_valid; x++) {
-            let idx = context.valid_indices[x];
-
-            if (context.pixel_domain[idx] !== src_dom) continue;
-            let val = this.readPositiveFloat32(s_png.data, s_dv, idx*4);
-
-            if (val > 0) arr[x] = val;
-          }
-          loaded_any = true;
-        }
-        return loaded_any ? arr : null;
-      };
-
-      //Raw prior homotopy detects both abrupt expansions AND abrupt contractions (e.g. 1790->1800,
-      //AUSTRAL 1900->1910 Outback contraction, PRETA 1910->1930, QUIPU 1930->1940) plus universal 1900->1975 GHSL alignment
-      let candidates = [
-        { end_yr: 1800, min_jump: 250, prev_yr: 1790, start_yr: 1700 }
-      ];
-      if (!custom_loader)
-        candidates.push({ end_yr: 1910, min_jump: 10000, prev_yr: 1900, start_yr: 1850 });
-
-      let has_1910_anchor = false;
-      for (let c = 0; c < candidates.length; c++) {
-        let cand = candidates[c];
-        let needs_cand = false;
-
-        for (let i = 0; i < hyde_years.length; i++) {
-          if (hyde_years[i] > cand.start_yr && hyde_years[i] < cand.end_yr) {
-            needs_cand = true;
-            break;
-          }
-        }
-        if (!needs_cand) continue;
-
-        let r_prev = loadRawForYear(cand.prev_yr);
-        let r_next = loadRawForYear(cand.end_yr);
-
-        if (!r_prev || !r_next) continue;
-        let support_jump = 0;
-
-        for (let x = 0; x < n_valid; x++) {
-          let p0 = r_prev[x];
-          let p1 = r_next[x];
-          if ((p0 < 0.1 && p1 >= 0.1) || (p0 >= 0.1 && p1 < 0.1) || (p0 < 1.0 && p1 >= 1.0))
-            support_jump++;
-        }
-        if (support_jump >= cand.min_jump) {
-          if (cand.end_yr === 1910) has_1910_anchor = true;
-          anchors.push({
-            end_yr: cand.end_yr,
-            ref_rural: r_next,
-            start_yr: cand.start_yr,
-            support_jump: support_jump
-          });
-        }
-      }
-
-      //Return statement
-      return anchors;
-    }
-
-
-    /**
-     * Suppresses isolated raw-kriging A->B->A threshold/amplitude oscillations and smooths hyper-sparse
-     * (`< 15.0`) marginal century-scale temporal jitter across `<= 1900` priors before Pass-2 chapter calibration
-     * so every chapter/national budget remains 100% conserved whilst desert/plateau/taiga noise vanishes.
-     * @alias ViscountSubstrataMosaic.despikeAndSmoothRawKrigingPriors
-     *
-     * @param {Object} arg0_context
-     * @param {Array<number>} arg1_hyde_years
-     * @param {Array<Float32Array|null>} arg2_raw_rural_series
-     * @param {Map|null} [arg3_h_la_cache]
-     *
-     * @returns {number} Count of adjusted sparse prior entries
-     */
-    static despikeAndSmoothRawKrigingPriors (arg0_context, arg1_hyde_years, arg2_raw_rural_series, arg3_h_la_cache) {
-      //Convert from parameters
-      let context = arg0_context;
-      let h_la_cache = arg3_h_la_cache || new Map();
-      let hyde_years = arg1_hyde_years;
-      let raw_series = arg2_raw_rural_series;
-
-      //Guard clauses
-      if (!context || !Array.isArray(hyde_years) || !Array.isArray(raw_series)) return 0;
-
-      //Declare local instance variables
-      let adj_count = 0;
-      let h_helpers = global.ViscountHUResidualHelpers || null;
-      let n_valid = context.n_valid;
-      let pkey = String(context.key || "").toUpperCase();
-      let is_americas = (pkey === "CENTAUR" || pkey === "JAGUAR" || pkey === "QUIPU" || pkey === "PRETA");
-      let pre_idx = [];
-
-      for (let t = 0; t < hyde_years.length; t++) {
-        if (hyde_years[t] <= 1900 && raw_series[t])
-          pre_idx.push(t);
-      }
-      let m = pre_idx.length;
-      if (m < 3) return 0;
-
-      //Cache Hollinger land mask per pre_idx slot so water/glacier cells never gain synthetic support
-      let h_masks = new Array(m).fill(null);
-      if (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") {
-        for (let k = 0; k < m; k++) {
-          if (h_la_cache.size > 6) h_la_cache.clear();
-          h_masks[k] = h_helpers.loadHollingerLandAreaGlobal(context.root_dir, hyde_years[pre_idx[k]], h_la_cache);
-        }
-      }
-
-      //Pass A: Single-epoch A->B->A bounce despiker on raw prior series (<= 1900)
-      let orig_snap = new Array(m);
-      for (let k = 0; k < m; k++) orig_snap[k] = Float32Array.from(raw_series[pre_idx[k]]);
-
-      for (let k = 1; k < m - 1; k++) {
-        let yr0 = hyde_years[pre_idx[k - 1]];
-        let yr1 = hyde_years[pre_idx[k]];
-        let yr2 = hyde_years[pre_idx[k + 1]];
-
-        if ((yr1 - yr0) > 150 || (yr2 - yr1) > 150) continue;
-        if (!is_americas && yr1 >= 1250 && yr1 <= 1450) continue;
-        if (is_americas && yr1 >= 1500 && yr1 <= 1650) continue;
-        if (yr1 >= 1914 && yr1 <= 1925) continue;
-
-        let arr0 = orig_snap[k - 1];
-        let arr1 = orig_snap[k];
-        let arr2 = orig_snap[k + 1];
-        let dst1 = raw_series[pre_idx[k]];
-        let h_cur = h_masks[k];
-        let u = (yr1 - yr0)/Math.max(1, yr2 - yr0);
-
-        for (let v = 0; v < n_valid; v++) {
-          let idx = context.valid_indices[v];
-          if (h_cur && !(h_cur[idx] > 0)) continue;
-          let v0 = arr0[v];
-          let v1 = arr1[v];
-          let v2 = arr2[v];
-          let flip_up = (v1 >= 0.1 && v0 < 0.1 && v2 < 0.1);
-          let flip_dn = (v1 < 0.1 && v0 >= 0.1 && v2 >= 0.1);
-
-          if (flip_up || flip_dn) {
-            dst1[v] = this.geomBlendZero(v0, v2, u);
-            adj_count++;
-          } else if (v0 > 0 && v1 > 0 && v2 > 0) {
-            let hi = Math.max(v0, v2);
-            let lo = Math.min(v0, v2);
-            if (v1 > 1.35*hi) {
-              dst1[v] = 1.35*hi;
-              adj_count++;
-            } else if (v1 < lo/1.35) {
-              dst1[v] = lo/1.35;
-              adj_count++;
-            }
-          }
-        }
-      }
-
-      //Pass B: 2 passes of shifted-log 3-point Gaussian smoothing strictly on sparse margins (< 15.0)
-      let eps = 0.10;
-      let log_eps = Math.log(eps);
-      for (let pass = 0; pass < 2; pass++) {
-        let cur_snap = new Array(m);
-        for (let k = 0; k < m; k++) cur_snap[k] = Float32Array.from(raw_series[pre_idx[k]]);
-
-        for (let k = 1; k < m - 1; k++) {
-          let dt_l = hyde_years[pre_idx[k]] - hyde_years[pre_idx[k - 1]];
-          let dt_r = hyde_years[pre_idx[k + 1]] - hyde_years[pre_idx[k]];
-          let yr1 = hyde_years[pre_idx[k]];
-
-          if (dt_l > 150 || dt_r > 150) continue;
-          if (Math.max(dt_l, dt_r)/Math.max(1, Math.min(dt_l, dt_r)) > 2.5) continue;
-          if (!is_americas && yr1 >= 1250 && yr1 <= 1450) continue;
-          if (is_americas && yr1 >= 1500 && yr1 <= 1650) continue;
-
-          let a0 = cur_snap[k - 1];
-          let a1 = cur_snap[k];
-          let a2 = cur_snap[k + 1];
-          let dst1 = raw_series[pre_idx[k]];
-          let h_cur = h_masks[k];
-
-          for (let v = 0; v < n_valid; v++) {
-            let idx = context.valid_indices[v];
-            if (h_cur && !(h_cur[idx] > 0)) continue;
-            let v0 = a0[v];
-            let v1 = a1[v];
-            let v2 = a2[v];
-            let vmax = Math.max(v0, v1, v2);
-            if (!(vmax > 0) || vmax >= 15.0) continue;
-
-            let avg_l = (
-              0.20*Math.log(Math.max(0, v0) + eps) +
-              0.60*Math.log(Math.max(0, v1) + eps) +
-              0.20*Math.log(Math.max(0, v2) + eps)
-            );
-            let bv = Math.exp(avg_l) - eps;
-            if (avg_l <= log_eps + 1e-6 || bv <= 1e-6) bv = 0;
-            dst1[v] = bv;
-            adj_count++;
-          }
-        }
-      }
-
-      //Return statement
-      return adj_count;
-    }
-
-
-    /**
-     * Suppresses isolated single-census A->B->A regional transcription typos (`dev >= 2.8x` over `<= 40 yr`
-     * outside documented historical mass-shock intervals) inside a chapter zone population series.
-     * @alias ViscountSubstrataMosaic.despikeZonePopulationSeries
-     *
-     * @param {Object} arg0_pop_obj
-     * @param {string} [arg1_proj_key]
-     *
-     * @returns {Object}
-     */
-    static despikeZonePopulationSeries (arg0_pop_obj, arg1_proj_key) {
-      //Convert from parameters
-      let pop_obj = arg0_pop_obj;
-      let proj_key = String(arg1_proj_key || "").toUpperCase();
-
-      //Guard clauses
-      if (!pop_obj || typeof pop_obj !== "object") return {};
-
-      //Declare local instance variables
-      let out = { ...pop_obj };
-      let yrs = Object.keys(out).map(Number).filter((y) => Number.isFinite(y)).sort((a, b) => a - b);
-      if (yrs.length < 3) return out;
-
-      //Function body
-      for (let i = 1; i < yrs.length - 1; i++) {
-        let y0 = yrs[i - 1];
-        let y1 = yrs[i];
-        let y2 = yrs[i + 1];
-        let v0 = Number(out[String(y0)]);
-        let v1 = Number(out[String(y1)]);
-        let v2 = Number(out[String(y2)]);
-
-        let max_span = (y1 < 1700) ? 250 : 45;
-
-        if (!(v0 > 0) || !(v1 >= 0) || !(v2 > 0)) continue;
-        if (Math.max(v0, v1, v2) < 5000) continue;
-        if ((y2 - y0) > max_span) continue;
-        let t = (y1 - y0)/Math.max(1, y2 - y0);
-        let exp_v = Math.exp((1.0 - t)*Math.log(v0) + t*Math.log(v2));
-        //Preserve documented negative demographic shock troughs while removing spurious positive spikes/bounces
-        let in_shock = ((y1 >= 1500 && y1 <= 1650) || (y1 >= 1914 && y1 <= 1925) || (y1 >= 1939 && y1 <= 1950));
-        if (in_shock && v1 < exp_v) continue;
-        let dev = (v1 > 0) ? Math.max(v1/exp_v, exp_v/v1) : Infinity;
-
-        if (dev >= 1.50)
-          out[String(y1)] = Math.round(exp_v);
-      }
-
-      //Return statement
-      return out;
-    }
-
-
-    /**
      * Globally interpolates calibration log-scalars `L(v, t) = log(cal / base)` across any temporal uncovered
      * chapter gaps (`active_zone_series[t][v] < 0 && base_rural_series[t][v] > 0`, `yr < 1975`) from nearest
      * earlier and later covered epochs, eliminating 1,000-yr coverage-hole collapses (e.g. PHL/TLS -400..1100,
@@ -2458,283 +1991,6 @@
 
       //Return statement
       return patched;
-    }
-
-
-    /**
-     * Smooths ahistorical chapter-boundary methodology cliffs (`chap(t-1) !== chap(t)` with `|dL| > log(1.35)`)
-     * via local geometric log-scalar transition ramps across boundary frames while preserving documented
-     * demographic mass-shock windows (Columbian collapse, Black Death, Three Kingdoms, Ming-Qing, WWI, WWII).
-     * @alias ViscountSubstrataMosaic.smoothAhistoricalChapterHandoffs
-     *
-     * @param {Object} arg0_context
-     * @param {Array<number>} arg1_hyde_years
-     * @param {Array<Float32Array|null>} arg2_base_rural_series
-     * @param {Array<Float32Array>} arg3_calibrated_series
-     * @param {Array<Int32Array|null>} arg4_active_zone_series
-     * @param {Array<Int32Array|null>} arg5_chapter_id_series
-     * @param {Array<Array<Object>|null>} arg6_zone_targets_series
-     *
-     * @returns {number} Count of chapter-boundary pixel transitions smoothed
-     */
-    static smoothAhistoricalChapterHandoffs (
-      arg0_context,
-      arg1_hyde_years,
-      arg2_base_rural_series,
-      arg3_calibrated_series,
-      arg4_active_zone_series,
-      arg5_chapter_id_series,
-      arg6_zone_targets_series
-    ) {
-      //Convert from parameters
-      let active_zone_series = arg4_active_zone_series;
-      let base_series = arg2_base_rural_series;
-      let cal_series = arg3_calibrated_series;
-      let chap_series = arg5_chapter_id_series;
-      let context = arg0_context;
-      let hyde_years = arg1_hyde_years;
-      let zone_targets_series = arg6_zone_targets_series;
-
-      //Guard clauses
-      if (!context || !Array.isArray(hyde_years) || !Array.isArray(base_series) || !Array.isArray(cal_series) || !Array.isArray(chap_series))
-        return 0;
-
-      //Declare local instance variables
-      let n_valid = context.n_valid;
-      let pkey = String(context.key || "").toUpperCase();
-      let is_americas = (pkey === "CENTAUR" || pkey === "JAGUAR" || pkey === "QUIPU" || pkey === "PRETA");
-      let pre_idx = [];
-      let smoothed_px = 0;
-
-      for (let t = 0; t < hyde_years.length; t++) {
-        if (hyde_years[t] < 1975 && base_series[t] && cal_series[t] && chap_series[t])
-          pre_idx.push(t);
-      }
-      let m = pre_idx.length;
-      if (m < 3) return 0;
-
-      let orig_cal = new Array(m);
-      for (let k = 0; k < m; k++) orig_cal[k] = Float32Array.from(cal_series[pre_idx[k]]);
-      let modified_k = new Set();
-
-      //Detect ahistorical chapter-handoff cliffs and large methodology jumps between consecutive epochs (k-1 -> k)
-      let cliff_thresh = Math.log(1.18);
-      let same_chap_thresh = Math.log(1.85);
-      for (let k = 1; k < m; k++) {
-        let t_prev = pre_idx[k - 1];
-        let t_cur = pre_idx[k];
-        let yr_prev = hyde_years[t_prev];
-        let yr_cur = hyde_years[t_cur];
-        let dt = yr_cur - yr_prev;
-        if (dt > 150) continue;
-
-        //Sign-aware shock exclusions: preserve genuine demographic declines (dv < 0) while smoothing positive methodology inversions (dv > 0)
-        let preserve_drop_only = (
-          (is_americas && yr_prev >= 1450 && yr_cur <= 1650) ||
-          (!is_americas && yr_prev >= 1250 && yr_cur <= 1450) ||
-          ((pkey === "JADE" || pkey === "MAGNETIC") && yr_prev >= 1580 && yr_cur <= 1660) ||
-          (pkey === "JADE" && yr_prev >= 150 && yr_cur <= 300) ||
-          ((pkey === "MAGNETIC" || pkey === "POLARIS" || pkey === "HANDBOOK") && yr_prev >= 1910 && yr_cur <= 1925) ||
-          (yr_prev >= 1935 && yr_cur <= 1950)
-        );
-
-        let c_prev = chap_series[t_prev];
-        let c_cur = chap_series[t_cur];
-        let v_prev = orig_cal[k - 1];
-        let v_cur = orig_cal[k];
-        let hit_vs = [];
-        let hit_major = [];
-
-        for (let v = 0; v < n_valid; v++) {
-          if (c_prev[v] < 0 || c_cur[v] < 0) continue;
-          if (!(v_prev[v] > 0) || !(v_cur[v] > 0)) continue;
-          let diff_chap = (c_prev[v] !== c_cur[v]);
-          if (!diff_chap && (dt > 100 || v_prev[v] < 0.5 || v_cur[v] < 0.5)) continue;
-          let dv = Math.log(v_cur[v]/v_prev[v]);
-          if (preserve_drop_only && dv < 0) continue;
-          let adv = Math.abs(dv);
-          let thresh = diff_chap ? cliff_thresh : same_chap_thresh;
-          if (adv > thresh) {
-            hit_vs.push(v);
-            hit_major.push((adv > Math.log(2.5)) ? 1 : 0);
-          }
-        }
-        if (hit_vs.length === 0) continue;
-
-        let wing_std = (dt <= 5) ? 5 : ((dt <= 15) ? 32 : 220);
-        let wing_maj = (dt <= 5) ? 8 : ((dt <= 15) ? 52 : 320);
-        let k_lo_std = k - 1;
-        while (k_lo_std > 0 && (yr_cur - hyde_years[pre_idx[k_lo_std - 1]]) <= wing_std) k_lo_std--;
-        let k_hi_std = k;
-        while (k_hi_std < m - 1 && (hyde_years[pre_idx[k_hi_std + 1]] - yr_prev) <= wing_std) k_hi_std++;
-        let k_lo_maj = k - 1;
-        while (k_lo_maj > 0 && (yr_cur - hyde_years[pre_idx[k_lo_maj - 1]]) <= wing_maj) k_lo_maj--;
-        let k_hi_maj = k;
-        while (k_hi_maj < m - 1 && (hyde_years[pre_idx[k_hi_maj + 1]] - yr_prev) <= wing_maj) k_hi_maj++;
-
-        for (let idx_h = 0; idx_h < hit_vs.length; idx_h++) {
-          let v = hit_vs[idx_h];
-          let is_maj = (hit_major[idx_h] === 1);
-          let k_lo = is_maj ? k_lo_maj : k_lo_std;
-          let k_hi = is_maj ? k_hi_maj : k_hi_std;
-          if ((k_hi - k_lo + 1) < 3) continue;
-          let v_lo = orig_cal[k_lo][v];
-          let v_hi = orig_cal[k_hi][v];
-          if (!(v_lo > 0) || !(v_hi > 0)) continue;
-          let y_lo = hyde_years[pre_idx[k_lo]];
-          let y_hi = hyde_years[pre_idx[k_hi]];
-          let y_span = Math.max(1, y_hi - y_lo);
-          let lv_lo = Math.log(v_lo);
-          let lv_hi = Math.log(v_hi);
-
-          for (let kk = k_lo; kk <= k_hi; kk++) {
-            let tk = pre_idx[kk];
-            let u = Math.max(0.0, Math.min(1.0, (hyde_years[tk] - y_lo)/y_span));
-            let w_s = is_maj ? u : (u*u*(3.0 - 2.0*u));
-            cal_series[tk][v] = Math.max(1e-8, Math.exp((1.0 - w_s)*lv_lo + w_s*lv_hi));
-            modified_k.add(kk);
-            smoothed_px++;
-          }
-        }
-      }
-
-      //Synchronise zone_targets_series on any smoothed frames so pinhole conservation preserves the smooth ramp
-      modified_k.forEach(function (arg0_kk) {
-        let tk = pre_idx[arg0_kk];
-        let az = active_zone_series ? active_zone_series[tk] : null;
-        let zts = zone_targets_series ? zone_targets_series[tk] : null;
-        let arr = cal_series[tk];
-        if (!az || !Array.isArray(zts) || zts.length === 0) return;
-
-        let cnt = new Int32Array(zts.length);
-        let sum = new Float64Array(zts.length);
-        for (let v = 0; v < n_valid; v++) {
-          let z = az[v];
-          if (z >= 0 && z < zts.length) {
-            cnt[z]++;
-            if (arr[v] > 0) sum[z] += arr[v];
-          }
-        }
-        for (let z = 0; z < zts.length; z++) {
-          if (!zts[z] || zts[z].target_pop === 0) continue;
-          let rem = (cnt[z] > 0 && sum[z] > 0) ? sum[z] : -1;
-          zts[z].rural_target_pop = rem;
-          zts[z].target_pop = rem;
-        }
-      });
-
-      //Return statement
-      return smoothed_px;
-    }
-
-
-    /**
-     * Smoothly transitions calibrated spatial distributions across the terminal year of a two-regime
-     * historical county-frontier model (`ccf_cfg.end_year`, e.g. `CENTAUR-II` `1830 -> 1880`) via a
-     * per-zone mass-conserving $C^2$ smootherstep homotopy on post-calibration fields, preventing both
-     * unscaled noncore inflation and abrupt `ccf_end -> ccf_end + 10` support pops.
-     * @alias ViscountSubstrataMosaic.smoothCountyFrontierEndHandoff
-     *
-     * @param {Object} arg0_context
-     * @param {Array<number>} arg1_hyde_years
-     * @param {Array<Float32Array>} arg2_calibrated_series
-     * @param {Array<Int32Array|null>} arg3_active_zone_series
-     * @param {Array<Array<Object>|null>} arg4_zone_targets_series
-     * @param {Object} arg5_ccf_cfg
-     *
-     * @returns {number} Count of years smoothed
-     */
-    static smoothCountyFrontierEndHandoff (
-      arg0_context,
-      arg1_hyde_years,
-      arg2_calibrated_series,
-      arg3_active_zone_series,
-      arg4_zone_targets_series,
-      arg5_ccf_cfg
-    ) {
-      //Convert from parameters
-      let active_zone_series = arg3_active_zone_series;
-      let cal_series = arg2_calibrated_series;
-      let ccf_cfg = arg5_ccf_cfg;
-      let context = arg0_context;
-      let hyde_years = arg1_hyde_years;
-      let zone_targets_series = arg4_zone_targets_series;
-
-      //Guard clauses
-      if (!context || !ccf_cfg || !Array.isArray(hyde_years) || !Array.isArray(cal_series)) return 0;
-
-      //Declare local instance variables
-      let ccf_end = Number(ccf_cfg.end_year) || 1870;
-      let end_yr = ccf_end + 10;
-      let end_idx = hyde_years.indexOf(end_yr);
-      let n_valid = context.n_valid;
-      let smoothed_years = 0;
-      let start_yr = ccf_end - 20;
-
-      if (end_idx < 0 || !cal_series[end_idx]) return 0;
-
-      //Function body
-      let ref_az = active_zone_series ? active_zone_series[end_idx] : null;
-      let ref_cal = Float32Array.from(cal_series[end_idx]);
-      let ref_zts = zone_targets_series ? zone_targets_series[end_idx] : null;
-
-      for (let t = 0; t < hyde_years.length; t++) {
-        let yr = hyde_years[t];
-
-        if (!(yr > start_yr && yr < end_yr) || !cal_series[t]) continue;
-        let arr = cal_series[t];
-        let az = active_zone_series ? active_zone_series[t] : null;
-        let s = (yr - start_yr)/Math.max(1, end_yr - start_yr);
-        let w = s*s*s*(10.0 - 15.0*s + 6.0*s*s);
-        let zts = zone_targets_series ? zone_targets_series[t] : null;
-        let n_z = (zts && Array.isArray(zts)) ? zts.length : 0;
-        if (!az || n_z === 0) continue;
-
-        let cur_sum_z = new Float64Array(n_z);
-        let ref_sum_z = new Float64Array(n_z);
-        let eligible_v = new Uint8Array(n_valid);
-
-        for (let v = 0; v < n_valid; v++) {
-          let z = az[v];
-          if (z < 0 || z >= n_z) continue;
-          let zt = zts[z];
-          //Strictly restrict handoff to county-frontier-handled zones sharing the terminal chapter (never cross 1867 Canadian Confederation or blend Arctic/non-county zones)
-          if (!zt || !zt.handled || zt.target_pop === 0) continue;
-          if (ref_az && ref_zts) {
-            let rz = ref_az[v];
-            let rzt = (rz >= 0 && rz < ref_zts.length) ? ref_zts[rz] : null;
-            if (zt.chapter_hash && rzt && rzt.chapter_hash && zt.chapter_hash !== rzt.chapter_hash) continue;
-          }
-          eligible_v[v] = 1;
-          if (arr[v] > 0) cur_sum_z[z] += arr[v];
-          if (ref_cal[v] > 0) ref_sum_z[z] += ref_cal[v];
-        }
-
-        let post_sum_z = new Float64Array(n_z);
-
-        for (let v = 0; v < n_valid; v++) {
-          if (eligible_v[v] === 0) continue;
-          let z = az[v];
-          if (!(cur_sum_z[z] > 0) || !(ref_sum_z[z] > 0)) continue;
-          let alpha_z = cur_sum_z[z]/ref_sum_z[z];
-          let r0 = (arr[v] > 0) ? arr[v] : 0;
-          let r1 = (ref_cal[v] > 0) ? (alpha_z*ref_cal[v]) : 0;
-          let bv = this.geomBlendZero(r0, r1, w);
-
-          arr[v] = bv;
-          post_sum_z[z] += bv;
-        }
-        for (let v = 0; v < n_valid; v++) {
-          if (eligible_v[v] === 0) continue;
-          let z = az[v];
-          if (arr[v] > 0 && cur_sum_z[z] > 0 && post_sum_z[z] > 0)
-            arr[v] *= (cur_sum_z[z]/post_sum_z[z]);
-        }
-        smoothed_years++;
-      }
-
-      //Return statement
-      return smoothed_years;
     }
   };
 }

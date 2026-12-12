@@ -140,117 +140,6 @@ global.population_GHSL = class { //[WIP] - Finish class body
 		}
 	}
 
-	/**
-	 * Reconciles cross-release spatial gridding scatter in `GHS_POP_1975.png` against canonical `GHS_POP_1980.png`
-	 * via bounded per-ISO3 Empirical-Bayes ratio Winsorisation (`[0.65, 1.55]` relative to national 1975/1980 ratio)
-	 * with exact per-country mass conservation via addition and division, eliminating the 1975->1980 Jensen bow.
-	 * @alias population_GHSL.A_harmonise1975AnchorWith1980
-	 *
-	 * @returns {Promise<void>}
-	 */
-	static async A_harmonise1975AnchorWith1980 () {
-		//Declare local instance variables
-		let g75_path = path.join(this.cleaned_rasters_folder, "GHS_POP_1975.png");
-		let g80_path = path.join(this.cleaned_rasters_folder, "GHS_POP_1980.png");
-		let iso_path = path.join(h1, "admin_modern", "geocodes.png");
-
-		//Guard clauses
-		if (!fs.existsSync(g75_path) || !fs.existsSync(g80_path)) return;
-
-		//Function body
-		let g75 = GeoPNG.loadNumberRasterImage(g75_path, { format: "float32" });
-		let g80 = GeoPNG.loadNumberRasterImage(g80_path, { format: "float32" });
-		let n_px = g75.width*g75.height;
-		let iso_ids = new Int32Array(n_px);
-		let max_iso = 0;
-
-		if (fs.existsSync(iso_path)) {
-			let iso_png = GeoPNG.loadImage(iso_path);
-			let col_map = new Map();
-			for (let i = 0; i < n_px; i++) {
-				let p4 = i*4;
-				if (iso_png.data[p4 + 3] === 0) continue;
-				let rgb = (iso_png.data[p4] << 16) | (iso_png.data[p4 + 1] << 8) | iso_png.data[p4 + 2];
-				if (rgb === 0) continue;
-				let cid = col_map.get(rgb);
-				if (cid === undefined) {
-					cid = ++max_iso;
-					col_map.set(rgb, cid);
-				}
-				iso_ids[i] = cid;
-			}
-		}
-
-		let sum75 = new Float64Array(max_iso + 1);
-		let sum80 = new Float64Array(max_iso + 1);
-		for (let i = 0; i < n_px; i++) {
-			let cid = iso_ids[i];
-			let v75 = g75.data[i];
-			let v80 = g80.data[i];
-			if (v75 > 0 && Number.isFinite(v75)) sum75[cid] += v75;
-			if (v80 > 0 && Number.isFinite(v80)) sum80[cid] += v80;
-		}
-
-		let glob_ratio = (sum80.reduce((a, b) => a + b, 0) > 0) ?
-			(sum75.reduce((a, b) => a + b, 0)/sum80.reduce((a, b) => a + b, 0)) : 0.915;
-		let nat_ratio = new Float64Array(max_iso + 1);
-		for (let c = 0; c <= max_iso; c++)
-			nat_ratio[c] = (sum75[c] > 0 && sum80[c] > 0) ? (sum75[c]/sum80[c]) : glob_ratio;
-
-		let out_data = new Float32Array(n_px);
-		let sum_new = new Float64Array(max_iso + 1);
-		let clamped_px = 0;
-
-		for (let i = 0; i < n_px; i++) {
-			let cid = iso_ids[i];
-			let r_nat = nat_ratio[cid];
-			let v75 = (g75.data[i] > 0 && Number.isFinite(g75.data[i])) ? g75.data[i] : 0;
-			let v80 = (g80.data[i] > 0 && Number.isFinite(g80.data[i])) ? g80.data[i] : 0;
-			let v_new = v75;
-
-			if (v75 > 0 && v80 > 0) {
-				let exp75 = v80*r_nat;
-				let rel = v75/Math.max(1e-9, exp75);
-				let rel_clamped = Math.max(0.75, Math.min(1.35, rel));
-				if (rel_clamped !== rel) clamped_px++;
-				v_new = exp75*rel_clamped;
-			} else if (v75 === 0 && v80 > 0) {
-				let exp75 = v80*r_nat;
-				if (exp75 < 25.0) {
-					v_new = exp75;
-					clamped_px++;
-				}
-			} else if (v75 > 0 && v80 === 0) {
-				if (v75 < 25.0) {
-					v_new = 0;
-					clamped_px++;
-				}
-			}
-
-			out_data[i] = v_new;
-			if (v_new > 0) sum_new[cid] += v_new;
-		}
-
-		//Exact per-ISO3 mass conservation via addition and division
-		let iso_sc = new Float64Array(max_iso + 1);
-		for (let c = 0; c <= max_iso; c++)
-			iso_sc[c] = (sum75[c] > 0 && sum_new[c] > 0) ? (sum75[c]/sum_new[c]) : 1.0;
-
-		for (let i = 0; i < n_px; i++) {
-			if (out_data[i] > 0)
-				out_data[i] *= iso_sc[iso_ids[i]];
-		}
-
-		GeoPNG.saveNumberRasterImage({
-			file_path: g75_path,
-			format: "float32",
-			height: g75.height,
-			width: g75.width,
-			function: (idx) => out_data[idx]
-		});
-		console.log(`- Harmonised GHS_POP_1975.png against GHS_POP_1980.png (${clamped_px} gridding-scatter cells reconciled, exact per-ISO3 mass conserved).`);
-	}
-	
 	static async B_interpolatePNGs (arg0_options) {
 		//Convert from parameters
 		let options = (arg0_options) ? arg0_options : {};
@@ -484,11 +373,7 @@ global.population_GHSL = class { //[WIP] - Finish class body
 		if (!options.exclude.includes("C"))
 			await this.C_scalePNGsToGlobalPopulation(options);
 		
-		//Harmonise cross-release GHS_POP_1975 anchor scatter against canonical GHS_POP_1980 before interpolating
-		if (!options.exclude.includes("A") || !options.exclude.includes("B"))
-			await this.A_harmonise1975AnchorWith1980();
-
-		//Interpolate spatial distribution geometrically using the now properly scaled & harmonised anchors
+		//Interpolate spatial distribution between empirical anchors
 		if (!options.exclude.includes("B"))
 			await this.B_interpolatePNGs(options);
 		

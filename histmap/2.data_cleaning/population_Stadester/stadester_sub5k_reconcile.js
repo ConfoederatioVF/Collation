@@ -476,6 +476,8 @@
       }
     }
 
+    let layered_masks = (typeof population_Stadester_rasters.getLayeredArealMasks === "function") ?
+      population_Stadester_rasters.getLayeredArealMasks(year, options) : null;
     compact_mask = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
     mask_ids = (compact_mask && compact_mask.id_grid) ? compact_mask.id_grid : null;
     num_masks = (compact_mask && compact_mask.num_masks) ? compact_mask.num_masks : 1;
@@ -486,36 +488,22 @@
         let idx = viscount_pixels[k];
         let ay = island_arrival[idx];
 
-        if (ay > -30000) {
-          let ramp_w = global.ViscountIslandChronology.getArrivalRampWeight(idx, year, width, height);
-
-          if (ramp_w <= 0) {
-            pop_f32[idx] = 0;
-            subu_visc[idx] = 0;
-            u5_visc[idx] = 0;
-          } else if (ramp_w < 1.0) {
-            //Viscount pop_f32 already carries the arrival ramp once; only scale urban/sub5k here
-            subu_visc[idx] *= ramp_w;
-            u5_visc[idx] *= ramp_w;
-          }
+        if (ay > -30000 && year < ay) {
+          pop_f32[idx] = 0;
+          subu_visc[idx] = 0;
+          u5_visc[idx] = 0;
         }
       }
     }
 
-    //Fade sub-5k point settlements smoothly into GHS_POP_1975 across 1950..1974 and block wilderness dots on pop_f32 === 0
     if (year >= 1950 && year < 1975) {
-      let s_h5 = (year - 1950.0)/25.0;
-      let keep_sub5k = 1.0 - s_h5*s_h5*(3.0 - 2.0*s_h5);
-
       for (let k = 0; k < viscount_pixels.length; k++) {
         let idx = viscount_pixels[k];
-        if (subu_visc[idx] > 0)
-          subu_visc[idx] = (pop_f32[idx] > 0) ? (subu_visc[idx]*keep_sub5k) : 0;
+        if (subu_visc[idx] > 0 && pop_f32[idx] <= 0) subu_visc[idx] = 0;
       }
     }
 
     //Never stamp sub-5k or urban settlements onto an uninhabited Viscount areal mask whose substrata total is 0
-    //(prevents Lapita settlement spikes at -1100 in Fiji/Vanuatu before the chapter substrata turns on at -1000)
     if (mask_ids && num_masks > 0) {
       let mask_sub_pre = new Float64Array(num_masks);
       for (let k = 0; k < viscount_pixels.length; k++) {
@@ -534,14 +522,15 @@
       }
     }
 
-    let pre_pop_visc = (year > 1950 && year < 1975) ? Float32Array.from(pop_f32) : null;
+    let sub_target_f32 = Float32Array.from(pop_f32);
     let had_support = population_Stadester_rasters.applyAdditiveDivideToMasks({
       indices: viscount_pixels,
       mask_ids: mask_ids,
+      mask_layers: layered_masks,
       num_masks: num_masks,
       parent_ids: parent_id,
       r_f32: rur_f32,
-      sub_f32: pop_f32,
+      sub_f32: sub_target_f32,
       subu_f32: subu_visc,
       t_f32: pop_f32,
       u5_f32: u5_visc,
@@ -549,16 +538,14 @@
       year: year
     });
 
-    //Mirror reconcileCompactRGBA's C1 cubic-Hermite homotopy (1950..1974 -> 1975) onto Viscount pixels
-    //so 1974 converges smoothly to GHS_POP_1975 without re-introducing sub5k/urban spikes at 1974->1975
-    if (pre_pop_visc) {
-      let s_h = (year - 1950.0)/25.0;
-      let w_ghsl = s_h*s_h*(3.0 - 2.0*s_h);
+    //Plain linear urban-rural transition blend (1950..1974 -> 1975) conserving exact pre-blend total T_i
+    if (year > 1950 && year < 1975) {
+      let w_ghsl = (year - 1950.0)/25.0;
       let omw = 1.0 - w_ghsl;
 
       for (let k = 0; k < viscount_pixels.length; k++) {
         let idx = viscount_pixels[k];
-        let sv = pre_pop_visc[idx];
+        let sv = sub_target_f32[idx];
         let uv_raw = u5_visc[idx];
         let u_ghsl = (sv > 0 && uv_raw >= 0.01) ? Math.min(sv, uv_raw) : 0;
         let r_ghsl = Math.max(0, sv - u_ghsl);
@@ -595,7 +582,7 @@
       width: width
     });
 
-    //Heal isolated single-pixel exact-zero interior rural pinholes surrounded 8/8 by > 5,0 neighbours on land
+    //Heal isolated single-pixel exact-zero interior rural pinholes and rescale touched coarse masks to conserve mass
     let raw_land = global._cached_stadester_raw_land_mask || null;
     let pinhole_updates = [];
 
@@ -618,11 +605,51 @@
           pinhole_updates.push([idx, 0.85*(n0 + n1 + n2 + n3 + n4 + n5 + n6 + n7)/8.0]);
       }
     }
-    for (let k = 0; k < pinhole_updates.length; k++) {
-      let p_idx = pinhole_updates[k][0];
-      let p_val = pinhole_updates[k][1];
-      rur_f32[p_idx] = p_val;
-      changed_set.add(p_idx);
+    if (pinhole_updates.length > 0) {
+      let touched_mids = new Set();
+      let pre_m = new Map();
+      let post_m = new Map();
+
+      if (mask_ids) {
+        for (let k = 0; k < pinhole_updates.length; k++) {
+          let m_p = mask_ids[pinhole_updates[k][0]];
+          if (m_p >= 0) touched_mids.add(m_p);
+        }
+        if (touched_mids.size > 0) {
+          for (let k = 0; k < viscount_pixels.length; k++) {
+            let idx = viscount_pixels[k];
+            let m_p = mask_ids[idx];
+            if (touched_mids.has(m_p))
+              pre_m.set(m_p, (pre_m.get(m_p) || 0) + rur_f32[idx] + urb_f32[idx]);
+          }
+        }
+      }
+      for (let k = 0; k < pinhole_updates.length; k++) {
+        let p_idx = pinhole_updates[k][0];
+        let p_val = pinhole_updates[k][1];
+        rur_f32[p_idx] = p_val;
+        changed_set.add(p_idx);
+      }
+      if (mask_ids && touched_mids.size > 0) {
+        for (let k = 0; k < viscount_pixels.length; k++) {
+          let idx = viscount_pixels[k];
+          let m_p = mask_ids[idx];
+          if (touched_mids.has(m_p))
+            post_m.set(m_p, (post_m.get(m_p) || 0) + rur_f32[idx] + urb_f32[idx]);
+        }
+        for (let k = 0; k < viscount_pixels.length; k++) {
+          let idx = viscount_pixels[k];
+          let m_p = mask_ids[idx];
+          if (!touched_mids.has(m_p)) continue;
+          let t_m = pre_m.get(m_p) || 0;
+          let c_m = post_m.get(m_p) || 0;
+          if (t_m > 0 && c_m > 0 && t_m !== c_m) {
+            let sc = t_m/c_m;
+            rur_f32[idx] *= sc;
+            urb_f32[idx] *= sc;
+          }
+        }
+      }
     }
     if (island_arrival || (year <= 0 && hollinger_land_area)) {
       for (let k = 0; k < viscount_pixels.length; k++) {

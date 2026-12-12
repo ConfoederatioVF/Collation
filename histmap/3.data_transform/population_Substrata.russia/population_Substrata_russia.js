@@ -103,18 +103,6 @@
       let rus_path = path.join(rus_folder, `popc_${year}.png`);
 
       //Function body
-      let geomBlend = (arg0_v0, arg1_v1, arg2_w) => {
-        if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.geomBlendZero === "function")
-          return global.ViscountSubstrataMosaic.geomBlendZero(arg0_v0, arg1_v1, arg2_w);
-        let v0 = (arg0_v0 > 0) ? arg0_v0 : 0;
-        let v1 = (arg1_v1 > 0) ? arg1_v1 : 0;
-        let w = Math.max(0.0, Math.min(1.0, arg2_w));
-        if (v0 <= 0 && v1 <= 0) return 0;
-        if (w <= 0) return v0;
-        if (w >= 1) return v1;
-        let bv = Math.exp((1.0 - w)*Math.log(v0 + 0.10) + w*Math.log(v1 + 0.10)) - 0.10;
-        return (bv > 1e-6) ? bv : 0;
-      };
       let loadKrigedDomainValid = (arg0_folder, arg1_dom_code, arg2_target_yr) => {
         if (!context._kriged_avail_cache) context._kriged_avail_cache = {};
         if (!context._kriged_avail_cache[arg0_folder]) {
@@ -166,36 +154,11 @@
 
           let png = PNG.sync.read(fs.readFileSync(fp));
           let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
-          let br_p = null;
-          let br_n = null;
-          if (y < 0 && y % 1000 === 0) {
-            let pp = path.join(arg0_folder, `popc_${y - 1000}.png`);
-            let pn = path.join(arg0_folder, `popc_${y + 1000}.png`);
-            if (fs.existsSync(pp) && fs.existsSync(pn)) {
-              let gp = PNG.sync.read(fs.readFileSync(pp));
-              let gn = PNG.sync.read(fs.readFileSync(pn));
-              br_p = { png: gp, dv: new DataView(gp.data.buffer, gp.data.byteOffset, gp.data.byteLength) };
-              br_n = { png: gn, dv: new DataView(gn.data.buffer, gn.data.byteOffset, gn.data.byteLength) };
-            }
-          }
-
           let out = new Float32Array(context.n_valid);
           for (let i = 0; i < context.n_valid; i++) {
             let idx = context.valid_indices[i];
             if (context.pixel_domain[idx] !== arg1_dom_code) continue;
             let val = this.readPositiveFloat32(png.data, dv, idx*4);
-            if (br_p && br_n) {
-              let vp = this.readPositiveFloat32(br_p.png.data, br_p.dv, idx*4);
-              let vn = this.readPositiveFloat32(br_n.png.data, br_n.dv, idx*4);
-              if (val <= 0 && vp > 0 && vn > 0) {
-                val = Math.sqrt(vp*vn);
-              } else if (val > 0 && vp > 0 && vn > 0) {
-                let lo = Math.min(vp, vn);
-                let hi = Math.max(vp, vn);
-                if (val > 2.2*hi) val = 2.2*hi;
-                else if (val < lo/2.2) val = lo/2.2;
-              }
-            }
             if (val > 0) out[i] = val;
           }
           context._kriged_arr_cache[ck] = out;
@@ -219,7 +182,7 @@
         for (let i = 0; i < context.n_valid; i++) {
           let idx = context.valid_indices[i];
           if (context.pixel_domain[idx] !== arg1_dom_code) continue;
-          let val = geomBlend(p0[i], p1[i], t);
+          let val = (1.0 - t)*((p0[i] > 0) ? p0[i] : 0) + t*((p1[i] > 0) ? p1[i] : 0);
           if (val > 0) mosaic_valid[i] = val;
         }
       };
@@ -306,7 +269,7 @@
           for (let i = 0; i < context.n_valid; i++) {
             let r0 = (m1900[i] > 0) ? m1900[i] : 0;
             let r1 = (mod_rur_arr[i] > 0) ? (alpha_mod*mod_rur_arr[i]) : 0;
-            let bv = geomBlend(r0, r1, w_modern);
+            let bv = (1.0 - w_modern)*r0 + w_modern*r1;
             mosaic_valid[i] = bv;
             blended_sum += bv;
           }
@@ -972,17 +935,6 @@
         zone_targets_series.push(cal_obj.zone_targets);
       }
       context._kriged_png_cache = null;
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
-        global.ViscountSubadminScaler.C3_despikeSubadminTransients(
-          context,
-          hyde_years,
-          pre_subadmin_series,
-          calibrated_series,
-          active_zones_series,
-          zone_targets_series,
-          subadmin_applied_flags
-        );
-      }
       if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
         global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
           context,

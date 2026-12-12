@@ -441,7 +441,19 @@
                 }
               }
               m_png = null;
-              out.push({ domain: meta.domain || m_json.domain || null, id: meta.id || path.basename(cfg_abs, path.extname(cfg_abs)), zones: zones });
+              out.push({
+                domain: meta.domain || m_json.domain || null,
+                id: meta.id || path.basename(cfg_abs, path.extname(cfg_abs)),
+                orig_idx: x,
+                priority: (meta.priority !== undefined) ? Number(meta.priority) : 0,
+                zones: zones
+              });
+            }
+            if (!arg1_polaris_spec) {
+              out.sort(function (arg0_a, arg1_b) {
+                if (arg0_a.priority !== arg1_b.priority) return arg0_a.priority - arg1_b.priority;
+                return arg0_a.orig_idx - arg1_b.orig_idx;
+              });
             }
             return out;
           };
@@ -843,10 +855,7 @@
 
     let base_geo = global._cached_stadester_base_compact_geo;
     let projects = global._cached_stadester_viscount_masks;
-    //From 1800 AD onward, all adm1/adm2/adm3 subadmin proportions are already calibrated inside Substrata;
-    //reconciling Stadestér urban/rural totals strictly at sovereign ISO3 envelopes prevents cross-border
-    //metropolis leaks (e.g. Kinshasa -> COG 1950-1959) and single-year subadmin mask-switching flickers (FIN/ZMB 1954).
-    if (!projects || projects.length === 0 || year >= 1800) {
+    if (!projects || projects.length === 0 || year >= 1975) {
       let base_parent = new Int32Array(Math.max(1, base_geo.labels.length)).fill(-1);
       let base_res = {
         id_grid: base_geo.id_grid,
@@ -862,6 +871,7 @@
     //Collect active Viscount stamps & build canonical epoch signature
     let active_stamps = [];
     let is_pre1ad_regime = (year <= 0);
+    let root_dir = options.project_root || process.cwd();
     let sig_parts = [is_pre1ad_regime ? "REGIME:PRE1AD" : "REGIME:POST1AD"];
 
     for (let i = 0; i < projects.length; i++) {
@@ -909,8 +919,24 @@
           sig_parts.push(lbl);
         }
       }
-      //Pre-1800 reconciliation keeps historical macro/specialist/national chapter masks without ephemeral
-      //single-epoch SUBADMIN polygons (whose spatial detail is already calibrated inside Substrata).
+      if (global.ViscountSubadminScaler) {
+        let active_owner_z_grid = (is_pre1ad_regime && projects.owner_z_grid_pre1ad) ?
+          projects.owner_z_grid_pre1ad :
+          (projects.owner_z_grid || global._cached_stadester_viscount_owner_z_grid);
+        let sub_res = global.ViscountSubadminScaler.D_collectStampsForProjectYear(
+          proj,
+          year,
+          root_dir,
+          active_owner_z_grid
+        );
+        if (sub_res && sub_res.stamps) {
+          for (let s = 0; s < sub_res.stamps.length; s++) {
+            let st = sub_res.stamps[s];
+            active_stamps.push({ label: st.label, pixels: st.pixels, rank: 2 + Number(st.adm_level || 1) });
+          }
+          if (sub_res.sig_tag) sig_parts.push(sub_res.sig_tag);
+        }
+      }
     }
 
     let epoch_sig = sig_parts.join("|");
@@ -1063,6 +1089,190 @@
 
     //Return statement
     return compact;
+  };
+
+
+  /**
+   * Builds unclaimed, strictly ordered per-level areal mask layers (`ADM3 -> ADM2 -> ADM1 -> Legacy -> National -> Specialist -> Macro -> ISO3`)
+   * for linear sequential multiplicative Stadestér reconciliation (`year < 1975`; `null` for `>= 1975 AD`).
+   * @alias population_Stadester_rasters.getLayeredArealMasks
+   *
+   * @param {number} arg0_year
+   * @param {Object} [arg1_options]
+   *
+   * @returns {Array<Object>|null}
+   */
+  population_Stadester_rasters.getLayeredArealMasks = function (arg0_year, arg1_options) {
+    //Convert from parameters
+    let options = (arg1_options) ? arg1_options : {};
+    let year = parseInt(arg0_year);
+
+    //Guard clauses
+    if (!Number.isFinite(year) || year >= 1975) return null;
+
+    let use_global_cache = (!options.viscount_config_dir && !options.project_root);
+    if (use_global_cache && global._cached_stadester_layered_mask && global._cached_stadester_layered_mask.year === year)
+      return global._cached_stadester_layered_mask.layers;
+
+    //Ensure compact base geo & Viscount mask descriptors are initialised
+    population_Stadester_rasters.getCompactArealMaskMapping(year, options);
+    let base_geo = global._cached_stadester_base_compact_geo;
+    let projects = global._cached_stadester_viscount_masks;
+    if (!base_geo) return null;
+
+    let is_pre1ad_regime = (year <= 0);
+    let is_sov_split = (year >= 1950 && year < 1975);
+    let lvl3 = [];
+    let lvl2 = [];
+    let lvl1 = [];
+    let lvl0 = [];
+    let nat_l = [];
+    let spec_l = [];
+    let mac_l = [];
+    let root_dir = options.project_root || process.cwd();
+    let sig_parts = [is_pre1ad_regime ? "PRE" : (is_sov_split ? "SOV" : "POST")];
+
+    if (projects && projects.length > 0) {
+      let active_owner_z_grid = (is_pre1ad_regime && projects.owner_z_grid_pre1ad) ?
+        projects.owner_z_grid_pre1ad :
+        (projects.owner_z_grid || global._cached_stadester_viscount_owner_z_grid);
+
+      for (let i = 0; i < projects.length; i++) {
+        let proj = projects[i];
+        let entries = [];
+
+        if (proj.pipeline_mode === "polaris_russia_delegate") {
+          if (proj.macro_entry && year <= 1900) entries.push({ entry: proj.macro_entry, kind: 0 });
+          for (let x = 0; x < proj.specialist_entries.length; x++) {
+            let sp = proj.specialist_entries[x];
+            if (!sp.domain || (year >= sp.domain[0] && year <= sp.domain[1])) entries.push({ entry: sp, kind: 1 });
+          }
+          if (year >= 1400) {
+            for (let x = 0; x < proj.national_epoch_entries.length; x++) {
+              let ne = proj.national_epoch_entries[x];
+              if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) entries.push({ entry: ne, kind: 2 });
+            }
+          }
+        } else {
+          if (proj.macro_entry && (!proj.macro_entry.domain || (year >= proj.macro_entry.domain[0] && year <= proj.macro_entry.domain[1])))
+            entries.push({ entry: proj.macro_entry, kind: 0 });
+          for (let x = 0; x < (proj.specialist_entries || []).length; x++) {
+            let sp = proj.specialist_entries[x];
+            if (!sp.domain || (year >= sp.domain[0] && year <= sp.domain[1])) entries.push({ entry: sp, kind: 1 });
+          }
+          for (let x = 0; x < (proj.national_epoch_entries || []).length; x++) {
+            let ne = proj.national_epoch_entries[x];
+            if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) entries.push({ entry: ne, kind: 2 });
+          }
+        }
+
+        for (let x = 0; x < entries.length; x++) {
+          let ent = entries[x].entry;
+          let kind = entries[x].kind;
+          let dst_arr = (kind === 2) ? nat_l : ((kind === 1) ? spec_l : mac_l);
+
+          for (let y = 0; y < ent.zones.length; y++) {
+            let zone = ent.zones[y];
+            let z_px = (is_pre1ad_regime && zone.pixels_pre1ad) ? zone.pixels_pre1ad : ((!is_pre1ad_regime && zone.pixels_post1ad) ? zone.pixels_post1ad : zone.pixels);
+            if (!z_px || z_px.length === 0) continue;
+            if (zone.domain && (year < zone.domain[0] || year > zone.domain[1])) continue;
+            let lbl = `V:${proj.key}:${ent.id}:${zone.key}`;
+            dst_arr.push({ label: lbl, pixels: z_px });
+            sig_parts.push(lbl);
+          }
+        }
+
+        if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.D_collectLevelMasksForProjectYear === "function") {
+          let sub_res = global.ViscountSubadminScaler.D_collectLevelMasksForProjectYear(
+            proj,
+            year,
+            root_dir,
+            active_owner_z_grid
+          );
+          if (sub_res && sub_res.levels) {
+            for (let k = 0; k < sub_res.levels[3].length; k++) lvl3.push(sub_res.levels[3][k]);
+            for (let k = 0; k < sub_res.levels[2].length; k++) lvl2.push(sub_res.levels[2][k]);
+            for (let k = 0; k < sub_res.levels[1].length; k++) lvl1.push(sub_res.levels[1][k]);
+            for (let k = 0; k < sub_res.levels[0].length; k++) lvl0.push(sub_res.levels[0][k]);
+          }
+          if (sub_res && sub_res.sig_tag) sig_parts.push(sub_res.sig_tag);
+        }
+      }
+    }
+
+    let epoch_sig = sig_parts.join("|");
+    if (use_global_cache) {
+      if (!global._cached_stadester_layered_by_sig)
+        global._cached_stadester_layered_by_sig = new Map();
+      let hit = global._cached_stadester_layered_by_sig.get(epoch_sig);
+      if (hit) {
+        global._cached_stadester_layered_mask = { layers: hit, year: year };
+        return hit;
+      }
+    }
+
+    let splitByIsoIfModern = function (arg0_list) {
+      if (!is_sov_split || arg0_list.length === 0) return arg0_list;
+      let out = [];
+      let iso_ids = base_geo.id_grid;
+
+      for (let i = 0; i < arg0_list.length; i++) {
+        let item = arg0_list[i];
+        let pxs = item.pixels;
+        let by_iso = new Map();
+
+        for (let k = 0; k < pxs.length; k++) {
+          let px = pxs[k];
+          let iso = iso_ids[px];
+          let grp = by_iso.get(iso);
+          if (!grp) { grp = []; by_iso.set(iso, grp); }
+          grp.push(px);
+        }
+        if (by_iso.size === 1) {
+          let only_iso = by_iso.keys().next().value;
+          out.push({ label: `${item.label}@${only_iso}`, pixels: pxs });
+        } else {
+          by_iso.forEach(function (arg0_gpx, arg1_iso) {
+            out.push({ label: `${item.label}@${arg1_iso}`, pixels: Int32Array.from(arg0_gpx) });
+          });
+        }
+      }
+      return out;
+    };
+
+    //Strictly ordered linear sequence: ADM3 -> ADM2 -> ADM1 -> Legacy -> National -> Specialist -> Macro -> ISO3 (no pixel claiming)
+    let layers = [];
+    let raw_seq = [
+      { list: splitByIsoIfModern(lvl3), name: "adm3" },
+      { list: splitByIsoIfModern(lvl2), name: "adm2" },
+      { list: splitByIsoIfModern(lvl1), name: "adm1" },
+      { list: splitByIsoIfModern(lvl0), name: "legacy" },
+      { list: splitByIsoIfModern(nat_l), name: "national" },
+      { list: splitByIsoIfModern(spec_l), name: "specialist" },
+      { list: splitByIsoIfModern(mac_l), name: "macro" }
+    ];
+    for (let i = 0; i < raw_seq.length; i++) {
+      if (raw_seq[i].list.length > 0)
+        layers.push({ is_dense: false, masks: raw_seq[i].list, name: raw_seq[i].name });
+    }
+    layers.push({
+      id_grid: base_geo.id_grid,
+      is_dense: true,
+      name: "iso3",
+      num_masks: Math.max(1, base_geo.labels.length)
+    });
+
+    if (use_global_cache) {
+      if (global._cached_stadester_layered_by_sig.size >= 16) {
+        let oldest = global._cached_stadester_layered_by_sig.keys().next().value;
+        global._cached_stadester_layered_by_sig.delete(oldest);
+      }
+      global._cached_stadester_layered_by_sig.set(epoch_sig, layers);
+      global._cached_stadester_layered_mask = { layers: layers, year: year };
+    }
+
+    //Return statement
+    return layers;
   };
 
 
@@ -1467,6 +1677,7 @@
     let indices = params.indices || null;
     let is_post_1ad;
     let mask_ids = params.mask_ids || null;
+    let mask_layers = (Array.isArray(params.mask_layers) && params.mask_layers.length > 0) ? params.mask_layers : null;
     let na_thresh = Number.isFinite(cfg.na_threshold) ? Number(cfg.na_threshold) : 0.01;
     let n_items;
     let num_masks = Math.max(1, Math.floor(Number(params.num_masks) || 1));
@@ -1489,7 +1700,149 @@
       return 0;
     };
 
-    //Function body
+    //Function body: linear sequential areal-mask addition-and-division (ADM3 -> ADM2 -> ADM1 -> National -> Specialist -> Macro -> ISO3, no pixel claiming)
+    if (mask_layers) {
+      let covered_px = new Uint8Array(sub_f32.length);
+      let g_sub = 0;
+      let g_u0 = 0;
+      let g_v0 = 0;
+      let in_scope = null;
+
+      if (indices) {
+        in_scope = new Uint8Array(sub_f32.length);
+        for (let k = 0; k < n_items; k++) in_scope[indices[k]] = 1;
+      }
+
+      for (let k = 0; k < n_items; k++) {
+        let i = indices ? indices[k] : k;
+        let s = sub_f32[i];
+        let su_eff = computeEffectiveSub5k(s, subu_f32[i]);
+        let u = u5_f32[i];
+
+        if (s <= 0 && su_eff <= 0 && u <= 0) {
+          r_f32[i] = 0;
+          u_f32[i] = 0;
+          t_f32[i] = 0;
+          continue;
+        }
+        if (s >= na_thresh || u >= na_thresh || su_eff >= na_thresh) had_support[k] = 1;
+        g_sub += s;
+        g_u0 += u;
+        g_v0 += su_eff;
+
+        let r0 = s + su_eff;
+        r_f32[i] = r0;
+        u_f32[i] = u;
+        t_f32[i] = r0 + u;
+      }
+
+      let fb_k = population_Stadester_rasters.computeAdditiveReconciliationScalar(g_sub, g_u0, g_v0, 1.0);
+
+      for (let l_i = 0; l_i < mask_layers.length; l_i++) {
+        let layer = mask_layers[l_i];
+
+        if (layer.is_dense && layer.id_grid) {
+          let l_ids = layer.id_grid;
+          let l_num = layer.num_masks;
+          let m_comb = new Float64Array(l_num);
+          let m_sub = new Float64Array(l_num);
+
+          for (let k = 0; k < n_items; k++) {
+            let i = indices ? indices[k] : k;
+            let mid = l_ids[i];
+            if (mid < 0 || mid >= l_num) continue;
+            covered_px[i] = 1;
+            m_sub[mid] += sub_f32[i];
+            m_comb[mid] += r_f32[i] + u_f32[i];
+          }
+          for (let k = 0; k < n_items; k++) {
+            let i = indices ? indices[k] : k;
+            let mid = l_ids[i];
+            if (mid < 0 || mid >= l_num) continue;
+            if (m_sub[mid] <= 0) {
+              r_f32[i] = 0;
+              u_f32[i] = 0;
+              t_f32[i] = 0;
+            } else if (m_comb[mid] > 0) {
+              let km = m_sub[mid]/m_comb[mid];
+              r_f32[i] *= km;
+              u_f32[i] *= km;
+              t_f32[i] = r_f32[i] + u_f32[i];
+            }
+          }
+        } else if (layer.masks) {
+          let mlist = layer.masks;
+
+          for (let m_i = 0; m_i < mlist.length; m_i++) {
+            let pxs = mlist[m_i].pixels;
+            let c_m = 0;
+            let t_m = 0;
+
+            for (let x = 0; x < pxs.length; x++) {
+              let px = pxs[x];
+              if (in_scope && in_scope[px] === 0) continue;
+              covered_px[px] = 1;
+              t_m += sub_f32[px];
+              c_m += r_f32[px] + u_f32[px];
+            }
+            if (t_m <= 0) {
+              for (let x = 0; x < pxs.length; x++) {
+                let px = pxs[x];
+                if (in_scope && in_scope[px] === 0) continue;
+                r_f32[px] = 0;
+                u_f32[px] = 0;
+                t_f32[px] = 0;
+              }
+            } else if (c_m > 0) {
+              let km = t_m/c_m;
+              for (let x = 0; x < pxs.length; x++) {
+                let px = pxs[x];
+                if (in_scope && in_scope[px] === 0) continue;
+                r_f32[px] *= km;
+                u_f32[px] *= km;
+                t_f32[px] = r_f32[px] + u_f32[px];
+              }
+            }
+          }
+        }
+      }
+
+      for (let k = 0; k < n_items; k++) {
+        let i = indices ? indices[k] : k;
+        if (covered_px[i] === 0 && (r_f32[i] > 0 || u_f32[i] > 0)) {
+          r_f32[i] *= fb_k;
+          u_f32[i] *= fb_k;
+        }
+        let r = r_f32[i];
+        let uo = u_f32[i];
+        if (r <= 0 && uo <= 0) {
+          if (sub_f32[i] < na_thresh) had_support[k] = 0;
+          continue;
+        }
+
+        if (uo > 0 && uo < na_thresh) {
+          r += uo;
+          uo = 0;
+        }
+        if (had_support[k] === 1 && r < vis_floor) {
+          if (uo >= 2.0*vis_floor) {
+            let shift = Math.min(vis_floor - r, uo - vis_floor);
+            r += shift;
+            uo -= shift;
+          } else {
+            r = vis_floor;
+          }
+        }
+        r_f32[i] = r;
+        u_f32[i] = uo;
+        t_f32[i] = r + uo;
+      }
+
+      //Return statement
+      return had_support;
+    }
+
+    //Fallback single-tier path when mask_layers is absent
     let g_sub = 0;
     let g_u0 = 0;
     let g_v0 = 0;
@@ -1707,6 +2060,13 @@
       let mid = mask_ids ? mask_ids[i] : -1;
       let k_m = (mid >= 0 && mid < num_masks) ?
         mask_k[mid] : ((unmasked_k_map && unmasked_k_map.has(i)) ? unmasked_k_map.get(i) : fb_k);
+      if (k_m <= 0 && sub_f32[i] < na_thresh) {
+        had_support[k] = 0;
+        r_f32[i] = 0;
+        u_f32[i] = 0;
+        t_f32[i] = 0;
+        continue;
+      }
       let bo = k_m*s;
       let uo = k_m*u;
       let vo = k_m*su_eff;
@@ -1765,8 +2125,8 @@
     let denom = target_t + u0 + v0;
 
     //Return statement
-    if (target_t > 0 && denom > 0) return target_t/denom;
-    if (target_t <= 0 && (u0 + v0) > 0) return fallback_scalar;
+    if (target_t <= 0) return 0;
+    if (denom > 0) return target_t/denom;
     return 1.0;
   };
 
@@ -2460,15 +2820,17 @@
 
   /**
    * Fills isolated single-pixel exact-zero interior rural holes surrounded by 8 neighbours > 5,0
-   * on land pixels whilst preserving lakes and sea masks.
+   * on land pixels whilst conserving enclosing mask totals and preserving lakes and sea masks.
    * @alias population_Stadester_rasters.fillRuralPinholes
    *
    * @param {Float32Array} arg0_r_arr
    * @param {Float32Array} arg1_t_arr
    * @param {Uint8Array|null} arg2_raw_land
+   * @param {Int32Array|null} [arg3_mask_ids]
    */
-  population_Stadester_rasters.fillRuralPinholes = function (arg0_r_arr, arg1_t_arr, arg2_raw_land) {
+  population_Stadester_rasters.fillRuralPinholes = function (arg0_r_arr, arg1_t_arr, arg2_raw_land, arg3_mask_ids) {
     //Convert from parameters
+    let mask_ids = arg3_mask_ids || null;
     let r_arr = arg0_r_arr;
     let raw_land = arg2_raw_land || null;
     let t_arr = arg1_t_arr;
@@ -2494,11 +2856,50 @@
           updates.push([idx, 0.85*(n0 + n1 + n2 + n3 + n4 + n5 + n6 + n7)/8.0]);
       }
     }
+    if (updates.length === 0) return;
+
+    let touched_mids = new Set();
+    let pre_sum = new Map();
+    let post_sum = new Map();
+
+    if (mask_ids) {
+      for (let k = 0; k < updates.length; k++) {
+        let mid = mask_ids[updates[k][0]];
+        if (mid >= 0) touched_mids.add(mid);
+      }
+      if (touched_mids.size > 0) {
+        for (let i = 0; i < r_arr.length; i++) {
+          let mid = mask_ids[i];
+          if (mid >= 0 && touched_mids.has(mid) && r_arr[i] > 0)
+            pre_sum.set(mid, (pre_sum.get(mid) || 0) + r_arr[i]);
+        }
+      }
+    }
     for (let k = 0; k < updates.length; k++) {
       let idx = updates[k][0];
       let fv = updates[k][1];
       r_arr[idx] = fv;
       t_arr[idx] = fv;
+    }
+    if (mask_ids && touched_mids.size > 0) {
+      for (let i = 0; i < r_arr.length; i++) {
+        let mid = mask_ids[i];
+        if (mid >= 0 && touched_mids.has(mid) && r_arr[i] > 0)
+          post_sum.set(mid, (post_sum.get(mid) || 0) + r_arr[i]);
+      }
+      for (let i = 0; i < r_arr.length; i++) {
+        let mid = mask_ids[i];
+        if (mid < 0 || !touched_mids.has(mid) || !(r_arr[i] > 0)) continue;
+        let t_m = pre_sum.get(mid) || 0;
+        let c_m = post_sum.get(mid) || 0;
+        if (t_m > 0 && c_m > 0 && t_m !== c_m) {
+          let sc = t_m/c_m;
+          let old_r = r_arr[i];
+          let u_part = Math.max(0, t_arr[i] - old_r);
+          r_arr[i] = old_r*sc;
+          t_arr[i] = r_arr[i] + u_part;
+        }
+      }
     }
   };
 
@@ -2555,29 +2956,17 @@
     if (island_arrival) {
       for (let i = 0; i < total_pixels; i++) {
         let ay = island_arrival[i];
-        if (ay > -30000 && chk_yr < ay + 300) {
-          let w_arr = global.ViscountIslandChronology.getArrivalRampWeight(i, chk_yr, 4320, 2160);
-          if (w_arr <= 0) {
-            sub_f32[i] = 0;
-            u5_f32[i] = 0;
-            subu_f32[i] = 0;
-          } else if (w_arr < 1.0) {
-            //Viscount sub_f32 already carries the arrival ramp once; only scale urban/sub5k here
-            u5_f32[i] *= w_arr;
-            subu_f32[i] *= w_arr;
-          }
+        if (ay > -30000 && chk_yr < ay) {
+          sub_f32[i] = 0;
+          u5_f32[i] = 0;
+          subu_f32[i] = 0;
         }
       }
     }
 
-    //Fade sub-5k point settlements smoothly into GHS_POP_1975 across 1950..1974 and block wilderness dots on sub_f32 === 0
     if (Number.isFinite(chk_yr) && chk_yr >= 1950 && chk_yr < 1975) {
-      let s_h5 = (chk_yr - 1950.0)/25.0;
-      let keep_sub5k = 1.0 - s_h5;
-
       for (let i = 0; i < total_pixels; i++) {
-        if (subu_f32[i] > 0)
-          subu_f32[i] = (sub_f32[i] > 0) ? (subu_f32[i]*keep_sub5k) : 0;
+        if (subu_f32[i] > 0 && sub_f32[i] <= 0) subu_f32[i] = 0;
       }
     }
 
@@ -2601,6 +2990,7 @@
 
     let had_support = population_Stadester_rasters.applyAdditiveDivideToMasks({
       mask_ids: mask_ids,
+      mask_layers: params.mask_layers || null,
       num_masks: num_masks,
       parent_ids: parent_id,
       r_f32: r_f32,
@@ -2612,11 +3002,9 @@
       year: chk_yr
     });
 
-    //Linear homotopy (1950..1974 -> 1975) from additive-divide to GHSL-preserved reconciliation
-    //Conserves every mask total T_M identically: (1-w)*T_M + w*T_M = T_M, eliminating the 1974->1975 regime cliff
+    //Plain linear urban-rural blend (1950..1974 -> 1975) conserving every mask total T_M
     if (Number.isFinite(chk_yr) && chk_yr > 1950 && chk_yr < 1975) {
-      let s_h = (chk_yr - 1950.0)/25.0;
-      let w_ghsl = s_h;
+      let w_ghsl = (chk_yr - 1950.0)/25.0;
       let omw = 1.0 - w_ghsl;
 
       for (let i = 0; i < total_pixels; i++) {
@@ -2659,7 +3047,7 @@
       if (r_f32[i] > 0 || u_f32[i] > 0) t_f32[i] = r_f32[i] + u_f32[i];
     }
 
-    population_Stadester_rasters.fillRuralPinholes(r_f32, t_f32, params.raw_land_mask || null);
+    population_Stadester_rasters.fillRuralPinholes(r_f32, t_f32, params.raw_land_mask || null, mask_ids);
     if (island_arrival) {
       for (let i = 0; i < total_pixels; i++) {
         let ay = island_arrival[i];
@@ -2921,6 +3309,7 @@
     let has_fast_compact = (typeof GeoPNG.loadRawRGBAAsync === "function" && typeof GeoPNG.saveRawRGBAAsync === "function");
     if (has_fast_compact && !options.substrata_raster && !options.urban_raster) {
       let compact_mask = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
+      let layered_masks = population_Stadester_rasters.getLayeredArealMasks(year, options);
       let resolved_urb_path = (base_file_path && fs.existsSync(base_file_path)) ? base_file_path : urban_file_path;
       if (!fs.existsSync(resolved_urb_path)) {
         await population_Stadester_rasters.generateStadesterUrbanRaster(year, options);
@@ -2946,6 +3335,7 @@
 
       let rec_res = population_Stadester_rasters.reconcileCompactRGBA({
         mask_ids: mask_ids,
+        mask_layers: layered_masks,
         num_masks: num_masks,
         parent_id: parent_id,
         raw_land_mask: raw_land,
@@ -3008,11 +3398,13 @@
     population_Stadester_rasters.snapCoastalAndStripWaterBleed(sub_f32, u5_f32, subu_copy, global._cached_stadester_raw_land_mask || null);
 
     let compact_fb = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
+    let layered_fb = population_Stadester_rasters.getLayeredArealMasks(year, options);
     let fb_mask_ids = (compact_fb && compact_fb.id_grid) ? compact_fb.id_grid : new Int32Array(total_pixels).fill(-1);
     let fb_num_masks = (compact_fb && compact_fb.num_masks) ? compact_fb.num_masks : 1;
     let fb_parent_ids = (compact_fb && compact_fb.parent_id) ? compact_fb.parent_id : null;
     let had_support_fb = population_Stadester_rasters.applyAdditiveDivideToMasks({
       mask_ids: fb_mask_ids,
+      mask_layers: layered_fb,
       num_masks: fb_num_masks,
       parent_ids: fb_parent_ids,
       r_f32: rural_data,
@@ -3025,8 +3417,7 @@
     });
 
     if (Number.isFinite(year) && year > 1950 && year < 1975) {
-      let s_h = (year - 1950.0)/25.0;
-      let w_ghsl = s_h;
+      let w_ghsl = (year - 1950.0)/25.0;
       let omw = 1.0 - w_ghsl;
 
       for (let i = 0; i < total_pixels; i++) {
@@ -3073,7 +3464,7 @@
       if (rural_data[i] > 0 || urban_data[i] > 0) total_data[i] = rural_data[i] + urban_data[i];
     }
 
-    population_Stadester_rasters.fillRuralPinholes(rural_data, total_data, global._cached_stadester_raw_land_mask || null);
+    population_Stadester_rasters.fillRuralPinholes(rural_data, total_data, global._cached_stadester_raw_land_mask || null, fb_mask_ids);
     population_Stadester_rasters.assertZeroReconciliationNAPixels(
       rural_data, urban_data, total_data, had_support_fb, year, null
     );

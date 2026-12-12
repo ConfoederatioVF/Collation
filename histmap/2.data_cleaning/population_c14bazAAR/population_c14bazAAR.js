@@ -846,6 +846,7 @@
         let rurc_data = new Float32Array(total_pixels);
         let popc_data = new Float32Array(total_pixels);
         let basin_factors = {};
+        let basin_targets = {};
 
         let all_basins = Object.keys(basin_pixels);
         for (let i = 0; i < all_basins.length; i++) {
@@ -856,6 +857,7 @@
             basin_sub_urb += sub_urb_data[pixels[k]];
 
           let target_rural = Math.max(basin_sub_urb, watershed_rurals[yr][b] || 0);
+          basin_targets[b] = target_rural;
           if (target_rural <= 0) continue;
 
           //Uniform additive-divide reconciliation prevents hard subtraction cavities around sub-urban settlements
@@ -920,6 +922,8 @@
 
         //Smooth watershed scaling factors across WMO watershed boundaries so basin seams do not form step-edges
         if (wls_raster) {
+          let touched_basins = new Set();
+
           for (let i = 0; i < wmo_seam_pixels.length; i++) {
             let p_idx = wmo_seam_pixels[i];
             let w_val = wls_raster.data[p_idx];
@@ -952,8 +956,23 @@
               let alpha_s = 0.70*(1 - (d - 1)/4.0);
               let f_smooth = Math.exp((1 - alpha_s)*Math.log(f0) + alpha_s*(log_sum/w_sum));
               rurc_data[p_idx] = (sub_urb_data[p_idx] + w_val)*f_smooth;
+              touched_basins.add(b0);
             }
           }
+          //Renormalise every smoothed watershed basin multiplicatively back to exact target_rural
+          touched_basins.forEach(function (arg0_b) {
+            let tgt = basin_targets[arg0_b] || 0;
+            let pixels = basin_pixels[arg0_b];
+            if (!(tgt > 0) || !pixels || pixels.length === 0) return;
+            let cur_s = 0;
+            for (let k = 0; k < pixels.length; k++)
+              cur_s += rurc_data[pixels[k]];
+            if (cur_s > 0) {
+              let sc = tgt/cur_s;
+              for (let k = 0; k < pixels.length; k++)
+                rurc_data[pixels[k]] *= sc;
+            }
+          });
         }
 
         //Combine Urban + Rural into Total popc (guaranteeing 0 population on submerged/glaciated/mega-lake Hollinger cells)

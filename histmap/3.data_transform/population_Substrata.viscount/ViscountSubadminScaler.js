@@ -163,6 +163,74 @@
     }
 
     /**
+     * Step B (Boundary Hierarchy): Loads sub-administrative snapshots for areal-mask geometry persistence
+     * across inter-census years (`adm3 > adm2 > adm1`, falling back to legacy only if split levels absent).
+     * @alias ViscountSubadminScaler.B_loadSubadminBoundaryHierarchyForYear
+     *
+     * @param {string} arg0_project_dir
+     * @param {number} arg1_year
+     *
+     * @returns {Array<Object>}
+     */
+    static B_loadSubadminBoundaryHierarchyForYear (arg0_project_dir, arg1_year) {
+      //Convert from parameters
+      let project_dir = String(arg0_project_dir || "");
+      let year = Number(arg1_year);
+
+      //Declare local instance variables
+      let disc = this.A_discoverSubadminRasters(project_dir);
+      let max_bracket_span = (year >= 1950) ? 25 : ((year >= 1800) ? 60 : 250);
+      let max_tail_lag = (year >= 1950) ? 15 : 30;
+      let ordered = [];
+      let resolveClosestYearForMap = function (arg0_map) {
+        if (!arg0_map || arg0_map.size === 0) return null;
+        if (arg0_map.has(year)) return year;
+        let yrs = Array.from(arg0_map.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+        let next_yr = null;
+        let prev_yr = null;
+
+        for (let k = 0; k < yrs.length; k++) {
+          let yk = yrs[k];
+          if (yk <= year) prev_yr = yk;
+          if (yk >= year && next_yr === null) next_yr = yk;
+        }
+        if (prev_yr !== null && next_yr !== null && (next_yr - prev_yr) <= max_bracket_span) {
+          let d_prev = year - prev_yr;
+          let d_next = next_yr - year;
+          return (d_prev <= d_next) ? prev_yr : next_yr;
+        }
+        if (prev_yr !== null && year < 1975 && (year - prev_yr) <= max_tail_lag)
+          return prev_yr;
+        return null;
+      };
+
+      //Guard clauses
+      if (!disc.present || !Number.isFinite(year)) return ordered;
+
+      //Function body
+      let split_lvls = [3, 2, 1];
+      for (let i = 0; i < split_lvls.length; i++) {
+        let lvl = split_lvls[i];
+        let matched_yr = resolveClosestYearForMap(disc.level_years_map[lvl]);
+        if (matched_yr !== null) {
+          let sn = this.B_loadSubadminSnapshotForYear(project_dir, matched_yr, lvl);
+          if (sn) ordered.push(sn);
+        }
+      }
+
+      if (ordered.length === 0 && disc.level_years_map.legacy) {
+        let leg_yr = resolveClosestYearForMap(disc.level_years_map.legacy);
+        if (leg_yr !== null) {
+          let leg = this.B_loadSubadminSnapshotForYear(project_dir, leg_yr, "legacy");
+          if (leg) ordered.push(leg);
+        }
+      }
+
+      //Return statement
+      return ordered;
+    }
+
+    /**
      * Step B: Loads and caches the decoded RGB24/16-bit unit-ID grid and metadata for one `(project_dir, year, adm_level)`.
      * @alias ViscountSubadminScaler.B_loadSubadminSnapshotForYear
      *
@@ -340,7 +408,7 @@
       let snaps_desc = this.B_loadSubadminHierarchyForYear(project_dir, year);
 
       //Guard clauses
-      if (!snaps_desc || snaps_desc.length === 0) return { applied: false, scaled_units: 0 };
+      if (year >= 1975 || !snaps_desc || snaps_desc.length === 0) return { applied: false, scaled_units: 0 };
 
       //Function body
       let base_rural = options.base_rural || null;
@@ -357,8 +425,6 @@
         bnd_max = Number(ccf_cfg.boundary_maturity_max) || 0.85;
         bnd_min = Number(ccf_cfg.boundary_maturity_min) || 0.15;
       }
-      let cum_hi = Number.isFinite(options.cum_ratio_max) ? Number(options.cum_ratio_max) : 4.0;
-      let cum_lo = Number.isFinite(options.cum_ratio_min) ? Number(options.cum_ratio_min) : 0.25;
       let cov_lvl = new Uint8Array(context.n_valid);
       let cur_rural = Float32Array.from(base_rural_arr);
       let dy_km = (Math.PI/180)*(1/12)*6371.0088;
@@ -369,68 +435,28 @@
       let max_err_by_level = { adm1: 0, adm2: 0, adm3: 0, legacy: 0 };
       let max_unit_rel_err = 0;
       let n_valid = context.n_valid;
-      let next_comp_id = 1;
-      let orig_len = Array.isArray(zone_targets_by_id) ? zone_targets_by_id.length : 0;
-      let claimed_count = new Int32Array(orig_len);
-      let parent_id_of_v = new Int32Array(n_valid).fill(0);
-      let rem_sum = new Float64Array(orig_len);
+      let orig_active_zone = active_zone_of_v ? Int32Array.from(active_zone_of_v) : null;
+      let pre_chapter_arr = Float32Array.from(base_rural_arr);
       let rejected_groups = 0;
       let rejected_homonyms = 0;
       let scaled_units = 0;
       let scaled_units_by_level = { adm1: 0, adm2: 0, adm3: 0, legacy: 0 };
-      let snaps = snaps_desc.slice().reverse(); //Top-down: legacy / adm1 -> adm2 -> adm3
+      let snaps = snaps_desc; //Linear sequential finer-to-coarser: adm3 -> adm2 -> adm1 (or legacy)
       let total_actual_pop = 0;
       let total_target_pop = 0;
-
-      //Initialise Level-0 sovereign / chapter grouping: preserve active_zone_of_v continuity across 1800 boundary,
-      //falling back to iso_grid only on unzoned valid pixels
-      if (active_zone_of_v) {
-        for (let v = 0; v < n_valid; v++) {
-          if (active_zone_of_v[v] >= 0) {
-            parent_id_of_v[v] = 2000000 + active_zone_of_v[v];
-          } else if (iso_grid) {
-            let iso_id = iso_grid[context.valid_indices[v]];
-            if (iso_id > 0) parent_id_of_v[v] = 1000000 + iso_id;
-          }
-        }
-      } else if (iso_grid) {
-        for (let v = 0; v < n_valid; v++) {
-          let iso_id = iso_grid[context.valid_indices[v]];
-          if (iso_id > 0) parent_id_of_v[v] = 1000000 + iso_id;
-        }
-      }
 
       for (let s_i = 0; s_i < snaps.length; s_i++) {
         let snap = snaps[s_i];
         let is_legacy = (snap.adm_level === "legacy");
-        let is_finer_sub = (s_i > 0);
         let lvl_num = is_legacy ? 0 : Number(snap.adm_level || 1);
         let lvl_key = is_legacy ? "legacy" : `adm${lvl_num}`;
         let final_snap = (ccf_active && year < final_yr) ?
           (this.B_loadSubadminSnapshotForYear(project_dir, final_yr, snap.adm_level) || this.B_loadSubadminSnapshotForYear(project_dir, final_yr)) :
           null;
+        let next_frac = new Float32Array(n_valid);
+        let next_val = new Float64Array(n_valid);
+        let unit_stamp_records = [];
         let units = [];
-        let cov_frac_total = new Float32Array(n_valid);
-
-        //Post-1950 adm2/adm3 units are strictly nested inside modern sovereign ISO3 states:
-        //intersect parent_id_of_v with iso_id so a corrupted country (e.g. NICETHI 1960 BFA)
-        //can never steal mass from or dump mass into a neighbouring sovereign state (CIV)
-        if (is_finer_sub && year >= 1950 && iso_grid) {
-          let pair_map = new Map();
-          for (let v = 0; v < n_valid; v++) {
-            let pid_v = parent_id_of_v[v];
-            let iso_v = iso_grid[context.valid_indices[v]];
-            if (pid_v > 0 && iso_v > 0) {
-              let pkey = `${pid_v}:${iso_v}`;
-              let npid = pair_map.get(pkey);
-              if (npid === undefined) {
-                npid = next_comp_id++;
-                pair_map.set(pkey, npid);
-              }
-              parent_id_of_v[v] = npid;
-            }
-          }
-        }
 
         snap.unit_by_id.forEach(function (arg0_u, arg1_uid) {
           let u = arg0_u;
@@ -445,13 +471,11 @@
           if (!(pop_raw >= 0) || !Number.isFinite(pop_raw)) return;
 
           let area_km2 = 0;
-          let base_prior_sum = 0;
           let f_counts = null;
           let f_raw = 0;
           let f_val = 0;
           let fs_arr = [];
           let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(String(u.source || "")));
-          let parent_mass = new Map();
           let prior_sum = 0;
           let vs = [];
 
@@ -469,14 +493,8 @@
             vs.push(v_idx);
             fs_arr.push(f);
 
-            let bpv = (base_rural_arr[v_idx] > 0) ? base_rural_arr[v_idx] : 0;
             let pv = (cur_rural[v_idx] > 0) ? cur_rural[v_idx] : 0;
-            let pm = f*pv;
-            base_prior_sum += f*bpv;
-            prior_sum += pm;
-
-            let pid = parent_id_of_v[v_idx];
-            parent_mass.set(pid, (parent_mass.get(pid) || 0) + ((pm > 0) ? pm : f*1e-6));
+            prior_sum += f*pv;
 
             if (is_settler_census) {
               let r = Math.floor(px/grid_w);
@@ -517,435 +535,98 @@
             if (u_c < 0.999 && prior_sum > raw_target) raw_target = prior_sum;
           }
 
-          let best_pid = 0;
-          let best_pm = -1;
-          parent_mass.forEach(function (arg0_m, arg1_pid) {
-            if (arg0_m > best_pm) {
-              best_pm = arg0_m;
-              best_pid = arg1_pid;
-            }
-          });
-
           units.push({
-            base_prior_sum: base_prior_sum,
-            f_val: f_val,
             fs: fs_arr,
-            pid: best_pid,
             prior_sum: prior_sum,
             raw_target: raw_target,
-            uid: arg1_uid,
+            explicit_zero: (u.explicit_zero === true),
             vs: vs
           });
         });
 
         if (units.length === 0) continue;
 
-        let by_parent = new Map();
-        for (let i = 0; i < units.length; i++) {
-          let u = units[i];
-          if (!by_parent.has(u.pid)) by_parent.set(u.pid, []);
-          by_parent.get(u.pid).push(u);
-          for (let k = 0; k < u.vs.length; k++)
-            cov_frac_total[u.vs[k]] = Math.min(1.0, cov_frac_total[u.vs[k]] + u.fs[k]);
-        }
+        for (let j = 0; j < units.length; j++) {
+          let u = units[j];
+          let tgt = u.raw_target;
+          let u_actual = 0;
 
-        //Compute per-parent uncovered remainder mass `B_rem` (current & base) and pixel count `N_parent`
-        let parent_B_rem = new Map();
-        let parent_B_rem_base = new Map();
-        let parent_N = new Map();
-        for (let v = 0; v < n_valid; v++) {
-          let pid = parent_id_of_v[v];
-          parent_N.set(pid, (parent_N.get(pid) || 0) + 1);
-          let rem_f = Math.max(0.0, 1.0 - cov_frac_total[v]);
-          if (rem_f > 1e-7) {
-            if (cur_rural[v] > 0)
-              parent_B_rem.set(pid, (parent_B_rem.get(pid) || 0) + rem_f*cur_rural[v]);
-            if (base_rural_arr[v] > 0)
-              parent_B_rem_base.set(pid, (parent_B_rem_base.get(pid) || 0) + rem_f*base_rural_arr[v]);
-          }
-        }
-
-        let new_parent_id = Int32Array.from(parent_id_of_v);
-        let next_frac = new Float32Array(n_valid);
-        let next_val = new Float64Array(n_valid);
-        let parent_rem_scalar = new Map();
-        let unit_stamp_records = [];
-
-        by_parent.forEach(function (arg0_plist, arg1_pid) {
-          let plist = arg0_plist;
-          let pid = arg1_pid;
-          let B_rem_base = parent_B_rem.get(pid) || 0;
-          let B_rem_orig = parent_B_rem_base.get(pid) || 0;
-          let N_A = parent_N.get(pid) || 1;
-          let sum_B_all = 0;
-          for (let j = 0; j < plist.length; j++) sum_B_all += plist[j].prior_sum;
-          let T_all = sum_B_all + B_rem_base;
-          if (T_all <= 0) return;
-
-          //1. Single-unit homonymous / parent-duplication filter (adm2/adm3 only)
-          let active = [];
-          let extra_rem_B = 0;
-          let extra_rem_B_orig = 0;
-          if (pid > 0 && is_finer_sub) {
-            for (let j = 0; j < plist.length; j++) {
-              let u = plist[j];
-              let q_c = u.raw_target/T_all;
-              let a_c = u.f_val/N_A;
-              let w_c = u.prior_sum/T_all;
-              if (q_c >= 0.85 && a_c < 0.40 && w_c < 0.70) {
-                rejected_homonyms++;
-                extra_rem_B += u.prior_sum;
-                extra_rem_B_orig += u.base_prior_sum;
-                continue;
-              }
-              active.push(u);
-            }
-          } else {
-            active = plist;
-          }
-          if (active.length === 0) return;
-
-          //1b. Per-unit extreme outlier corruption filter (>12.5x discrepancy vs BOTH calibrated prior & sibling median)
-          //Rejects single-unit census transcription/unit errors (e.g. Zeeland 1840/1890, UGA Kabula 1961-62, SEN Casamance 1920, BRA ADM2)
-          if (pid > 0 && active.length >= 2) {
-            let rel_ratios = [];
-            for (let j = 0; j < active.length; j++) {
-              let u = active[j];
-              if (u.prior_sum >= 500 && u.f_val >= 3 && u.raw_target > 0)
-                rel_ratios.push(u.raw_target/u.prior_sum);
-            }
-            if (rel_ratios.length >= 2) {
-              rel_ratios.sort((a, b) => a - b);
-              let med_r = rel_ratios[Math.floor(rel_ratios.length/2)];
-              if (med_r > 0) {
-                let filtered = [];
-                for (let j = 0; j < active.length; j++) {
-                  let u = active[j];
-                  if (u.prior_sum >= 500 && u.f_val >= 3 && u.raw_target > 0) {
-                    let r_rel = (u.raw_target/u.prior_sum)/med_r;
-                    if (r_rel < 0.08 || r_rel > 12.5) {
-                      rejected_homonyms++;
-                      extra_rem_B += u.prior_sum;
-                      extra_rem_B_orig += u.base_prior_sum;
-                      continue;
-                    }
-                  }
-                  filtered.push(u);
-                }
-                active = filtered;
-                if (active.length === 0) return;
-              }
-            }
-          }
-
-          let B_C = 0;
-          let N_C = 0;
-          let S_C = 0;
-          for (let j = 0; j < active.length; j++) {
-            B_C += active[j].prior_sum;
-            N_C += active[j].f_val;
-            S_C += active[j].raw_target;
-          }
-          let B_R = B_rem_base + extra_rem_B;
-          let T_eff = B_C + B_R; //Union-exact budget: handles cross-border realms without clipping!
-          if (T_eff <= 0) return;
-
-          //2. Joint small-footprint total-absorption filter (adm2/adm3 only, e.g. 1920 NWT 153/119627 px)
-          if (pid > 0 && is_finer_sub && B_R > 0) {
-            if ((S_C/T_eff) >= 0.80 && (N_C/N_A) < 0.20 && (B_C/T_eff) < 0.25) {
-              rejected_groups += active.length;
-              return;
-            }
-          }
-
-          //3. Severely under-enumerated group guard (adm2/adm3 <0.30, adm1 <0.15 when covering >=50% of parent, or <0.22 when >=15% of parent)
-          if (pid > 0 && T_eff > 0 && B_C > 0) {
-            let under_thresh = is_finer_sub ? 0.30 : 0.15;
-            let cov_thresh = is_finer_sub ? 0.35 : 0.50;
-            let cov_r = B_C/T_eff;
-            let enum_r = S_C/Math.max(1e-9, B_C);
-            if ((cov_r >= cov_thresh && enum_r < under_thresh) || (cov_r >= 0.15 && enum_r < 0.22)) {
-              rejected_groups += active.length;
-              return;
-            }
-          }
-
-          //3b. Area-proportional / uniform-density sibling corruption guard (`pop ~ area^alpha` or constant density)
-          if (active.length >= 4) {
-            let dens_base = [];
-            let dens_tgt = [];
-            let log_pts = [];
-
-            for (let j = 0; j < active.length; j++) {
-              let u = active[j];
-              let pc_u = Math.max(1, u.f_val);
-
-              if (u.raw_target > 0 && pc_u > 2) {
-                dens_tgt.push(u.raw_target/pc_u);
-                if (u.base_prior_sum > 0) dens_base.push(u.base_prior_sum/pc_u);
-                log_pts.push({ x: Math.log(pc_u), y: Math.log(u.raw_target) });
-              }
-            }
-            if (log_pts.length >= 4) {
-              let mx = 0;
-              let my = 0;
-              let sxx = 0;
-              let sxy = 0;
-              let syy = 0;
-
-              for (let j = 0; j < log_pts.length; j++) {
-                mx += log_pts[j].x;
-                my += log_pts[j].y;
-              }
-              mx /= log_pts.length;
-              my /= log_pts.length;
-              for (let j = 0; j < log_pts.length; j++) {
-                let dx = log_pts[j].x - mx;
-                let dy = log_pts[j].y - my;
-                sxx += dx*dx;
-                syy += dy*dy;
-                sxy += dx*dy;
-              }
-              let r2_area = (sxx > 0 && syy > 0) ? (sxy*sxy)/(sxx*syy) : 0;
-              let slope_area = (sxx > 0) ? sxy/sxx : 0;
-              let mt = dens_tgt.reduce((a, b) => a + b, 0)/dens_tgt.length;
-              let sdt = Math.sqrt(dens_tgt.reduce((a, b) => a + (b - mt)*(b - mt), 0)/dens_tgt.length);
-              let cv_tgt = (mt > 0) ? (sdt/mt) : 0;
-              let cv_base = 0;
-
-              if (dens_base.length >= 4) {
-                let mb = dens_base.reduce((a, b) => a + b, 0)/dens_base.length;
-                let sdb = Math.sqrt(dens_base.reduce((a, b) => a + (b - mb)*(b - mb), 0)/dens_base.length);
-                cv_base = (mb > 0) ? (sdb/mb) : 0;
-              }
-              if ((r2_area > 0.96 && slope_area > 0.35) || (cv_tgt < 0.08 && cv_base > 0.40)) {
-                rejected_groups += active.length;
-                return;
-              }
-            }
-          }
-
-          //4. Empirical Bayes shrinkage + Bounded Water-Filling Simplex Projection anchored to base_rural
-          let eff_targets = new Float64Array(active.length);
-          let rem_scalar = 1.0;
-
-          if (pid > 0) {
-            let eb_targets = new Float64Array(active.length);
-            let n_items = active.length + ((B_R > 0) ? 1 : 0);
-            let rho_0 = is_finer_sub ? 2.0 : 0.5;
-            let s_eb = 0;
-
-            for (let j = 0; j < active.length; j++) {
-              let u = active[j];
-              if (u.prior_sum > 0 && u.raw_target > 0) {
-                let b_ref = (u.base_prior_sum > 0) ? u.base_prior_sum : u.prior_sum;
-                let rho = Math.max(b_ref, u.raw_target)/Math.max(1.0, u.f_val);
-                let alpha = rho/(rho + rho_0);
-                let ratio_raw = u.raw_target/u.prior_sum;
-
-                eb_targets[j] = u.prior_sum*Math.pow(Math.max(1e-6, ratio_raw), alpha);
-              } else {
-                eb_targets[j] = u.raw_target;
-              }
-              s_eb += eb_targets[j];
-            }
-
-            let frozen = new Uint8Array(n_items);
-            let hi = new Float64Array(n_items);
-            let lo = new Float64Array(n_items);
-            let norm_k = T_eff/Math.max(1e-9, s_eb + B_R);
-            let x = new Float64Array(n_items);
-
-            for (let j = 0; j < active.length; j++) {
-              let u = active[j];
-              x[j] = eb_targets[j]*norm_k;
-              if (u.prior_sum > 0) {
-                let b_ref = (u.base_prior_sum > 0) ? u.base_prior_sum : u.prior_sum;
-                lo[j] = Math.min(u.prior_sum, b_ref*cum_lo);
-                hi[j] = Math.max(u.prior_sum, b_ref*cum_hi);
-              } else {
-                lo[j] = 0;
-                hi[j] = Math.max(x[j], u.raw_target);
-              }
-            }
-            if (B_R > 0) {
-              let br_base = B_rem_orig + extra_rem_B_orig;
-              let br_ref = (br_base > 0) ? br_base : B_R;
-              let r_idx = active.length;
-
-              x[r_idx] = B_R*norm_k;
-              lo[r_idx] = Math.min(B_R, br_ref*0.45);
-              hi[r_idx] = Math.max(B_R, br_ref*1.35);
-            }
-
-            for (let iter = 0; iter < 16; iter++) {
-              let changed = false;
-              let free_sum = 0;
-              let frozen_sum = 0;
-
-              for (let q = 0; q < n_items; q++) {
-                if (frozen[q]) {
-                  frozen_sum += x[q];
-                } else if (x[q] < lo[q] - 1e-9) {
-                  x[q] = lo[q];
-                  frozen[q] = 1;
-                  frozen_sum += x[q];
-                  changed = true;
-                } else if (x[q] > hi[q] + 1e-9) {
-                  x[q] = hi[q];
-                  frozen[q] = 1;
-                  frozen_sum += x[q];
-                  changed = true;
-                } else {
-                  free_sum += x[q];
-                }
-              }
-              let rem_budget = T_eff - frozen_sum;
-              if (free_sum > 1e-12 && rem_budget >= 0) {
-                let f_sc = rem_budget/free_sum;
-                for (let q = 0; q < n_items; q++)
-                  if (!frozen[q]) x[q] *= f_sc;
-              }
-              let still_viol = false;
-              for (let q = 0; q < n_items; q++) {
-                if (!frozen[q] && (x[q] < lo[q] - 1e-9 || x[q] > hi[q] + 1e-9)) {
-                  still_viol = true;
-                  break;
-                }
-              }
-              if (!changed && !still_viol) break;
-            }
-
-            //Exact monotone bisection safeguard if simultaneous clamping left any residual drift
-            let sum_wf = 0;
-            for (let q = 0; q < n_items; q++) sum_wf += x[q];
-            if (Math.abs(sum_wf - T_eff) > 1e-6*Math.max(1.0, T_eff)) {
-              let l_lo = 0;
-              let l_hi = 1e6;
-              let w_pos = new Float64Array(n_items);
-              for (let j = 0; j < active.length; j++)
-                w_pos[j] = (eb_targets[j] > 0) ? eb_targets[j]*norm_k : (active[j].prior_sum > 0 ? active[j].prior_sum*1e-4 : 0);
-              if (B_R > 0) w_pos[active.length] = B_R*norm_k;
-              for (let b_it = 0; b_it < 48; b_it++) {
-                let l_mid = 0.5*(l_lo + l_hi);
-                let g_val = 0;
-                for (let q = 0; q < n_items; q++) {
-                  let vq = w_pos[q]*l_mid;
-                  if (vq < lo[q]) vq = lo[q];
-                  else if (vq > hi[q]) vq = hi[q];
-                  g_val += vq;
-                }
-                if (g_val < T_eff) l_lo = l_mid;
-                else l_hi = l_mid;
-              }
-              let l_opt = 0.5*(l_lo + l_hi);
-              for (let q = 0; q < n_items; q++) {
-                let vq = w_pos[q]*l_opt;
-                if (vq < lo[q]) vq = lo[q];
-                else if (vq > hi[q]) vq = hi[q];
-                x[q] = vq;
-              }
-            }
-
-            for (let j = 0; j < active.length; j++)
-              eff_targets[j] = x[j];
-            rem_scalar = (B_R > 0) ? (x[active.length]/B_R) : 1.0;
-          } else {
-            for (let j = 0; j < active.length; j++)
-              eff_targets[j] = active[j].raw_target;
-          }
-
-          for (let j = 0; j < active.length; j++) {
-            let u = active[j];
-            let tgt = eff_targets[j];
-            let comp_id = next_comp_id++;
-            let u_actual = 0;
-
-            if (u.prior_sum > 0 && tgt > 0) {
-              let sc = tgt/u.prior_sum;
-              for (let k = 0; k < u.vs.length; k++) {
-                let v_idx = u.vs[k];
-                let f = u.fs[k];
-                let pv = (cur_rural[v_idx] > 0) ? cur_rural[v_idx] : 0;
-                let add_m = f*pv*sc;
-
-                next_val[v_idx] += add_m;
-                next_frac[v_idx] += f;
-                u_actual += add_m;
-                if (f >= 0.5) new_parent_id[v_idx] = comp_id;
-                if (touched && add_m > 0) touched[v_idx] = 1;
-              }
-            } else if (u.prior_sum === 0 && tgt > 0) {
-              let seed_idx = [];
-              if (u.vs.length > 25 && context.fallback_hab_mask) {
-                for (let k = 0; k < u.vs.length; k++) {
-                  if (context.fallback_hab_mask[context.valid_indices[u.vs[k]]] === 1) seed_idx.push(k);
-                }
-              }
-              if (seed_idx.length === 0) {
-                for (let k = 0; k < u.vs.length; k++) seed_idx.push(k);
-              }
-              let sum_sf = 0;
-              for (let k = 0; k < seed_idx.length; k++) sum_sf += u.fs[seed_idx[k]];
-              let per_f = (sum_sf > 0) ? (tgt/sum_sf) : 0;
-              for (let k = 0; k < seed_idx.length; k++) {
-                let idx_k = seed_idx[k];
-                let v_idx = u.vs[idx_k];
-                let f = u.fs[idx_k];
-                let add_m = f*per_f;
-
-                next_val[v_idx] += add_m;
-                u_actual += add_m;
-                if (touched && add_m > 0) touched[v_idx] = 1;
-              }
-              for (let k = 0; k < u.vs.length; k++) {
-                let v_idx = u.vs[k];
-                next_frac[v_idx] += u.fs[k];
-                if (u.fs[k] >= 0.5) new_parent_id[v_idx] = comp_id;
-              }
-            }
-
-            let u_cov_tag = is_legacy ? 4 : Math.max(1, Math.min(3, lvl_num));
+          if (u.prior_sum > 0 && tgt > 0) {
+            let sc = tgt/u.prior_sum;
             for (let k = 0; k < u.vs.length; k++) {
-              let v_cov = u.vs[k];
-              if (u_cov_tag > cov_lvl[v_cov] && (cov_lvl[v_cov] !== 4 || !is_legacy))
-                cov_lvl[v_cov] = u_cov_tag;
-            }
-            let u_err = Math.abs(u_actual - tgt)/Math.max(1.0, tgt);
-            if (u_err > max_unit_rel_err) max_unit_rel_err = u_err;
-            if (u_err > (max_err_by_level[lvl_key] || 0)) max_err_by_level[lvl_key] = u_err;
-            total_actual_pop += u_actual;
-            total_target_pop += tgt;
-            scaled_units++;
-            scaled_units_by_level[lvl_key] = (scaled_units_by_level[lvl_key] || 0) + 1;
+              let v_idx = u.vs[k];
+              let f = u.fs[k];
+              let pv = (cur_rural[v_idx] > 0) ? cur_rural[v_idx] : 0;
+              let add_m = f*pv*sc;
 
-            if (active_zone_of_v && zone_targets_by_id) {
-              unit_stamp_records.push({
-                adm_level: lvl_num,
-                target_pop: tgt,
-                vs: u.vs
-              });
+              next_val[v_idx] += add_m;
+              next_frac[v_idx] += f;
+              u_actual += add_m;
+              if (touched && add_m > 0) touched[v_idx] = 1;
             }
+          } else if (u.prior_sum === 0 && tgt > 0) {
+            let seed_idx = [];
+            if (u.vs.length > 25 && context.fallback_hab_mask) {
+              for (let k = 0; k < u.vs.length; k++) {
+                if (context.fallback_hab_mask[context.valid_indices[u.vs[k]]] === 1) seed_idx.push(k);
+              }
+            }
+            if (seed_idx.length === 0) {
+              for (let k = 0; k < u.vs.length; k++) seed_idx.push(k);
+            }
+            let sum_sf = 0;
+            for (let k = 0; k < seed_idx.length; k++) sum_sf += u.fs[seed_idx[k]];
+            let per_f = (sum_sf > 0) ? (tgt/sum_sf) : 0;
+            for (let k = 0; k < seed_idx.length; k++) {
+              let idx_k = seed_idx[k];
+              let v_idx = u.vs[idx_k];
+              let f = u.fs[idx_k];
+              let add_m = f*per_f;
+
+              next_val[v_idx] += add_m;
+              u_actual += add_m;
+              if (touched && add_m > 0) touched[v_idx] = 1;
+            }
+            for (let k = 0; k < u.vs.length; k++)
+              next_frac[u.vs[k]] += u.fs[k];
+          } else if (tgt === 0 && u.explicit_zero) {
+            for (let k = 0; k < u.vs.length; k++)
+              next_frac[u.vs[k]] += u.fs[k];
           }
 
-          parent_rem_scalar.set(pid, rem_scalar);
-        });
+          let u_cov_tag = is_legacy ? 4 : Math.max(1, Math.min(3, lvl_num));
+          for (let k = 0; k < u.vs.length; k++) {
+            let v_cov = u.vs[k];
+            if (u_cov_tag > cov_lvl[v_cov] && (cov_lvl[v_cov] !== 4 || !is_legacy))
+              cov_lvl[v_cov] = u_cov_tag;
+          }
+          let u_err = Math.abs(u_actual - tgt)/Math.max(1.0, tgt);
+          if (u_err > max_unit_rel_err) max_unit_rel_err = u_err;
+          if (u_err > (max_err_by_level[lvl_key] || 0)) max_err_by_level[lvl_key] = u_err;
+          total_actual_pop += u_actual;
+          total_target_pop += tgt;
+          scaled_units++;
+          scaled_units_by_level[lvl_key] = (scaled_units_by_level[lvl_key] || 0) + 1;
 
-        //Materialise level surface onto `cur_rural`
+          if (active_zone_of_v && zone_targets_by_id) {
+            unit_stamp_records.push({
+              adm_level: lvl_num,
+              target_pop: tgt,
+              vs: u.vs
+            });
+          }
+        }
+
+        //Materialise level surface onto `cur_rural` immediately before next coarser level
         for (let v = 0; v < n_valid; v++) {
           let nf = next_frac[v];
-          let pid = parent_id_of_v[v];
-          let r_sc = parent_rem_scalar.has(pid) ? parent_rem_scalar.get(pid) : 1.0;
-
           if (nf > 0) {
             let val_c = (nf > 1.0) ? (next_val[v]/nf) : next_val[v];
             let rem_f = Math.max(0.0, 1.0 - nf);
             let pv = (cur_rural[v] > 0) ? cur_rural[v] : 0;
-            let final_v = val_c + rem_f*pv*r_sc;
+            let final_v = val_c + rem_f*pv;
 
             cur_rural[v] = (final_v > 0) ? Math.max(1e-8, final_v) : 0;
-          } else if (r_sc !== 1.0 && cur_rural[v] > 0) {
-            cur_rural[v] = Math.max(1e-8, cur_rural[v]*r_sc);
           }
         }
 
@@ -961,17 +642,38 @@
               settled_scale: 0.0,
               target_pop: rec.target_pop
             });
-            for (let k = 0; k < rec.vs.length; k++) {
-              let v_idx = rec.vs[k];
-              let prev_z = active_zone_of_v[v_idx];
-
-              if (prev_z >= 0 && prev_z < orig_len) claimed_count[prev_z]++;
-              active_zone_of_v[v_idx] = z_id;
-            }
+            for (let k = 0; k < rec.vs.length; k++)
+              active_zone_of_v[rec.vs[k]] = z_id;
           }
         }
+      }
 
-        parent_id_of_v = new_parent_id;
+      //Final coarse pass: scale each enclosing Chapter zone multiplicatively only where attested
+      if (scaled_units > 0 && orig_active_zone) {
+        let coarse_t = new Map();
+        let coarse_s = new Map();
+
+        for (let v = 0; v < n_valid; v++) {
+          let az_v = orig_active_zone[v];
+          if (az_v < 0) continue;
+          let gid = 2000000 + az_v;
+          if (pre_chapter_arr[v] > 0) coarse_t.set(gid, (coarse_t.get(gid) || 0) + pre_chapter_arr[v]);
+          if (cur_rural[v] > 0) coarse_s.set(gid, (coarse_s.get(gid) || 0) + cur_rural[v]);
+        }
+
+        let coarse_sc = new Map();
+        coarse_t.forEach(function (arg0_t, arg1_gid) {
+          let s_c = coarse_s.get(arg1_gid) || 0;
+          if (s_c > 0 && arg0_t > 0) coarse_sc.set(arg1_gid, arg0_t/s_c);
+        });
+        for (let v = 0; v < n_valid; v++) {
+          if (!(cur_rural[v] > 0)) continue;
+          let az_v = orig_active_zone[v];
+          if (az_v < 0) continue;
+          let sc = coarse_sc.get(2000000 + az_v);
+          if (sc !== undefined && sc !== 1.0)
+            cur_rural[v] = Math.max(1e-8, cur_rural[v]*sc);
+        }
       }
 
       //Write final normalised densities back into `rural_valid`
@@ -1122,10 +824,8 @@
         let max_gap_yr = (yr < 1950) ? 35 : 15;
         let has_i0 = (i0 >= 0 && (yr - hyde_years[i0]) <= max_gap_yr);
         let has_i1 = (i1 >= 0 && (hyde_years[i1] - yr) <= max_gap_yr);
-        //Allow short pre-onset ramp-in so onset never flashes in 1 frame
-        let pre_onset_win = (yr < 1950) ? 30 : 5;
-        let is_pre_onset = (!has_i0 && has_i1 && (hyde_years[i1] - yr) <= pre_onset_win);
-        if (!has_i0 && !is_pre_onset) continue;
+        let is_post1950_trail = (yr >= 1950 && yr < 1975 && has_i0 && !has_i1);
+        if (!(has_i0 && has_i1) && !is_post1950_trail) continue;
 
         let pre_cur = pre_series[i];
         let out_cur = calibrated_series[i];
@@ -1136,8 +836,7 @@
         let pre_1 = has_i1 ? pre_series[i1] : null;
         let post_1 = has_i1 ? (orig_cal_snap.get(i1) || calibrated_series[i1]) : null;
         let t = (has_i0 && has_i1) ?
-          ((yr - hyde_years[i0])/Math.max(1, hyde_years[i1] - hyde_years[i0])) :
-          (is_pre_onset ? Math.max(0.0, Math.min(1.0, 1.0 - (hyde_years[i1] - yr)/Math.max(1, pre_onset_win))) : 0.0);
+          ((yr - hyde_years[i0])/Math.max(1, hyde_years[i1] - hyde_years[i0])) : 0.0;
 
         let grp_pre = new Map();
         let grp_post = new Map();
@@ -1145,12 +844,19 @@
 
         for (let v = 0; v < n_valid; v++) {
           let base_v = pre_cur[v];
+          let g_id_base = (has_adm1_cur && az_cur[v] >= 0) ?
+            (2000000 + az_cur[v]) :
+            (iso_grid ? iso_grid[context.valid_indices[v]] : 0);
+          let ref_v = has_adm1_cur ? ((adm1_target_cur[v] > 0) ? adm1_target_cur[v] : 0) : ((base_v > 0) ? base_v : 0);
+
           if (!(base_v > 0)) {
             let p0 = (has_i0 && post_0[v] > 0) ? post_0[v] : 0;
             let p1 = (has_i1 && post_1[v] > 0) ? post_1[v] : p0;
-            let v_lin = (has_i0 && has_i1) ? ((1.0 - t)*p0 + t*p1) : (is_pre_onset ? (t*p1) : p0);
+            let v_lin = (has_i0 && has_i1) ? ((1.0 - t)*p0 + t*p1) : p0;
 
             out_cur[v] = (v_lin > 0) ? Math.max(1e-8, v_lin) : 0;
+            if (ref_v > 0) grp_pre.set(g_id_base, (grp_pre.get(g_id_base) || 0) + ref_v);
+            if (out_cur[v] > 0) grp_post.set(g_id_base, (grp_post.get(g_id_base) || 0) + out_cur[v]);
             continue;
           }
 
@@ -1170,25 +876,15 @@
             let r_lin = (1.0 - t)*r0 + t*r1;
             new_v = (r_lin > 0) ? Math.max(1e-8, base_v*r_lin) : 0;
           } else if (r0 > 0) {
-            if (has_i0 && !has_i1 && yr < 1950) {
-              let decay = Math.max(0.0, 1.0 - (yr - hyde_years[i0])/35.0);
-              let ls0 = Math.log(Math.max(1e-4, Math.min(1e4, r0)));
-              new_v = Math.max(1e-8, base_v*Math.exp(decay*ls0));
-            } else {
-              new_v = Math.max(1e-8, base_v*Math.max(1e-4, Math.min(1e4, r0)));
-            }
+            new_v = Math.max(1e-8, base_v*Math.max(1e-4, Math.min(1e4, r0)));
           } else if (r1 > 0) {
             new_v = Math.max(1e-8, base_v*Math.max(1e-4, Math.min(1e4, r1)));
           }
 
           out_cur[v] = new_v;
           //Conserve attested adm1 polygon budget when cur_lvl === 1 (e.g. POLARIS annual adm1), else sovereign ISO3 total
-          let g_id = (has_adm1_cur && az_cur[v] >= 0) ?
-            (2000000 + az_cur[v]) :
-            (iso_grid ? iso_grid[context.valid_indices[v]] : 0);
-          let ref_v = has_adm1_cur ? ((adm1_target_cur[v] > 0) ? adm1_target_cur[v] : 0) : base_v;
-          grp_pre.set(g_id, (grp_pre.get(g_id) || 0) + ref_v);
-          grp_post.set(g_id, (grp_post.get(g_id) || 0) + new_v);
+          grp_pre.set(g_id_base, (grp_pre.get(g_id_base) || 0) + ref_v);
+          grp_post.set(g_id_base, (grp_post.get(g_id_base) || 0) + new_v);
         }
 
         //Conserve every adm1/ISO3 total strictly without reverting sub-provincial interpolation
@@ -1261,10 +957,10 @@
             let lk = left_k[k];
             let ll = left_l[k];
             let max_gap = (yr < 1950) ? 35 : 15;
-            let pre_win = (yr < 1950) ? 60 : 5;
             let mod_px = 0;
+            let grp_locked = new Map();
             let grp_pre = new Map();
-            let grp_post = new Map();
+            let grp_rem_post = new Map();
 
             for (let v = 0; v < n_valid; v++) {
               if (cv && cv[v] > 0) {
@@ -1279,7 +975,6 @@
               let kb = next_k[v];
               let ok_a = (ka >= 0 && (yr - hyde_years[pre_idx[ka]]) <= max_gap);
               let ok_b = (kb >= 0 && (hyde_years[pre_idx[kb]] - yr) <= max_gap);
-              let is_pre = (!ok_a && ok_b && (hyde_years[pre_idx[kb]] - yr) <= pre_win);
               let l_new = NaN;
 
               if (ok_a && ok_b) {
@@ -1287,10 +982,7 @@
                 let yb = hyde_years[pre_idx[kb]];
                 let u = (yr - ya)/Math.max(1, yb - ya);
                 l_new = (1.0 - u)*ll[v] + u*next_l[v];
-              } else if (is_pre) {
-                let u = Math.max(0.0, Math.min(1.0, 1.0 - (hyde_years[pre_idx[kb]] - yr)/Math.max(1, pre_win)));
-                l_new = u*next_l[v];
-              } else if (ok_a && yr >= 1800) {
+              } else if (ok_a && yr >= 1950 && yr < 1975) {
                 l_new = ll[v];
               }
 
@@ -1304,18 +996,24 @@
               for (let v = 0; v < n_valid; v++) {
                 let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
                 if (p_arr[v] > 0) grp_pre.set(g_id, (grp_pre.get(g_id) || 0) + p_arr[v]);
-                if (c_arr[v] > 0) grp_post.set(g_id, (grp_post.get(g_id) || 0) + c_arr[v]);
+                if (c_arr[v] > 0) {
+                  if (cv && cv[v] > 0) grp_locked.set(g_id, (grp_locked.get(g_id) || 0) + c_arr[v]);
+                  else grp_rem_post.set(g_id, (grp_rem_post.get(g_id) || 0) + c_arr[v]);
+                }
               }
               let grp_sc = new Map();
               grp_pre.forEach(function (arg0_pre, arg1_g) {
-                let ps = grp_post.get(arg1_g) || 0;
-                grp_sc.set(arg1_g, (ps > 0 && arg0_pre > 0) ? (arg0_pre/ps) : 1.0);
+                let locked_s = grp_locked.get(arg1_g) || 0;
+                let rem_tgt = Math.max(0, arg0_pre - locked_s);
+                let rem_p = grp_rem_post.get(arg1_g) || 0;
+                grp_sc.set(arg1_g, (rem_p > 0) ? (rem_tgt/rem_p) : 1.0);
               });
               for (let v = 0; v < n_valid; v++) {
-                if (!(c_arr[v] > 0)) continue;
+                if (!(c_arr[v] > 0) || (cv && cv[v] > 0)) continue;
                 let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
                 let sc = grp_sc.get(g_id);
-                if (sc !== undefined && sc !== 1.0) c_arr[v] = Math.max(1e-8, c_arr[v]*sc);
+                if (sc !== undefined && sc !== 1.0)
+                  c_arr[v] = (sc > 0) ? Math.max(1e-8, c_arr[v]*sc) : 0;
               }
               if (active_zone_series && active_zone_series[ti])
                 active_zone_series[ti].fill(-1);
@@ -1331,549 +1029,31 @@
 
 
     /**
-     * Step C4: Smooths abrupt inter-epoch step discontinuities strictly in the within-country/chapter
-     * subadmin log-multiplier field `L(v, t) = log(cal[t][v] / pre[t][v])` (leaving `pre[t][v]` and all
-     * historical macro shocks untouched) whilst conserving exact enclosing sovereign ISO3 / chapter mass.
-     * Eliminates administrative reorganisation & `adm1 <-> adm2` onset cliffs (`PRETA`, `POLARIS`, `AUSTRAL`,
-     * `NICETHI`, `JADE`, `CENTAUR`).
-     * @alias ViscountSubadminScaler.C4_smoothSubadminLogScalars
-     *
-     * @param {Object} arg0_context
-     * @param {Array<number>} arg1_hyde_years
-     * @param {Array<Float32Array|null>} arg2_pre_subadmin_series
-     * @param {Array<Float32Array>} arg3_calibrated_series
-     * @param {Array<Int32Array|null>} arg4_active_zone_series
-     * @param {Array<Array<Object>|null>} arg5_zone_targets_series
-     * @param {Array<Uint8Array|null>} [arg6_cov_series]
-     *
-     * @returns {number} Count of smoothed epochs
-     */
-    static C4_smoothSubadminLogScalars (
-      arg0_context,
-      arg1_hyde_years,
-      arg2_pre_subadmin_series,
-      arg3_calibrated_series,
-      arg4_active_zone_series,
-      arg5_zone_targets_series,
-      arg6_cov_series,
-      arg7_macro_zone_series
-    ) {
-      //Convert from parameters
-      let active_zone_series = arg4_active_zone_series;
-      let calibrated_series = arg3_calibrated_series;
-      let context = arg0_context;
-      let hyde_years = arg1_hyde_years;
-      let macro_zone_series = Array.isArray(arg7_macro_zone_series) ? arg7_macro_zone_series : null;
-      let pre_series = arg2_pre_subadmin_series;
-      let zone_targets_series = arg5_zone_targets_series;
-
-      //Guard clauses
-      if (!context || !Array.isArray(hyde_years) || !Array.isArray(pre_series) || !Array.isArray(calibrated_series))
-        return 0;
-
-      //Declare local instance variables
-      let iso_grid = this.loadIsoCountryGrid(context.root_dir);
-      let n_valid = context.n_valid;
-      let pre_idx = [];
-
-      for (let t = 0; t < hyde_years.length; t++) {
-        if (hyde_years[t] >= -200 && hyde_years[t] < 1975 && pre_series[t] && calibrated_series[t])
-          pre_idx.push(t);
-      }
-      let m = pre_idx.length;
-      if (m < 3) return 0;
-
-      //Precompute log-multiplier series `L[k][v] = log(cal / pre)` and detect cliff pixels
-      let l_series = new Array(m);
-      let has_l = new Array(m);
-      let orig_sum_by_k = new Array(m);
-
-      for (let k = 0; k < m; k++) {
-        let ti = pre_idx[k];
-        let p_arr = pre_series[ti];
-        let c_arr = calibrated_series[ti];
-        let lk = new Float32Array(n_valid);
-        let hk = new Uint8Array(n_valid);
-
-        for (let v = 0; v < n_valid; v++) {
-          if (p_arr[v] > 0 && c_arr[v] > 0) {
-            lk[v] = Math.max(-4.0, Math.min(4.0, Math.log(c_arr[v]/p_arr[v])));
-            hk[v] = 1;
-          }
-        }
-        l_series[k] = lk;
-        has_l[k] = hk;
-      }
-
-      //Identify (k, v) slots touching an abrupt subadmin multiplier jump
-      let active_mask = new Array(m);
-      let any_hit = false;
-      for (let k = 0; k < m; k++) active_mask[k] = new Uint8Array(n_valid);
-
-      for (let k = 1; k < m; k++) {
-        let dt = hyde_years[pre_idx[k]] - hyde_years[pre_idx[k - 1]];
-        let tau = (dt <= 5) ? Math.log(1.12) : Math.log(1.18);
-        let lk0 = l_series[k - 1];
-        let lk1 = l_series[k];
-        let hk0 = has_l[k - 1];
-        let hk1 = has_l[k];
-        let half_w = (dt <= 10) ? 4 : 2;
-
-        for (let v = 0; v < n_valid; v++) {
-          if (hk0[v] === 0 || hk1[v] === 0) continue;
-          if (Math.abs(lk1[v] - lk0[v]) > tau) {
-            let k_lo = Math.max(0, k - half_w);
-            let k_hi = Math.min(m - 1, k + half_w);
-            for (let kk = k_lo; kk <= k_hi; kk++) active_mask[kk][v] = 1;
-            any_hit = true;
-          }
-        }
-      }
-      if (!any_hit) return 0;
-
-      //Record exact pre-smoothing per-group totals on epochs that will be modified
-      let touched_epochs = new Uint8Array(m);
-      for (let k = 0; k < m; k++) {
-        let am = active_mask[k];
-        for (let v = 0; v < n_valid; v++) {
-          if (am[v]) { touched_epochs[k] = 1; break; }
-        }
-        if (touched_epochs[k]) {
-          let ti = pre_idx[k];
-          let yr = hyde_years[ti];
-          let c_arr = calibrated_series[ti];
-          let az = active_zone_series ? active_zone_series[ti] : null;
-          let m_az = (macro_zone_series && macro_zone_series[ti]) ? macro_zone_series[ti] : az;
-          let g_map = new Map();
-
-          for (let v = 0; v < n_valid; v++) {
-            if (!(c_arr[v] > 0)) continue;
-            let gid = (yr >= 1800 && iso_grid) ?
-              iso_grid[context.valid_indices[v]] :
-              ((m_az && m_az[v] >= 0) ? (2000000 + m_az[v]) : (iso_grid ? iso_grid[context.valid_indices[v]] : 0));
-            g_map.set(gid, (g_map.get(gid) || 0) + c_arr[v]);
-          }
-          orig_sum_by_k[k] = g_map;
-        }
-      }
-
-      //7 passes of local time-weighted Gaussian smoothing strictly on cliff-affected (k, v) entries
-      for (let pass = 0; pass < 7; pass++) {
-        let next_l = new Array(m);
-        for (let k = 0; k < m; k++) next_l[k] = Float32Array.from(l_series[k]);
-
-        for (let k = 0; k < m; k++) {
-          if (!touched_epochs[k]) continue;
-          let yr_k = hyde_years[pre_idx[k]];
-          let am = active_mask[k];
-          let hk = has_l[k];
-          let dt_l = (k > 0) ? (yr_k - hyde_years[pre_idx[k - 1]]) : 10;
-          let dt_r = (k + 1 < m) ? (hyde_years[pre_idx[k + 1]] - yr_k) : dt_l;
-          let sigma = Math.max(1.0, Math.min(dt_l, dt_r)*1.6);
-          let inv_2s2 = 0.5/(sigma*sigma);
-          let k_lo = Math.max(0, k - 4);
-          let k_hi = Math.min(m - 1, k + 4);
-          let w_k = [];
-
-          for (let kk = k_lo; kk <= k_hi; kk++) {
-            let dy = hyde_years[pre_idx[kk]] - yr_k;
-            w_k.push(Math.exp(-(dy*dy)*inv_2s2));
-          }
-
-          let dst = next_l[k];
-          for (let v = 0; v < n_valid; v++) {
-            if (!am[v] || !hk[v]) continue;
-            let acc = 0;
-            let wsum = 0;
-            for (let kk = k_lo; kk <= k_hi; kk++) {
-              if (!has_l[kk][v]) continue;
-              let wt = w_k[kk - k_lo];
-              acc += wt*l_series[kk][v];
-              wsum += wt;
-            }
-            if (wsum > 0) dst[v] = acc/wsum;
-          }
-        }
-        l_series = next_l;
-      }
-
-      //Materialise smoothed subadmin multipliers and conserve exact enclosing group totals
-      let smoothed_epochs = 0;
-      for (let k = 0; k < m; k++) {
-        if (!touched_epochs[k]) continue;
-        let ti = pre_idx[k];
-        let yr = hyde_years[ti];
-        let am = active_mask[k];
-        let hk = has_l[k];
-        let lk = l_series[k];
-        let p_arr = pre_series[ti];
-        let c_arr = calibrated_series[ti];
-        let az = active_zone_series ? active_zone_series[ti] : null;
-        let m_az = (macro_zone_series && macro_zone_series[ti]) ? macro_zone_series[ti] : az;
-        let pre_g = orig_sum_by_k[k];
-        let post_g = new Map();
-
-        for (let v = 0; v < n_valid; v++) {
-          if (am[v] && hk[v] && p_arr[v] > 0)
-            c_arr[v] = Math.max(1e-8, p_arr[v]*Math.exp(lk[v]));
-          if (c_arr[v] > 0) {
-            let gid = (yr >= 1800 && iso_grid) ?
-              iso_grid[context.valid_indices[v]] :
-              ((m_az && m_az[v] >= 0) ? (2000000 + m_az[v]) : (iso_grid ? iso_grid[context.valid_indices[v]] : 0));
-            post_g.set(gid, (post_g.get(gid) || 0) + c_arr[v]);
-          }
-        }
-
-        let g_sc = new Map();
-        if (pre_g) {
-          pre_g.forEach(function (arg0_pre, arg1_g) {
-            let ps = post_g.get(arg1_g) || 0;
-            g_sc.set(arg1_g, (ps > 0 && arg0_pre > 0) ? (arg0_pre/ps) : 1.0);
-          });
-        }
-        for (let v = 0; v < n_valid; v++) {
-          if (!(c_arr[v] > 0)) continue;
-          let gid = (yr >= 1800 && iso_grid) ?
-            iso_grid[context.valid_indices[v]] :
-            ((m_az && m_az[v] >= 0) ? (2000000 + m_az[v]) : (iso_grid ? iso_grid[context.valid_indices[v]] : 0));
-          let sc = g_sc.get(gid);
-          if (sc !== undefined && sc !== 1.0) c_arr[v] = Math.max(1e-8, c_arr[v]*sc);
-        }
-
-        if (az && zone_targets_series && Array.isArray(zone_targets_series[ti])) {
-          let zts = zone_targets_series[ti];
-          let f_cnt = new Int32Array(zts.length);
-          let f_sum = new Float64Array(zts.length);
-          for (let v = 0; v < n_valid; v++) {
-            let z = az[v];
-            if (z >= 0 && z < zts.length) {
-              f_cnt[z]++;
-              if (c_arr[v] > 0) f_sum[z] += c_arr[v];
-            }
-          }
-          for (let z = 0; z < zts.length; z++) {
-            if (!zts[z] || zts[z].target_pop === 0) continue;
-            let rem = (f_cnt[z] > 0 && f_sum[z] > 0) ? f_sum[z] : -1;
-            zts[z].rural_target_pop = rem;
-            zts[z].target_pop = rem;
-          }
-        }
-        smoothed_epochs++;
-      }
-
-      //Return statement
-      return smoothed_epochs;
-    }
-
-    /**
-     * Step C3: Clamps isolated single-epoch inter-census subadmin multiplier spikes/drops (`1800-1974`)
-     * against bracketing censuses using tight low-density tolerances while conserving ISO3 totals
-     * and keeping active zone targets synchronised for downstream pinhole infill.
-     * @alias ViscountSubadminScaler.C3_despikeSubadminTransients
-     *
-     * @param {Object} arg0_context
-     * @param {Array<number>} arg1_hyde_years
-     * @param {Array<Float32Array|null>} arg2_pre_subadmin_series
-     * @param {Array<Float32Array>} arg3_calibrated_series
-     * @param {Array<Int32Array|null>} arg4_active_zone_series
-     * @param {Array<Array<Object>|null>} arg5_zone_targets_series
-     * @param {Array<number>} arg6_applied_flags
-     *
-     * @returns {number} Count of despiked interior epochs
-     */
-    static C3_despikeSubadminTransients (
-      arg0_context,
-      arg1_hyde_years,
-      arg2_pre_subadmin_series,
-      arg3_calibrated_series,
-      arg4_active_zone_series,
-      arg5_zone_targets_series,
-      arg6_applied_flags
-    ) {
-      //Convert from parameters
-      let active_zone_series = arg4_active_zone_series;
-      let applied_flags = arg6_applied_flags;
-      let calibrated_series = arg3_calibrated_series;
-      let context = arg0_context;
-      let hyde_years = arg1_hyde_years;
-      let pre_series = arg2_pre_subadmin_series;
-      let zone_targets_series = arg5_zone_targets_series;
-
-      //Guard clauses
-      if (!context || !Array.isArray(hyde_years) || !Array.isArray(pre_series) || !Array.isArray(calibrated_series) || !Array.isArray(applied_flags))
-        return 0;
-
-      //Declare local instance variables
-      let anchors = [];
-      let despiked_epochs = 0;
-      let has_split_anchors = false;
-      let iso_grid = this.loadIsoCountryGrid(context.root_dir);
-      let n_valid = context.n_valid;
-
-      //Function body
-      for (let i = 0; i < hyde_years.length; i++) {
-        if (hyde_years[i] >= 1950 && hyde_years[i] < 1975 && Number(applied_flags[i]) >= 1 && pre_series[i] && calibrated_series[i]) {
-          has_split_anchors = true;
-          break;
-        }
-      }
-      for (let i = 0; i < hyde_years.length; i++) {
-        let yr = hyde_years[i];
-        if (yr >= 1975 || !pre_series[i] || !calibrated_series[i]) continue;
-        let is_anchor = (yr < 1950) ?
-          (Number(applied_flags[i]) >= 0) :
-          (has_split_anchors ? (Number(applied_flags[i]) >= 1) : (Number(applied_flags[i]) >= 0));
-        if (is_anchor) anchors.push(i);
-      }
-      if (anchors.length < 3) return 0;
-
-      let orig_cal = [];
-      for (let k = 0; k < anchors.length; k++)
-        orig_cal.push(Float32Array.from(calibrated_series[anchors[k]]));
-
-      let tau_high = Math.log(1.30);
-      let tau_low = Math.log(1.20);
-      let tau_s_high = Math.log(1.60);
-      let tau_s_low = Math.log(1.35);
-
-      for (let k = 1; k < anchors.length - 1; k++) {
-        let ia = anchors[k - 1];
-        let ib = anchors[k];
-        let ic = anchors[k + 1];
-        let yr_b = hyde_years[ib];
-        let max_dt = (yr_b <= 1700) ? 250 : ((yr_b <= 1950) ? 25 : 5);
-
-        if ((yr_b - hyde_years[ia]) > max_dt || (hyde_years[ic] - yr_b) > max_dt) continue;
-
-        let c0_arr = orig_cal[k - 1];
-        let c1_arr = orig_cal[k];
-        let c2_arr = orig_cal[k + 1];
-        let grp_after = new Map();
-        let grp_before = new Map();
-        let out_arr = calibrated_series[ib];
-        let p0_arr = pre_series[ia];
-        let p1_arr = pre_series[ib];
-        let p2_arr = pre_series[ic];
-        let t0_map = new Map();
-        let t1_map = new Map();
-        let t2_map = new Map();
-        let touched_px = 0;
-
-        for (let v = 0; v < n_valid; v++) {
-          let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
-          if (c0_arr[v] > 0) t0_map.set(g_id, (t0_map.get(g_id) || 0) + c0_arr[v]);
-          if (c1_arr[v] > 0) t1_map.set(g_id, (t1_map.get(g_id) || 0) + c1_arr[v]);
-          if (c2_arr[v] > 0) t2_map.set(g_id, (t2_map.get(g_id) || 0) + c2_arr[v]);
-        }
-
-        for (let v = 0; v < n_valid; v++) {
-          let c0 = c0_arr[v];
-          let c1 = c1_arr[v];
-          let c2 = c2_arr[v];
-          let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
-          let new_v = c1;
-          let p0 = p0_arr[v];
-          let p1 = p1_arr[v];
-          let p2 = p2_arr[v];
-
-          if (p1 > 0 && p0 > 0 && p2 > 0 && c0 > 0 && c2 > 0) {
-            let l0 = Math.log(Math.max(1e-4, Math.min(1e4, c0/p0)));
-            let l2 = Math.log(Math.max(1e-4, Math.min(1e4, c2/p2)));
-            let l_hi = Math.max(l0, l2);
-            let l_lo = Math.min(l0, l2);
-
-            if (c1 <= 0) {
-              new_v = Math.max(1e-8, p1*Math.exp(0.5*(l0 + l2)));
-              touched_px++;
-            } else {
-              let l1 = Math.log(Math.max(1e-4, Math.min(1e4, c1/p1)));
-              let tau = (p1 < 5.0) ? tau_low : tau_high;
-
-              if (l1 < l_lo - tau) {
-                new_v = Math.max(1e-8, p1*Math.exp(l_lo - tau));
-                touched_px++;
-              } else if (l1 > l_hi + tau) {
-                new_v = Math.max(1e-8, p1*Math.exp(l_hi + tau));
-                touched_px++;
-              }
-            }
-          }
-
-          //Also clamp isolated single-epoch raw kriging share dropouts/spikes against bracketing censuses
-          let t0_val = t0_map.get(g_id) || 0;
-          let t1_val = t1_map.get(g_id) || 0;
-          let t2_val = t2_map.get(g_id) || 0;
-          if (t0_val > 0 && t1_val > 0 && t2_val > 0 && c0 > 0 && c2 > 0) {
-            let s0 = Math.log(Math.max(1e-12, c0/t0_val));
-            let s2 = Math.log(Math.max(1e-12, c2/t2_val));
-            let s_hi = Math.max(s0, s2);
-            let s_lo = Math.min(s0, s2);
-            let tau_s = (Math.max(c0, c2) < 5.0) ? tau_s_low : tau_s_high;
-
-            if (new_v <= 0 && Math.min(c0, c2) >= 0.05) {
-              new_v = Math.max(1e-8, t1_val*Math.exp(0.5*(s0 + s2)));
-              touched_px++;
-            } else if (new_v > 0) {
-              let s1 = Math.log(Math.max(1e-12, new_v/t1_val));
-              if (s1 < s_lo - tau_s) {
-                new_v = Math.max(1e-8, t1_val*Math.exp(s_lo - tau_s));
-                touched_px++;
-              } else if (s1 > s_hi + tau_s) {
-                new_v = Math.max(1e-8, t1_val*Math.exp(s_hi + tau_s));
-                touched_px++;
-              }
-            }
-          }
-
-          out_arr[v] = new_v;
-          if (c1 > 0) grp_before.set(g_id, (grp_before.get(g_id) || 0) + c1);
-          if (new_v > 0) grp_after.set(g_id, (grp_after.get(g_id) || 0) + new_v);
-        }
-
-        if (touched_px > 0) {
-          let dt_span = Math.max(1, hyde_years[ic] - hyde_years[ia]);
-          let w_frac = (hyde_years[ib] - hyde_years[ia])/dt_span;
-          let grp_sc = new Map();
-
-          grp_before.forEach(function (arg0_pre, arg1_g) {
-            let post_s = grp_after.get(arg1_g) || 0;
-            let t0_g = t0_map.get(arg1_g) || 0;
-            let t2_g = t2_map.get(arg1_g) || 0;
-            let target_g = arg0_pre;
-
-            //When an entire sovereign/ISO group experiences a single-year A->B->A glitch (>25% vs bracketing anchor trend,
-            //such as NICETHI 1960 Burkina Faso / Cote d'Ivoire), conserve the interpolated bracket trend rather than reverting!
-            if (t0_g > 0 && t2_g > 0 && arg0_pre > 0) {
-              let exp_g = Math.exp((1.0 - w_frac)*Math.log(t0_g) + w_frac*Math.log(t2_g));
-              if (Math.abs(Math.log(arg0_pre/exp_g)) > Math.log(1.25))
-                target_g = exp_g;
-            }
-            grp_sc.set(arg1_g, (post_s > 0 && target_g > 0) ? (target_g/post_s) : 1.0);
-          });
-          for (let v = 0; v < n_valid; v++) {
-            if (!(out_arr[v] > 0)) continue;
-            let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
-            let sc = grp_sc.get(g_id);
-            if (sc !== undefined && sc !== 1.0)
-              out_arr[v] = Math.max(1e-8, out_arr[v]*sc);
-          }
-
-          if (active_zone_series && active_zone_series[ib] && zone_targets_series && Array.isArray(zone_targets_series[ib])) {
-            let az = active_zone_series[ib];
-            let zts = zone_targets_series[ib];
-            let final_cnt = new Int32Array(zts.length);
-            let final_sum = new Float64Array(zts.length);
-
-            for (let v = 0; v < n_valid; v++) {
-              let z = az[v];
-              if (z >= 0 && z < zts.length) {
-                final_cnt[z]++;
-                if (out_arr[v] > 0) final_sum[z] += out_arr[v];
-              }
-            }
-            for (let z = 0; z < zts.length; z++) {
-              let zt = zts[z];
-              if (!zt || zt.target_pop === 0) continue;
-              let rem = (final_cnt[z] > 0 && final_sum[z] > 0) ? final_sum[z] : -1;
-              zt.rural_target_pop = rem;
-              zt.target_pop = rem;
-            }
-          }
-          despiked_epochs++;
-        }
-      }
-
-      //Second pass: clamp isolated 2-consecutive-epoch subadmin transients (`ia, ib1, ib2, ic`) with ISO3 mass conservation
-      let tau2 = Math.log(1.40);
-      for (let k = 1; k < anchors.length - 2; k++) {
-        let ia = anchors[k - 1];
-        let ib1 = anchors[k];
-        let ib2 = anchors[k + 1];
-        let ic = anchors[k + 2];
-        let yr_b1 = hyde_years[ib1];
-        let max_span2 = (yr_b1 < 1700) ? 450 : ((yr_b1 < 1950) ? 45 : 10);
-        if (yr_b1 < 0 || (hyde_years[ic] - hyde_years[ia]) > max_span2) continue;
-
-        let c0_arr = calibrated_series[ia];
-        let c1_arr = calibrated_series[ib1];
-        let c2_arr = calibrated_series[ib2];
-        let c3_arr = calibrated_series[ic];
-        let p0_arr = pre_series[ia];
-        let p1_arr = pre_series[ib1];
-        let p2_arr = pre_series[ib2];
-        let p3_arr = pre_series[ic];
-        let g1_pre = new Map();
-        let g1_post = new Map();
-        let g2_pre = new Map();
-        let g2_post = new Map();
-        let t_mod = 0;
-
-        for (let v = 0; v < n_valid; v++) {
-          let gid = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
-          if (c1_arr[v] > 0) g1_pre.set(gid, (g1_pre.get(gid) || 0) + c1_arr[v]);
-          if (c2_arr[v] > 0) g2_pre.set(gid, (g2_pre.get(gid) || 0) + c2_arr[v]);
-          if (p0_arr[v] > 0 && p1_arr[v] > 0 && p2_arr[v] > 0 && p3_arr[v] > 0 && c0_arr[v] > 0 && c1_arr[v] > 0 && c2_arr[v] > 0 && c3_arr[v] > 0) {
-            let l0 = Math.log(Math.max(1e-4, Math.min(1e4, c0_arr[v]/p0_arr[v])));
-            let l1 = Math.log(Math.max(1e-4, Math.min(1e4, c1_arr[v]/p1_arr[v])));
-            let l2 = Math.log(Math.max(1e-4, Math.min(1e4, c2_arr[v]/p2_arr[v])));
-            let l3 = Math.log(Math.max(1e-4, Math.min(1e4, c3_arr[v]/p3_arr[v])));
-            let l_lo = Math.min(l0, l3);
-            let l_hi = Math.max(l0, l3);
-
-            if (l1 < l_lo - tau2 && l2 < l_lo - tau2) {
-              c1_arr[v] = Math.max(1e-8, p1_arr[v]*Math.exp(l_lo - tau2));
-              c2_arr[v] = Math.max(1e-8, p2_arr[v]*Math.exp(l_lo - tau2));
-              t_mod++;
-            } else if (l1 > l_hi + tau2 && l2 > l_hi + tau2) {
-              c1_arr[v] = Math.max(1e-8, p1_arr[v]*Math.exp(l_hi + tau2));
-              c2_arr[v] = Math.max(1e-8, p2_arr[v]*Math.exp(l_hi + tau2));
-              t_mod++;
-            }
-          }
-          if (c1_arr[v] > 0) g1_post.set(gid, (g1_post.get(gid) || 0) + c1_arr[v]);
-          if (c2_arr[v] > 0) g2_post.set(gid, (g2_post.get(gid) || 0) + c2_arr[v]);
-        }
-        if (t_mod > 0) {
-          let sc1 = new Map();
-          let sc2 = new Map();
-          g1_pre.forEach((arg0_v, arg1_g) => { let p = g1_post.get(arg1_g) || 0; sc1.set(arg1_g, (p > 0 && arg0_v > 0) ? arg0_v/p : 1.0); });
-          g2_pre.forEach((arg0_v, arg1_g) => { let p = g2_post.get(arg1_g) || 0; sc2.set(arg1_g, (p > 0 && arg0_v > 0) ? arg0_v/p : 1.0); });
-          for (let v = 0; v < n_valid; v++) {
-            let gid = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
-            if (c1_arr[v] > 0) { let s = sc1.get(gid); if (s !== undefined && s !== 1.0) c1_arr[v] = Math.max(1e-8, c1_arr[v]*s); }
-            if (c2_arr[v] > 0) { let s = sc2.get(gid); if (s !== undefined && s !== 1.0) c2_arr[v] = Math.max(1e-8, c2_arr[v]*s); }
-          }
-          despiked_epochs++;
-        }
-      }
-
-      //Return statement
-      return despiked_epochs;
-    }
-
-    /**
-     * Clears in-memory discovery and snapshot LRU caches so rebuilt subadmin rasters are reloaded.
+     * Clears module-level subadmin discovery, snapshot LRU, and ISO3 country grid caches.
      * @alias ViscountSubadminScaler.clearCaches
      */
     static clearCaches () {
-      //Function body
-      global._viscount_subadmin_discovery_cache = new Map();
-      global._viscount_subadmin_snapshot_lru = new Map();
+      //Declare local instance variables
+      global._viscount_subadmin_discovery_cache = null;
+      global._viscount_subadmin_iso_grid = null;
+      global._viscount_subadmin_snapshot_lru = null;
     }
 
+
+
     /**
-     * Step D: Collects strictly disjoint Stage B areal mask stamps across `adm3 > adm2 > adm1`
-     * (or legacy root fallback), appending deterministic level-aware cache-signature tags.
-     * @alias ViscountSubadminScaler.D_collectStampsForProjectYear
+     * Step D: Collects unclaimed per-level areal masks across `adm3`, `adm2`, `adm1`, and `legacy`
+     * without pixel claiming.
+     * @alias ViscountSubadminScaler.D_collectLevelMasksForProjectYear
      *
      * @param {Object} arg0_proj
      * @param {number} arg1_year
      * @param {string} [arg2_root_dir]
      * @param {Uint8Array|null} [arg3_owner_z_grid]
      *
-     * @returns {{ sig_tag: string, stamps: Array<{ label: string, pixels: Array<number> }> }}
+     * @returns {{ levels: Object, sig_tag: string }}
      */
-    static D_collectStampsForProjectYear (arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid) {
+    static D_collectLevelMasksForProjectYear (arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid) {
       //Convert from parameters
       let owner_z_grid = arg3_owner_z_grid || null;
       let proj = arg0_proj || {};
@@ -1881,22 +1061,21 @@
       let year = Number(arg1_year);
 
       //Declare local instance variables
+      let levels = { 0: [], 1: [], 2: [], 3: [] };
       let project_dir = this.resolveProjectDirFromContext({ manifest_dir: proj.manifest_dir, project_dir: proj.project_dir, root_dir: root_dir, key: proj.key });
       let proj_z = Number(proj.z_priority || 0);
       let sig_tag = "";
-      let snaps = this.B_loadSubadminHierarchyForYear(project_dir, year);
-      let stamps = [];
+      let snap_tags = [];
+      let snaps = this.B_loadSubadminBoundaryHierarchyForYear(project_dir, year);
 
       //Guard clauses
-      if (!snaps || snaps.length === 0) return { sig_tag: sig_tag, stamps: stamps };
+      if (!snaps || snaps.length === 0) return { levels: levels, sig_tag: sig_tag };
 
       //Function body
-      let buckets = { 0: [], 1: [], 2: [], 3: [] };
-      let claimed_px = new Uint8Array(snaps[0].width*snaps[0].height);
-
       for (let s_i = 0; s_i < snaps.length; s_i++) {
         let snap = snaps[s_i];
         let lvl_tag = (snap.adm_level === "legacy") ? 0 : Number(snap.adm_level || 1);
+        snap_tags.push(`L${lvl_tag}_${snap.year}`);
         let unit_ids = Array.from(snap.unit_pixels.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
 
         for (let i = 0; i < unit_ids.length; i++) {
@@ -1909,35 +1088,49 @@
           let px_arr = [];
           for (let k = 0; k < raw_px.length; k++) {
             let p_idx = raw_px[k];
-            if (claimed_px[p_idx]) continue;
             if (owner_z_grid && proj_z > 0 && owner_z_grid[p_idx] !== proj_z) continue;
             px_arr.push(p_idx);
           }
           if (px_arr.length === 0) continue;
 
-          for (let k = 0; k < px_arr.length; k++) claimed_px[px_arr[k]] = 1;
-          buckets[lvl_tag].push({
+          levels[lvl_tag].push({
             adm_level: lvl_tag,
-            full_entity_population: (u.full_entity_population !== undefined) ? Number(u.full_entity_population) : null,
             label: `V:${proj.key}:SUBADMIN_${year}:L${lvl_tag}:${uid}`,
-            linked_entity_id: u.linked_entity_id ? String(u.linked_entity_id) : null,
-            pixels: px_arr,
-            split_across_regions: Array.isArray(u.split_across_regions) ? u.split_across_regions.slice() : null
+            pixels: px_arr
           });
         }
       }
 
-      //Emit stamps coarsest-to-finest (disjoint by claimed_px; finer stamps last as extra guard)
-      let emit_order = [0, 1, 2, 3];
-      for (let i = 0; i < emit_order.length; i++) {
-        let b = buckets[emit_order[i]];
-        for (let x = 0; x < b.length; x++) stamps.push(b[x]);
-      }
-      if (stamps.length > 0)
-        sig_tag = `SUB_${proj.key}_${year}_L3_${buckets[3].length}_L2_${buckets[2].length}_L1_${buckets[1].length}_LG_${buckets[0].length}`;
+      if (levels[3].length + levels[2].length + levels[1].length + levels[0].length > 0)
+        sig_tag = `SUB_${proj.key}_${year}_L3_${levels[3].length}_L2_${levels[2].length}_L1_${levels[1].length}_LG_${levels[0].length}_${snap_tags.join("_")}`;
 
       //Return statement
-      return { sig_tag: sig_tag, stamps: stamps };
+      return { levels: levels, sig_tag: sig_tag };
+    }
+
+    /**
+     * Step D (compat): Collects unclaimed subadmin areal masks across levels.
+     * @alias ViscountSubadminScaler.D_collectStampsForProjectYear
+     *
+     * @param {Object} arg0_proj
+     * @param {number} arg1_year
+     * @param {string} [arg2_root_dir]
+     * @param {Uint8Array|null} [arg3_owner_z_grid]
+     *
+     * @returns {{ sig_tag: string, stamps: Array<{ adm_level: number, label: string, pixels: Array<number> }> }}
+     */
+    static D_collectStampsForProjectYear (arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid) {
+      let res = this.D_collectLevelMasksForProjectYear(arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid);
+      let stamps = [];
+      let emit_order = [3, 2, 1, 0];
+
+      for (let i = 0; i < emit_order.length; i++) {
+        let b = res.levels[emit_order[i]];
+        for (let x = 0; x < b.length; x++) stamps.push(b[x]);
+      }
+
+      //Return statement
+      return { sig_tag: res.sig_tag, stamps: stamps };
     }
 
     /**
@@ -2096,7 +1289,7 @@
         mass_conservation_passed: (worst_unit_rel_err <= 1e-4),
         sample_years: sample_years,
         scaling_mode: "discrete_scanline",
-        scaling_order: "chapter_then_topdown_normalised_adm1_to_adm3",
+        scaling_order: "linear_sequential_adm3_to_adm2_to_adm1_to_chapter",
         worst_unit_rel_err: Number(worst_unit_rel_err.toExponential(3)),
         years_scaled: yr_keys.length
       };
@@ -2229,6 +1422,11 @@
       if (unit.do_not_scale === true || unit.is_synthetic_population === true) return false;
       let reliability = String(unit.population_reliability || "").trim().toLowerCase();
       if (reliability === "unenumerated" || reliability === "unreliable" || reliability === "synthetic")
+        return false;
+      let enum_method = String(unit.enumeration_method || "").trim().toLowerCase();
+      if (/(_area_disaggregation|_pixel_disaggregation|_residual_disaggregation|_density_disaggregation)$/i.test(enum_method))
+        return false;
+      if (/^bottom_up_adm[23]_sum$/i.test(enum_method))
         return false;
 
       //Declare local instance variables

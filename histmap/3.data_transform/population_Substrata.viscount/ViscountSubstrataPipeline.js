@@ -286,48 +286,180 @@
           let dst_png = PNG.sync.read(fs.readFileSync(dst_path));
           let r2_dv = new DataView(r2_png.data.buffer, r2_png.data.byteOffset, r2_png.data.byteLength);
           let dst_dv = new DataView(dst_png.data.buffer, dst_png.data.byteOffset, dst_png.data.byteLength);
-          let use_c1_homotopy = Boolean(t_dir === r4_dir && yr >= 1950 && yr < 1975 && ghsl_1975_png && ghsl_1975_dv);
-          let s_hom = use_c1_homotopy ? ((yr - 1950)/25.0) : 0;
-          let w_ghsl = use_c1_homotopy ? s_hom : 0;
-          let yr_global_ratio = (use_c1_homotopy && world_pop_map && world_pop_map[yr] > 0) ? (world_pop_map[yr]/world_pop_1975) : 1.0;
+          let use_c1_lin = Boolean(t_dir === r4_dir && yr >= 1950 && yr < 1975 && ghsl_1975_png && ghsl_1975_dv);
+          let r3_path = path.join(r3_dir, files[f]);
+          let r3_png = (use_c1_lin && fs.existsSync(r3_path)) ? PNG.sync.read(fs.readFileSync(r3_path)) : r2_png;
+          let r3_dv = new DataView(r3_png.data.buffer, r3_png.data.byteOffset, r3_png.data.byteLength);
+          let w_ghsl = use_c1_lin ? ((yr - 1950)/25.0) : 0;
+          let yr_global_ratio = (use_c1_lin && world_pop_map && world_pop_map[yr] > 0) ? (world_pop_map[yr]/world_pop_1975) : 1.0;
 
           let total_px_dst = dst_png.width*dst_png.height;
-          let visc_written = use_c1_homotopy ? new Uint8Array(total_px_dst) : null;
+          let owner_ctx_idx = use_c1_lin ? new Int16Array(total_px_dst).fill(-1) : null;
+          let visc_written = use_c1_lin ? new Uint8Array(total_px_dst) : null;
 
-          for (let i = 0; i < discovery.contexts.length; i++) {
-            let ctx = discovery.contexts[i];
-            let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
-            for (let x = 0; x < ctx.valid_indices.length; x++) {
-              if (active_v_mask && active_v_mask[x] === 0) continue;
-              let idx = ctx.valid_indices[x];
-              let p4 = idx*4;
-              let val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
+          if (!use_c1_lin) {
+            for (let i = 0; i < discovery.contexts.length; i++) {
+              let ctx = discovery.contexts[i];
+              let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
+              for (let x = 0; x < ctx.valid_indices.length; x++) {
+                if (active_v_mask && active_v_mask[x] === 0) continue;
+                let idx = ctx.valid_indices[x];
+                let p4 = idx*4;
+                let val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
 
-              if (use_c1_homotopy) {
-                let g75 = global.ViscountSubstrataMosaic.readPositiveFloat32(ghsl_1975_png.data, ghsl_1975_dv, p4)*yr_global_ratio;
-                val = global.ViscountSubstrataMosaic.geomBlendZero(val, g75, w_ghsl);
-                visc_written[idx] = 1;
-              }
-              if (val > 0) {
-                dst_dv.setFloat32(p4, val, false);
-              } else {
-                dst_png.data[p4] = 0;
-                dst_png.data[p4 + 1] = 0;
-                dst_png.data[p4 + 2] = 0;
-                dst_png.data[p4 + 3] = 0;
+                if (val > 0) {
+                  dst_dv.setFloat32(p4, val, false);
+                } else {
+                  dst_png.data[p4] = 0;
+                  dst_png.data[p4 + 1] = 0;
+                  dst_png.data[p4 + 2] = 0;
+                  dst_png.data[p4 + 3] = 0;
+                }
               }
             }
-          }
-          //Blend coastal/archipelago pixels outside Viscount valid_indices smoothly into GHS_POP_1975
-          //using the same geometric log homotopy so island coastlines never pop in at 1974->1975
-          if (use_c1_homotopy && visc_written) {
+          } else {
+            let r2_ref = new Float32Array(total_px_dst);
+            let blend_f = new Float32Array(total_px_dst);
+            let omw_lin = 1.0 - w_ghsl;
+
+            for (let i = 0; i < discovery.contexts.length; i++) {
+              let ctx = discovery.contexts[i];
+              let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
+              for (let x = 0; x < ctx.valid_indices.length; x++) {
+                if (active_v_mask && active_v_mask[x] === 0) continue;
+                let idx = ctx.valid_indices[x];
+                let p4 = idx*4;
+                let val_r2 = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
+                let g75 = global.ViscountSubstrataMosaic.readPositiveFloat32(ghsl_1975_png.data, ghsl_1975_dv, p4)*yr_global_ratio;
+
+                r2_ref[idx] = val_r2;
+                blend_f[idx] = omw_lin*val_r2 + w_ghsl*g75;
+                owner_ctx_idx[idx] = i;
+                visc_written[idx] = 1;
+              }
+            }
             for (let idx = 0; idx < total_px_dst; idx++) {
               if (visc_written[idx] === 1) continue;
               let p4 = idx*4;
-              let cur_v = global.ViscountSubstrataMosaic.readPositiveFloat32(dst_png.data, dst_dv, p4);
+              let cur_v = global.ViscountSubstrataMosaic.readPositiveFloat32(r3_png.data, r3_dv, p4);
               let g75 = global.ViscountSubstrataMosaic.readPositiveFloat32(ghsl_1975_png.data, ghsl_1975_dv, p4)*yr_global_ratio;
               if (cur_v <= 0 && g75 <= 0) continue;
-              let bv = global.ViscountSubstrataMosaic.geomBlendZero(cur_v, g75, w_ghsl);
+              r2_ref[idx] = cur_v;
+              blend_f[idx] = omw_lin*cur_v + w_ghsl*g75;
+            }
+
+            //Zero out Hollinger non-land cells when unattested in r2 before sequential areal scaling
+            if (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") {
+              if (h_la_cache.size > 4) h_la_cache.clear();
+              let h_la_pre = h_helpers.loadHollingerLandAreaGlobal(root_dir, yr, h_la_cache);
+              if (h_la_pre) {
+                for (let idx = 0; idx < total_px_dst; idx++) {
+                  if (h_la_pre[idx] < 0 && r2_ref[idx] <= 0) blend_f[idx] = 0;
+                }
+              }
+            }
+
+            //Linear sequential multiplicative areal scaling: ADM3 -> ADM2 -> ADM1 -> ISO3/Chapter (no pixel claiming)
+            let scaler = global.ViscountSubadminScaler;
+            let iso_grid = (scaler && typeof scaler.loadIsoCountryGrid === "function") ?
+              scaler.loadIsoCountryGrid(root_dir) : null;
+
+            if (scaler && typeof scaler.B_loadSubadminHierarchyForYear === "function") {
+              let seq_lvls = [3, 2, 1];
+
+              for (let l_i = 0; l_i < seq_lvls.length; l_i++) {
+                let req_lvl = seq_lvls[l_i];
+
+                for (let c_i = 0; c_i < discovery.contexts.length; c_i++) {
+                  let ctx = discovery.contexts[c_i];
+                  let pdir = scaler.resolveProjectDirFromContext(ctx);
+                  let snaps = (typeof scaler.B_loadSubadminBoundaryHierarchyForYear === "function") ?
+                    scaler.B_loadSubadminBoundaryHierarchyForYear(pdir, yr) :
+                    scaler.B_loadSubadminHierarchyForYear(pdir, yr);
+                  let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
+                  if (!snaps || snaps.length === 0) continue;
+
+                  for (let s_i = 0; s_i < snaps.length; s_i++) {
+                    let snap = snaps[s_i];
+                    if (Number(snap.adm_level) !== req_lvl) continue;
+
+                    snap.unit_by_id.forEach(function (arg0_u, arg1_uid) {
+                      let u = arg0_u;
+                      let raw_px = snap.unit_pixels.get(arg1_uid) || [];
+                      if (!u || raw_px.length === 0) return;
+                      if (!scaler.isUnitPopulationScalable(u)) return;
+
+                      let by_iso = new Map();
+                      for (let k = 0; k < raw_px.length; k++) {
+                        let px = raw_px[k];
+                        let v_idx = ctx.pixel_to_valid[px];
+                        if (v_idx < 0) continue;
+                        if (active_v_mask && active_v_mask[v_idx] === 0) continue;
+                        let iso_k = iso_grid ? iso_grid[px] : 0;
+                        let grp = by_iso.get(iso_k);
+                        if (!grp) { grp = []; by_iso.set(iso_k, grp); }
+                        grp.push(px);
+                      }
+
+                      by_iso.forEach(function (arg0_pxs) {
+                        let pxs = arg0_pxs;
+                        let t_m = 0;
+                        let s_m = 0;
+
+                        for (let k = 0; k < pxs.length; k++) {
+                          let px = pxs[k];
+                          t_m += r2_ref[px];
+                          s_m += blend_f[px];
+                        }
+                        if (t_m <= 0) {
+                          for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] = 0;
+                        } else if (s_m > 0) {
+                          let sc = t_m/s_m;
+                          for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] *= sc;
+                        } else {
+                          for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] = r2_ref[pxs[k]];
+                        }
+                      });
+                    });
+                  }
+                }
+              }
+            }
+
+            //Pass 4: Coarser ISO3 / Chapter multiplicative conservation
+            let coarse_t = new Map();
+            let coarse_s = new Map();
+            let coarse_px = new Map();
+
+            for (let idx = 0; idx < total_px_dst; idx++) {
+              if (r2_ref[idx] <= 0 && blend_f[idx] <= 0) continue;
+              let iso_id = iso_grid ? iso_grid[idx] : 0;
+              let gid = (iso_id > 0) ? iso_id : ((owner_ctx_idx[idx] >= 0) ? (1000000 + owner_ctx_idx[idx]) : 2000000);
+              coarse_t.set(gid, (coarse_t.get(gid) || 0) + r2_ref[idx]);
+              coarse_s.set(gid, (coarse_s.get(gid) || 0) + blend_f[idx]);
+              let lst = coarse_px.get(gid);
+              if (!lst) { lst = []; coarse_px.set(gid, lst); }
+              lst.push(idx);
+            }
+            coarse_px.forEach(function (arg0_pxs, arg1_gid) {
+              let pxs = arg0_pxs;
+              let t_c = coarse_t.get(arg1_gid) || 0;
+              let s_c = coarse_s.get(arg1_gid) || 0;
+
+              if (t_c <= 0) {
+                for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] = 0;
+              } else if (s_c > 0) {
+                let sc = t_c/s_c;
+                for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] *= sc;
+              } else {
+                for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] = r2_ref[pxs[k]];
+              }
+            });
+
+            for (let idx = 0; idx < total_px_dst; idx++) {
+              let bv = blend_f[idx];
+              let p4 = idx*4;
+
               if (bv > 0) {
                 dst_dv.setFloat32(p4, bv, false);
               } else {
@@ -338,15 +470,13 @@
               }
             }
           }
-          if (t_dir === r4_dir && yr < 1975 && h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") {
+          if (t_dir === r4_dir && yr < 1975 && !use_c1_lin && h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") {
             if (h_la_cache.size > 4) h_la_cache.clear();
             let h_la_grid = h_helpers.loadHollingerLandAreaGlobal(root_dir, yr, h_la_cache);
             if (h_la_grid) {
               let total_px = dst_png.width*dst_png.height;
               for (let idx = 0; idx < total_px; idx++) {
-                //During 1950..1974 C1 GHSL homotopy, only mask out negative inland-lake/glacier cells so
-                //coastal GHSL pixels ramp smoothly into 1975 rather than popping in at 1974->1975
-                if (use_c1_homotopy ? (h_la_grid[idx] >= 0) : (h_la_grid[idx] > 0)) continue;
+                if (h_la_grid[idx] > 0) continue;
                 let p4 = idx*4;
                 if ((dst_png.data[p4] | dst_png.data[p4 + 1] | dst_png.data[p4 + 2] | dst_png.data[p4 + 3]) === 0) continue;
                 let r2_val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
@@ -423,60 +553,23 @@
         global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : ctx.hyde_years)).slice().sort((a, b) => a - b));
       if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
-      let regime_anchors = (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.detectAndLoadKrigingRegimeAnchors === "function") ?
-        global.ViscountSubstrataMosaic.detectAndLoadKrigingRegimeAnchors(ctx, hyde_years, {
-          custom_loader: function (arg0_target_yr) {
-            return rus.B_mosaicKrigedSubstrataForYear(ctx, arg0_target_yr);
-          }
-        }) : [];
       let start_ms = Date.now();
       let subadmin_year_stats = {};
       let urban_series = [];
       let year_summaries = {};
       let zone_targets_series = [];
 
-      //Function body (Pass 1: kriging prior continuity + raw prior smoothing -> Pass 2: chapter calibration)
+      //Function body (Pass 1: verbatim kriging priors -> Pass 2: chapter calibration)
       let raw_mosaic_series = new Array(hyde_years.length).fill(null);
       let raw_urban_series = new Array(hyde_years.length).fill(null);
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
         let urban_valid = (yr >= 1975) ? new Float32Array(ctx.n_valid) : rus.loadUrbanValidForYear(ctx, yr);
         let mosaic_valid = rus.B_mosaicKrigedSubstrataForYear(ctx, yr, urban_valid);
-        if (yr >= 1975) {
-          raw_mosaic_series[i] = mosaic_valid;
-          raw_urban_series[i] = urban_valid;
-          prev_mosaic_rural = null;
-          continue;
-        }
-        //Pre-1975 kriged spatial prior regime homotopy + continuity guard (eliminates 1790->1800 & millennial anchor voids in POLARIS)
-        if (h_la_cache.size > 4) h_la_cache.clear();
-        let h_la_cur = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
-          h_helpers.loadHollingerLandAreaGlobal(ctx.root_dir, yr, h_la_cache) : null;
 
-        if (regime_anchors && regime_anchors.length > 0 && global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.applyKrigingRegimePriorHomotopy === "function")
-          global.ViscountSubstrataMosaic.applyKrigingRegimePriorHomotopy(ctx, yr, mosaic_valid, regime_anchors, h_la_cur);
-
-        let is_contraction_homotopy = Boolean(regime_anchors && regime_anchors.some((a) => a && yr > a.start_yr && yr < a.end_yr && a.end_yr >= 1910));
-        if (!is_contraction_homotopy && yr <= 1900 && prev_mosaic_rural && prev_mosaic_rural.length === ctx.n_valid) {
-          let retain_w = (yr <= 0) ? 0.94 : 0.85;
-          for (let x = 0; x < ctx.n_valid; x++) {
-            let idx = ctx.valid_indices[x];
-            let prev_v = prev_mosaic_rural[x];
-            if (mosaic_valid[x] <= 0 && prev_v > 0 && (!h_la_cur || h_la_cur[idx] > 0)) {
-              mosaic_valid[x] = retain_w*prev_v;
-            } else if (yr >= 1800 && prev_v > 0 && mosaic_valid[x] > 6.0*prev_v) {
-              mosaic_valid[x] = 6.0*prev_v;
-            }
-          }
-        }
-        prev_mosaic_rural = Float32Array.from(mosaic_valid);
         raw_mosaic_series[i] = mosaic_valid;
         raw_urban_series[i] = urban_valid;
       }
-      regime_anchors = null;
-      prev_mosaic_rural = null;
-      if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.despikeAndSmoothRawKrigingPriors === "function")
-        global.ViscountSubstrataMosaic.despikeAndSmoothRawKrigingPriors(ctx, hyde_years, raw_mosaic_series, h_la_cache);
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
@@ -522,17 +615,6 @@
           active_zones_series
         );
       }
-      if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.smoothAhistoricalChapterHandoffs === "function") {
-        global.ViscountSubstrataMosaic.smoothAhistoricalChapterHandoffs(
-          ctx,
-          hyde_years,
-          base_rural_series,
-          calibrated_series,
-          active_zones_series,
-          chapter_id_series,
-          zone_targets_series
-        );
-      }
       base_rural_series = null;
       chapter_id_series = null;
 
@@ -564,17 +646,6 @@
         subadmin_cov_series[i] = (sub_res && sub_res.cov_lvl) ? sub_res.cov_lvl : null;
       }
 
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
-        global.ViscountSubadminScaler.C3_despikeSubadminTransients(
-          ctx,
-          hyde_years,
-          pre_subadmin_series,
-          calibrated_series,
-          active_zones_series,
-          zone_targets_series,
-          subadmin_applied_flags
-        );
-      }
       if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
         global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
           ctx,
@@ -586,66 +657,12 @@
           subadmin_cov_series
         );
       }
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C4_smoothSubadminLogScalars === "function") {
-        global.ViscountSubadminScaler.C4_smoothSubadminLogScalars(
-          ctx,
-          hyde_years,
-          pre_subadmin_series,
-          calibrated_series,
-          active_zones_series,
-          zone_targets_series,
-          subadmin_cov_series,
-          pre_sub_zone_series
-        );
-      }
       pre_sub_zone_series = null;
       subadmin_cov_series = null;
       pre_subadmin_series = null;
 
       //Discrete scanline areal scaling preserves 100% of within-unit spatial variance (zero temporal/interior blur)
       let temporally_smoothed = calibrated_series;
-
-      //Smooth POLARIS 1951-1955 subadmin reorganisation (Norillag->Angara-Yenisei 1952->1953 & POL/SOV 1953->1954)
-      let n_years_pol = hyde_years.length;
-      let y1950_idx = hyde_years.indexOf(1950);
-      let y1956_idx = hyde_years.indexOf(1956);
-      if (y1950_idx >= 0 && y1956_idx > y1950_idx + 1) {
-        let smooth_weights = [0.15, 0.20, 0.30, 0.20, 0.15];
-        let snap_copies = {};
-
-        for (let t = Math.max(0, y1950_idx - 2); t <= Math.min(n_years_pol - 1, y1956_idx + 2); t++)
-          snap_copies[t] = Float32Array.from(calibrated_series[t]);
-
-        for (let t = y1950_idx + 1; t < y1956_idx; t++) {
-          let arr_cur = temporally_smoothed[t];
-          let blend_arr = new Float32Array(ctx.n_valid);
-          let pre_sum = 0;
-          let post_sum = 0;
-
-          for (let i = 0; i < ctx.n_valid; i++) {
-            let log_acc = 0;
-            let w_acc = 0;
-            let pre_v = snap_copies[t][i];
-
-            pre_sum += pre_v;
-            for (let k = -2; k <= 2; k++) {
-              let ti = t + k;
-              if (ti < 0 || ti >= n_years_pol || !snap_copies[ti]) continue;
-              let v_ti = snap_copies[ti][i];
-              if (v_ti > 0) {
-                let wt = smooth_weights[k + 2];
-                log_acc += wt*Math.log(Math.max(1e-8, v_ti));
-                w_acc += wt;
-              }
-            }
-            blend_arr[i] = (w_acc > 0 && pre_v > 0) ? Math.exp(log_acc/w_acc) : pre_v;
-            post_sum += blend_arr[i];
-          }
-          let mass_sc = (post_sum > 0 && pre_sum > 0) ? (pre_sum/post_sum) : 1.0;
-          for (let i = 0; i < ctx.n_valid; i++)
-            arr_cur[i] = (blend_arr[i] > 0) ? (blend_arr[i]*mass_sc) : 0;
-        }
-      }
 
       if (!fs.existsSync(out_folder)) fs.mkdirSync(out_folder, { recursive: true });
       for (let t = 0; t < hyde_years.length; t++) {

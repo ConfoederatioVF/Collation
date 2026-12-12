@@ -136,9 +136,7 @@ global.population_Substrata_outlier_removal = class {
           if (v0 <= 0 && v1 <= 0) {
             interp[k] = 0;
           } else {
-            let eps = 0.10;
-            let bv = Math.exp(omf*Math.log(v0 + eps) + f*Math.log(v1 + eps)) - eps;
-            interp[k] = (bv > 1e-6) ? bv : 0;
+            interp[k] = omf*v0 + f*v1;
           }
         }
         fallback_raster = { data: interp, height: r_lo.height, width: r_lo.width };

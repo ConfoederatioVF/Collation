@@ -17,24 +17,24 @@
       ASM: -850,
       ATA: 2100,
       ATF: 1950,
-      BHS: -5050,
+      BHS: 600,
       BMU: 1609,
       BVT: 2100,
       COK: 1050,
       CPV: 1460,
-      CUB: -5050,
+      CUB: -4000,
       CYM: 1658,
-      DOM: -5050,
+      DOM: -4000,
       FJI: -1050,
       FLK: 1764,
       FRO: 400,
       FSM: -100,
       GUM: -1500,
       HMD: 2100,
-      HTI: -5050,
+      HTI: -4000,
       IOT: 1786,
       ISL: 870,
-      JAM: -5050,
+      JAM: 600,
       KIR: -100,
       MDG: 450,
       MHL: -100,
@@ -46,7 +46,7 @@
       NZL: 1250,
       PCN: 1200,
       PLW: -1100,
-      PRI: -5050,
+      PRI: -3000,
       PYF: 1050,
       REU: 1642,
       SGS: 1904,
@@ -252,9 +252,7 @@
 
 
     /**
-     * Returns a smooth log-domain settlement arrival ramp weight `[0, 1]` across `[ay, ay + 300]`
-     * (`0` for `yr < ay`, `1.0` for `yr >= ay + 300` or outside late-settled archipelagos) so island
-     * settlement fades progressively from core coastal cells outward without premature onset or binary snaps.
+     * Returns strict binary empirical arrival weight (`0.0` before arrival `yr < ay`, `1.0` otherwise).
      * @alias ViscountIslandChronology.getArrivalRampWeight
      *
      * @param {number} arg0_idx
@@ -280,12 +278,7 @@
       let ay = grid[idx];
 
       //Return statement
-      if (ay <= -30000) return 1.0;
-      if (yr < ay) return 0.0;
-      if (yr >= ay + 300) return 1.0;
-      let u = Math.max(0.03, Math.min(1.0, (yr - ay)/300.0));
-      let s_cos = 0.5*(1.0 - Math.cos(Math.PI*u));
-      return Math.pow(0.015, 1.0 - s_cos);
+      return (ay > -30000 && yr < ay) ? 0.0 : 1.0;
     }
 
 
