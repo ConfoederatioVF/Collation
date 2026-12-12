@@ -596,14 +596,40 @@ let {
     }
     blr40_entries = await closePlateSeams(blr40_entries, 0.06, blr_neigh_40);
     let blr40_occ_names = new Set(["Belostok Oblast", "Brest Oblast", "Pinsk Oblast", "Baranavichy Oblast", "Baranovichi Oblast", "Vileyka Oblast"]);
+    let t_b44_start = lib.ts(1944, 1, 1);
+    let t_b44_end = lib.ts(1944, 9, 20);
+    let blr44_cut_set = new Set([t_b44_start, t_b44_end]);
+    let base_ivs = (df && df._base && Array.isArray(df._base.intervals)) ? df._base.intervals : [];
+    for (let i = 0; i < base_ivs.length; i++) {
+      let iv = base_ivs[i];
+      let sid = parseInt(iv.state_id, 10);
+      if (sid !== 7150 && sid !== 6607 && sid !== 7266) continue;
+      if (iv.t_start > t_b44_start && iv.t_start < t_b44_end) blr44_cut_set.add(iv.t_start);
+      if (iv.t_end > t_b44_start && iv.t_end < t_b44_end) blr44_cut_set.add(iv.t_end);
+    }
+    let blr44_cuts = Array.from(blr44_cut_set).sort(function (a, b) { return a - b; });
     for (let i = 0; i < blr40_entries.length; i++) {
       let e = blr40_entries[i];
-      let blr_spans = blr40_occ_names.has(e.m.name)
-        ? [
-          { t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1941, 7, 1), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 },
-          { t_start: lib.ts(1944, 7, 15), t_end: lib.ts(1944, 9, 20), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }
-        ]
-        : [{ t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1944, 9, 20), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 }];
+      let blr_spans = [];
+      if (blr40_occ_names.has(e.m.name)) {
+        blr_spans.push({ t_start: lib.ts(1939, 12, 4), t_end: lib.ts(1941, 7, 1), geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 });
+        for (let x = 0; x < blr44_cuts.length - 1; x++) {
+          let sa = blr44_cuts[x];
+          let sb = blr44_cuts[x + 1];
+          if (sb <= sa) continue;
+          let mid = Math.floor((sa + sb)/2);
+          let g_sov = await clipToPolitiesAtTs(e.geom, df, mid, [7150]);
+          if (!g_sov || (await lib.approxKm2(g_sov)) < 25.0) continue;
+          let prev = blr_spans.length > 1 ? blr_spans[blr_spans.length - 1] : null;
+          if (prev && prev.t_end === sa && !(await lib.sc.isGeomMateriallyChanged(prev.geom, g_sov, 0.005, 5.0))) {
+            prev.t_end = sb;
+          } else {
+            blr_spans.push({ t_start: sa, t_end: sb, geom: g_sov, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 });
+          }
+        }
+      } else {
+        blr_spans.push({ t_start: lib.ts(1939, 12, 4), t_end: t_b44_end, geom: e.geom, name: e.m.name, endonym: e.m.endonym, adm_level: 1, source: meta.sources.belarus_1940 });
+      }
       await resolveAndEmit(
         records, excl, `POL_BLR40_${String(e.idx + 1).padStart(2, "0")}`,
         blr_spans,

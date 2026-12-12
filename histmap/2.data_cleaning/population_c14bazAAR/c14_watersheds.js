@@ -973,16 +973,77 @@
 
     let dyn_path = path.join(dyn_dir, `wmobb_hollinger_${best_ep}.png`);
     let target_path = fs.existsSync(dyn_path) ? dyn_path : (options.wmobb_path || c14_cls.input_wmobb_raster);
-    let cache_key = `${target_path}|${options.unbuffered ? "raw" : "buf"}`;
+    let land_grid = options.land_area_data ||
+      ((typeof global.landuse_Hollinger !== "undefined" && typeof global.landuse_Hollinger.loadLandAreaGrid === "function") ?
+        global.landuse_Hollinger.loadLandAreaGrid(year) : null);
+    let land_data = (land_grid && land_grid.data) ? land_grid.data : land_grid;
+    let cache_key = `${target_path}|${options.unbuffered ? "raw" : "buf"}|${land_data ? year : "noland"}`;
 
     if (!global._c14_dyn_wmobb_lru) global._c14_dyn_wmobb_lru = new Map();
     if (global._c14_dyn_wmobb_lru.has(cache_key))
       return global._c14_dyn_wmobb_lru.get(cache_key);
 
-    let res = options.unbuffered ?
+    let base_res = options.unbuffered ?
       GeoPNG.loadNumberRasterImage(target_path, { format: "int32" }) :
       population_c14bazAAR_watersheds.loadBufferedWMOBBRaster(target_path);
-    res.epoch = best_ep;
+    let res = { data: base_res.data, epoch: best_ep, height: base_res.height, width: base_res.width };
+
+    //Extend nearest valid watershed ID onto any exposed epoch land_area > 0 shelf cells with wmobb === 0
+    //Eliminates abrupt -X500 -> -X400 watershed boundary snaps when millennial Hollinger basin rasters switch
+    if (land_data && base_res && base_res.data && base_res.width === 4320 && base_res.height === 2160) {
+      let w = base_res.width;
+      let h = base_res.height;
+      let n_px = w*h;
+      let missing_cnt = 0;
+
+      for (let i = 0; i < n_px; i++) {
+        if (land_data[i] > 0 && !(base_res.data[i] > 0)) missing_cnt++;
+      }
+      if (missing_cnt > 0) {
+        let ext_data = new Int32Array(base_res.data);
+        let q = new Int32Array(missing_cnt + 65536);
+        let head = 0;
+        let tail = 0;
+
+        for (let r = 0; r < h; r++) {
+          let ro = r*w;
+          for (let c = 0; c < w; c++) {
+            let idx = ro + c;
+            if (!(land_data[idx] > 0) || ext_data[idx] > 0) continue;
+            let best_b = 0;
+            if (r > 0 && ext_data[idx - w] > 0) best_b = ext_data[idx - w];
+            else if (r + 1 < h && ext_data[idx + w] > 0) best_b = ext_data[idx + w];
+            else if (c > 0 && ext_data[idx - 1] > 0) best_b = ext_data[idx - 1];
+            else if (c + 1 < w && ext_data[idx + 1] > 0) best_b = ext_data[idx + 1];
+            if (best_b > 0) {
+              ext_data[idx] = best_b;
+              if (tail < q.length) q[tail++] = idx;
+            }
+          }
+        }
+        while (head < tail) {
+          let curr = q[head++];
+          let b_val = ext_data[curr];
+          let r = Math.floor(curr/w);
+          let c = curr % w;
+          let nbs = [
+            (r > 0) ? (curr - w) : -1,
+            (r + 1 < h) ? (curr + w) : -1,
+            (c > 0) ? (curr - 1) : -1,
+            (c + 1 < w) ? (curr + 1) : -1
+          ];
+          for (let k = 0; k < 4; k++) {
+            let nb = nbs[k];
+            if (nb >= 0 && land_data[nb] > 0 && ext_data[nb] === 0) {
+              ext_data[nb] = b_val;
+              if (tail < q.length) q[tail++] = nb;
+            }
+          }
+        }
+        res.data = ext_data;
+      }
+    }
+
     if (global._c14_dyn_wmobb_lru.size >= 24) {
       let fk = global._c14_dyn_wmobb_lru.keys().next().value;
       global._c14_dyn_wmobb_lru.delete(fk);

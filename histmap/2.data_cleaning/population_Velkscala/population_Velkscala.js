@@ -265,10 +265,30 @@
         }
       }
 
-      //Build smooth 8-connected Chamfer distance belt along true external sovereign land frontiers (zero 1-px BFS column striping)
+      //Build smooth 8-connected Chamfer distance belt along true external sovereign land frontiers
+      //Require a bulk uncovered land interior (>= 14 uncovered land cells in 5x5) so 1-2px Hollinger-vs-Viscount
+      //coastal fringes (Norway, Patagonia, Australia, Japan, Sakhalin) never trigger false 16-px coastal erosion
       let bfs_dist = new Float32Array(total_px).fill(255.0);
       let ext_seed_pixels = [];
+      let is_bulk_ext = new Uint8Array(total_px);
       let seam_pixels = [];
+
+      for (let r = 2; r < height - 2; r++) {
+        let ro = r*width;
+        for (let c = 2; c < width - 2; c++) {
+          let idx = ro + c;
+          if ((owner_grid && owner_grid[idx] > 0) || !(land_area[idx] > 0)) continue;
+          let ext_cnt = 0;
+          for (let dr = -2; dr <= 2; dr++) {
+            let nro = (r + dr)*width;
+            for (let dc = -2; dc <= 2; dc++) {
+              let nb = nro + c + dc;
+              if ((!owner_grid || owner_grid[nb] === 0) && land_area[nb] > 0) ext_cnt++;
+            }
+          }
+          if (ext_cnt >= 14) is_bulk_ext[idx] = 1;
+        }
+      }
 
       for (let i = 0; i < total_px; i++) {
         if (!owner_grid || owner_grid[i] <= 0) continue;
@@ -287,7 +307,7 @@
             if (nc < 0 || nc >= width) continue;
             let nb = nr*width + nc;
 
-            if (owner_grid[nb] === 0 && land_area[nb] > 0) {
+            if (is_bulk_ext[nb] === 1) {
               if (bfs_dist[nb] > 0) {
                 bfs_dist[nb] = 0;
                 ext_seed_pixels.push(nb);
@@ -700,8 +720,9 @@
     }
 
     /**
-     * Builds or retrieves a cached topological inland-lake mask (`1 = landlocked water <= 0 in land_area_2026`,
-     * disconnected from global oceans via 4-connected BFS from North Pole ocean `(0, 0)`).
+     * Builds or retrieves a cached canonical major open-water inland-lake mask (`1 = landlocked open-water lake <= 0`
+     * with `f_natlake_2025 >= 0.90` in a connected component of `>= 55` 5-arcmin cells, disconnected from global oceans),
+     * avoiding tiny 1-16 px ponds and partial-land cells so populated land areas are never occluded or zeroed.
      *
      * @param {string} arg0_root_dir
      * @param {number} [arg1_width=4320]
@@ -710,22 +731,35 @@
      * @returns {Uint8Array|null}
      */
     static getTopologicalInlandLakeMask (arg0_root_dir, arg1_width, arg2_height) {
+      //Guard clause
       if (this._inland_lake_mask_cache) return this._inland_lake_mask_cache;
-      let height = arg2_height || 2160;
-      let width = arg1_width || 4320;
-      let total_px = width*height;
-      let png_cls = global.pngjs?.PNG || require("pngjs").PNG;
-      let la_path = path.join(arg0_root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
 
-      if (!fs.existsSync(la_path)) return null;
-      let la_png = png_cls.sync.read(fs.readFileSync(la_path));
-      let la_dv = new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength);
-      let is_water = new Uint8Array(total_px);
-      let is_ocean = new Uint8Array(total_px);
-      let queue = new Int32Array(total_px);
+      //Declare local instance variables
+      let fnat_path = path.join(arg0_root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/2.intermediates/f_natlake_2025.f32");
+      let height = arg2_height || 2160;
+      let is_ocean;
+      let is_water;
+      let la_dv;
+      let la_path = path.join(arg0_root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_2026.png");
+      let la_png;
+      let lakes;
+      let png_cls = global.pngjs?.PNG || require("pngjs").PNG;
       let q_head = 0;
       let q_tail = 0;
+      let queue;
+      let total_px;
+      let width = arg1_width || 4320;
 
+      if (!fs.existsSync(la_path)) return null;
+      total_px = width*height;
+      is_ocean = new Uint8Array(total_px);
+      is_water = new Uint8Array(total_px);
+      la_png = png_cls.sync.read(fs.readFileSync(la_path));
+      la_dv = new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength);
+      lakes = new Uint8Array(total_px);
+      queue = new Int32Array(total_px);
+
+      //Function body
       for (let i = 0; i < total_px; i++) {
         let v = la_dv.getFloat32(i*4, false);
         if (!Number.isFinite(v) || v <= 0) is_water[i] = 1;
@@ -753,11 +787,60 @@
           }
         }
       }
-      let lakes = new Uint8Array(total_px);
-      for (let i = 0; i < total_px; i++) {
-        if (is_water[i] === 1 && is_ocean[i] === 0) lakes[i] = 1;
+
+      let has_fnat = false;
+      let fnat_arr = null;
+      if (fs.existsSync(fnat_path)) {
+        let fbuf = fs.readFileSync(fnat_path);
+        if (fbuf.length >= total_px*4) {
+          fnat_arr = new Float32Array(fbuf.buffer, fbuf.byteOffset, total_px);
+          has_fnat = true;
+        }
       }
+
+      let min_comp = has_fnat ? 55 : 150;
+      let cand = new Uint8Array(total_px);
+      for (let i = 0; i < total_px; i++) {
+        if (is_water[i] === 1 && is_ocean[i] === 0) {
+          if (!has_fnat || fnat_arr[i] >= 0.90) cand[i] = 1;
+        }
+      }
+
+      let visited = new Uint8Array(total_px);
+      for (let i = 0; i < total_px; i++) {
+        if (cand[i] === 0 || visited[i] === 1) continue;
+        let ch = 0;
+        let ct = 0;
+
+        visited[i] = 1;
+        queue[ct++] = i;
+        for (; ch < ct; ch++) {
+          let cur = queue[ch];
+          let r = Math.floor(cur/width);
+          let c = cur % width;
+          let nbrs = [
+            (r > 0) ? (cur - width) : -1,
+            (r + 1 < height) ? (cur + width) : -1,
+            r*width + ((c - 1 + width) % width),
+            r*width + ((c + 1) % width)
+          ];
+
+          for (let k = 0; k < 4; k++) {
+            let nb = nbrs[k];
+            if (nb >= 0 && cand[nb] === 1 && visited[nb] === 0) {
+              visited[nb] = 1;
+              queue[ct++] = nb;
+            }
+          }
+        }
+        if (ct >= min_comp) {
+          for (let j = 0; j < ct; j++) lakes[queue[j]] = 1;
+        }
+      }
+
       this._inland_lake_mask_cache = lakes;
+
+      //Return statement
       return lakes;
     }
 

@@ -103,20 +103,19 @@
       let rus_path = path.join(rus_folder, `popc_${year}.png`);
 
       //Function body
+      let geomBlend = (arg0_v0, arg1_v1, arg2_w) => {
+        if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.geomBlendZero === "function")
+          return global.ViscountSubstrataMosaic.geomBlendZero(arg0_v0, arg1_v1, arg2_w);
+        let v0 = (arg0_v0 > 0) ? arg0_v0 : 0;
+        let v1 = (arg1_v1 > 0) ? arg1_v1 : 0;
+        let w = Math.max(0.0, Math.min(1.0, arg2_w));
+        if (v0 <= 0 && v1 <= 0) return 0;
+        if (w <= 0) return v0;
+        if (w >= 1) return v1;
+        let bv = Math.exp((1.0 - w)*Math.log(v0 + 0.10) + w*Math.log(v1 + 0.10)) - 0.10;
+        return (bv > 1e-6) ? bv : 0;
+      };
       let loadKrigedDomainValid = (arg0_folder, arg1_dom_code, arg2_target_yr) => {
-        let exact_path = path.join(arg0_folder, `popc_${arg2_target_yr}.png`);
-        if (fs.existsSync(exact_path)) {
-          let png = PNG.sync.read(fs.readFileSync(exact_path));
-          let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
-          for (let i = 0; i < context.n_valid; i++) {
-            let idx = context.valid_indices[i];
-            if (context.pixel_domain[idx] !== arg1_dom_code) continue;
-            let val = this.readPositiveFloat32(png.data, dv, idx*4);
-            if (val > 0) mosaic_valid[i] = val;
-          }
-          return;
-        }
-
         if (!context._kriged_avail_cache) context._kriged_avail_cache = {};
         if (!context._kriged_avail_cache[arg0_folder]) {
           let avail = [];
@@ -141,55 +140,86 @@
         } else if (arg2_target_yr >= y1) {
           y0 = y1;
         } else {
-          for (let i = 0; i < avail.length - 1; i++)
-            if (arg2_target_yr >= avail[i] && arg2_target_yr <= avail[i + 1]) {
+          for (let i = 0; i < avail.length; i++) {
+            if (avail[i] === arg2_target_yr) { y0 = arg2_target_yr; y1 = arg2_target_yr; break; }
+            if (i + 1 < avail.length && arg2_target_yr > avail[i] && arg2_target_yr < avail[i + 1]) {
               y0 = avail[i];
               y1 = avail[i + 1];
               break;
             }
+          }
         }
 
-        let getDomPng = (y) => {
-          let ck = `${arg0_folder}::${y}`;
-          if (!context._kriged_png_cache) context._kriged_png_cache = {};
-          if (!context._kriged_png_cache[ck]) {
-            let fp = path.join(arg0_folder, `popc_${y}.png`);
-            if (fs.existsSync(fp)) {
-              let existing_keys = Object.keys(context._kriged_png_cache);
-              let prefix = `${arg0_folder}::`;
-              for (let k_i = 0; k_i < existing_keys.length; k_i++) {
-                let ek = existing_keys[k_i];
-                if (ek.startsWith(prefix) && ek !== `${prefix}${y0}` && ek !== `${prefix}${y1}`)
-                  delete context._kriged_png_cache[ek];
-              }
-              let p = PNG.sync.read(fs.readFileSync(fp));
-              context._kriged_png_cache[ck] = { png: p, dv: new DataView(p.data.buffer, p.data.byteOffset, p.data.byteLength) };
+        let getDomArr = (y) => {
+          let ck = `${arg0_folder}::${arg1_dom_code}::${y}`;
+          if (!context._kriged_arr_cache) context._kriged_arr_cache = {};
+          if (context._kriged_arr_cache[ck] !== undefined) return context._kriged_arr_cache[ck];
+
+          let fp = path.join(arg0_folder, `popc_${y}.png`);
+          if (!fs.existsSync(fp)) return null;
+
+          let prefix = `${arg0_folder}::${arg1_dom_code}::`;
+          let keys = Object.keys(context._kriged_arr_cache).filter((k) => k.startsWith(prefix));
+          while (keys.length >= 4) {
+            delete context._kriged_arr_cache[keys.shift()];
+          }
+
+          let png = PNG.sync.read(fs.readFileSync(fp));
+          let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
+          let br_p = null;
+          let br_n = null;
+          if (y < 0 && y % 1000 === 0) {
+            let pp = path.join(arg0_folder, `popc_${y - 1000}.png`);
+            let pn = path.join(arg0_folder, `popc_${y + 1000}.png`);
+            if (fs.existsSync(pp) && fs.existsSync(pn)) {
+              let gp = PNG.sync.read(fs.readFileSync(pp));
+              let gn = PNG.sync.read(fs.readFileSync(pn));
+              br_p = { png: gp, dv: new DataView(gp.data.buffer, gp.data.byteOffset, gp.data.byteLength) };
+              br_n = { png: gn, dv: new DataView(gn.data.buffer, gn.data.byteOffset, gn.data.byteLength) };
             }
           }
-          return context._kriged_png_cache[ck] || null;
+
+          let out = new Float32Array(context.n_valid);
+          for (let i = 0; i < context.n_valid; i++) {
+            let idx = context.valid_indices[i];
+            if (context.pixel_domain[idx] !== arg1_dom_code) continue;
+            let val = this.readPositiveFloat32(png.data, dv, idx*4);
+            if (br_p && br_n) {
+              let vp = this.readPositiveFloat32(br_p.png.data, br_p.dv, idx*4);
+              let vn = this.readPositiveFloat32(br_n.png.data, br_n.dv, idx*4);
+              if (val <= 0 && vp > 0 && vn > 0) {
+                val = Math.sqrt(vp*vn);
+              } else if (val > 0 && vp > 0 && vn > 0) {
+                let lo = Math.min(vp, vn);
+                let hi = Math.max(vp, vn);
+                if (val > 2.2*hi) val = 2.2*hi;
+                else if (val < lo/2.2) val = lo/2.2;
+              }
+            }
+            if (val > 0) out[i] = val;
+          }
+          context._kriged_arr_cache[ck] = out;
+          return out;
         };
 
-        let p0 = getDomPng(y0);
+        let p0 = getDomArr(y0);
         if (!p0) return;
         if (y0 === y1) {
           for (let i = 0; i < context.n_valid; i++) {
             let idx = context.valid_indices[i];
             if (context.pixel_domain[idx] !== arg1_dom_code) continue;
-            let val = this.readPositiveFloat32(p0.png.data, p0.dv, idx*4);
-            if (val > 0) mosaic_valid[i] = val;
+            if (p0[i] > 0) mosaic_valid[i] = p0[i];
           }
           return;
         }
 
-        let p1 = getDomPng(y1);
+        let p1 = getDomArr(y1);
         if (!p1) return;
         let t = (arg2_target_yr - y0)/(y1 - y0);
         for (let i = 0; i < context.n_valid; i++) {
           let idx = context.valid_indices[i];
           if (context.pixel_domain[idx] !== arg1_dom_code) continue;
-          let v0 = this.readPositiveFloat32(p0.png.data, p0.dv, idx*4);
-          let v1 = this.readPositiveFloat32(p1.png.data, p1.dv, idx*4);
-          let val = (1 - t)*v0 + t*v1;
+          let val = geomBlend(p0[i], p1[i], t);
           if (val > 0) mosaic_valid[i] = val;
         }
       };
@@ -253,14 +283,37 @@
         if (year >= 1975) {
           for (let i = 0; i < context.n_valid; i++)
             mosaic_valid[i] = (prior_valid[i] > 0) ? prior_valid[i] : 0;
-        } else {
-          let w_modern = Math.max(0, Math.min(1, (year - 1900)/75.0));
+        } else if (year <= 1950) {
           let m1900 = context._cached_mosaic_1900;
+          for (let i = 0; i < context.n_valid; i++)
+            mosaic_valid[i] = (m1900[i] > 0) ? m1900[i] : 0;
+        } else {
+          let w_modern = Math.max(0, Math.min(1, (year - 1950)/25.0));
+          let m1900 = context._cached_mosaic_1900;
+          let m_old = 0;
+          let m_new = 0;
+          let mod_rur_arr = new Float32Array(context.n_valid);
+
           for (let i = 0; i < context.n_valid; i++) {
             let u_sub = (urban_valid && urban_valid[i] > 0) ? urban_valid[i]*0.85 : 0;
             let mod_rur = (prior_valid[i] > 0) ? Math.max(1e-4, prior_valid[i] - u_sub) : 0;
-            let blended = (1 - w_modern)*m1900[i] + w_modern*mod_rur;
-            mosaic_valid[i] = (blended > 0) ? blended : 0;
+            mod_rur_arr[i] = mod_rur;
+            if (m1900[i] > 0) m_old += m1900[i];
+            if (mod_rur > 0) m_new += mod_rur;
+          }
+          let alpha_mod = (m_old > 0 && m_new > 0) ? (m_old/m_new) : 1.0;
+          let blended_sum = 0;
+          for (let i = 0; i < context.n_valid; i++) {
+            let r0 = (m1900[i] > 0) ? m1900[i] : 0;
+            let r1 = (mod_rur_arr[i] > 0) ? (alpha_mod*mod_rur_arr[i]) : 0;
+            let bv = geomBlend(r0, r1, w_modern);
+            mosaic_valid[i] = bv;
+            blended_sum += bv;
+          }
+          if (m_old > 0 && blended_sum > 0) {
+            let mass_sc = m_old/blended_sum;
+            for (let i = 0; i < context.n_valid; i++)
+              if (mosaic_valid[i] > 0) mosaic_valid[i] *= mass_sc;
           }
         }
       }
@@ -294,6 +347,14 @@
       //Declare local instance variables
       let active_zone_of_v = new Int32Array(context.n_valid).fill(-1);
       let calibrated = new Float32Array(context.n_valid);
+      let chapter_sig_of_v = new Int32Array(context.n_valid).fill(-1);
+      let hashChapterId = function (arg0_str) {
+        let s = String(arg0_str || "");
+        let h = 1;
+        for (let k = 0; k < s.length; k++)
+          h = ((h*31 + s.charCodeAt(k)) & 0x3fffffff) || 1;
+        return h;
+      };
       let has_mult = new Uint8Array(context.n_valid);
       let height = context.height;
       let log_mult = new Float32Array(context.n_valid);
@@ -334,6 +395,7 @@
           }
 
           let scalar = (current_sum > 0 && target_pop >= 0) ? (target_pop/current_sum) : 1.0;
+          let sp_hash = hashChapterId(`spec:${s_entry.id || i}:${z.key || x}`);
           for (let y = 0; y < z.pixels.length; y++) {
             let p_idx = z.pixels[y];
             let v_idx = px_to_valid[p_idx];
@@ -343,6 +405,7 @@
               log_mult[v_idx] = Math.log(eff_s);
               has_mult[v_idx] = 1;
               active_zone_of_v[v_idx] = z_id;
+              chapter_sig_of_v[v_idx] = sp_hash;
             }
           }
 
@@ -428,12 +491,14 @@
             let res_scalar = Math.max(0.40, Math.min(2.50, residual_rural_target/uncovered_raw_sum));
             let res_log = Math.log(res_scalar);
             let z_id = zone_targets.length;
+            let mac_hash = hashChapterId(`macro:${m_entry.id || "m"}:${mz.key || x}`);
             for (let y = 0; y < uncovered_pixels.length; y++) {
               let v_idx = px_to_valid[uncovered_pixels[y]];
               if (v_idx >= 0 && calibrated[v_idx] > 0) {
                 log_mult[v_idx] = res_log;
                 has_mult[v_idx] = 1;
                 active_zone_of_v[v_idx] = z_id;
+                chapter_sig_of_v[v_idx] = mac_hash;
               }
             }
             zone_targets.push({
@@ -502,6 +567,7 @@
 
             let scalar = (current_sum > 0 && target_pop >= 0) ? (target_pop/current_sum) : 1.0;
             let eff_log = Math.log(Math.max(1e-6, Math.min(1e6, scalar)));
+            let nat_hash = hashChapterId(`nat:${active_nat_entry.id || "n"}:${nz.key || x}`);
 
             for (let y = 0; y < nz.pixels.length; y++) {
               let v_idx = px_to_valid[nz.pixels[y]];
@@ -509,6 +575,7 @@
                 log_mult[v_idx] = eff_log;
                 has_mult[v_idx] = 1;
                 active_zone_of_v[v_idx] = z_id;
+                chapter_sig_of_v[v_idx] = nat_hash;
               }
             }
 
@@ -596,6 +663,7 @@
       return {
         active_zone_of_v: active_zone_of_v,
         calibrated_rural: calibrated,
+        chapter_sig_of_v: chapter_sig_of_v,
         w_int: null,
         zone_targets: zone_targets
       };
@@ -879,7 +947,7 @@
           continue;
         }
         let cal_obj = this.C_computeCalibratedFieldForYear(context, mosaic_valid, yr, urban_valid);
-        let pre_sub_copy = (yr >= 1800 && yr < 1975 && cal_obj && cal_obj.calibrated_rural) ?
+        let pre_sub_copy = (yr < 1975 && cal_obj && cal_obj.calibrated_rural) ?
           Float32Array.from(cal_obj.calibrated_rural) : null;
         let sub_res = null;
         if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {

@@ -432,8 +432,8 @@
       if (n === 0) return 0;
       let min_yr = py[0];
       let max_yr = py[n - 1];
-      //Symmetric Gaussian taper for isolated antiquity sites & millennial endpoints (prevents 1-frame A->B->A bursts)
-      if (min_yr <= 0 && year < min_yr && (min_yr - year) <= 500 && n === 1) {
+      //Symmetric Gaussian taper for all antiquity sites & millennial endpoints (prevents 1-frame A->B->A bursts)
+      if (min_yr <= 0 && year < min_yr && (min_yr - year) <= 500) {
         let dt_a = (min_yr - year)/250.0;
         return (pv[0] || 0)*Math.exp(-0.5*dt_a*dt_a);
       }
@@ -445,7 +445,7 @@
         return 0;
       }
       if (year > max_yr) {
-        if (max_yr <= 0 && (year - max_yr) <= 500 && n === 1) {
+        if (max_yr <= 0 && (year - max_yr) <= 500) {
           let dt_b = (year - max_yr)/250.0;
           return (pv[n - 1] || 0)*Math.exp(-0.5*dt_b*dt_b);
         }
@@ -510,7 +510,7 @@
 
     min_yr = p_keys[0];
     max_yr = p_keys[p_keys.length - 1];
-    if (min_yr <= 0 && year < min_yr && (min_yr - year) <= 500 && p_keys.length === 1) {
+    if (min_yr <= 0 && year < min_yr && (min_yr - year) <= 500) {
       let dt_a = (min_yr - year)/250.0;
       return (parseFloat(city.population[min_yr]) || 0)*Math.exp(-0.5*dt_a*dt_a);
     }
@@ -523,7 +523,7 @@
       return 0;
     }
     if (year > max_yr) {
-      if (max_yr <= 0 && (year - max_yr) <= 500 && p_keys.length === 1) {
+      if (max_yr <= 0 && (year - max_yr) <= 500) {
         let dt_b = (year - max_yr)/250.0;
         return (parseFloat(city.population[max_yr]) || 0)*Math.exp(-0.5*dt_b*dt_b);
       }

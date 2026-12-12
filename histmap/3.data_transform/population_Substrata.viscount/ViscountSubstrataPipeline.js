@@ -288,8 +288,11 @@
           let dst_dv = new DataView(dst_png.data.buffer, dst_png.data.byteOffset, dst_png.data.byteLength);
           let use_c1_homotopy = Boolean(t_dir === r4_dir && yr >= 1950 && yr < 1975 && ghsl_1975_png && ghsl_1975_dv);
           let s_hom = use_c1_homotopy ? ((yr - 1950)/25.0) : 0;
-          let w_ghsl = use_c1_homotopy ? (s_hom*s_hom*(3.0 - 2.0*s_hom)) : 0;
+          let w_ghsl = use_c1_homotopy ? s_hom : 0;
           let yr_global_ratio = (use_c1_homotopy && world_pop_map && world_pop_map[yr] > 0) ? (world_pop_map[yr]/world_pop_1975) : 1.0;
+
+          let total_px_dst = dst_png.width*dst_png.height;
+          let visc_written = use_c1_homotopy ? new Uint8Array(total_px_dst) : null;
 
           for (let i = 0; i < discovery.contexts.length; i++) {
             let ctx = discovery.contexts[i];
@@ -302,10 +305,31 @@
 
               if (use_c1_homotopy) {
                 let g75 = global.ViscountSubstrataMosaic.readPositiveFloat32(ghsl_1975_png.data, ghsl_1975_dv, p4)*yr_global_ratio;
-                val = (1.0 - w_ghsl)*val + w_ghsl*g75;
+                val = global.ViscountSubstrataMosaic.geomBlendZero(val, g75, w_ghsl);
+                visc_written[idx] = 1;
               }
               if (val > 0) {
                 dst_dv.setFloat32(p4, val, false);
+              } else {
+                dst_png.data[p4] = 0;
+                dst_png.data[p4 + 1] = 0;
+                dst_png.data[p4 + 2] = 0;
+                dst_png.data[p4 + 3] = 0;
+              }
+            }
+          }
+          //Blend coastal/archipelago pixels outside Viscount valid_indices smoothly into GHS_POP_1975
+          //using the same geometric log homotopy so island coastlines never pop in at 1974->1975
+          if (use_c1_homotopy && visc_written) {
+            for (let idx = 0; idx < total_px_dst; idx++) {
+              if (visc_written[idx] === 1) continue;
+              let p4 = idx*4;
+              let cur_v = global.ViscountSubstrataMosaic.readPositiveFloat32(dst_png.data, dst_dv, p4);
+              let g75 = global.ViscountSubstrataMosaic.readPositiveFloat32(ghsl_1975_png.data, ghsl_1975_dv, p4)*yr_global_ratio;
+              if (cur_v <= 0 && g75 <= 0) continue;
+              let bv = global.ViscountSubstrataMosaic.geomBlendZero(cur_v, g75, w_ghsl);
+              if (bv > 0) {
+                dst_dv.setFloat32(p4, bv, false);
               } else {
                 dst_png.data[p4] = 0;
                 dst_png.data[p4 + 1] = 0;
@@ -320,7 +344,9 @@
             if (h_la_grid) {
               let total_px = dst_png.width*dst_png.height;
               for (let idx = 0; idx < total_px; idx++) {
-                if (h_la_grid[idx] > 0) continue;
+                //During 1950..1974 C1 GHSL homotopy, only mask out negative inland-lake/glacier cells so
+                //coastal GHSL pixels ramp smoothly into 1975 rather than popping in at 1974->1975
+                if (use_c1_homotopy ? (h_la_grid[idx] >= 0) : (h_la_grid[idx] > 0)) continue;
                 let p4 = idx*4;
                 if ((dst_png.data[p4] | dst_png.data[p4 + 1] | dst_png.data[p4 + 2] | dst_png.data[p4 + 3]) === 0) continue;
                 let r2_val = global.ViscountSubstrataMosaic.readPositiveFloat32(r2_png.data, r2_dv, p4);
@@ -384,60 +410,160 @@
 
       //Declare local instance variables
       let active_zones_series = [];
+      let base_rural_series = [];
       let calibrated_series = [];
+      let chapter_id_series = [];
+      let h_helpers = global.ViscountHUResidualHelpers || null;
+      let h_la_cache = new Map();
       let pre_subadmin_series = [];
+      let prev_mosaic_rural = null;
       let subadmin_applied_flags = [];
+      let subadmin_cov_series = [];
       let hyde_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
         global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : ctx.hyde_years)).slice().sort((a, b) => a - b));
       if (hyde_years.length === 0) return { elapsed_seconds: 0, year_summaries: {} };
+      let regime_anchors = (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.detectAndLoadKrigingRegimeAnchors === "function") ?
+        global.ViscountSubstrataMosaic.detectAndLoadKrigingRegimeAnchors(ctx, hyde_years, {
+          custom_loader: function (arg0_target_yr) {
+            return rus.B_mosaicKrigedSubstrataForYear(ctx, arg0_target_yr);
+          }
+        }) : [];
       let start_ms = Date.now();
       let subadmin_year_stats = {};
       let urban_series = [];
       let year_summaries = {};
       let zone_targets_series = [];
 
-      //Function body
+      //Function body (Pass 1: kriging prior continuity + raw prior smoothing -> Pass 2: chapter calibration)
+      let raw_mosaic_series = new Array(hyde_years.length).fill(null);
+      let raw_urban_series = new Array(hyde_years.length).fill(null);
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
         let urban_valid = (yr >= 1975) ? new Float32Array(ctx.n_valid) : rus.loadUrbanValidForYear(ctx, yr);
         let mosaic_valid = rus.B_mosaicKrigedSubstrataForYear(ctx, yr, urban_valid);
         if (yr >= 1975) {
+          raw_mosaic_series[i] = mosaic_valid;
+          raw_urban_series[i] = urban_valid;
+          prev_mosaic_rural = null;
+          continue;
+        }
+        //Pre-1975 kriged spatial prior regime homotopy + continuity guard (eliminates 1790->1800 & millennial anchor voids in POLARIS)
+        if (h_la_cache.size > 4) h_la_cache.clear();
+        let h_la_cur = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
+          h_helpers.loadHollingerLandAreaGlobal(ctx.root_dir, yr, h_la_cache) : null;
+
+        if (regime_anchors && regime_anchors.length > 0 && global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.applyKrigingRegimePriorHomotopy === "function")
+          global.ViscountSubstrataMosaic.applyKrigingRegimePriorHomotopy(ctx, yr, mosaic_valid, regime_anchors, h_la_cur);
+
+        let is_contraction_homotopy = Boolean(regime_anchors && regime_anchors.some((a) => a && yr > a.start_yr && yr < a.end_yr && a.end_yr >= 1910));
+        if (!is_contraction_homotopy && yr <= 1900 && prev_mosaic_rural && prev_mosaic_rural.length === ctx.n_valid) {
+          let retain_w = (yr <= 0) ? 0.94 : 0.85;
+          for (let x = 0; x < ctx.n_valid; x++) {
+            let idx = ctx.valid_indices[x];
+            let prev_v = prev_mosaic_rural[x];
+            if (mosaic_valid[x] <= 0 && prev_v > 0 && (!h_la_cur || h_la_cur[idx] > 0)) {
+              mosaic_valid[x] = retain_w*prev_v;
+            } else if (yr >= 1800 && prev_v > 0 && mosaic_valid[x] > 6.0*prev_v) {
+              mosaic_valid[x] = 6.0*prev_v;
+            }
+          }
+        }
+        prev_mosaic_rural = Float32Array.from(mosaic_valid);
+        raw_mosaic_series[i] = mosaic_valid;
+        raw_urban_series[i] = urban_valid;
+      }
+      regime_anchors = null;
+      prev_mosaic_rural = null;
+      if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.despikeAndSmoothRawKrigingPriors === "function")
+        global.ViscountSubstrataMosaic.despikeAndSmoothRawKrigingPriors(ctx, hyde_years, raw_mosaic_series, h_la_cache);
+
+      for (let i = 0; i < hyde_years.length; i++) {
+        let yr = hyde_years[i];
+        let mosaic_valid = raw_mosaic_series[i];
+        let urban_valid = raw_urban_series[i];
+        raw_mosaic_series[i] = null;
+        raw_urban_series[i] = null;
+        if (yr >= 1975) {
           //1975-2020: verbatim GHS-POP override; 2021-2026: UN WPP 2024 country-adjusted GHS-POP
           active_zones_series.push(new Int32Array(ctx.n_valid).fill(-1));
+          base_rural_series.push(null);
           calibrated_series.push(mosaic_valid);
+          chapter_id_series.push(null);
           pre_subadmin_series.push(null);
           subadmin_applied_flags.push(0);
+          subadmin_cov_series.push(null);
           urban_series.push(urban_valid);
           zone_targets_series.push([]);
           continue;
         }
+        let base_copy = Float32Array.from(mosaic_valid);
         let cal_obj = rus.C_computeCalibratedFieldForYear(ctx, mosaic_valid, yr, urban_valid);
-        let pre_sub_copy = (yr >= 1800 && yr < 1975 && cal_obj && cal_obj.calibrated_rural) ?
-          Float32Array.from(cal_obj.calibrated_rural) : null;
+
+        active_zones_series.push(cal_obj.active_zone_of_v || null);
+        base_rural_series.push(base_copy);
+        calibrated_series.push(cal_obj.calibrated_rural);
+        chapter_id_series.push(cal_obj.chapter_sig_of_v || null);
+        pre_subadmin_series.push(null);
+        subadmin_applied_flags.push(-1);
+        subadmin_cov_series.push(null);
+        urban_series.push(urban_valid);
+        zone_targets_series.push(cal_obj.zone_targets || []);
+      }
+
+      //Pass 1b: Fill uncovered temporal chapter gaps (e.g. Pechora/N Russia <= 0 AD before migration_period)
+      //and smooth ahistorical POLARIS chapter handoffs (700->800, 1000->1100, 1200->1400, 1600->1730, 1810->1820)
+      if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.interpolateUncoveredTemporalGaps === "function") {
+        global.ViscountSubstrataMosaic.interpolateUncoveredTemporalGaps(
+          ctx,
+          hyde_years,
+          base_rural_series,
+          calibrated_series,
+          active_zones_series
+        );
+      }
+      if (global.ViscountSubstrataMosaic && typeof global.ViscountSubstrataMosaic.smoothAhistoricalChapterHandoffs === "function") {
+        global.ViscountSubstrataMosaic.smoothAhistoricalChapterHandoffs(
+          ctx,
+          hyde_years,
+          base_rural_series,
+          calibrated_series,
+          active_zones_series,
+          chapter_id_series,
+          zone_targets_series
+        );
+      }
+      base_rural_series = null;
+      chapter_id_series = null;
+
+      //Pass 2: Apply top-down normalised subadmin scaling across all pre-1975 years
+      let pre_sub_zone_series = new Array(hyde_years.length).fill(null);
+      for (let i = 0; i < hyde_years.length; i++) {
+        let yr = hyde_years[i];
+        if (yr >= 1975 || !calibrated_series[i]) continue;
+        let pre_sub_copy = Float32Array.from(calibrated_series[i]);
         let sub_res = null;
-        if (global.ViscountSubadminScaler && cal_obj && cal_obj.calibrated_rural) {
+
+        pre_sub_zone_series[i] = active_zones_series[i] ? Int32Array.from(active_zones_series[i]) : null;
+        pre_subadmin_series[i] = pre_sub_copy;
+        if (global.ViscountSubadminScaler) {
           sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
             ctx,
             yr,
-            cal_obj.calibrated_rural,
-            urban_valid,
-            cal_obj.active_zone_of_v,
+            calibrated_series[i],
+            urban_series[i],
+            active_zones_series[i],
             null,
-            cal_obj.zone_targets,
-            { base_rural: pre_sub_copy || Float32Array.from(cal_obj.calibrated_rural), is_ghsl_era: false }
+            zone_targets_series[i],
+            { base_rural: pre_sub_copy, is_ghsl_era: false }
           );
           if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
             subadmin_year_stats[yr] = sub_res;
         }
-
-        active_zones_series.push(cal_obj.active_zone_of_v || null);
-        calibrated_series.push(cal_obj.calibrated_rural);
-        pre_subadmin_series.push(pre_sub_copy);
-        subadmin_applied_flags.push((sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1);
-        urban_series.push(urban_valid);
-        zone_targets_series.push(cal_obj.zone_targets || []);
+        subadmin_applied_flags[i] = (sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1;
+        subadmin_cov_series[i] = (sub_res && sub_res.cov_lvl) ? sub_res.cov_lvl : null;
       }
+
       if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C3_despikeSubadminTransients === "function") {
         global.ViscountSubadminScaler.C3_despikeSubadminTransients(
           ctx,
@@ -456,13 +582,70 @@
           pre_subadmin_series,
           calibrated_series,
           active_zones_series,
-          subadmin_applied_flags
+          subadmin_applied_flags,
+          subadmin_cov_series
         );
       }
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C4_smoothSubadminLogScalars === "function") {
+        global.ViscountSubadminScaler.C4_smoothSubadminLogScalars(
+          ctx,
+          hyde_years,
+          pre_subadmin_series,
+          calibrated_series,
+          active_zones_series,
+          zone_targets_series,
+          subadmin_cov_series,
+          pre_sub_zone_series
+        );
+      }
+      pre_sub_zone_series = null;
+      subadmin_cov_series = null;
       pre_subadmin_series = null;
 
       //Discrete scanline areal scaling preserves 100% of within-unit spatial variance (zero temporal/interior blur)
       let temporally_smoothed = calibrated_series;
+
+      //Smooth POLARIS 1951-1955 subadmin reorganisation (Norillag->Angara-Yenisei 1952->1953 & POL/SOV 1953->1954)
+      let n_years_pol = hyde_years.length;
+      let y1950_idx = hyde_years.indexOf(1950);
+      let y1956_idx = hyde_years.indexOf(1956);
+      if (y1950_idx >= 0 && y1956_idx > y1950_idx + 1) {
+        let smooth_weights = [0.15, 0.20, 0.30, 0.20, 0.15];
+        let snap_copies = {};
+
+        for (let t = Math.max(0, y1950_idx - 2); t <= Math.min(n_years_pol - 1, y1956_idx + 2); t++)
+          snap_copies[t] = Float32Array.from(calibrated_series[t]);
+
+        for (let t = y1950_idx + 1; t < y1956_idx; t++) {
+          let arr_cur = temporally_smoothed[t];
+          let blend_arr = new Float32Array(ctx.n_valid);
+          let pre_sum = 0;
+          let post_sum = 0;
+
+          for (let i = 0; i < ctx.n_valid; i++) {
+            let log_acc = 0;
+            let w_acc = 0;
+            let pre_v = snap_copies[t][i];
+
+            pre_sum += pre_v;
+            for (let k = -2; k <= 2; k++) {
+              let ti = t + k;
+              if (ti < 0 || ti >= n_years_pol || !snap_copies[ti]) continue;
+              let v_ti = snap_copies[ti][i];
+              if (v_ti > 0) {
+                let wt = smooth_weights[k + 2];
+                log_acc += wt*Math.log(Math.max(1e-8, v_ti));
+                w_acc += wt;
+              }
+            }
+            blend_arr[i] = (w_acc > 0 && pre_v > 0) ? Math.exp(log_acc/w_acc) : pre_v;
+            post_sum += blend_arr[i];
+          }
+          let mass_sc = (post_sum > 0 && pre_sum > 0) ? (pre_sum/post_sum) : 1.0;
+          for (let i = 0; i < ctx.n_valid; i++)
+            arr_cur[i] = (blend_arr[i] > 0) ? (blend_arr[i]*mass_sc) : 0;
+        }
+      }
 
       if (!fs.existsSync(out_folder)) fs.mkdirSync(out_folder, { recursive: true });
       for (let t = 0; t < hyde_years.length; t++) {

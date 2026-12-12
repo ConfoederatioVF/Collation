@@ -532,19 +532,29 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
     de3_by_nm.get(nm).push({ sd: sd, ed: ed, g: g });
   }
   let de3_coal = iwc.coalesceNamedOhmVersions(de3_by_nm, t_start_iw, t_ve);
+  let ohm_de3_38_gs = [];
+  let ohm_de3_39feb_gs = [];
   let ohm_de3_39_gs = [];
   let ohm_de3_gs = [];
+  let t_de3_38 = ts(1938, 11, 15);
+  let t_de3_39feb = ts(1939, 2, 15);
   let t_de3_39 = ts(1939, 11, 15);
   for (let [nm, vers] of de3_coal.entries()) {
     for (let v of vers) {
       ohm_de3_gs.push(v.g);
+      if (v.sd <= t_de3_38 && t_de3_38 < v.ed) ohm_de3_38_gs.push(v.g);
+      if (v.sd <= t_de3_39feb && t_de3_39feb < v.ed) ohm_de3_39feb_gs.push(v.g);
       if (v.sd <= t_de3_39 && t_de3_39 < v.ed) ohm_de3_39_gs.push(v.g);
       de3_items.push({ geom: v.g, name: nm, endonym: nm, t_start: v.sd, t_end: v.ed, group_key: `${nm}_OHM` });
     }
   }
+  let ohm_de3_38_u = await unionGeoms(ohm_de3_38_gs);
+  let ohm_de3_39feb_u = await unionGeoms(ohm_de3_39feb_gs);
   let ohm_de3_39_u = await unionGeoms(ohm_de3_39_gs);
   let ohm_de3_u = await unionGeoms(ohm_de3_gs);
   let mpidr_u = await unionGeoms(mpidr_all_cleaned.map((arg0_m) => arg0_m.geom));
+  let de3_cov38_u = await unionGeoms([ohm_de3_38_u, mpidr_u].filter(Boolean));
+  let de3_cov39feb_u = await unionGeoms([ohm_de3_39feb_u, mpidr_u].filter(Boolean));
   let de3_cov39_u = await unionGeoms([ohm_de3_39_u, mpidr_u].filter(Boolean));
   let de3_cov_u = await unionGeoms([ohm_de3_u, mpidr_u].filter(Boolean));
   let mpidr_de3_items = await iwc.buildMpidrWithOhmDe3(mpidr_all_cleaned, de3_coal, t_start_iw, t_ve);
@@ -566,13 +576,23 @@ async function extractInterwarWw2PartA (arg0_out, arg1_excluded, arg2_proxy, arg
       de3_items.push({ geom: rem_41, name: pnm, endonym: pnm, t_start: t_zich_ohm, t_end: t_ve, group_key: `${pnm}_PL31_41_${i}` });
     }
   }
+  let t_sud_jan39 = ts(1939, 1, 1);
+  let t_sud_may39 = ts(1939, 5, 1);
   for (let i = 0; i < cz30_pol.length; i++) {
     let nm = cleanName((cz30_pol[i].properties || {}).NAZEV || "");
     let g = await cleanSimpleGeom(cz30_pol[i].geometry);
     if (nm && g) {
+      let rem_38 = de3_cov38_u ? await diffGeom(g, de3_cov38_u) : g;
+      let rem_39feb = de3_cov39feb_u ? await diffGeom(g, de3_cov39feb_u) : g;
       let rem = de3_cov_u ? await diffGeom(g, de3_cov_u) : g;
+      if (rem_38 && (await approxKm2(rem_38)) >= 4.0) {
+        de3_items.push({ geom: rem_38, name: nm, endonym: nm, t_start: ts(1938, 10, 10), t_end: t_sud_jan39, group_key: `${nm}_CZ30_38_${i}` });
+      }
+      if (rem_39feb && (await approxKm2(rem_39feb)) >= 4.0) {
+        de3_items.push({ geom: rem_39feb, name: nm, endonym: nm, t_start: t_sud_jan39, t_end: t_sud_may39, group_key: `${nm}_CZ30_39F_${i}` });
+      }
       if (rem && (await approxKm2(rem)) >= 4.0) {
-        de3_items.push({ geom: rem, name: nm, endonym: nm, t_start: ts(1938, 10, 10), t_end: t_ve, group_key: `${nm}_CZ30_${i}` });
+        de3_items.push({ geom: rem, name: nm, endonym: nm, t_start: t_sud_may39, t_end: t_ve, group_key: `${nm}_CZ30_${i}` });
       }
     }
   }

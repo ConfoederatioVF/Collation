@@ -304,6 +304,7 @@ loadEqualEarthBasemap <- function (arg0_crs_cfg) {
     raw_countries
   })
   lakes_df <- data.frame(x = numeric(0), y = numeric(0))
+  small_islands_df <- data.frame(x = numeric(0), y = numeric(0))
 
   #Load precomputed topological inland-lake coordinates (`land_area <= 0` disconnected from ocean)
   script_dir <- resolveVelkscalaScriptDir()
@@ -329,12 +330,38 @@ loadEqualEarthBasemap <- function (arg0_crs_cfg) {
     rm(lake_raw)
   }
 
+  #Load precomputed 5-arcmin Hollinger small-island/coastal-fringe land silhouette omitted by NE-medium
+  #Prevents -0.95 luminance white-ocean-to-indigo flashes whenever island population crosses min_display_value (1.0)
+  land_eq <- sf::st_transform(land_unioned, crs = crs_cfg$equal_earth)
+  isl_candidates <- c(
+    file.path(script_dir, "config", "small_islands_coords.csv"),
+    file.path(getwd(), "histmap", "5.data_visualisation", "velkscala", "config", "small_islands_coords.csv")
+  )
+  isl_path <- isl_candidates[file.exists(isl_candidates)][1L]
+
+  if (!is.na(isl_path)) {
+    isl_raw <- utils::read.csv(isl_path, stringsAsFactors = FALSE)
+    if (nrow(isl_raw) > 0L) {
+      xy_isl <- sf::sf_project(
+        from = crs_cfg$wgs84,
+        to = crs_cfg$equal_earth,
+        pts = as.matrix(isl_raw[, c("lon", "lat")])
+      )
+      keep_isl <- is.finite(xy_isl[, 1L]) & is.finite(xy_isl[, 2L])
+      if (any(keep_isl)) {
+        small_islands_df <- data.frame(x = xy_isl[keep_isl, 1L], y = xy_isl[keep_isl, 2L])
+      }
+    }
+    rm(isl_raw)
+  }
+
   #Return statement
   return(list(
     coastlines = sf::st_transform(coastlines_sf, crs = crs_cfg$equal_earth),
     graticules = sf::st_transform(graticules_sf, crs = crs_cfg$equal_earth),
     lakes = lakes_df,
-    land = sf::st_transform(land_unioned, crs = crs_cfg$equal_earth)
+    land = land_eq,
+    small_islands = small_islands_df
   ))
 }
 
@@ -434,6 +461,18 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
       color = "black",
       linewidth = 0.25
     ) +
+    {
+      if (!is.null(basemap$small_islands) && nrow(basemap$small_islands) > 0L) {
+        ggplot2::geom_point(
+          data = basemap$small_islands,
+          ggplot2::aes(x = x, y = y),
+          color = "black",
+          shape = 15,
+          size = max(layer_cfg$point_size, 0.15),
+          inherit.aes = FALSE
+        )
+      }
+    } +
     ggplot2::geom_sf(
       data = basemap$coastlines,
       color = "gray20",
@@ -446,7 +485,7 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
           ggplot2::aes(x = x, y = y),
           color = "white",
           shape = 15,
-          size = layer_cfg$point_size,
+          size = 0.1,
           inherit.aes = FALSE
         )
       }

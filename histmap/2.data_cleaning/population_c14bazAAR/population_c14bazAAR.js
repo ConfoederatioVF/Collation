@@ -467,7 +467,14 @@
             GeoPNG.loadNumberRasterImage(local_u_path, { format: "float32" }) : null;
 
           for (let y = 0; y < total_pixels; y++) {
-            let local_w = (1.0 - local_f)*local_r0.data[y] + local_f*local_r1.data[y];
+            let w0 = (local_r0.data[y] > 0) ? local_r0.data[y] : 0;
+            let w1 = (local_r1.data[y] > 0) ? local_r1.data[y] : 0;
+            let local_w = 0;
+            if (w0 > 0 || w1 > 0) {
+              let eps = 0.10;
+              let bw = Math.exp((1.0 - local_f)*Math.log(w0 + eps) + local_f*Math.log(w1 + eps)) - eps;
+              local_w = (bw > 1e-6) ? bw : 0;
+            }
             if (local_u_r && local_u_r.data[y] > 0 && local_w <= 0)
               local_w = Math.max(1e-4, local_u_r.data[y]*0.05);
             local_inter_data[y] = local_w;
@@ -737,7 +744,7 @@
       let basin_index_cache = new Map();
       let getWatershedIndexForYear = (arg0_yr) => {
         let wmo = population_c14bazAAR_watersheds.loadDynamicWMOBBForYear(arg0_yr, { ...options, wmobb_path: this.input_wmobb_raster });
-        let ep_k = String(wmo.epoch !== undefined ? wmo.epoch : arg0_yr);
+        let ep_k = String(arg0_yr);
         if (basin_index_cache.has(ep_k)) return basin_index_cache.get(ep_k);
 
         let basin_pixels = {};
@@ -944,7 +951,7 @@
             if (w_sum > 0) {
               let alpha_s = 0.70*(1 - (d - 1)/4.0);
               let f_smooth = Math.exp((1 - alpha_s)*Math.log(f0) + alpha_s*(log_sum/w_sum));
-              rurc_data[p_idx] = sub_urb_data[p_idx] + w_val*f_smooth;
+              rurc_data[p_idx] = (sub_urb_data[p_idx] + w_val)*f_smooth;
             }
           }
         }

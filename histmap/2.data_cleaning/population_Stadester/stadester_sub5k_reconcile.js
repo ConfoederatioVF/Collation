@@ -416,9 +416,13 @@
       }
     }
 
+    let island_arrival = global.ViscountIslandChronology ?
+      global.ViscountIslandChronology.getPixelArrivalYearGrid(width, height) : null;
+
     //Capture coastal stray-water settlements just outside owner_grid adjacency if neighbour is Viscount
     for (let i = 0; i < total_px; i++) {
       if (is_visc[i] === 1 || (owner_grid && owner_grid[i] > 0) || (land_area && land_area[i] > 0) || (hollinger_land_area && hollinger_land_area[i] > 0)) continue;
+      if (island_arrival && island_arrival[i] > -30000 && year <= island_arrival[i] - 100) continue;
       let su = sub_urban_f32[i];
       let u5 = 0;
 
@@ -477,8 +481,6 @@
     num_masks = (compact_mask && compact_mask.num_masks) ? compact_mask.num_masks : 1;
     let parent_id = (compact_mask && compact_mask.parent_id) ? compact_mask.parent_id : null;
 
-    let island_arrival = global.ViscountIslandChronology ?
-      global.ViscountIslandChronology.getPixelArrivalYearGrid(width, height) : null;
     if (island_arrival) {
       for (let k = 0; k < viscount_pixels.length; k++) {
         let idx = viscount_pixels[k];
@@ -492,7 +494,7 @@
             subu_visc[idx] = 0;
             u5_visc[idx] = 0;
           } else if (ramp_w < 1.0) {
-            pop_f32[idx] *= ramp_w;
+            //Viscount pop_f32 already carries the arrival ramp once; only scale urban/sub5k here
             subu_visc[idx] *= ramp_w;
             u5_visc[idx] *= ramp_w;
           }
@@ -500,6 +502,39 @@
       }
     }
 
+    //Fade sub-5k point settlements smoothly into GHS_POP_1975 across 1950..1974 and block wilderness dots on pop_f32 === 0
+    if (year >= 1950 && year < 1975) {
+      let s_h5 = (year - 1950.0)/25.0;
+      let keep_sub5k = 1.0 - s_h5*s_h5*(3.0 - 2.0*s_h5);
+
+      for (let k = 0; k < viscount_pixels.length; k++) {
+        let idx = viscount_pixels[k];
+        if (subu_visc[idx] > 0)
+          subu_visc[idx] = (pop_f32[idx] > 0) ? (subu_visc[idx]*keep_sub5k) : 0;
+      }
+    }
+
+    //Never stamp sub-5k or urban settlements onto an uninhabited Viscount areal mask whose substrata total is 0
+    //(prevents Lapita settlement spikes at -1100 in Fiji/Vanuatu before the chapter substrata turns on at -1000)
+    if (mask_ids && num_masks > 0) {
+      let mask_sub_pre = new Float64Array(num_masks);
+      for (let k = 0; k < viscount_pixels.length; k++) {
+        let idx = viscount_pixels[k];
+        let mid = mask_ids[idx];
+        if (mid >= 0 && mid < num_masks && pop_f32[idx] > 0)
+          mask_sub_pre[mid] += pop_f32[idx];
+      }
+      for (let k = 0; k < viscount_pixels.length; k++) {
+        let idx = viscount_pixels[k];
+        let mid = mask_ids[idx];
+        if (mid >= 0 && mid < num_masks && mask_sub_pre[mid] <= 0) {
+          subu_visc[idx] = 0;
+          u5_visc[idx] = 0;
+        }
+      }
+    }
+
+    let pre_pop_visc = (year > 1950 && year < 1975) ? Float32Array.from(pop_f32) : null;
     let had_support = population_Stadester_rasters.applyAdditiveDivideToMasks({
       indices: viscount_pixels,
       mask_ids: mask_ids,
@@ -513,6 +548,47 @@
       u_f32: urb_f32,
       year: year
     });
+
+    //Mirror reconcileCompactRGBA's C1 cubic-Hermite homotopy (1950..1974 -> 1975) onto Viscount pixels
+    //so 1974 converges smoothly to GHS_POP_1975 without re-introducing sub5k/urban spikes at 1974->1975
+    if (pre_pop_visc) {
+      let s_h = (year - 1950.0)/25.0;
+      let w_ghsl = s_h*s_h*(3.0 - 2.0*s_h);
+      let omw = 1.0 - w_ghsl;
+
+      for (let k = 0; k < viscount_pixels.length; k++) {
+        let idx = viscount_pixels[k];
+        let sv = pre_pop_visc[idx];
+        let uv_raw = u5_visc[idx];
+        let u_ghsl = (sv > 0 && uv_raw >= 0.01) ? Math.min(sv, uv_raw) : 0;
+        let r_ghsl = Math.max(0, sv - u_ghsl);
+
+        if (sv >= 0.03 && r_ghsl < 0.015) {
+          r_ghsl = Math.min(sv, Math.max(0.015, 0.05*sv));
+          u_ghsl = Math.max(0, sv - r_ghsl);
+          if (u_ghsl < 0.01) {
+            r_ghsl = sv;
+            u_ghsl = 0;
+          }
+        }
+        rur_f32[idx] = omw*rur_f32[idx] + w_ghsl*r_ghsl;
+        urb_f32[idx] = omw*urb_f32[idx] + w_ghsl*u_ghsl;
+        if (urb_f32[idx] > 0 && urb_f32[idx] < 0.01) {
+          rur_f32[idx] += urb_f32[idx];
+          urb_f32[idx] = 0;
+        }
+        if (had_support && had_support[k] === 1 && rur_f32[idx] < 0.015) {
+          let t_blend = rur_f32[idx] + urb_f32[idx];
+          if (t_blend >= 0.025) {
+            rur_f32[idx] = 0.015;
+            urb_f32[idx] = t_blend - 0.015;
+          } else {
+            rur_f32[idx] = Math.max(0.015, t_blend);
+            urb_f32[idx] = 0;
+          }
+        }
+      }
+    }
 
     let demote_stats = population_Stadester_rasters.demoteSubThresholdUrbanComponents(urb_f32, rur_f32, min_urban_pop, {
       height: height,
@@ -556,6 +632,7 @@
           rur_f32[idx] = 0;
           urb_f32[idx] = 0;
           pop_f32[idx] = 0;
+          if (had_support) had_support[k] = 0;
           changed_set.add(idx);
           continue;
         }
@@ -567,6 +644,7 @@
               rur_f32[idx] = 0;
               urb_f32[idx] = 0;
               pop_f32[idx] = 0;
+              if (had_support) had_support[k] = 0;
               changed_set.add(idx);
             }
           }

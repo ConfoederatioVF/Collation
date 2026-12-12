@@ -843,8 +843,18 @@
 
     let base_geo = global._cached_stadester_base_compact_geo;
     let projects = global._cached_stadester_viscount_masks;
-    if (!projects || projects.length === 0) {
-      let base_res = { id_grid: base_geo.id_grid, labels: base_geo.labels, num_masks: Math.max(1, base_geo.labels.length), year: year };
+    //From 1800 AD onward, all adm1/adm2/adm3 subadmin proportions are already calibrated inside Substrata;
+    //reconciling Stadestér urban/rural totals strictly at sovereign ISO3 envelopes prevents cross-border
+    //metropolis leaks (e.g. Kinshasa -> COG 1950-1959) and single-year subadmin mask-switching flickers (FIN/ZMB 1954).
+    if (!projects || projects.length === 0 || year >= 1800) {
+      let base_parent = new Int32Array(Math.max(1, base_geo.labels.length)).fill(-1);
+      let base_res = {
+        id_grid: base_geo.id_grid,
+        labels: base_geo.labels,
+        num_masks: Math.max(1, base_geo.labels.length),
+        parent_id: base_parent,
+        year: year
+      };
       if (use_global_cache) global._cached_stadester_compact_mask = base_res;
       return base_res;
     }
@@ -899,24 +909,8 @@
           sig_parts.push(lbl);
         }
       }
-      if (global.ViscountSubadminScaler) {
-        let active_owner_z_grid = (is_pre1ad_regime && projects.owner_z_grid_pre1ad) ?
-          projects.owner_z_grid_pre1ad :
-          (projects.owner_z_grid || global._cached_stadester_viscount_owner_z_grid);
-        let sub_res = global.ViscountSubadminScaler.D_collectStampsForProjectYear(
-          proj,
-          year,
-          proj.root_dir,
-          active_owner_z_grid
-        );
-        for (let s = 0; s < sub_res.stamps.length; s++) {
-          let st = sub_res.stamps[s];
-          let st_lvl = Number(st.adm_level || 0);
-          st.rank = (st_lvl >= 1 && st_lvl <= 3) ? (2 + st_lvl) : 3;
-          active_stamps.push(st);
-        }
-        if (sub_res.sig_tag) sig_parts.push(sub_res.sig_tag);
-      }
+      //Pre-1800 reconciliation keeps historical macro/specialist/national chapter masks without ephemeral
+      //single-epoch SUBADMIN polygons (whose spatial detail is already calibrated inside Substrata).
     }
 
     let epoch_sig = sig_parts.join("|");
@@ -1101,6 +1095,27 @@
 
     colourcodes = (typeof admin_modern !== "undefined" && admin_modern.getISO3ColourcodesObject) ?
       admin_modern.getISO3ColourcodesObject() : {};
+    if (Object.keys(colourcodes).length === 0) {
+      let csv_path = `${h1}/admin_modern/geocodes.csv`;
+      if (fs.existsSync(csv_path)) {
+        let csv_lines = fs.readFileSync(csv_path, "utf8").split(/\r?\n/);
+        if (csv_lines.length > 1) {
+          let hdr = csv_lines[0].split(";");
+          let col_geo = hdr.indexOf("Geocode");
+          let col_rgb = hdr.indexOf("Colour");
+          if (col_geo >= 0 && col_rgb >= 0) {
+            for (let i = 1; i < csv_lines.length; i++) {
+              if (!csv_lines[i]) continue;
+              let cols = csv_lines[i].split(";");
+              let g_val = (cols[col_geo] || "").trim();
+              let r_val = (cols[col_rgb] || "").trim();
+              if (g_val && r_val) colourcodes[r_val] = [g_val];
+            }
+          }
+          if (!colourcodes["235,237,102"]) colourcodes["235,237,102"] = ["BEL"];
+        }
+      }
+    }
     geocode_img = GeoPNG.loadImage(geocode_path);
     pixel_map = new Array(4320*2160);
     rgb_to_iso3 = {};
@@ -1511,26 +1526,42 @@
       mask_k[m] = population_Stadester_rasters.computeAdditiveReconciliationScalar(m_sub[m], m_u0[m], m_v0[m], fb_k);
 
     if (parent_ids && parent_ids.length >= num_masks) {
-      let p_sub = new Float64Array(num_masks);
-      let p_u0 = new Float64Array(num_masks);
-      let p_v0 = new Float64Array(num_masks);
+      let env_of = new Int32Array(num_masks);
+      let promoted_parents = new Set();
 
-      for (let m = 0; m < num_masks; m++) {
-        let pid = parent_ids[m];
-        if (pid >= 0 && pid < num_masks) {
-          p_sub[pid] += m_sub[m];
-          p_u0[pid] += m_u0[m];
-          p_v0[pid] += m_v0[m];
-        }
-      }
+      for (let m = 0; m < num_masks; m++) env_of[m] = m;
       for (let m = 0; m < num_masks; m++) {
         if (m_sub[m] > 0 && (m_u0[m] + m_v0[m]) > 0.85*m_sub[m]) {
           let pid = parent_ids[m];
-          if (pid >= 0 && pid < num_masks && p_sub[pid] > m_sub[m]) {
+          if (pid >= 0 && pid < num_masks && pid !== m) {
+            promoted_parents.add(pid);
+            env_of[m] = pid;
+          }
+        }
+      }
+      if (promoted_parents.size > 0) {
+        //Merge every child of a promoted parent into the same shared envelope so mass conservation is exact
+        for (let m = 0; m < num_masks; m++) {
+          let pid = parent_ids[m];
+          if (pid >= 0 && promoted_parents.has(pid)) env_of[m] = pid;
+        }
+        let e_sub = new Float64Array(num_masks);
+        let e_u0 = new Float64Array(num_masks);
+        let e_v0 = new Float64Array(num_masks);
+
+        for (let m = 0; m < num_masks; m++) {
+          let eid = env_of[m];
+          e_sub[eid] += m_sub[m];
+          e_u0[eid] += m_u0[m];
+          e_v0[eid] += m_v0[m];
+        }
+        for (let m = 0; m < num_masks; m++) {
+          let eid = env_of[m];
+          if (eid !== m || promoted_parents.has(m)) {
             mask_k[m] = population_Stadester_rasters.computeAdditiveReconciliationScalar(
-              p_sub[pid],
-              p_u0[pid],
-              p_v0[pid],
+              e_sub[eid],
+              e_u0[eid],
+              e_v0[eid],
               fb_k
             );
           }
@@ -2298,10 +2329,6 @@
       let su_v = subu_f32[i];
       let u_v = u5_f32[i];
 
-      if (s_v > 0 && s_v < 2.0 && u_v === 0 && su_v === 0 && raw_land && raw_land[i] === 0) {
-        sub_f32[i] = 0;
-        s_v = 0;
-      }
       if (s_v > 0) continue;
       if (su_v > 0 || u_v > 0) {
         if (raw_land && raw_land[i] !== 0) continue;
@@ -2522,17 +2549,35 @@
     population_Stadester_rasters.snapCoastalAndStripWaterBleed(sub_f32, u5_f32, subu_f32, params.raw_land_mask || null);
 
     let chk_yr = Number(params.year);
-    let island_arrival = (Number.isFinite(chk_yr) && chk_yr <= 1500 && global.ViscountIslandChronology) ?
+    let island_arrival = (Number.isFinite(chk_yr) && chk_yr <= 1950 && global.ViscountIslandChronology) ?
       global.ViscountIslandChronology.getPixelArrivalYearGrid(4320, 2160) : null;
 
     if (island_arrival) {
       for (let i = 0; i < total_pixels; i++) {
         let ay = island_arrival[i];
-        if (ay > -30000 && chk_yr < ay) {
-          sub_f32[i] = 0;
-          u5_f32[i] = 0;
-          subu_f32[i] = 0;
+        if (ay > -30000 && chk_yr < ay + 300) {
+          let w_arr = global.ViscountIslandChronology.getArrivalRampWeight(i, chk_yr, 4320, 2160);
+          if (w_arr <= 0) {
+            sub_f32[i] = 0;
+            u5_f32[i] = 0;
+            subu_f32[i] = 0;
+          } else if (w_arr < 1.0) {
+            //Viscount sub_f32 already carries the arrival ramp once; only scale urban/sub5k here
+            u5_f32[i] *= w_arr;
+            subu_f32[i] *= w_arr;
+          }
         }
+      }
+    }
+
+    //Fade sub-5k point settlements smoothly into GHS_POP_1975 across 1950..1974 and block wilderness dots on sub_f32 === 0
+    if (Number.isFinite(chk_yr) && chk_yr >= 1950 && chk_yr < 1975) {
+      let s_h5 = (chk_yr - 1950.0)/25.0;
+      let keep_sub5k = 1.0 - s_h5;
+
+      for (let i = 0; i < total_pixels; i++) {
+        if (subu_f32[i] > 0)
+          subu_f32[i] = (sub_f32[i] > 0) ? (subu_f32[i]*keep_sub5k) : 0;
       }
     }
 
@@ -2557,6 +2602,7 @@
     let had_support = population_Stadester_rasters.applyAdditiveDivideToMasks({
       mask_ids: mask_ids,
       num_masks: num_masks,
+      parent_ids: parent_id,
       r_f32: r_f32,
       sub_f32: sub_f32,
       subu_f32: subu_f32,
@@ -2565,6 +2611,46 @@
       u_f32: u_f32,
       year: chk_yr
     });
+
+    //Linear homotopy (1950..1974 -> 1975) from additive-divide to GHSL-preserved reconciliation
+    //Conserves every mask total T_M identically: (1-w)*T_M + w*T_M = T_M, eliminating the 1974->1975 regime cliff
+    if (Number.isFinite(chk_yr) && chk_yr > 1950 && chk_yr < 1975) {
+      let s_h = (chk_yr - 1950.0)/25.0;
+      let w_ghsl = s_h;
+      let omw = 1.0 - w_ghsl;
+
+      for (let i = 0; i < total_pixels; i++) {
+        let sv = sub_f32[i];
+        let uv_raw = u5_f32[i];
+        let u_ghsl = (sv > 0 && uv_raw >= 0.01) ? Math.min(sv, uv_raw) : 0;
+        let r_ghsl = Math.max(0, sv - u_ghsl);
+
+        if (sv >= 0.03 && r_ghsl < 0.015) {
+          r_ghsl = Math.min(sv, Math.max(0.015, 0.05*sv));
+          u_ghsl = Math.max(0, sv - r_ghsl);
+          if (u_ghsl < 0.01) {
+            r_ghsl = sv;
+            u_ghsl = 0;
+          }
+        }
+        r_f32[i] = omw*r_f32[i] + w_ghsl*r_ghsl;
+        u_f32[i] = omw*u_f32[i] + w_ghsl*u_ghsl;
+        if (u_f32[i] > 0 && u_f32[i] < 0.01) {
+          r_f32[i] += u_f32[i];
+          u_f32[i] = 0;
+        }
+        if (had_support[i] === 1 && r_f32[i] < 0.015) {
+          let t_blend = r_f32[i] + u_f32[i];
+          if (t_blend >= 0.025) {
+            r_f32[i] = 0.015;
+            u_f32[i] = t_blend - 0.015;
+          } else {
+            r_f32[i] = Math.max(0.015, t_blend);
+            u_f32[i] = 0;
+          }
+        }
+      }
+    }
 
     if (typeof population_Stadester_rasters.demoteSubThresholdUrbanComponents === "function")
       population_Stadester_rasters.demoteSubThresholdUrbanComponents(u_f32, r_f32, min_urban_pop);
@@ -2581,6 +2667,7 @@
           r_f32[i] = 0;
           t_f32[i] = 0;
           u_f32[i] = 0;
+          if (had_support) had_support[i] = 0;
         }
       }
     }
@@ -2923,9 +3010,11 @@
     let compact_fb = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
     let fb_mask_ids = (compact_fb && compact_fb.id_grid) ? compact_fb.id_grid : new Int32Array(total_pixels).fill(-1);
     let fb_num_masks = (compact_fb && compact_fb.num_masks) ? compact_fb.num_masks : 1;
+    let fb_parent_ids = (compact_fb && compact_fb.parent_id) ? compact_fb.parent_id : null;
     let had_support_fb = population_Stadester_rasters.applyAdditiveDivideToMasks({
       mask_ids: fb_mask_ids,
       num_masks: fb_num_masks,
+      parent_ids: fb_parent_ids,
       r_f32: rural_data,
       sub_f32: sub_f32,
       subu_f32: subu_copy,
@@ -2934,6 +3023,44 @@
       u_f32: urban_data,
       year: year
     });
+
+    if (Number.isFinite(year) && year > 1950 && year < 1975) {
+      let s_h = (year - 1950.0)/25.0;
+      let w_ghsl = s_h;
+      let omw = 1.0 - w_ghsl;
+
+      for (let i = 0; i < total_pixels; i++) {
+        let sv = sub_f32[i];
+        let uv_raw = u5_f32[i];
+        let u_ghsl = (sv > 0 && uv_raw >= 0.01) ? Math.min(sv, uv_raw) : 0;
+        let r_ghsl = Math.max(0, sv - u_ghsl);
+
+        if (sv >= 0.03 && r_ghsl < 0.015) {
+          r_ghsl = Math.min(sv, Math.max(0.015, 0.05*sv));
+          u_ghsl = Math.max(0, sv - r_ghsl);
+          if (u_ghsl < 0.01) {
+            r_ghsl = sv;
+            u_ghsl = 0;
+          }
+        }
+        rural_data[i] = omw*rural_data[i] + w_ghsl*r_ghsl;
+        urban_data[i] = omw*urban_data[i] + w_ghsl*u_ghsl;
+        if (urban_data[i] > 0 && urban_data[i] < 0.01) {
+          rural_data[i] += urban_data[i];
+          urban_data[i] = 0;
+        }
+        if (had_support_fb[i] === 1 && rural_data[i] < 0.015) {
+          let t_blend = rural_data[i] + urban_data[i];
+          if (t_blend >= 0.025) {
+            rural_data[i] = 0.015;
+            urban_data[i] = t_blend - 0.015;
+          } else {
+            rural_data[i] = Math.max(0.015, t_blend);
+            urban_data[i] = 0;
+          }
+        }
+      }
+    }
 
     let cfg_fb = global.population_Stadester_config;
     let min_urban_fb = (options.min_urban_raster_population !== undefined) ?

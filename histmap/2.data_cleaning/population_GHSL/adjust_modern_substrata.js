@@ -454,6 +454,15 @@ function adjustModernSubstrata (arg0_options) {
   if (fs.existsSync(raw_2020_path))
     raw_2020 = cleanCorruptGhslPixels(readFloat32Png(raw_2020_path));
 
+  //Preload raw empirical grids before overwriting when ghsl_raw_dir === ghsl_out_dir
+  let preloaded_raw = {};
+  if (path.resolve(ghsl_raw_dir) === path.resolve(ghsl_out_dir)) {
+    for (let y_pre = 2021; y_pre <= 2025; y_pre++) {
+      let p_pre = path.join(ghsl_raw_dir, `GHS_POP_${y_pre}.png`);
+      if (fs.existsSync(p_pre)) preloaded_raw[y_pre] = cleanCorruptGhslPixels(readFloat32Png(p_pre));
+    }
+  }
+
   for (let i = 0; i < years.length; i++) {
     let yr = years[i];
     let ghs_path = path.join(ghsl_out_dir, `GHS_POP_${yr}.png`);
@@ -465,12 +474,14 @@ function adjustModernSubstrata (arg0_options) {
 
     let raw_yr_num = Math.min(2025, Math.max(2020, yr));
     let raw_yr_path = path.join(ghsl_raw_dir, `GHS_POP_${raw_yr_num}.png`);
-    if (!fs.existsSync(raw_yr_path) || !raw_2020) {
+    if ((!preloaded_raw[raw_yr_num] && !fs.existsSync(raw_yr_path)) || !raw_2020) {
       console.warn(`[adjust_modern_substrata] Missing raw GHS-POP raster (${raw_yr_path}) for ${yr}, skipping.`);
       continue;
     }
 
-    let raw_grid = (raw_yr_num === 2020) ? raw_2020 : cleanCorruptGhslPixels(readFloat32Png(raw_yr_path));
+    let raw_grid = (raw_yr_num === 2020) ?
+      raw_2020 :
+      (preloaded_raw[raw_yr_num] || cleanCorruptGhslPixels(readFloat32Png(raw_yr_path)));
     let mode = "";
     let out_grid = null;
     let total_pop = 0;

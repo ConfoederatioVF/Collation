@@ -13,11 +13,61 @@
    */
   global.ViscountIslandChronology = class {
     static SENTINEL_UNSET = -32000;
+    static ISO3_ARRIVAL_YEARS = {
+      ASM: -850,
+      ATA: 2100,
+      ATF: 1950,
+      BHS: -5050,
+      BMU: 1609,
+      BVT: 2100,
+      COK: 1050,
+      CPV: 1460,
+      CUB: -5050,
+      CYM: 1658,
+      DOM: -5050,
+      FJI: -1050,
+      FLK: 1764,
+      FRO: 400,
+      FSM: -100,
+      GUM: -1500,
+      HMD: 2100,
+      HTI: -5050,
+      IOT: 1786,
+      ISL: 870,
+      JAM: -5050,
+      KIR: -100,
+      MDG: 450,
+      MHL: -100,
+      MNP: -1500,
+      MUS: 1638,
+      NCL: -1100,
+      NIU: 1050,
+      NRU: -100,
+      NZL: 1250,
+      PCN: 1200,
+      PLW: -1100,
+      PRI: -5050,
+      PYF: 1050,
+      REU: 1642,
+      SGS: 1904,
+      SHN: 1502,
+      SJM: 1906,
+      STP: 1470,
+      SYC: 1770,
+      TKL: 800,
+      TON: -900,
+      TUV: 800,
+      VUT: -1100,
+      WLF: -850,
+      WSM: -850
+    };
 
 
     /**
      * Builds or retrieves a cached `Int16Array(width*height)` storing the minimum empirical settlement
-     * arrival year for every pixel belonging to a late-settled archipelago (`-32000` elsewhere).
+     * arrival year for every pixel belonging to a late-settled archipelago (`-32000` elsewhere),
+     * combining canonical sovereign ISO3 island polygons (`geocodes.png`), connected Hollinger exposed
+     * palaeoshelf propagation, and archaeological sub-archipelago chronology.
      * @alias ViscountIslandChronology.getPixelArrivalYearGrid
      *
      * @param {number} [arg0_width=4320]
@@ -61,6 +111,108 @@
           if (ay !== null) grid[ro + c] = ay;
         }
       }
+
+      //Stamp canonical sovereign ISO3 late-settled island polygons (including MDG, CUB/HTI/DOM/JAM/PRI/BHS, NCL)
+      //and flood-fill onto connected exposed Hollinger palaeoshelves (e.g. northern New Caledonia Belep/Chesterfield reefs)
+      if (width === 4320 && height === 2160) {
+        let root_dir = (fs.existsSync("./histmap/1.data_raw")) ?
+          path.resolve(".") :
+          ((typeof __dirname !== "undefined") ? path.resolve(__dirname, "../../..") : process.cwd());
+        let geo_png_path = path.join(root_dir, "histmap/1.data_raw/admin_modern/geocodes.png");
+        let geo_csv_path = path.join(root_dir, "histmap/1.data_raw/admin_modern/geocodes.csv");
+        let png_cls = (global.pngjs && global.pngjs.PNG) ? global.pngjs.PNG : (global.PNG || require("pngjs").PNG);
+
+        if (fs.existsSync(geo_png_path) && fs.existsSync(geo_csv_path)) {
+          let csv_lines = fs.readFileSync(geo_csv_path, "utf8").split(/\r?\n/);
+          let hdr = (csv_lines.length > 0) ? csv_lines[0].split(";") : [];
+          let col_geo = hdr.indexOf("Geocode");
+          let col_rgb = hdr.indexOf("Colour");
+          let rgb_to_ay = new Map();
+
+          if (col_geo >= 0 && col_rgb >= 0) {
+            for (let i = 1; i < csv_lines.length; i++) {
+              if (!csv_lines[i]) continue;
+              let cols = csv_lines[i].split(";");
+              let iso = (cols[col_geo] || "").trim().toUpperCase();
+              let rgb_s = (cols[col_rgb] || "").trim();
+              let ay_iso = this.ISO3_ARRIVAL_YEARS[iso];
+
+              if (ay_iso === undefined || !rgb_s) continue;
+              let parts = rgb_s.split(",");
+              if (parts.length < 3) continue;
+              let rgb_int = ((parseInt(parts[0], 10) & 255) << 16) | ((parseInt(parts[1], 10) & 255) << 8) | (parseInt(parts[2], 10) & 255);
+
+              rgb_to_ay.set(rgb_int, ay_iso);
+            }
+          }
+
+          let geo_png = png_cls.sync.read(fs.readFileSync(geo_png_path));
+          let iso_seeds = [];
+
+          for (let i = 0; i < width*height; i++) {
+            let p4 = i*4;
+            if (geo_png.data[p4 + 3] === 0) continue;
+            let rgb_int = (geo_png.data[p4] << 16) | (geo_png.data[p4 + 1] << 8) | geo_png.data[p4 + 2];
+            let ay_iso = rgb_to_ay.get(rgb_int);
+
+            if (ay_iso !== undefined) {
+              if (grid[i] <= -30000) grid[i] = ay_iso;
+              iso_seeds.push(i);
+            }
+          }
+
+          //Propagate arrival years across connected exposed Holocene palaeoshelves (`land_area_-10000 > 0`)
+          let la_paleo_path = path.join(root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_-10000.png");
+          if (iso_seeds.length > 0 && fs.existsSync(la_paleo_path)) {
+            let la_png = png_cls.sync.read(fs.readFileSync(la_paleo_path));
+            let la_dv = new DataView(la_png.data.buffer, la_png.data.byteOffset, la_png.data.byteLength);
+            let is_paleo_land = new Uint8Array(width*height);
+
+            for (let i = 0; i < width*height; i++) {
+              let p4 = i*4;
+              if ((la_png.data[p4] | la_png.data[p4 + 1] | la_png.data[p4 + 2] | la_png.data[p4 + 3]) === 0) continue;
+              let lv = la_dv.getFloat32(p4, false);
+              if (Number.isFinite(lv) && lv > 0) is_paleo_land[i] = 1;
+            }
+
+            //Allow BFS strictly across contiguous exposed palaeoshelf cells NOT belonging to another non-gated ISO3
+            let queue = [];
+            let visited = new Uint8Array(width*height);
+            for (let k = 0; k < iso_seeds.length; k++) {
+              let idx = iso_seeds[k];
+              visited[idx] = 1;
+              queue.push(idx);
+            }
+
+            let head = 0;
+            while (head < queue.length) {
+              let cur = queue[head++];
+              let ay_cur = grid[cur];
+              let cr = Math.floor(cur/width);
+              let cc = cur % width;
+
+              for (let dr = -1; dr <= 1; dr++) {
+                let nr = cr + dr;
+                if (nr < 0 || nr >= height) continue;
+                let row_off = nr*width;
+                for (let dc = -1; dc <= 1; dc++) {
+                  if (dr === 0 && dc === 0) continue;
+                  let nc = (cc + dc + width) % width;
+                  let nb = row_off + nc;
+                  if (visited[nb] || is_paleo_land[nb] === 0) continue;
+                  //Never cross onto another modern sovereign landmass outside the island set
+                  let np4 = nb*4;
+                  let nrgb = (geo_png.data[np4 + 3] > 0) ? ((geo_png.data[np4] << 16) | (geo_png.data[np4 + 1] << 8) | geo_png.data[np4 + 2]) : 0;
+                  if (nrgb !== 0 && !rgb_to_ay.has(nrgb)) continue;
+                  visited[nb] = 1;
+                  if (grid[nb] <= -30000) grid[nb] = ay_cur;
+                  queue.push(nb);
+                }
+              }
+            }
+          }
+        }
+      }
       global._viscount_island_arrival_cache[cache_key] = grid;
 
       //Return statement
@@ -100,8 +252,9 @@
 
 
     /**
-     * Returns a smooth raised-cosine settlement arrival ramp weight `[0, 1]` across `[ay - 100, ay + 100]`
-     * (1.0 outside late-settled archipelagos) so island pop-ins never appear as single-frame binary toggles.
+     * Returns a smooth log-domain settlement arrival ramp weight `[0, 1]` across `[ay, ay + 300]`
+     * (`0` for `yr < ay`, `1.0` for `yr >= ay + 300` or outside late-settled archipelagos) so island
+     * settlement fades progressively from core coastal cells outward without premature onset or binary snaps.
      * @alias ViscountIslandChronology.getArrivalRampWeight
      *
      * @param {number} arg0_idx
@@ -128,10 +281,11 @@
 
       //Return statement
       if (ay <= -30000) return 1.0;
-      if (yr <= ay - 100) return 0.0;
-      if (yr >= ay + 100) return 1.0;
-      let u = Math.max(0.0, Math.min(1.0, (yr - (ay - 100))/200.0));
-      return 0.5*(1.0 - Math.cos(Math.PI*u));
+      if (yr < ay) return 0.0;
+      if (yr >= ay + 300) return 1.0;
+      let u = Math.max(0.03, Math.min(1.0, (yr - ay)/300.0));
+      let s_cos = 0.5*(1.0 - Math.cos(Math.PI*u));
+      return Math.pow(0.015, 1.0 - s_cos);
     }
 
 

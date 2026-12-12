@@ -112,11 +112,44 @@ global.population_Substrata_outlier_removal = class {
       }) :
       null;
     let hyde_input_file_path = hyde_resolved ? hyde_resolved.path : `${landuse_HYDE.intermediate_rasters_scaled_to_global}popc_${year}.png`;
-    if (!fs.existsSync(hyde_input_file_path) || !fs.existsSync(fallback_file_path)) {
-      console.warn(`[population_Substrata_outlier_removal] Skipping ${year}: missing HYDE (${fs.existsSync(hyde_input_file_path)}) or KK10LUH2 (${fs.existsSync(fallback_file_path)}) source raster.`);
+    if (!fs.existsSync(hyde_input_file_path)) {
+      console.warn(`[population_Substrata_outlier_removal] Skipping ${year}: missing HYDE source raster (${hyde_input_file_path}).`);
       return;
     }
-    let fallback_raster = GeoPNG.loadNumberRasterImage(fallback_file_path, { format: "float32" });
+    let fallback_raster = null;
+    if (fs.existsSync(fallback_file_path)) {
+      fallback_raster = GeoPNG.loadNumberRasterImage(fallback_file_path, { format: "float32" });
+    } else if (year < -6000) {
+      let y_lo = Math.floor(year/1000)*1000;
+      let y_hi = y_lo + 1000;
+      let p_lo = `${population_KK10LUH2.output_kk10_luh2_global_rasters}popc_${y_lo}.png`;
+      let p_hi = `${population_KK10LUH2.output_kk10_luh2_global_rasters}popc_${y_hi}.png`;
+      if (fs.existsSync(p_lo) && fs.existsSync(p_hi)) {
+        let r_lo = GeoPNG.loadNumberRasterImage(p_lo, { format: "float32" });
+        let r_hi = GeoPNG.loadNumberRasterImage(p_hi, { format: "float32" });
+        let f = (year - y_lo)/Math.max(1, y_hi - y_lo);
+        let omf = 1.0 - f;
+        let interp = new Float32Array(r_lo.data.length);
+        for (let k = 0; k < interp.length; k++) {
+          let v0 = (r_lo.data[k] > 0) ? r_lo.data[k] : 0;
+          let v1 = (r_hi.data[k] > 0) ? r_hi.data[k] : 0;
+          if (v0 <= 0 && v1 <= 0) {
+            interp[k] = 0;
+          } else {
+            let eps = 0.10;
+            let bv = Math.exp(omf*Math.log(v0 + eps) + f*Math.log(v1 + eps)) - eps;
+            interp[k] = (bv > 1e-6) ? bv : 0;
+          }
+        }
+        fallback_raster = { data: interp, height: r_lo.height, width: r_lo.width };
+      } else if (fs.existsSync(p_lo)) {
+        fallback_raster = GeoPNG.loadNumberRasterImage(p_lo, { format: "float32" });
+      } else if (fs.existsSync(p_hi)) {
+        fallback_raster = GeoPNG.loadNumberRasterImage(p_hi, { format: "float32" });
+      }
+    }
+    if (!fallback_raster)
+      fallback_raster = GeoPNG.loadNumberRasterImage(hyde_input_file_path, { format: "float32" });
     let hyde_outlier_masks = (options.hyde_outlier_masks) ?
       options.hyde_outlier_masks : await this.A_getHYDEOutlierMasksObject();
     let hyde_outlier_rasters = {};
