@@ -248,17 +248,20 @@ async function executeBatchesParallel (arg0_client, arg1_batches, arg2_concurren
 }
 
 /**
- * Merges `arg1_src` settlement cleanly into `arg0_dst` while enforcing MLA-9 `.source` integrity.
- * Never merges erroneous or non-MLA citations.
+ * Merges `arg1_src` settlement cleanly into `arg0_dst` while enforcing MLA-9 `.source` integrity
+ * and case-by-case Jev historical backfill decisions (`arg4_allow_earlier_backfill`).
+ * Never overwrites `>= 1975` GHS-POP or existing survivor population years or Tier-1 wartime/shock years.
  *
  * @param {Object} arg0_dst
  * @param {Object} arg1_src
  * @param {Object} arg2_sources_dict
  * @param {Object} [arg3_registry]
+ * @param {boolean} [arg4_allow_earlier_backfill=false]
  *
  * @returns {{ ok: boolean, invalid_target_citations: Array<Object>, filtered_source_citations: Array<Object> }}
  */
-function mergeSettlementRecords (arg0_dst, arg1_src, arg2_sources_dict, arg3_registry) {
+function mergeSettlementRecords (arg0_dst, arg1_src, arg2_sources_dict, arg3_registry, arg4_allow_earlier_backfill) {
+  let allow_earlier_backfill = Boolean(arg4_allow_earlier_backfill);
   let dst = arg0_dst;
   let src = arg1_src;
   let cit_check = global.JevRegressionGuard.filterSafeCitationsForMerge(dst, src, arg2_sources_dict);
@@ -267,15 +270,30 @@ function mergeSettlementRecords (arg0_dst, arg1_src, arg2_sources_dict, arg3_reg
   if (!dst.population) dst.population = {};
   let dst_yrs = Object.keys(dst.population).map(Number).filter(function (y) { return Number.isFinite(y) && Number(dst.population[y]) > 0; });
   let dst_min_yr = dst_yrs.length > 0 ? Math.min.apply(null, dst_yrs) : 9999;
+  let dst_max_pop = 0;
+  for (let y of dst_yrs) {
+    let pv = Number(dst.population[String(y)]);
+    if (pv > dst_max_pop) dst_max_pop = pv;
+  }
+  let has_shock_protect = Boolean(
+    dst._war_displacement === true ||
+    dst._tier2_ww_areal === true ||
+    (Array.isArray(dst._shock_years) && dst._shock_years.length > 0) ||
+    dst_max_pop >= 25000
+  );
 
   for (let [yr, pop] of Object.entries(src.population || {})) {
     let yn = Number(yr);
     let pv = Number(pop);
     if (!Number.isFinite(yn) || !(pv > 0)) continue;
-    //Never back-project earlier founding dates or overwrite 1975-2026 GHS-POP / Tier-1 shock years
-    if (yn < dst_min_yr || yn >= 1975) continue;
-    if (dst.population[yr] === undefined || dst.population[yr] === null)
-      dst.population[yr] = pv;
+    //Never overwrite >= 1975 GHS-POP or existing survivor entries
+    if (yn >= 1975) continue;
+    if (dst.population[yr] !== undefined && dst.population[yr] !== null) continue;
+    //Protect Tier-1 / Tier-2 WWI & WWII shock windows if survivor carries shock entries
+    if (has_shock_protect && ((yn >= 1914 && yn <= 1921) || (yn >= 1937 && yn <= 1950))) continue;
+    //Only carry over earlier (< dst_min_yr) census history when Jev explicitly authorised historical backfill
+    if (yn < dst_min_yr && !allow_earlier_backfill) continue;
+    dst.population[yr] = pv;
   }
 
   let aliases = [];
@@ -362,7 +380,10 @@ function commitDuplicateMergesStreaming (arg0_merges, arg1_cfg, arg2_guard, arg3
     drop_set.add(m.drop.key);
     needed_drops.add(m.drop.key);
     if (!merges_by_keep.has(m.keep.key)) merges_by_keep.set(m.keep.key, []);
-    merges_by_keep.get(m.keep.key).push(m.drop.key);
+    merges_by_keep.get(m.keep.key).push({
+      allow_earlier_backfill: Boolean(m.allow_earlier_backfill),
+      drop_key: m.drop.key
+    });
   }
 
   guard.validateBatchPreCommit({
@@ -425,12 +446,12 @@ function commitDuplicateMergesStreaming (arg0_merges, arg1_cfg, arg2_guard, arg3
 
       let drops_for_keep = merges_by_keep.get(ck);
       if (drops_for_keep && drops_for_keep.length > 0) {
-        for (let dk of drops_for_keep) {
-          let src_city = donor_records.get(dk);
+        for (let m_entry of drops_for_keep) {
+          let src_city = donor_records.get(m_entry.drop_key);
           if (!src_city) continue;
-          let m_res = mergeSettlementRecords(city, src_city, cur_old_dict, registry);
+          let m_res = mergeSettlementRecords(city, src_city, cur_old_dict, registry, m_entry.allow_earlier_backfill);
           if (!m_res.ok) {
-            erroneous_merges.push({ drop: dk, invalid_target_citations: m_res.invalid_target_citations, keep: ck });
+            erroneous_merges.push({ drop: m_entry.drop_key, invalid_target_citations: m_res.invalid_target_citations, keep: ck });
           }
           dirty_set.add(ck);
         }
@@ -563,10 +584,12 @@ async function main () {
         let same_p = Number(ans[`same_${pid}`]?.noul ?? ans[`same_${pid}`]?.probability ?? 0);
         let choice = String(ans[`act_${pid}`]?.choice || "distinct_keep_both");
         let conf = Number(ans[`conf_${pid}`]?.score ?? 0);
+        let backfill_p = Number(ans[`backfill_${pid}`]?.noul ?? ans[`backfill_${pid}`]?.probability ?? 0.5);
         let pair = b.pairs[p_i];
 
         if (same_p >= 0.85 && (choice === "merge_keep_a" || choice === "merge_keep_b") && conf >= 2.5) {
           planned_merges.push({
+            allow_earlier_backfill: backfill_p >= 0.5,
             choice: choice,
             confidence: conf,
             dist_km: pair.dist_km,
@@ -583,7 +606,15 @@ async function main () {
     fs.writeFileSync(path.join(ledger_dir, "pass_a_merges_queue.json"), JSON.stringify({
       escalated: escalated,
       escalated_count: escalated.length,
-      merges: planned_merges.map(function (m) { return { dist_km: m.dist_km, drop: m.drop.key, keep: m.keep.key, same_prob: m.same_prob }; }),
+      merges: planned_merges.map(function (m) {
+        return {
+          allow_earlier_backfill: m.allow_earlier_backfill,
+          dist_km: m.dist_km,
+          drop: m.drop.key,
+          keep: m.keep.key,
+          same_prob: m.same_prob
+        };
+      }),
       planned_count: planned_merges.length
     }, null, 2), "utf8");
 

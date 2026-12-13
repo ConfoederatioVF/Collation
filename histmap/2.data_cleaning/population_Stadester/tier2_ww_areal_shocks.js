@@ -435,8 +435,10 @@ let Tier2WwArealShocks = {
           } else {
             let lat = (Array.isArray(c.coords) && c.coords.length >= 2) ? Number(c.coords[0]) : NaN;
             let lng = (Array.isArray(c.coords) && c.coords.length >= 2) ? Number(c.coords[1]) : NaN;
+            let applied_window_ids = new Set();
 
             for (let ch_i = 0; ch_i < reg_chapters.length; ch_i++) {
+              if (applied_window_ids.has("S90") && applied_window_ids.has("S97")) break;
               let ch = reg_chapters[ch_i];
               let rid = ch.ch_reg_lookup.get(ck) || "";
               if (!rid && ch.features.length > 0 && Number.isFinite(lat) && Number.isFinite(lng)) {
@@ -467,6 +469,7 @@ let Tier2WwArealShocks = {
               let city_mod_here = false;
               for (let w_i = 0; w_i < windows.length; w_i++) {
                 let win = windows[w_i];
+                if (applied_window_ids.has(win.id)) continue;
                 let reg_pre = this.interpolatePopSeries(sub_pop_map, win.pre_anchor);
                 let reg_post = this.interpolatePopSeries(sub_pop_map, win.post_anchor);
                 if (!(reg_pre > 0) || !(reg_post > 0)) continue;
@@ -486,6 +489,7 @@ let Tier2WwArealShocks = {
                 let cur_ratio = (Number.isFinite(city_post_cur) && city_post_cur > 0) ? (city_post_cur / city_pre) : null;
 
                 if (cur_ratio === null || Math.abs(cur_ratio - reg_end_ratio) > 0.03) {
+                  applied_window_ids.add(win.id);
                   ch.stats.subregions[rid].pre_year = win.pre_anchor;
                   ch.stats.subregions[rid].end_year = win.post_anchor;
                   ch.stats.subregions[rid].subreg_ratio = Number(reg_end_ratio.toFixed(4));
@@ -534,7 +538,6 @@ let Tier2WwArealShocks = {
                 ch.stats.adjusted++;
                 ch.stats.subregions[rid].adjusted_cities++;
                 city_adjusted_any = true;
-                break; //Apply primary historical theatre once per settlement
               }
             }
           }

@@ -328,6 +328,10 @@
             instructions: `Rate historical certainty for pair ${pid} (0=uncertain, 4=certain).`,
             levels: ["Uncertain", "Low", "Moderate", "High", "Certain"]
           };
+          questions[`backfill_${pid}`] = {
+            type: "noul",
+            instructions: `If pair ${pid} is merged as the same historic settlement (e.g. orthographic/prefix split like 's-Hertogenbosch vs Hertogenbosch or Mühlheim an der Ruhr vs Mühlheim), should pre-1975 historical population years from the merged duplicate that predate the survivor be carried over (true) rather than discarded as an anachronistic modern-suburb merge (false)?`
+          };
         }
 
         batches.push({
