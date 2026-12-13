@@ -107,7 +107,7 @@
     let all_keys;
     let transient_keys = [
       "_max_yr", "_min_yr", "_pop_keys", "_pop_keys_sorted", "_px",
-      "_raw_lapsed", "_raw_max_year", "_raw_min_year", "_war_displacement_years",
+      "_has_shock_anchor", "_raw_lapsed", "_raw_max_year", "_raw_min_year", "_shock_years", "_war_displacement_years",
       "polaris_priority", "polaris_source", "type"
     ];
     

@@ -446,6 +446,13 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
     y = 0,
     value = layer_cfg$scale_limits[1L]
   )
+  min_lim <- layer_cfg$scale_limits[1L]
+  sub1_data <- pixel_data[pixel_data$value < min_lim, , drop = FALSE]
+  main_data <- pixel_data[pixel_data$value >= min_lim, , drop = FALSE]
+  if (nrow(sub1_data) > 0L && layer_cfg$min_display_value < min_lim) {
+    denom <- log10(min_lim) - log10(layer_cfg$min_display_value)
+    sub1_data$fade_alpha <- pmin(1, pmax(0, (log10(sub1_data$value) - log10(layer_cfg$min_display_value)) / denom))
+  }
 
   #Function body
   p <- ggplot2::ggplot() +
@@ -498,9 +505,25 @@ renderVelkscalaFrame <- function (arg0_file_path, arg1_layer_cfg, arg2_basemap, 
       show.legend = TRUE
     ) +
     {
-      if (nrow(pixel_data) > 0L) {
+      if (nrow(sub1_data) > 0L && "fade_alpha" %in% names(sub1_data)) {
+        list(
+          ggplot2::geom_point(
+            data = sub1_data,
+            ggplot2::aes(x = x, y = y, alpha = fade_alpha),
+            color = "#0D0887",
+            shape = 15,
+            size = layer_cfg$point_size,
+            show.legend = FALSE,
+            inherit.aes = FALSE
+          ),
+          ggplot2::scale_alpha_identity()
+        )
+      }
+    } +
+    {
+      if (nrow(main_data) > 0L) {
         ggplot2::geom_point(
-          data = pixel_data,
+          data = main_data,
           ggplot2::aes(x = x, y = y, color = value),
           shape = 15,
           size = layer_cfg$point_size

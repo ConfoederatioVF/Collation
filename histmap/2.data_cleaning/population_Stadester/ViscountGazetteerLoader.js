@@ -431,6 +431,15 @@
             parseInt(raw_city.annexation_year, 10) : NaN;
           let first_yr = (raw_city.first_attested_year !== undefined && raw_city.first_attested_year !== null) ?
             parseInt(raw_city.first_attested_year, 10) : NaN;
+          let raw_shock_arr = Array.isArray(raw_city._shock_years) ? raw_city._shock_years :
+            (Array.isArray(raw_city.shock_years) ? raw_city.shock_years : []);
+          let shock_years_list = [];
+          for (let s = 0; s < raw_shock_arr.length; s++) {
+            let s_yr = parseInt(raw_shock_arr[s], 10);
+            if (Number.isFinite(s_yr) && !shock_years_list.includes(s_yr))
+              shock_years_list.push(s_yr);
+          }
+
           let clean_pop = {};
           if (raw_city.population && typeof raw_city.population === "object") {
             let pop_years = Object.keys(raw_city.population);
@@ -441,7 +450,7 @@
               if (val > 0) {
                 if (Number.isFinite(annex_yr) && yr >= annex_yr) continue;
                 clean_pop[yr] = Math.round(val);
-              } else if (val === 0 && (raw_city._raw_lapsed === true || yr === -999 || (yr >= 410 && yr <= 1150))) {
+              } else if (val === 0 && (raw_city._raw_lapsed === true || yr === -999 || (yr >= 410 && yr <= 1150) || shock_years_list.includes(yr))) {
                 clean_pop[yr] = 0;
               }
             }
@@ -479,6 +488,9 @@
           addGranularField(raw_city.reference);
           addGranularField(raw_city.evidence_basis);
           if (ledger_by_key.has(city_key)) addGranularField(ledger_by_key.get(city_key));
+          let has_shk_anchor = (shock_years_list.length > 0 && raw_granular.some(function (arg0_s) {
+            return /^SHK_S\d+/i.test(String(arg0_s || ""));
+          }));
 
           let raw_scope = String(raw_city.population_scope || raw_city.extent_type || "").toLowerCase();
           let is_metro_cand = Boolean(
@@ -506,6 +518,8 @@
             viscount_project: proj.key,
             viscount_z_priority: proj.z_priority
           };
+          if (shock_years_list.length > 0) candidate_city._shock_years = shock_years_list;
+          if (has_shk_anchor) candidate_city._has_shock_anchor = true;
           if (Number.isFinite(annex_yr)) candidate_city._annexation_year = annex_yr;
           if (raw_scope) candidate_city.population_scope = raw_scope;
           if (raw_city.extent_type) candidate_city.extent_type = raw_city.extent_type;
@@ -524,6 +538,16 @@
             candidate_city["found.yr"] = parsed_found;
             candidate_city.foundation_year = parsed_found;
           }
+          if (candidate_city._has_shock_anchor === true && Number.isFinite(candidate_city["found.yr"])) {
+            let pop_clean_vals_yr = Object.keys(clean_pop).map(Number).filter(Number.isFinite);
+            if (pop_clean_vals_yr.length > 0) {
+              let min_clean_yr = Math.min.apply(null, pop_clean_vals_yr);
+              if (min_clean_yr < candidate_city["found.yr"]) {
+                candidate_city["found.yr"] = min_clean_yr;
+                candidate_city.foundation_year = min_clean_yr;
+              }
+            }
+          }
           if (Number.isFinite(candidate_city["found.yr"])) {
             let cand_f_yr = candidate_city["found.yr"];
             let pop_clean_keys = Object.keys(clean_pop);
@@ -533,8 +557,15 @@
                 delete clean_pop[pop_clean_keys[py]];
             }
           }
-          if (gaz_id === "russian_invasion_of_ukraine" && (candidate_city.country === "Ukraine" || raw_city._war_displacement === true))
-            candidate_city._war_displacement_years = Object.keys(clean_pop).map(Number).filter(function (arg0_n) { return !isNaN(arg0_n); });
+          let w_years = (gaz_id === "russian_invasion_of_ukraine" && (candidate_city.country === "Ukraine" || raw_city._war_displacement === true))
+            ? Object.keys(clean_pop).map(Number).filter(function (arg0_n) { return !isNaN(arg0_n); })
+            : [];
+          for (let s = 0; s < shock_years_list.length; s++) {
+            if (clean_pop[shock_years_list[s]] !== undefined && !w_years.includes(shock_years_list[s]))
+              w_years.push(shock_years_list[s]);
+          }
+          if (w_years.length > 0)
+            candidate_city._war_displacement_years = w_years;
 
           let candidate_names = (typeof uud.getAllCityNames === "function") ? uud.getAllCityNames(candidate_city) : [candidate_city.name];
           candidate_city.original_names = candidate_names.slice();
@@ -650,12 +681,17 @@
 
             for (let y = 0; y < cand_years.length; y++) {
               let yr = cand_years[y];
+              let yr_num = Number(yr);
+              let cand_shock = Array.isArray(candidate_city._shock_years) && candidate_city._shock_years.includes(yr_num);
+              let ex_shock = Array.isArray(ex_city._shock_years) && ex_city._shock_years.includes(yr_num);
               if (ex_is_higher_z) {
                 //Higher z_priority project keeps canonical values; lower z_priority backfills missing years only
                 if (ex_city.population[yr] === undefined)
                   ex_city.population[yr] = candidate_city.population[yr];
-              } else if (gaz_id === "russian_invasion_of_ukraine" || ex_city.population[yr] === undefined) {
+              } else if (gaz_id === "russian_invasion_of_ukraine" || ex_city.population[yr] === undefined || (cand_shock && !ex_shock)) {
                 ex_city.population[yr] = candidate_city.population[yr];
+              } else if (ex_shock && !cand_shock) {
+                //Preserve attested shock trajectory against unshocked chapter overlap
               } else if (ex_city.polaris_priority === candidate_city.polaris_priority) {
                 let ev = Number(ex_city.population[yr] || 0);
                 let cv = Number(candidate_city.population[yr] || 0);
@@ -696,7 +732,35 @@
               ex_city["found.yr"] = auth_found;
               ex_city.foundation_year = auth_found;
             }
+            if (candidate_city._has_shock_anchor) ex_city._has_shock_anchor = true;
+            if (Array.isArray(candidate_city._shock_years)) {
+              if (!ex_city._shock_years) ex_city._shock_years = [];
+              for (let y = 0; y < candidate_city._shock_years.length; y++) {
+                let s_yr = candidate_city._shock_years[y];
+                if (!ex_city._shock_years.includes(s_yr))
+                  ex_city._shock_years.push(s_yr);
+              }
+            }
+            if (Array.isArray(candidate_city._war_displacement_years)) {
+              if (!ex_city._war_displacement_years) ex_city._war_displacement_years = [];
+              for (let y = 0; y < candidate_city._war_displacement_years.length; y++) {
+                let w_yr = candidate_city._war_displacement_years[y];
+                if (!ex_city._war_displacement_years.includes(w_yr))
+                  ex_city._war_displacement_years.push(w_yr);
+              }
+            }
             let eff_found = Number(ex_city["found.yr"] !== undefined ? ex_city["found.yr"] : ex_city.foundation_year);
+            if (ex_city._has_shock_anchor === true && !auth_exact && Number.isFinite(eff_found)) {
+              let ex_pop_yrs_min = Object.keys(ex_city.population).map(Number).filter(Number.isFinite);
+              if (ex_pop_yrs_min.length > 0) {
+                let min_ex_pop_yr = Math.min.apply(null, ex_pop_yrs_min);
+                if (min_ex_pop_yr < eff_found) {
+                  eff_found = min_ex_pop_yr;
+                  ex_city["found.yr"] = min_ex_pop_yr;
+                  ex_city.foundation_year = min_ex_pop_yr;
+                }
+              }
+            }
             if (Number.isFinite(eff_found)) {
               let ex_pop_keys = Object.keys(ex_city.population);
               for (let ey = 0; ey < ex_pop_keys.length; ey++) {
@@ -709,15 +773,6 @@
               ex_city._raw_lapsed = false;
             else if (candidate_city._raw_lapsed && cand_max_yr >= prev_max_yr)
               ex_city._raw_lapsed = true;
-
-            if (Array.isArray(candidate_city._war_displacement_years)) {
-              if (!ex_city._war_displacement_years) ex_city._war_displacement_years = [];
-              for (let y = 0; y < candidate_city._war_displacement_years.length; y++) {
-                let w_yr = candidate_city._war_displacement_years[y];
-                if (!ex_city._war_displacement_years.includes(w_yr))
-                  ex_city._war_displacement_years.push(w_yr);
-              }
-            }
             if (candidate_city.is_capital && !ex_city.is_capital) {
               ex_city.is_capital = true;
               if (candidate_city.name && candidate_city.name !== ex_city.name) {

@@ -116,6 +116,7 @@
         let is_ghsl_era = (yr >= 1975);
         let need_urban = (yr > 0 && yr < 1800 && Boolean(subadmin_disc && subadmin_disc.years_map && subadmin_disc.years_map.has(yr)));
         let urban_valid = new Float32Array(n_valid);
+        let yr_zone_lookup = null;
 
         if (need_urban) {
           let base_path = path.join(context.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_base_rasters", `stadester_base_${yr}.png`);
@@ -310,14 +311,81 @@
             } else {
               let b1 = getCachedBridgedSrc(src_dir, src_dom, y1, avail);
               if (!b1) continue;
+              if (!yr_zone_lookup) {
+                let z_of_v = new Int32Array(n_valid).fill(-1);
+                let z_count = 0;
+                let z_groups = [
+                  context.macro_entry ? [context.macro_entry] : [],
+                  context.specialist_entries || [],
+                  context.national_epoch_entries || []
+                ];
+
+                for (let g = 0; g < z_groups.length; g++) {
+                  let group = z_groups[g];
+                  for (let gx = 0; gx < group.length; gx++) {
+                    let entry = group[gx];
+                    if (entry.domain && (yr < entry.domain[0] || yr > entry.domain[1])) continue;
+                    let zones = entry.zones || [];
+                    for (let zz = 0; zz < zones.length; zz++) {
+                      let zone = zones[zz];
+                      if (!zone.pixels || zone.pixels.length === 0) continue;
+                      if (zone.domain && (yr < zone.domain[0] || yr > zone.domain[1])) continue;
+                      if (this.resolveZoneTargetPopulation(zone.population, yr) < 0) continue;
+                      for (let za = 0; za < zone.pixels.length; za++) {
+                        let zv = context.pixel_to_valid[zone.pixels[za]];
+                        if (zv >= 0 && (!active_v_mask || active_v_mask[zv] !== 0)) z_of_v[zv] = z_count;
+                      }
+                      z_count++;
+                    }
+                  }
+                }
+                yr_zone_lookup = { n_zones: z_count, zone_of_v: z_of_v };
+              }
               let t = (yr - y0)/(y1 - y0);
+              let z_sum0 = new Float64Array(yr_zone_lookup.n_zones);
+              let z_sum1 = new Float64Array(yr_zone_lookup.n_zones);
+              let zone_of_v = yr_zone_lookup.zone_of_v;
+              let dom_sum0 = 0;
+              let dom_sum1 = 0;
+
               for (let x = 0; x < n_valid; x++) {
                 if (active_v_mask && active_v_mask[x] === 0) continue;
                 let idx = context.valid_indices[x];
                 if (context.pixel_domain[idx] !== src_dom) continue;
                 let v0 = b0[x];
                 let v1 = b1[x];
-                let val = (1.0 - t)*((v0 > 0) ? v0 : 0) + t*((v1 > 0) ? v1 : 0);
+                let p0 = (v0 > 0) ? v0 : 0;
+                let p1 = (v1 > 0) ? v1 : 0;
+                let zid = zone_of_v[x];
+
+                dom_sum0 += p0;
+                dom_sum1 += p1;
+                if (zid >= 0) {
+                  z_sum0[zid] += p0;
+                  z_sum1[zid] += p1;
+                }
+              }
+
+              for (let x = 0; x < n_valid; x++) {
+                if (active_v_mask && active_v_mask[x] === 0) continue;
+                let idx = context.valid_indices[x];
+                if (context.pixel_domain[idx] !== src_dom) continue;
+                let v0 = b0[x];
+                let v1 = b1[x];
+                let p0 = (v0 > 0) ? v0 : 0;
+                let p1 = (v1 > 0) ? v1 : 0;
+                let zid = zone_of_v[x];
+                let use_z = (zid >= 0 && z_sum0[zid] > 0 && z_sum1[zid] > 0);
+                let s0 = use_z ? z_sum0[zid] : dom_sum0;
+                let s1 = use_z ? z_sum1[zid] : dom_sum1;
+                let val = 0;
+
+                if (s0 > 0 && s1 > 0) {
+                  let m_interp = (1.0 - t)*s0 + t*s1;
+                  val = ((1.0 - t)*(p0/s0) + t*(p1/s1))*m_interp;
+                } else {
+                  val = (1.0 - t)*p0 + t*p1;
+                }
                 if (val > 0) rural_valid[x] = val;
               }
             }
@@ -1119,13 +1187,17 @@
           let m_png = PNG.sync.read(fs.readFileSync(png_abs));
           let col_map = new Map();
           let zones = [];
-          let r_keys = Object.keys(m_json.regions || {});
+          let reg_container = m_json.regions || m_json.subregions || {};
+          let r_keys = Object.keys(reg_container);
           for (let x = 0; x < r_keys.length; x++) {
-            let zc = m_json.regions[r_keys[x]];
+            let zc = reg_container[r_keys[x]];
+            let z_pop = (zc && zc.population && typeof zc.population === "object") ? zc.population : {};
+            let has_numeric_pop = Object.values(z_pop).some(function (arg0_v) { return Number.isFinite(Number(arg0_v)); });
+            if (!has_numeric_pop) continue;
             let col = zc.colour || zc.color || zc.rgb;
             if (Array.isArray(col) && col.length >= 3) {
               col_map.set(`${col[0]},${col[1]},${col[2]}`, zones.length);
-              zones.push({ colour: col, domain: zc.domain || null, domain_fraction: 1.0, key: zc.id || r_keys[x], pixels: [], population: zc.population || {} });
+              zones.push({ colour: col, domain: zc.domain || null, domain_fraction: 1.0, key: zc.id || r_keys[x], pixels: [], population: z_pop });
             }
           }
           for (let idx = 0; idx < n_pixels; idx++) {
@@ -1702,7 +1774,14 @@
 
       let yrs = Object.keys(pop_dict).map(Number).filter(Number.isFinite).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
       if (yrs.length === 0) return -1;
-      if (year <= yrs[0]) return extractScalar(pop_dict[yrs[0]]);
+      if (year === yrs[0]) return extractScalar(pop_dict[yrs[0]]);
+      if (year < yrs[0]) {
+        let pre_gap = yrs[0] - year;
+
+        if ((year >= 1800 && pre_gap <= 5) || (year < 1800 && pre_gap <= 100))
+          return extractScalar(pop_dict[yrs[0]]);
+        return -1;
+      }
       if (year >= yrs[yrs.length - 1]) return extractScalar(pop_dict[yrs[yrs.length - 1]]);
 
       for (let i = 0; i < yrs.length - 1; i++) {

@@ -632,6 +632,17 @@
         }
       }
       if (Number.isFinite(found_yr)) {
+        if ((Array.isArray(city._shock_years) && city._shock_years.length > 0) || city._has_shock_anchor === true) {
+          let pop_yrs_shk = Object.keys(city.population).map(Number).filter(Number.isFinite);
+          if (pop_yrs_shk.length > 0) {
+            let min_shk_yr = Math.min.apply(null, pop_yrs_shk);
+            if (min_shk_yr < found_yr) {
+              found_yr = min_shk_yr;
+              city["found.yr"] = min_shk_yr;
+              city.foundation_year = min_shk_yr;
+            }
+          }
+        }
         let p_keys = Object.keys(city.population);
         for (let x = 0; x < p_keys.length; x++) {
           let yr_num = parseInt(p_keys[x], 10);
@@ -1664,8 +1675,8 @@
       //Fix anachronistic early Berlin / twin-town Cölln populations (<1237 charter + 1650 post-war trough + Cold War unified Greater Berlin)
       let berlin_nm_trim = String(c.name || "").trim();
       let berlin_ctry_trim = String(c.country || "").trim();
-      let berlin_dist_km = (Array.isArray(c.coords) && c.coords.length >= 2) ?
-        haversineKm(c.coords, [52.5194, 13.3989]) : 999;
+      let berlin_dist_km = (Array.isArray(c.coords) && c.coords.length >= 2 && typeof population_Stadester_uud.haversineDistance === "function") ?
+        population_Stadester_uud.haversineDistance(c.coords, [52.5194, 13.3989]) : 999;
       if ((/^berlin$/i.test(berlin_nm_trim) && /^germany$/i.test(berlin_ctry_trim)) || k === "Berlin-Germany") {
         if (c.population && typeof c.population === "object") {
           let b_yrs = Object.keys(c.population);
@@ -1726,13 +1737,15 @@
         if (ctry_eu === "italy" && (nm_eu === "rome" || nm_eu === "roma") && c.population_scope !== "metro") {
           let r_cfg = priors_eu.continental_repairs && priors_eu.continental_repairs.rome;
           if (r_cfg && r_cfg.anchors) {
+            let r_shock_set = new Set((Array.isArray(c._shock_years) ? c._shock_years : []).map(String));
             let r_yrs = Object.keys(r_cfg.anchors);
             for (let ry = 0; ry < r_yrs.length; ry++)
-              c.population[r_yrs[ry]] = r_cfg.anchors[r_yrs[ry]];
+              if (!r_shock_set.has(String(r_yrs[ry])))
+                c.population[r_yrs[ry]] = r_cfg.anchors[r_yrs[ry]];
             let cur_keys = Object.keys(c.population);
             for (let ry = 0; ry < cur_keys.length; ry++) {
               let y_n = parseInt(cur_keys[ry], 10);
-              if (Number.isFinite(y_n) && y_n >= 450 && y_n <= 1050 && r_cfg.anchors[String(y_n)] === undefined)
+              if (Number.isFinite(y_n) && y_n >= 450 && y_n <= 1050 && r_cfg.anchors[String(y_n)] === undefined && !r_shock_set.has(String(y_n)))
                 delete c.population[cur_keys[ry]];
               if (Number.isFinite(y_n) && y_n === 1900 && Number(c.population[cur_keys[ry]]) > 700000)
                 c.population[cur_keys[ry]] = Number(r_cfg.cap_1900_city_proper || 462783);

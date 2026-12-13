@@ -762,6 +762,7 @@
       let county_mask = new Uint8Array(n_valid);
       let giant_ids = new Set();
       let png = PNG.sync.read(fs.readFileSync(png_path));
+      let skip_ids = new Set();
 
       if (fs.existsSync(meta_path)) {
         let counties_obj = JSON.parse(fs.readFileSync(meta_path, "utf8")).counties || {};
@@ -770,7 +771,12 @@
         for (let k = 0; k < c_keys.length; k++) {
           let m = counties_obj[c_keys[k]];
 
-          if (m && m.is_giant_frontier) giant_ids.add(Number(m.id));
+          if (m && m.is_giant_frontier) {
+            if (Number(m.area_km2) > 400000 && Number(m.density_per_km2) < 0.15)
+              skip_ids.add(Number(m.id));
+            else
+              giant_ids.add(Number(m.id));
+          }
         }
       }
 
@@ -780,7 +786,7 @@
         if (png.data[p4 + 3] > 0) {
           let cid = (png.data[p4] << 8) | png.data[p4 + 1];
 
-          if (cid > 0) county_mask[v] = giant_ids.has(cid) ? 2 : 1;
+          if (cid > 0 && !skip_ids.has(cid)) county_mask[v] = giant_ids.has(cid) ? 2 : 1;
         }
       }
 
@@ -867,6 +873,10 @@
       if (compact_share >= share_max)
         return { handled: false };
       if (any_county_px === 0 && !is_sparse_uncountied)
+        return { handled: false };
+
+      let giant_share = (total_px > 0) ? giant_px/total_px : 0;
+      if (compact_px === 0 && !is_sparse_uncountied && giant_share < 0.65)
         return { handled: false };
 
       //Unorganised white-only early frontier territories (<10 county pixels & sparse target < Indigenous floor): preserve Regime 2 base cleanly

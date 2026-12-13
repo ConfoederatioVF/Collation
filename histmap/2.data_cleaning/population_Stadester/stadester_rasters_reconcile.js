@@ -584,11 +584,14 @@
           if (!sp.domain || (year >= sp.domain[0] && year <= sp.domain[1])) entries.push(sp);
         }
         if (year >= 1400) {
+          let active_ne = null;
+
           for (let x = 0; x < proj.national_epoch_entries.length; x++) {
             let ne = proj.national_epoch_entries[x];
 
-            if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) entries.push(ne);
+            if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) active_ne = ne;
           }
+          if (active_ne) entries.push(active_ne);
         }
       } else {
         let groups = [
@@ -885,10 +888,13 @@
           if (!sp.domain || (year >= sp.domain[0] && year <= sp.domain[1])) entries.push(sp);
         }
         if (year >= 1400) {
+          let active_ne = null;
+
           for (let x = 0; x < proj.national_epoch_entries.length; x++) {
             let ne = proj.national_epoch_entries[x];
-            if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) entries.push(ne);
+            if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) active_ne = ne;
           }
+          if (active_ne) entries.push(active_ne);
         }
       } else {
         let groups = [
@@ -1148,10 +1154,13 @@
             if (!sp.domain || (year >= sp.domain[0] && year <= sp.domain[1])) entries.push({ entry: sp, kind: 1 });
           }
           if (year >= 1400) {
+            let active_ne = null;
+
             for (let x = 0; x < proj.national_epoch_entries.length; x++) {
               let ne = proj.national_epoch_entries[x];
-              if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) entries.push({ entry: ne, kind: 2 });
+              if (!ne.domain || (year >= ne.domain[0] && year <= ne.domain[1])) active_ne = ne;
             }
+            if (active_ne) entries.push({ entry: active_ne, kind: 2 });
           }
         } else {
           if (proj.macro_entry && (!proj.macro_entry.domain || (year >= proj.macro_entry.domain[0] && year <= proj.macro_entry.domain[1])))

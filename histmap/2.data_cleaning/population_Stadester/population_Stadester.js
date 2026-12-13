@@ -252,7 +252,7 @@
         population_Stadester_ghs_pop.cleanTransientMetadata(stadester_obj);
       let d_src_map = (global.StadesterSourceMap) ?
         global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
-          existing_source_map: (loaded_source_dir) ? global.StadesterSourceMap.readSourceMap(loaded_source_dir) : null
+          existing_source_map: global.StadesterSourceMap.readSourceMap(loaded_source_dir || this.file_stadester_vis || this.file_stadester_final)
         }) : null;
       StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, {
         source_map: d_src_map,
@@ -291,7 +291,7 @@
       }
       let e_src_map = (global.StadesterSourceMap) ?
         global.StadesterSourceMap.compileAndAttachSourceMap(stadester_obj, {
-          existing_source_map: (loaded_source_dir) ? global.StadesterSourceMap.readSourceMap(loaded_source_dir) : null
+          existing_source_map: global.StadesterSourceMap.readSourceMap(loaded_source_dir || this.file_stadester_final || this.file_stadester_vis)
         }) : null;
       StadesterPartitionIO.writePartitionedStadester(this.file_stadester_final, stadester_obj, {
         source_map: e_src_map,

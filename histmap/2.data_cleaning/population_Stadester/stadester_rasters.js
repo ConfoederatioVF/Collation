@@ -593,6 +593,14 @@
       path.resolve(__dirname, "../../3.data_transform/population_Stadester.transform/stadester");
     let dump_mtime = 0;
     let dump_path = options.stadester_file_path || default_transform_path;
+    let isSyntheticRuralCentroid = function (arg0_city) {
+      return Boolean(
+        arg0_city &&
+        Array.isArray(arg0_city.sources) &&
+        arg0_city.sources.length === 1 &&
+        arg0_city.sources[0] === "POLARIS_Enriched_ADM3"
+      );
+    };
     let legacy_path = path.join(`${h1}/population_Stadester/uud/`, "stadester.json");
     let lite_list = [];
     let partition_io = global.StadesterPartitionIO;
@@ -604,6 +612,7 @@
       for (let i = 0; i < keys.length; i++) {
         let city = options.stadester_obj[keys[i]];
         if (!city || !city.coords || !city.population) continue;
+        if (isSyntheticRuralCentroid(city)) continue;
         let px = city._px || (city._px = population_Stadester_rasters.getCoordsPixel(city.coords));
         lite_list.push({ _px: px, coords: city.coords, population: city.population });
       }
@@ -640,6 +649,7 @@
             for (let y = 0; y < shard_keys.length; y++) {
               let city = shard_obj[shard_keys[y]];
               if (!city || !city.coords || !city.population) continue;
+              if (isSyntheticRuralCentroid(city)) continue;
               let px = population_Stadester_rasters.getCoordsPixel(city.coords);
               let raw_keys = Object.keys(city.population);
               let pairs = [];
@@ -678,6 +688,7 @@
       for (let i = 0; i < keys.length; i++) {
         let city = fallback_obj[keys[i]];
         if (!city || !city.coords || !city.population) continue;
+        if (isSyntheticRuralCentroid(city)) continue;
         let px = city._px || (city._px = population_Stadester_rasters.getCoordsPixel(city.coords));
         lite_list.push({ _px: px, coords: city.coords, population: city.population });
       }
@@ -891,6 +902,14 @@
       path.resolve(__dirname, "../../3.data_transform/population_Stadester.transform/stadester");
     let dump_mtime = 0;
     let dump_path = options.stadester_file_path || default_transform_path;
+    let isSyntheticRuralCentroid = function (arg0_city) {
+      return Boolean(
+        arg0_city &&
+        Array.isArray(arg0_city.sources) &&
+        arg0_city.sources.length === 1 &&
+        arg0_city.sources[0] === "POLARIS_Enriched_ADM3"
+      );
+    };
     let legacy_path = path.join(`${h1}/population_Stadester/uud/`, "stadester.json");
     let min_urban_population = (options.min_urban_raster_population !== undefined) ?
       options.min_urban_raster_population :
@@ -904,6 +923,7 @@
       for (let i = 0; i < keys.length; i++) {
         let city = options.stadester_obj[keys[i]];
         if (!city || !city.coords || !city.population) continue;
+        if (isSyntheticRuralCentroid(city)) continue;
         let pop_keys = Object.keys(city.population).map(Number).filter(Number.isFinite);
         if (pop_keys.length === 0) continue;
         let peak_pop = 0;
@@ -953,6 +973,7 @@
             for (let y = 0; y < shard_keys.length; y++) {
               let city = shard_obj[shard_keys[y]];
               if (!city || !city.coords || !city.population) continue;
+              if (isSyntheticRuralCentroid(city)) continue;
               let pop_keys = Object.keys(city.population).map(Number).filter(Number.isFinite);
               if (pop_keys.length === 0) continue;
               let peak_pop = 0;
@@ -988,6 +1009,7 @@
       for (let i = 0; i < keys.length; i++) {
         let city = fallback_obj[keys[i]];
         if (!city || !city.coords || !city.population) continue;
+        if (isSyntheticRuralCentroid(city)) continue;
         let pop_keys = Object.keys(city.population).map(Number).filter(Number.isFinite);
         if (pop_keys.length === 0) continue;
         let peak_pop = 0;

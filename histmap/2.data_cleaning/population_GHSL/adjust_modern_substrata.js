@@ -426,8 +426,7 @@ function adjustModernSubstrata (arg0_options) {
     options.years.map(Number).filter((y) => y >= 2020 && y <= 2026).sort((a, b) => a - b) :
     DEFAULT_YEARS;
   let ghsl_out_dir = (options.ghsl_out_dir) ? options.ghsl_out_dir : path.join(__dirname, "cleaned_rasters");
-  let ghsl_raw_dir = (options.ghsl_raw_dir) ? options.ghsl_raw_dir :
-    path.join(root_dir, "histmap/1.data_raw/population_GHSL/population_rasters/2.rasters");
+  let ghsl_raw_dir = (options.ghsl_raw_dir) ? options.ghsl_raw_dir : ghsl_out_dir;
   let substrata_r4_dir = (options.substrata_r4_dir) ? options.substrata_r4_dir :
     path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_4.interpolated_to_GHSL");
   let substrata_r5_dir = (options.substrata_r5_dir) ? options.substrata_r5_dir :

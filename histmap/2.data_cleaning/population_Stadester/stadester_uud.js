@@ -971,6 +971,19 @@
           } else {
             population_Stadester_uud.mergeCityEntries(actual_city, local_city, local_db.is_metro);
           }
+          if (local_city._has_shock_anchor) actual_city._has_shock_anchor = true;
+          if (Array.isArray(local_city._shock_years)) {
+            if (!actual_city._shock_years) actual_city._shock_years = [];
+            for (let sy = 0; sy < local_city._shock_years.length; sy++)
+              if (!actual_city._shock_years.includes(local_city._shock_years[sy]))
+                actual_city._shock_years.push(local_city._shock_years[sy]);
+          }
+          if (Array.isArray(local_city._war_displacement_years)) {
+            if (!actual_city._war_displacement_years) actual_city._war_displacement_years = [];
+            for (let wy = 0; wy < local_city._war_displacement_years.length; wy++)
+              if (!actual_city._war_displacement_years.includes(local_city._war_displacement_years[wy]))
+                actual_city._war_displacement_years.push(local_city._war_displacement_years[wy]);
+          }
           if (local_db.is_polaris && !isAgglomeration(actual_city) && (!already_has_polaris || (local_city.polaris_priority || 1) >= 3)) {
             let actual_norm = population_Stadester_uud.processCityName(actual_city.name || "");
             let local_norm = population_Stadester_uud.processCityName(local_city.name || "");
@@ -1254,6 +1267,17 @@
         }
       }
       if (Number.isFinite(found_yr)) {
+        if ((Array.isArray(local_city._shock_years) && local_city._shock_years.length > 0) || local_city._has_shock_anchor === true) {
+          let pop_yrs_shk = Object.keys(local_city.population).map(Number).filter(Number.isFinite);
+          if (pop_yrs_shk.length > 0) {
+            let min_shk_yr = Math.min.apply(null, pop_yrs_shk);
+            if (min_shk_yr < found_yr) {
+              found_yr = min_shk_yr;
+              local_city["found.yr"] = min_shk_yr;
+              local_city.foundation_year = min_shk_yr;
+            }
+          }
+        }
         let ex_pop_keys = Object.keys(local_city.population);
         for (let py = 0; py < ex_pop_keys.length; py++) {
           let yr_n = parseInt(ex_pop_keys[py], 10);

@@ -180,7 +180,7 @@
       //Declare local instance variables
       let disc = this.A_discoverSubadminRasters(project_dir);
       let max_bracket_span = (year >= 1950) ? 25 : ((year >= 1800) ? 60 : 250);
-      let max_tail_lag = (year >= 1950) ? 15 : 30;
+      let max_tail_lag = (year >= 1950) ? 15 : 2;
       let ordered = [];
       let resolveClosestYearForMap = function (arg0_map) {
         if (!arg0_map || arg0_map.size === 0) return null;
@@ -475,7 +475,20 @@
           let f_raw = 0;
           let f_val = 0;
           let fs_arr = [];
-          let is_settler_census = Boolean(ccf_active && /^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(String(u.source || "")));
+          let u_name_str = String(u.name || u.unit_name || "");
+          let u_src_str = String(u.source || "");
+          let is_austral_settler = Boolean(year < 1967 && /\bABS\b/i.test(u_src_str));
+          let is_colonial_brazil_settler = Boolean(year < 1872 && /Colonial Brazil.*Alden/i.test(u_src_str));
+          let is_settler_census = Boolean(
+            ccf_active &&
+            (/^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(u_src_str) ||
+              /North American Colonial Provincial Compendia|Historical Atlas of Canada|Rupert's Land/i.test(u_src_str))
+          );
+          let is_subarctic_can = Boolean(
+            year <= 1940 &&
+            /Keewatin|North-West Territories|Northwest Territories|Rupert|Unorganized|Yukon|New Québec|Nouveau-Québec/i.test(u_name_str)
+          );
+          let need_area = Boolean(is_settler_census || is_austral_settler || is_colonial_brazil_settler || is_subarctic_can);
           let prior_sum = 0;
           let vs = [];
 
@@ -496,11 +509,11 @@
             let pv = (cur_rural[v_idx] > 0) ? cur_rural[v_idx] : 0;
             prior_sum += f*pv;
 
-            if (is_settler_census) {
+            if (need_area) {
               let r = Math.floor(px/grid_w);
               let lat_rad = (90 - (r + 0.5)*(180/grid_h))*(Math.PI/180);
               area_km2 += f*dy_km*dy_km*Math.max(0.05, Math.cos(lat_rad));
-              if (f_counts) {
+              if (is_settler_census && f_counts) {
                 let fid = final_snap.id_grid[px];
                 if (fid > 0) f_counts.set(fid, (f_counts.get(fid) || 0) + f);
               }
@@ -533,6 +546,12 @@
             let u_dens = t_d*t_d*(3 - 2*t_d);
             let u_c = Math.max(u_bnd, u_dens);
             if (u_c < 0.999 && prior_sum > raw_target) raw_target = prior_sum;
+          } else if (is_austral_settler && (raw_target/Math.max(1, area_km2)) < 1.2 && prior_sum > raw_target) {
+            raw_target = prior_sum;
+          } else if (is_colonial_brazil_settler && (raw_target/Math.max(1, area_km2)) < 0.5 && prior_sum > raw_target) {
+            raw_target = prior_sum;
+          } else if (is_subarctic_can && (raw_target/Math.max(1, area_km2)) < 0.05 && prior_sum > raw_target) {
+            raw_target = prior_sum;
           }
 
           units.push({
@@ -768,6 +787,7 @@
       //Function body
       //Compute anchor_min_lvl separately per era (1800..1949 vs 1950..1974) so projects with historical adm2
       //and modern annual adm1 (e.g. JADE, SARAY) never discard their modern adm1 detail
+      let first_adm2_hist_yr = 1950;
       let max_lvl_hist = 0;
       let max_lvl_mod = 0;
       for (let i = 0; i < hyde_years.length; i++) {
@@ -776,13 +796,18 @@
         let fl = Number(applied_flags[i]);
         if (yr < 1950) {
           if (fl > max_lvl_hist) max_lvl_hist = fl;
+          if (fl >= 2 && yr < first_adm2_hist_yr) first_adm2_hist_yr = yr;
         } else {
           if (fl > max_lvl_mod) max_lvl_mod = fl;
         }
       }
       let anchor_min_hist = (max_lvl_hist >= 2) ? 2 : ((max_lvl_hist >= 1) ? 1 : 0);
       let anchor_min_mod = (max_lvl_mod >= 2) ? 2 : ((max_lvl_mod >= 1) ? 1 : 0);
-      let getMinAnchorForYear = function (arg0_yr) { return (arg0_yr < 1950) ? anchor_min_hist : anchor_min_mod; };
+      let getMinAnchorForYear = function (arg0_yr) {
+        if (arg0_yr >= 1950) return anchor_min_mod;
+        if (max_lvl_hist >= 1 && arg0_yr < first_adm2_hist_yr) return 1;
+        return anchor_min_hist;
+      };
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
@@ -958,9 +983,8 @@
             let ll = left_l[k];
             let max_gap = (yr < 1950) ? 35 : 15;
             let mod_px = 0;
-            let grp_locked = new Map();
             let grp_pre = new Map();
-            let grp_rem_post = new Map();
+            let grp_tot_post = new Map();
 
             for (let v = 0; v < n_valid; v++) {
               if (cv && cv[v] > 0) {
@@ -996,24 +1020,19 @@
               for (let v = 0; v < n_valid; v++) {
                 let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
                 if (p_arr[v] > 0) grp_pre.set(g_id, (grp_pre.get(g_id) || 0) + p_arr[v]);
-                if (c_arr[v] > 0) {
-                  if (cv && cv[v] > 0) grp_locked.set(g_id, (grp_locked.get(g_id) || 0) + c_arr[v]);
-                  else grp_rem_post.set(g_id, (grp_rem_post.get(g_id) || 0) + c_arr[v]);
-                }
+                if (c_arr[v] > 0) grp_tot_post.set(g_id, (grp_tot_post.get(g_id) || 0) + c_arr[v]);
               }
               let grp_sc = new Map();
               grp_pre.forEach(function (arg0_pre, arg1_g) {
-                let locked_s = grp_locked.get(arg1_g) || 0;
-                let rem_tgt = Math.max(0, arg0_pre - locked_s);
-                let rem_p = grp_rem_post.get(arg1_g) || 0;
-                grp_sc.set(arg1_g, (rem_p > 0) ? (rem_tgt/rem_p) : 1.0);
+                let tot_p = grp_tot_post.get(arg1_g) || 0;
+                grp_sc.set(arg1_g, (tot_p > 0 && arg0_pre > 0) ? (arg0_pre/tot_p) : 1.0);
               });
               for (let v = 0; v < n_valid; v++) {
-                if (!(c_arr[v] > 0) || (cv && cv[v] > 0)) continue;
+                if (!(c_arr[v] > 0)) continue;
                 let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
                 let sc = grp_sc.get(g_id);
                 if (sc !== undefined && sc !== 1.0)
-                  c_arr[v] = (sc > 0) ? Math.max(1e-8, c_arr[v]*sc) : 0;
+                  c_arr[v] = Math.max(1e-8, c_arr[v]*sc);
               }
               if (active_zone_series && active_zone_series[ti])
                 active_zone_series[ti].fill(-1);
@@ -1420,13 +1439,17 @@
       //Guard clauses
       if (!unit || typeof unit !== "object") return false;
       if (unit.do_not_scale === true || unit.is_synthetic_population === true) return false;
+      if (unit.enumeration_source === null || unit.enumeration_source === undefined || String(unit.enumeration_source).trim() === "")
+        return false;
       let reliability = String(unit.population_reliability || "").trim().toLowerCase();
       if (reliability === "unenumerated" || reliability === "unreliable" || reliability === "synthetic")
         return false;
       let enum_method = String(unit.enumeration_method || "").trim().toLowerCase();
-      if (/(_area_disaggregation|_pixel_disaggregation|_residual_disaggregation|_density_disaggregation)$/i.test(enum_method))
+      if (enum_method === "unenumerated_boundaries_only")
         return false;
-      if (/^bottom_up_adm[23]_sum$/i.test(enum_method))
+      if (/(areal_prop|constant_ratio|uniform_density|_area_disaggregation|_pixel_disaggregation|_residual_disaggregation|_density_disaggregation)/i.test(enum_method))
+        return false;
+      if (/^(bottom_up_adm[23]_sum|child_adm[23]_sum)$/i.test(enum_method))
         return false;
 
       //Declare local instance variables
