@@ -689,10 +689,9 @@
       let chapter_id_series = [];
       let h_helpers = global.ViscountHUResidualHelpers || null;
       let h_la_cache = new Map();
-      let pre_subadmin_series = [];
       let prev_mosaic_rural = null;
-      let subadmin_applied_flags = [];
-      let subadmin_cov_series = [];
+      let write_years_set = (Array.isArray(options.write_years) && options.write_years.length > 0) ?
+        new Set(options.write_years.map(Number)) : null;
       let hyde_years = (typeof global.landuse_HYDE !== "undefined" && typeof global.landuse_HYDE.getOverlappingYears === "function") ?
         global.landuse_HYDE.getOverlappingYears(null, { ...options, years: options.years || options.hyde_years }) :
         ((options.years || options.hyde_years || ((global.config?.defines?.NWM?.years) ? config.defines.NWM.years : ctx.hyde_years)).slice().sort((a, b) => a - b));
@@ -727,9 +726,6 @@
           base_rural_series.push(null);
           calibrated_series.push(mosaic_valid);
           chapter_id_series.push(null);
-          pre_subadmin_series.push(null);
-          subadmin_applied_flags.push(0);
-          subadmin_cov_series.push(null);
           urban_series.push(urban_valid);
           zone_targets_series.push([]);
           continue;
@@ -741,9 +737,6 @@
         base_rural_series.push(base_copy);
         calibrated_series.push(cal_obj.calibrated_rural);
         chapter_id_series.push(cal_obj.chapter_sig_of_v || null);
-        pre_subadmin_series.push(null);
-        subadmin_applied_flags.push(-1);
-        subadmin_cov_series.push(null);
         urban_series.push(urban_valid);
         zone_targets_series.push(cal_obj.zone_targets || []);
       }
@@ -762,48 +755,29 @@
       base_rural_series = null;
       chapter_id_series = null;
 
-      //Pass 2: Apply top-down normalised subadmin scaling across all pre-1975 years
-      let pre_sub_zone_series = new Array(hyde_years.length).fill(null);
-      for (let i = 0; i < hyde_years.length; i++) {
-        let yr = hyde_years[i];
-        if (yr >= 1975 || !calibrated_series[i]) continue;
-        let pre_sub_copy = Float32Array.from(calibrated_series[i]);
-        let sub_res = null;
+      //Pass 2: Level-ordered sequential multiplicative scaling (ADM3 -> ADM2 -> ADM1 -> Legacy) with in-between spatial bridging (< 1975 AD; >= 1975 AD exempt)
+      let polaris_dir = path.join(ctx.root_dir, "histmap/1.data_raw/population_regional/POLARIS");
+      let pre_yrs = hyde_years.filter(function (arg0_y) { return arg0_y < 1975; });
 
-        pre_sub_zone_series[i] = active_zones_series[i] ? Int32Array.from(active_zones_series[i]) : null;
-        pre_subadmin_series[i] = pre_sub_copy;
-        if (global.ViscountSubadminScaler) {
-          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
-            ctx,
-            yr,
-            calibrated_series[i],
-            urban_series[i],
-            active_zones_series[i],
-            null,
-            zone_targets_series[i],
-            { base_rural: pre_sub_copy, is_ghsl_era: false }
-          );
-          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
-            subadmin_year_stats[yr] = sub_res;
-        }
-        subadmin_applied_flags[i] = (sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1;
-        subadmin_cov_series[i] = (sub_res && sub_res.cov_lvl) ? sub_res.cov_lvl : null;
-      }
-
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
-        global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
-          ctx,
-          hyde_years,
-          pre_subadmin_series,
-          calibrated_series,
-          active_zones_series,
-          subadmin_applied_flags,
-          subadmin_cov_series
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.B_preloadSubadminSnapshotsAsync === "function" && pre_yrs.length > 0) {
+        await global.ViscountSubadminScaler.B_preloadSubadminSnapshotsAsync(
+          polaris_dir,
+          pre_yrs,
+          [3, 2, 1, "legacy"],
+          6
         );
       }
-      pre_sub_zone_series = null;
-      subadmin_cov_series = null;
-      pre_subadmin_series = null;
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C_applyLevelOrderedTemporalSubadminScaling === "function") {
+        subadmin_year_stats = global.ViscountSubadminScaler.C_applyLevelOrderedTemporalSubadminScaling(
+          ctx,
+          hyde_years,
+          calibrated_series,
+          urban_series,
+          active_zones_series,
+          zone_targets_series,
+          { is_ghsl_era: false }
+        );
+      }
 
       //Discrete scanline areal scaling preserves 100% of within-unit spatial variance (zero temporal/interior blur)
       let temporally_smoothed = calibrated_series;
@@ -811,6 +785,7 @@
       if (!fs.existsSync(out_folder)) fs.mkdirSync(out_folder, { recursive: true });
       for (let t = 0; t < hyde_years.length; t++) {
         let yr = hyde_years[t];
+        if (write_years_set && !write_years_set.has(yr)) continue;
         let dst_path = path.join(out_folder, `popc_${yr}.png`);
         let fallback_path = path.join(ctx.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_outliers_removed", `popc_${yr}.png`);
         let src_path = fs.existsSync(dst_path) ? dst_path : (fs.existsSync(fallback_path) ? fallback_path : null);
@@ -904,12 +879,13 @@
       }
 
       if (
+        !options.skip_audit_write &&
         global.ViscountSubadminScaler &&
         typeof global.ViscountSubadminScaler.F_writeMassConservationAudit === "function" &&
         Object.keys(subadmin_year_stats).length > 0
       ) {
         global.ViscountSubadminScaler.F_writeMassConservationAudit(
-          path.join(ctx.root_dir, "histmap/1.data_raw/population_regional/POLARIS"),
+          polaris_dir,
           subadmin_year_stats
         );
       }
@@ -917,6 +893,7 @@
       //Return statement
       return {
         elapsed_seconds: Number(((Date.now() - start_ms)/1000).toFixed(2)),
+        subadmin_year_stats: subadmin_year_stats,
         year_summaries: year_summaries
       };
     }

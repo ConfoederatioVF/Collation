@@ -274,14 +274,14 @@
 
     /**
      * Step B (Bracketing Partitions): Resolves either a single exact subadmin partition (`is_bracketed: false`)
-     * or the nearest bracketing partitions `(snaps_a, snaps_b, w)` for convex in-between mask reconciliation
-     * (`year < 1975`; `>= 1975 AD` strictly bypassed).
+     * or the nearest bracketing partitions `(snaps_a, snaps_b, w)` (including per-level `level_brackets`)
+     * for convex in-between mask reconciliation (`year < 1975`; `>= 1975 AD` strictly bypassed).
      * @alias ViscountSubadminScaler.B_loadSubadminBracketingPartitionsForYear
      *
      * @param {string} arg0_project_dir
      * @param {number} arg1_year
      *
-     * @returns {{ is_bracketed: boolean, snaps_a: Array<Object>, snaps_b: Array<Object>, w: number }}
+     * @returns {{ is_bracketed: boolean, level_brackets: Object, snaps_a: Array<Object>, snaps_b: Array<Object>, w: number }}
      */
     static B_loadSubadminBracketingPartitionsForYear (arg0_project_dir, arg1_year) {
       //Convert from parameters
@@ -290,11 +290,11 @@
 
       //Guard clauses
       if (!Number.isFinite(year) || year >= 1975)
-        return { is_bracketed: false, snaps_a: [], snaps_b: [], w: 0 };
+        return { is_bracketed: false, level_brackets: {}, snaps_a: [], snaps_b: [], w: 0 };
 
       let disc = this.A_discoverSubadminRasters(project_dir);
       if (!disc.present)
-        return { is_bracketed: false, snaps_a: [], snaps_b: [], w: 0 };
+        return { is_bracketed: false, level_brackets: {}, snaps_a: [], snaps_b: [], w: 0 };
 
       //Declare local instance variables
       let max_bracket_span = (year >= 1950) ? 25 : ((year >= 1800) ? 60 : 250);
@@ -318,13 +318,29 @@
           exact_it = entries.find(function (arg0_e) { return arg0_e.yr === target_y; }) || null;
         }
         if (exact_it) {
-          //Detect partial-coverage intermediate stub (e.g. 5 units vs 23 in immediate bracket)
-          let prev_full = null;
+          //Detect partial-coverage intermediate stub (e.g. 3-10 units vs 73-103 in full census brackets)
           let next_full = null;
+          let prev_full = null;
           for (let i = 0; i < entries.length; i++) {
             let e = entries[i];
             if (e.yr < exact_it.yr && e.count >= 2*exact_it.count) prev_full = e;
-            if (e.yr > exact_it.yr && e.count >= 2*exact_it.count && !next_full) next_full = e;
+          }
+          for (let i = 0; i < entries.length; i++) {
+            let e = entries[i];
+            let min_next = prev_full ? Math.max(2*exact_it.count, Math.ceil(0.88*prev_full.count)) : 2*exact_it.count;
+            if (e.yr > exact_it.yr && e.count >= min_next) {
+              next_full = e;
+              break;
+            }
+          }
+          if (prev_full && next_full && next_full.count >= 2*prev_full.count) {
+            let better_prev = null;
+            for (let i = 0; i < entries.length; i++) {
+              let e = entries[i];
+              if (e.yr < exact_it.yr && e.count >= Math.max(2*exact_it.count, Math.ceil(0.88*next_full.count)))
+                better_prev = e;
+            }
+            if (better_prev) prev_full = better_prev;
           }
           if (prev_full && next_full && (next_full.yr - prev_full.yr) <= max_bracket_span) {
             return {
@@ -358,6 +374,7 @@
       //Function body
       let any_bracketed = false;
       let chosen_w = 0;
+      let level_brackets = { 0: null, 1: null, 2: null, 3: null };
       let snaps_a = [];
       let snaps_b = [];
       let split_lvls = [3, 2, 1];
@@ -370,6 +387,7 @@
         let sb = (br.yb === br.ya) ? sa : this.B_loadSubadminSnapshotForYear(project_dir, br.yb, lvl);
         if (sa) snaps_a.push(sa);
         if (sb) snaps_b.push(sb);
+        level_brackets[lvl] = { snap_a: sa, snap_b: sb, w: (br.w > 0 && br.w < 1) ? br.w : 0 };
         if (br.w > 0 && br.w < 1 && !any_bracketed) {
           any_bracketed = true;
           chosen_w = br.w;
@@ -389,6 +407,7 @@
             let lsb = (lbr.yb === lbr.ya) ? lsa : this.B_loadSubadminSnapshotForYear(project_dir, lbr.yb, "legacy");
             if (lsa) snaps_a.push(lsa);
             if (lsb) snaps_b.push(lsb);
+            level_brackets[0] = { snap_a: lsa, snap_b: lsb, w: (lbr.w > 0 && lbr.w < 1) ? lbr.w : 0 };
             if (lbr.w > 0 && lbr.w < 1) {
               any_bracketed = true;
               chosen_w = lbr.w;
@@ -400,6 +419,7 @@
       //Return statement
       return {
         is_bracketed: any_bracketed,
+        level_brackets: level_brackets,
         snaps_a: snaps_a,
         snaps_b: snaps_b,
         w: any_bracketed ? chosen_w : 0
@@ -1215,11 +1235,41 @@
         return false;
       };
 
+      let split_yr_set = new Set();
+      for (let sl of [3, 2, 1]) {
+        let lmap = disc.level_years_map[sl];
+        if (!lmap) continue;
+        lmap.forEach(function (arg0_ent, arg1_yr) {
+          if (arg1_yr < 1975) split_yr_set.add(arg1_yr);
+        });
+      }
+      let all_split_years = Array.from(split_yr_set).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
       for (let k = 0; k < m; k++) {
         let yr = hyde_years[pre_indices[k]];
-        if (hasSplitFileForYear(yr))
+        if (hasSplitFileForYear(yr)) {
           has_split_snap[k] = 1;
+          continue;
+        }
+        if (all_split_years.length > 0) {
+          let prev_s = -Infinity;
+          let next_s = Infinity;
+          for (let x = 0; x < all_split_years.length; x++) {
+            let sy = all_split_years[x];
+            if (sy <= yr && sy > prev_s) prev_s = sy;
+            if (sy > yr && sy < next_s) { next_s = sy; break; }
+          }
+          let max_span_yr = (yr < 1800) ? 250 : ((yr < 1950) ? 60 : 25);
+          if (Number.isFinite(prev_s) && Number.isFinite(next_s) && prev_s < yr && yr < next_s && (next_s - prev_s) <= max_span_yr) {
+            has_split_snap[k] = 1;
+          } else if (yr >= 1950 && yr < 1975 && Number.isFinite(prev_s) && (yr - prev_s) <= 25) {
+            has_split_snap[k] = 1;
+          }
+        }
       }
+
+      let finer_cov_series = new Array(m);
+      for (let k = 0; k < m; k++) finer_cov_series[k] = new Uint8Array(n_valid);
 
       let level_seq = [3, 2, 1, "legacy"];
       for (let l_i = 0; l_i < level_seq.length; l_i++) {
@@ -1486,8 +1536,10 @@
         if (any_attested_in_level && m >= 2) {
           let left_k = new Array(m);
           let left_rho = new Array(m);
+          let left_val = new Array(m);
           let prev_k = new Int16Array(n_valid).fill(-1);
           let prev_rho = new Float32Array(n_valid);
+          let prev_val = new Float32Array(n_valid);
 
           for (let k = 0; k < m; k++) {
             let cov = cov_series[k];
@@ -1495,22 +1547,26 @@
             let p_lvl = prev_level_series[k];
             let lk = new Int16Array(n_valid);
             let lr = new Float32Array(n_valid);
+            let lv = new Float32Array(n_valid);
 
             for (let v = 0; v < n_valid; v++) {
-              if (cov[v] === 1 && p_lvl[v] > 0) {
+              if (cov[v] === 1) {
                 prev_k[v] = k;
-                prev_rho[v] = Math.max(0, cur_arr[v]/p_lvl[v]);
+                prev_val[v] = (cur_arr[v] > 0) ? cur_arr[v] : 0;
+                prev_rho[v] = (p_lvl[v] > 0) ? Math.max(0, cur_arr[v]/p_lvl[v]) : ((cur_arr[v] > 0) ? 1.0 : 0);
               }
               lk[v] = prev_k[v];
               lr[v] = prev_rho[v];
+              lv[v] = prev_val[v];
             }
             left_k[k] = lk;
             left_rho[k] = lr;
+            left_val[k] = lv;
           }
 
           let next_k = new Int16Array(n_valid).fill(-1);
           let next_rho = new Float32Array(n_valid);
-          let bridged_mask = new Uint8Array(n_valid);
+          let next_val = new Float32Array(n_valid);
 
           for (let k = m - 1; k >= 0; k--) {
             let ti = pre_indices[k];
@@ -1520,45 +1576,44 @@
             let p_lvl = prev_level_series[k];
             let lk = left_k[k];
             let lr = left_rho[k];
+            let lv = left_val[k];
             let max_span = (yr < 1800) ? 250 : ((yr < 1950) ? 60 : 25);
-            let orig_az = orig_active_zone_series[k];
             let bridged_cnt = 0;
-            let grp_pre = new Map();
-            let grp_post = new Map();
 
-            bridged_mask.fill(0);
             for (let v = 0; v < n_valid; v++) {
               if (cov[v] === 1) {
-                if (p_lvl[v] > 0) {
-                  next_k[v] = k;
-                  next_rho[v] = Math.max(0, cur_arr[v]/p_lvl[v]);
-                }
+                next_k[v] = k;
+                next_val[v] = (cur_arr[v] > 0) ? cur_arr[v] : 0;
+                next_rho[v] = (p_lvl[v] > 0) ? Math.max(0, cur_arr[v]/p_lvl[v]) : ((cur_arr[v] > 0) ? 1.0 : 0);
                 continue; //NEVER mutate attested unit pixels!
               }
               let pv = p_lvl[v];
               if (!(pv > 0)) continue;
+              if (finer_cov_series[k][v] === 1) continue;
 
               let ka = lk[v];
               let kb = next_k[v];
               let has_bracket = (ka >= 0 && kb >= 0 && (hyde_years[pre_indices[kb]] - hyde_years[pre_indices[ka]]) <= max_span);
-              let is_trailing_modern = (yr >= 1950 && yr < 1975 && ka >= 0 && kb < 0 && (yr - hyde_years[pre_indices[ka]]) <= 25);
-              let rho_tilde = NaN;
-
               if (has_bracket) {
                 let ya = hyde_years[pre_indices[ka]];
                 let yb = hyde_years[pre_indices[kb]];
                 let w = (yr - ya)/Math.max(1, yb - ya);
-                let r0 = lr[v];
-                let r1 = next_rho[v];
+                let c0 = lv[v];
+                let c1 = next_val[v];
+                let bridged_v = (c0 > 0 && c1 > 0)
+                  ? Math.exp((1.0 - w)*Math.log(c0) + w*Math.log(c1))
+                  : (1.0 - w)*Math.max(0, c0) + w*Math.max(0, c1);
 
-                if (r0 > 0 && r1 > 0) {
-                  let ls0 = Math.log(Math.max(1e-4, Math.min(1e4, r0)));
-                  let ls1 = Math.log(Math.max(1e-4, Math.min(1e4, r1)));
-                  rho_tilde = Math.exp((1.0 - w)*ls0 + w*ls1);
-                } else {
-                  rho_tilde = (1.0 - w)*Math.max(0, r0) + w*Math.max(0, r1);
-                }
-              } else if (is_trailing_modern) {
+                cur_arr[v] = (bridged_v > 0) ? Math.max(1e-8, bridged_v) : 0;
+                finer_cov_series[k][v] = 1;
+                bridged_cnt++;
+                continue;
+              }
+
+              let is_trailing_modern = (yr >= 1950 && yr < 1975 && ka >= 0 && kb < 0 && (yr - hyde_years[pre_indices[ka]]) <= 25);
+              let rho_tilde = NaN;
+
+              if (is_trailing_modern) {
                 rho_tilde = lr[v];
               } else if (ka >= 0) {
                 let ya = hyde_years[pre_indices[ka]];
@@ -1579,43 +1634,29 @@
 
               if (Number.isFinite(rho_tilde)) {
                 cur_arr[v] = (rho_tilde > 0) ? Math.max(1e-8, pv*rho_tilde) : 0;
-                bridged_mask[v] = 1;
                 bridged_cnt++;
-                let gid = (orig_az && orig_az[v] >= 0) ?
-                  (2000000 + orig_az[v]) :
-                  (iso_grid ? iso_grid[context.valid_indices[v]] : 0);
-                grp_pre.set(gid, (grp_pre.get(gid) || 0) + pv);
-                if (cur_arr[v] > 0) grp_post.set(gid, (grp_post.get(gid) || 0) + cur_arr[v]);
               }
             }
 
-            if (bridged_cnt > 0) {
-              //Conserve enclosing parent mass STRICTLY across the unattested bridged subset (`bridged_mask === 1`)
-              let grp_sc = new Map();
-              grp_pre.forEach(function (arg0_pre, arg1_gid) {
-                let ps = grp_post.get(arg1_gid) || 0;
-                grp_sc.set(arg1_gid, (ps > 0 && arg0_pre > 0) ? (arg0_pre/ps) : 1.0);
-              });
-              for (let v = 0; v < n_valid; v++) {
-                if (bridged_mask[v] !== 1 || !(cur_arr[v] > 0)) continue;
-                let gid = (orig_az && orig_az[v] >= 0) ?
-                  (2000000 + orig_az[v]) :
-                  (iso_grid ? iso_grid[context.valid_indices[v]] : 0);
-                let sc = grp_sc.get(gid);
-                if (sc !== undefined && sc !== 1.0)
-                  cur_arr[v] = Math.max(1e-8, cur_arr[v]*sc);
-              }
-              year_touched[k] = 1;
-            }
+            if (bridged_cnt > 0) year_touched[k] = 1;
           }
           left_k = null;
           left_rho = null;
+          left_val = null;
+        }
+        for (let k = 0; k < m; k++) {
+          let cov = cov_series[k];
+          let fcov = finer_cov_series[k];
+          for (let v = 0; v < n_valid; v++) {
+            if (cov[v] === 1) fcov[v] = 1;
+          }
         }
         prev_level_series = null;
         cov_series = null;
       }
+      finer_cov_series = null;
 
-      //Final Coarser Pass: Scale each enclosing Chapter zone multiplicatively where touched, then refresh pinhole targets
+      //Final Coarser Pass: Scale each enclosing Chapter zone (or fallback ISO3) multiplicatively across all valid cells, then refresh pinhole targets
       for (let k = 0; k < m; k++) {
         if (year_touched[k] !== 1) continue;
         let ti = pre_indices[k];
@@ -1623,14 +1664,14 @@
         let pre_chap = pre_chapter_series[k];
         let orig_az = orig_active_zone_series[k];
 
-        if (orig_az) {
-          let coarse_t = new Map();
+        if (orig_az || iso_grid) {
           let coarse_s = new Map();
+          let coarse_t = new Map();
 
           for (let v = 0; v < n_valid; v++) {
-            let az_v = orig_az[v];
-            if (az_v < 0) continue;
-            let gid = 2000000 + az_v;
+            let az_v = orig_az ? orig_az[v] : -1;
+            let gid = (az_v >= 0) ? (2000000 + az_v) : (iso_grid ? iso_grid[context.valid_indices[v]] : -1);
+            if (gid < 0) continue;
             if (pre_chap[v] > 0) coarse_t.set(gid, (coarse_t.get(gid) || 0) + pre_chap[v]);
             if (cur_arr[v] > 0) coarse_s.set(gid, (coarse_s.get(gid) || 0) + cur_arr[v]);
           }
@@ -1641,9 +1682,10 @@
           });
           for (let v = 0; v < n_valid; v++) {
             if (!(cur_arr[v] > 0)) continue;
-            let az_v = orig_az[v];
-            if (az_v < 0) continue;
-            let sc = coarse_sc.get(2000000 + az_v);
+            let az_v = orig_az ? orig_az[v] : -1;
+            let gid = (az_v >= 0) ? (2000000 + az_v) : (iso_grid ? iso_grid[context.valid_indices[v]] : -1);
+            if (gid < 0) continue;
+            let sc = coarse_sc.get(gid);
             if (sc !== undefined && sc !== 1.0)
               cur_arr[v] = Math.max(1e-8, cur_arr[v]*sc);
           }
@@ -2001,8 +2043,8 @@
 
 
     /**
-     * Step D (Bracketing Partitions): Collects unclaimed per-level bracketing masks `(levels_a, levels_b, w)`
-     * across `adm3 -> adm2 -> adm1 -> legacy` without pixel claiming (`< 1975 AD`).
+     * Step D (Bracketing Partitions): Collects unclaimed per-level bracketing masks (`level_blocks` plus compat
+     * `levels_a`/`levels_b`) across `adm3 -> adm2 -> adm1 -> legacy` without pixel claiming (`< 1975 AD`).
      * @alias ViscountSubadminScaler.D_collectBracketingLevelMasksForProjectYear
      *
      * @param {Object} arg0_proj
@@ -2010,7 +2052,7 @@
      * @param {string} [arg2_root_dir]
      * @param {Uint8Array|null} [arg3_owner_z_grid]
      *
-     * @returns {{ is_bracketed: boolean, levels_a: Object, levels_b: Object, sig_a: string, sig_b: string, w: number }}
+     * @returns {{ is_bracketed: boolean, level_blocks: Object, levels_a: Object, levels_b: Object, sig_a: string, sig_b: string, w: number }}
      */
     static D_collectBracketingLevelMasksForProjectYear (arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid) {
       //Convert from parameters
@@ -2025,66 +2067,81 @@
       let part = this.B_loadSubadminBracketingPartitionsForYear(project_dir, year);
       let self = this;
 
-      let extractFromSnaps = function (arg0_snaps) {
-        let levels = { 0: [], 1: [], 2: [], 3: [] };
-        let snap_tags = [];
-        for (let s_i = 0; s_i < arg0_snaps.length; s_i++) {
-          let snap = arg0_snaps[s_i];
-          let lvl_tag = (snap.adm_level === "legacy") ? 0 : Number(snap.adm_level || 1);
-          snap_tags.push(`L${lvl_tag}_${snap.year}`);
-          let unit_ids = Array.from(snap.unit_pixels.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+      let extractOneSnapMasks = function (arg0_snap) {
+        if (!arg0_snap) return { masks: [], tag: "" };
+        let lvl_tag = (arg0_snap.adm_level === "legacy") ? 0 : Number(arg0_snap.adm_level || 1);
+        let masks = [];
+        let unit_ids = Array.from(arg0_snap.unit_pixels.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
 
-          for (let i = 0; i < unit_ids.length; i++) {
-            let uid = unit_ids[i];
-            let u = snap.unit_by_id.get(uid);
-            let raw_px = snap.unit_pixels.get(uid) || [];
-            if (!u || raw_px.length === 0) continue;
-            if (!self.isUnitPopulationScalable(u)) continue;
+        for (let i = 0; i < unit_ids.length; i++) {
+          let uid = unit_ids[i];
+          let u = arg0_snap.unit_by_id.get(uid);
+          let raw_px = arg0_snap.unit_pixels.get(uid) || [];
+          if (!u || raw_px.length === 0) continue;
+          if (!self.isUnitPopulationScalable(u)) continue;
 
-            let px_arr = [];
-            for (let k = 0; k < raw_px.length; k++) {
-              let p_idx = raw_px[k];
-              if (owner_z_grid && proj_z > 0 && owner_z_grid[p_idx] !== proj_z) continue;
-              px_arr.push(p_idx);
-            }
-            if (px_arr.length === 0) continue;
-
-            levels[lvl_tag].push({
-              adm_level: lvl_tag,
-              label: `V:${proj.key}:SUBADMIN_${year}:L${lvl_tag}:${uid}`,
-              pixels: px_arr
-            });
+          let px_arr = [];
+          for (let k = 0; k < raw_px.length; k++) {
+            let p_idx = raw_px[k];
+            if (owner_z_grid && proj_z > 0 && owner_z_grid[p_idx] !== proj_z) continue;
+            px_arr.push(p_idx);
           }
+          if (px_arr.length === 0) continue;
+
+          masks.push({
+            adm_level: lvl_tag,
+            label: `V:${proj.key}:SUBADMIN_${year}:L${lvl_tag}:${uid}`,
+            pixels: px_arr
+          });
         }
-        let sig_tag = "";
-        if (levels[3].length + levels[2].length + levels[1].length + levels[0].length > 0)
-          sig_tag = `SUB_${proj.key}_${year}_L3_${levels[3].length}_L2_${levels[2].length}_L1_${levels[1].length}_LG_${levels[0].length}_${snap_tags.join("_")}`;
-        return { levels: levels, sig_tag: sig_tag };
+        return { masks: masks, tag: `L${lvl_tag}_${arg0_snap.year}_${masks.length}` };
       };
 
       //Function body
-      let res_a = extractFromSnaps(part.snaps_a || []);
-      if (!part.is_bracketed || !(part.w > 0 && part.w < 1)) {
-        return {
-          is_bracketed: false,
-          levels_a: res_a.levels,
-          levels_b: res_a.levels,
-          sig_a: res_a.sig_tag,
-          sig_b: res_a.sig_tag,
-          w: 0
+      let any_lvl_bracketed = false;
+      let level_blocks = { 0: null, 1: null, 2: null, 3: null };
+      let levels_a = { 0: [], 1: [], 2: [], 3: [] };
+      let levels_b = { 0: [], 1: [], 2: [], 3: [] };
+      let sig_a_parts = [];
+      let sig_b_parts = [];
+      let lvls = [3, 2, 1, 0];
+      let lb_map = part.level_brackets || {};
+
+      for (let i = 0; i < lvls.length; i++) {
+        let lvl = lvls[i];
+        let lb = lb_map[lvl];
+        if (!lb || !lb.snap_a) continue;
+
+        let ext_a = extractOneSnapMasks(lb.snap_a);
+        let is_same_snap = (!lb.snap_b || lb.snap_b === lb.snap_a || lb.snap_b.year === lb.snap_a.year);
+        let ext_b = is_same_snap ? ext_a : extractOneSnapMasks(lb.snap_b);
+        let w_lvl = (!is_same_snap && lb.w > 0 && lb.w < 1) ? lb.w : 0;
+
+        if (ext_a.masks.length === 0 && ext_b.masks.length === 0) continue;
+        levels_a[lvl] = ext_a.masks;
+        levels_b[lvl] = ext_b.masks;
+        level_blocks[lvl] = {
+          masks_a: ext_a.masks,
+          masks_b: ext_b.masks,
+          w: w_lvl
         };
+        if (w_lvl > 0) any_lvl_bracketed = true;
+        if (ext_a.tag) sig_a_parts.push(ext_a.tag);
+        if (ext_b.tag) sig_b_parts.push(ext_b.tag);
       }
-      let res_b = extractFromSnaps(part.snaps_b || []);
-      let same_sig = (res_a.sig_tag === res_b.sig_tag);
+
+      let sig_a = (sig_a_parts.length > 0) ? `SUB_${proj.key}_${year}_${sig_a_parts.join("_")}` : "";
+      let sig_b = (sig_b_parts.length > 0) ? `SUB_${proj.key}_${year}_${sig_b_parts.join("_")}` : "";
 
       //Return statement
       return {
-        is_bracketed: !same_sig,
-        levels_a: res_a.levels,
-        levels_b: res_b.levels,
-        sig_a: res_a.sig_tag,
-        sig_b: res_b.sig_tag,
-        w: same_sig ? 0 : part.w
+        is_bracketed: any_lvl_bracketed,
+        level_blocks: level_blocks,
+        levels_a: levels_a,
+        levels_b: levels_b,
+        sig_a: sig_a,
+        sig_b: sig_b,
+        w: part.w || 0
       };
     }
 

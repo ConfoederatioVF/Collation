@@ -344,62 +344,62 @@
             }
           }
 
-          if (!loaded_owner_z_cache) {
-            if (is_polaris && manifest_obj.macro_mask) {
-              let asc_path = path.join(root_dir, "histmap/1.data_raw/metadata_HYDE/general_files/sub_iso_cr.asc");
-              let is_rus_iso = new Uint8Array(n_pixels);
-              let m_png_abs = path.resolve(root_dir, manifest_obj.macro_mask.mask_path || "");
+          if (is_polaris && manifest_obj.macro_mask) {
+            let asc_path = path.join(root_dir, "histmap/1.data_raw/metadata_HYDE/general_files/sub_iso_cr.asc");
+            let is_rus_iso = new Uint8Array(n_pixels);
+            let m_png_abs = path.resolve(root_dir, manifest_obj.macro_mask.mask_path || "");
 
-              if (fs.existsSync(asc_path)) {
-                let asc_buf = fs.readFileSync(asc_path);
-                let buf_len = asc_buf.length;
-                let idx = 0;
-                let pos = 0;
-                let tok_count = 0;
+            if (fs.existsSync(asc_path)) {
+              let asc_buf = fs.readFileSync(asc_path);
+              let buf_len = asc_buf.length;
+              let idx = 0;
+              let pos = 0;
+              let tok_count = 0;
 
-                while (pos < buf_len && idx < n_pixels) {
-                  while (pos < buf_len && asc_buf[pos] <= 32) pos++;
-                  if (pos >= buf_len) break;
-                  if (tok_count < 12) {
-                    while (pos < buf_len && asc_buf[pos] > 32) pos++;
-                    tok_count++;
-                    continue;
-                  }
-                  let neg = (asc_buf[pos] === 45);
-                  if (neg) pos++;
-                  let int_val = 0;
-                  while (pos < buf_len && asc_buf[pos] >= 48 && asc_buf[pos] <= 57) {
-                    int_val = int_val*10 + (asc_buf[pos] - 48);
-                    pos++;
-                  }
-                  if (pos < buf_len && asc_buf[pos] === 46) {
-                    pos++;
-                    if (pos < buf_len && asc_buf[pos] >= 53 && asc_buf[pos] <= 57) int_val++;
-                  }
+              while (pos < buf_len && idx < n_pixels) {
+                while (pos < buf_len && asc_buf[pos] <= 32) pos++;
+                if (pos >= buf_len) break;
+                if (tok_count < 12) {
                   while (pos < buf_len && asc_buf[pos] > 32) pos++;
-                  let v = neg ? -int_val : int_val;
-                  if (v > 0) {
-                    let iso_num = Math.floor(v/1000);
-                    if (iso_num === 643 || iso_num === 999) is_rus_iso[idx] = 1;
-                  }
-                  idx++;
+                  tok_count++;
+                  continue;
                 }
-                asc_buf = null;
-              }
-              if (fs.existsSync(m_png_abs)) {
-                let mm_png = png_cls.sync.read(fs.readFileSync(m_png_abs));
-                for (let idx = 0; idx < n_pixels; idx++) {
-                  let p4 = idx*4;
-                  if (mm_png.data[p4 + 3] === 0) {
-                    if (Math.floor(idx/width) <= 130 && proj_domain[idx] === 1) proj_domain[idx] = 0;
-                  } else if (proj_domain[idx] === 0 && is_rus_iso[idx]) {
-                    proj_domain[idx] = 1;
-                  }
+                let neg = (asc_buf[pos] === 45);
+                if (neg) pos++;
+                let int_val = 0;
+                while (pos < buf_len && asc_buf[pos] >= 48 && asc_buf[pos] <= 57) {
+                  int_val = int_val*10 + (asc_buf[pos] - 48);
+                  pos++;
                 }
-                mm_png = null;
+                if (pos < buf_len && asc_buf[pos] === 46) {
+                  pos++;
+                  if (pos < buf_len && asc_buf[pos] >= 53 && asc_buf[pos] <= 57) int_val++;
+                }
+                while (pos < buf_len && asc_buf[pos] > 32) pos++;
+                let v = neg ? -int_val : int_val;
+                if (v > 0) {
+                  let iso_num = Math.floor(v/1000);
+                  if (iso_num === 643 || iso_num === 999) is_rus_iso[idx] = 1;
+                }
+                idx++;
               }
+              asc_buf = null;
             }
+            if (fs.existsSync(m_png_abs)) {
+              let mm_png = png_cls.sync.read(fs.readFileSync(m_png_abs));
+              for (let idx = 0; idx < n_pixels; idx++) {
+                let p4 = idx*4;
+                if (mm_png.data[p4 + 3] === 0) {
+                  if (Math.floor(idx/width) <= 130 && proj_domain[idx] === 1) proj_domain[idx] = 0;
+                } else if (proj_domain[idx] === 0 && is_rus_iso[idx]) {
+                  proj_domain[idx] = 1;
+                }
+              }
+              mm_png = null;
+            }
+          }
 
+          if (!loaded_owner_z_cache) {
             let exclude_post = ov_claim_post_exclude.get(desc.key) || null;
             let has_domain = false;
             for (let idx = 0; idx < n_pixels; idx++) {
@@ -1132,14 +1132,15 @@
 
 
   /**
-   * Builds bracketing unclaimed ordered layer stacks `(layers_a, layers_b, w)` for convex in-between
-   * partition reconciliation (`year < 1975`; `null` for `>= 1975 AD`).
+   * Builds per-project, per-level bracketing unclaimed ordered layer stack (`ADM3 -> ADM2 -> ADM1 -> Legacy ->
+   * National -> Specialist -> Macro -> ISO3`) for convex in-between partition reconciliation
+   * (`year < 1975`; `null` for `>= 1975 AD`).
    * @alias population_Stadester_rasters.getBracketingLayeredArealMasks
    *
    * @param {number} arg0_year
    * @param {Object} [arg1_options]
    *
-   * @returns {{ is_bracketed: boolean, layers_a: Array<Object>, layers_b: Array<Object>, w: number }|null}
+   * @returns {{ is_bracketed: boolean, layers: Array<Object>, w: number }|null}
    */
   population_Stadester_rasters.getBracketingLayeredArealMasks = function (arg0_year, arg1_options) {
     //Convert from parameters
@@ -1167,21 +1168,42 @@
     if (!base_geo) return null;
 
     let any_bracketed = false;
-    let chosen_w = 0;
+    let blocks_by_lvl = { 0: [], 1: [], 2: [], 3: [] };
     let is_pre1ad_regime = (year <= 0);
     let is_sov_split = (year >= 1950 && year < 1975);
-    let lvl3_a = [];
-    let lvl3_b = [];
-    let lvl2_a = [];
-    let lvl2_b = [];
-    let lvl1_a = [];
-    let lvl1_b = [];
-    let lvl0_a = [];
-    let lvl0_b = [];
-    let nat_l = [];
-    let spec_l = [];
     let mac_l = [];
+    let nat_l = [];
     let root_dir = options.project_root || process.cwd();
+    let spec_l = [];
+
+    let splitByIsoIfModern = function (arg0_list) {
+      if (!is_sov_split || !arg0_list || arg0_list.length === 0) return arg0_list || [];
+      let out = [];
+      let iso_ids = base_geo.id_grid;
+
+      for (let i = 0; i < arg0_list.length; i++) {
+        let item = arg0_list[i];
+        let pxs = item.pixels;
+        let by_iso = new Map();
+
+        for (let k = 0; k < pxs.length; k++) {
+          let px = pxs[k];
+          let iso = iso_ids[px];
+          let grp = by_iso.get(iso);
+          if (!grp) { grp = []; by_iso.set(iso, grp); }
+          grp.push(px);
+        }
+        if (by_iso.size === 1) {
+          let only_iso = by_iso.keys().next().value;
+          out.push({ label: `${item.label}@${only_iso}`, pixels: pxs });
+        } else {
+          by_iso.forEach(function (arg0_gpx, arg1_iso) {
+            out.push({ label: `${item.label}@${arg1_iso}`, pixels: Int32Array.from(arg0_gpx) });
+          });
+        }
+      }
+      return out;
+    };
 
     if (projects && projects.length > 0) {
       let active_owner_z_grid = (is_pre1ad_regime && projects.owner_z_grid_pre1ad) ?
@@ -1240,89 +1262,67 @@
             root_dir,
             active_owner_z_grid
           );
-          if (sub_br && sub_br.levels_a) {
-            for (let k = 0; k < sub_br.levels_a[3].length; k++) lvl3_a.push(sub_br.levels_a[3][k]);
-            for (let k = 0; k < sub_br.levels_a[2].length; k++) lvl2_a.push(sub_br.levels_a[2][k]);
-            for (let k = 0; k < sub_br.levels_a[1].length; k++) lvl1_a.push(sub_br.levels_a[1][k]);
-            for (let k = 0; k < sub_br.levels_a[0].length; k++) lvl0_a.push(sub_br.levels_a[0][k]);
-          }
-          if (sub_br && sub_br.levels_b) {
-            for (let k = 0; k < sub_br.levels_b[3].length; k++) lvl3_b.push(sub_br.levels_b[3][k]);
-            for (let k = 0; k < sub_br.levels_b[2].length; k++) lvl2_b.push(sub_br.levels_b[2][k]);
-            for (let k = 0; k < sub_br.levels_b[1].length; k++) lvl1_b.push(sub_br.levels_b[1][k]);
-            for (let k = 0; k < sub_br.levels_b[0].length; k++) lvl0_b.push(sub_br.levels_b[0][k]);
-          }
-          if (sub_br && sub_br.is_bracketed && sub_br.w > 0 && sub_br.w < 1 && !any_bracketed) {
-            any_bracketed = true;
-            chosen_w = sub_br.w;
+          if (sub_br && sub_br.level_blocks) {
+            let lvls = [3, 2, 1, 0];
+            for (let li = 0; li < lvls.length; li++) {
+              let lvl = lvls[li];
+              let blk = sub_br.level_blocks[lvl];
+              if (!blk) continue;
+              let ma = splitByIsoIfModern(blk.masks_a);
+              let mb = (blk.w > 0 && blk.w < 1) ? splitByIsoIfModern(blk.masks_b) : ma;
+              if (ma.length === 0 && mb.length === 0) continue;
+              let w_blk = (blk.w > 0 && blk.w < 1 && mb.length > 0) ? blk.w : 0;
+              if (w_blk > 0) any_bracketed = true;
+              blocks_by_lvl[lvl].push({
+                masks_a: ma,
+                masks_b: mb,
+                project: proj.key,
+                w: w_blk
+              });
+            }
           }
         }
       }
     }
 
-    let splitByIsoIfModern = function (arg0_list) {
-      if (!is_sov_split || arg0_list.length === 0) return arg0_list;
-      let out = [];
-      let iso_ids = base_geo.id_grid;
-
-      for (let i = 0; i < arg0_list.length; i++) {
-        let item = arg0_list[i];
-        let pxs = item.pixels;
-        let by_iso = new Map();
-
-        for (let k = 0; k < pxs.length; k++) {
-          let px = pxs[k];
-          let iso = iso_ids[px];
-          let grp = by_iso.get(iso);
-          if (!grp) { grp = []; by_iso.set(iso, grp); }
-          grp.push(px);
-        }
-        if (by_iso.size === 1) {
-          let only_iso = by_iso.keys().next().value;
-          out.push({ label: `${item.label}@${only_iso}`, pixels: pxs });
-        } else {
-          by_iso.forEach(function (arg0_gpx, arg1_iso) {
-            out.push({ label: `${item.label}@${arg1_iso}`, pixels: Int32Array.from(arg0_gpx) });
-          });
-        }
+    let layers = [];
+    let sub_lvl_names = [
+      { lvl: 3, name: "adm3" },
+      { lvl: 2, name: "adm2" },
+      { lvl: 1, name: "adm1" },
+      { lvl: 0, name: "legacy" }
+    ];
+    for (let i = 0; i < sub_lvl_names.length; i++) {
+      let item = sub_lvl_names[i];
+      if (blocks_by_lvl[item.lvl].length > 0) {
+        layers.push({
+          blocks: blocks_by_lvl[item.lvl],
+          is_block_bracketed: true,
+          is_dense: false,
+          name: item.name
+        });
       }
-      return out;
-    };
-
-    let nat_sp = splitByIsoIfModern(nat_l);
-    let spec_sp = splitByIsoIfModern(spec_l);
-    let mac_sp = splitByIsoIfModern(mac_l);
-    let iso_layer = {
+    }
+    let coarse_seq = [
+      { list: splitByIsoIfModern(nat_l), name: "national" },
+      { list: splitByIsoIfModern(spec_l), name: "specialist" },
+      { list: splitByIsoIfModern(mac_l), name: "macro" }
+    ];
+    for (let i = 0; i < coarse_seq.length; i++) {
+      if (coarse_seq[i].list.length > 0)
+        layers.push({ is_dense: false, masks: coarse_seq[i].list, name: coarse_seq[i].name });
+    }
+    layers.push({
       id_grid: base_geo.id_grid,
       is_dense: true,
       name: "iso3",
       num_masks: Math.max(1, base_geo.labels.length)
-    };
-    let assembleLayers = function (arg0_l3, arg1_l2, arg2_l1, arg3_l0) {
-      let out = [];
-      let seq = [
-        { list: splitByIsoIfModern(arg0_l3), name: "adm3" },
-        { list: splitByIsoIfModern(arg1_l2), name: "adm2" },
-        { list: splitByIsoIfModern(arg2_l1), name: "adm1" },
-        { list: splitByIsoIfModern(arg3_l0), name: "legacy" },
-        { list: nat_sp, name: "national" },
-        { list: spec_sp, name: "specialist" },
-        { list: mac_sp, name: "macro" }
-      ];
-      for (let i = 0; i < seq.length; i++) {
-        if (seq[i].list.length > 0) out.push({ is_dense: false, masks: seq[i].list, name: seq[i].name });
-      }
-      out.push(iso_layer);
-      return out;
-    };
+    });
 
-    let layers_a = assembleLayers(lvl3_a, lvl2_a, lvl1_a, lvl0_a);
-    let layers_b = any_bracketed ? assembleLayers(lvl3_b, lvl2_b, lvl1_b, lvl0_b) : layers_a;
     let out = {
-      is_bracketed: any_bracketed && chosen_w > 0 && chosen_w < 1,
-      layers_a: layers_a,
-      layers_b: layers_b,
-      w: any_bracketed ? chosen_w : 0
+      is_bracketed: any_bracketed,
+      layers: layers,
+      w: any_bracketed ? 0.5 : 0
     };
 
     if (global._cached_stadester_bracket_layered_by_key.size >= 32) {
@@ -1922,7 +1922,7 @@
     let had_support;
     let indices = params.indices || null;
     let is_post_1ad;
-    let bracketed_layers = (params.bracketed_layers && params.bracketed_layers.is_bracketed && params.bracketed_layers.w > 0 && params.bracketed_layers.w < 1) ?
+    let bracketed_layers = (params.bracketed_layers && params.bracketed_layers.is_bracketed) ?
       params.bracketed_layers : null;
     let mask_ids = params.mask_ids || null;
     let mask_layers = (Array.isArray(params.mask_layers) && params.mask_layers.length > 0) ? params.mask_layers : null;
@@ -1948,7 +1948,7 @@
       return 0;
     };
 
-    //Function body: linear sequential areal-mask addition-and-division (ADM3 -> ADM2 -> ADM1 -> National -> Specialist -> Macro -> ISO3, no pixel claiming)
+    //Function body: linear sequential areal-mask addition-and-division (ADM3 -> ADM2 -> ADM1 -> Legacy -> National -> Specialist -> Macro -> ISO3, no pixel claiming)
     if (mask_layers || bracketed_layers) {
       let g_sub = 0;
       let g_u0 = 0;
@@ -1956,6 +1956,8 @@
       let in_scope = null;
       let init_r = new Float32Array(sub_f32.length);
       let init_u = new Float32Array(sub_f32.length);
+      let seen_stamp = null;
+      let stamp_id = 0;
 
       if (indices) {
         in_scope = new Uint8Array(sub_f32.length);
@@ -1979,6 +1981,40 @@
       }
 
       let fb_k = population_Stadester_rasters.computeAdditiveReconciliationScalar(g_sub, g_u0, g_v0, 1.0);
+      let applyMaskListInPlace = function (arg0_mlist, arg1_r_out, arg2_u_out, arg3_t_out, arg4_cov) {
+        for (let m_i = 0; m_i < arg0_mlist.length; m_i++) {
+          let pxs = arg0_mlist[m_i].pixels;
+          let c_m = 0;
+          let t_m = 0;
+
+          for (let x = 0; x < pxs.length; x++) {
+            let px = pxs[x];
+            if (in_scope && in_scope[px] === 0) continue;
+            if (arg4_cov) arg4_cov[px] = 1;
+            t_m += sub_f32[px];
+            c_m += arg1_r_out[px] + arg2_u_out[px];
+          }
+          if (t_m <= 0) {
+            for (let x = 0; x < pxs.length; x++) {
+              let px = pxs[x];
+              if (in_scope && in_scope[px] === 0) continue;
+              arg1_r_out[px] = 0;
+              arg2_u_out[px] = 0;
+              if (arg3_t_out) arg3_t_out[px] = 0;
+            }
+          } else if (c_m > 0) {
+            let km = t_m/c_m;
+            for (let x = 0; x < pxs.length; x++) {
+              let px = pxs[x];
+              if (in_scope && in_scope[px] === 0) continue;
+              arg1_r_out[px] *= km;
+              arg2_u_out[px] *= km;
+              if (arg3_t_out) arg3_t_out[px] = arg1_r_out[px] + arg2_u_out[px];
+            }
+          }
+        }
+      };
+
       let runSingleMaskPass = function (arg0_layers, arg1_r_out, arg2_u_out, arg3_t_out) {
         let covered_px = new Uint8Array(sub_f32.length);
 
@@ -2021,40 +2057,67 @@
                 arg3_t_out[i] = arg1_r_out[i] + arg2_u_out[i];
               }
             }
-          } else if (layer.masks) {
-            let mlist = layer.masks;
+          } else if (layer.is_block_bracketed && Array.isArray(layer.blocks)) {
+            if (!seen_stamp) seen_stamp = new Int32Array(sub_f32.length);
+            for (let b_i = 0; b_i < layer.blocks.length; b_i++) {
+              let blk = layer.blocks[b_i];
+              if (blk.w > 0 && blk.w < 1 && blk.masks_b && blk.masks_b.length > 0) {
+                let w_b = blk.w;
+                let omw_b = 1.0 - w_b;
+                let u_px = [];
+                stamp_id++;
 
-            for (let m_i = 0; m_i < mlist.length; m_i++) {
-              let pxs = mlist[m_i].pixels;
-              let c_m = 0;
-              let t_m = 0;
+                let collectUnique = function (arg0_ml) {
+                  for (let mi = 0; mi < arg0_ml.length; mi++) {
+                    let pxs = arg0_ml[mi].pixels;
+                    for (let x = 0; x < pxs.length; x++) {
+                      let px = pxs[x];
+                      if (in_scope && in_scope[px] === 0) continue;
+                      if (seen_stamp[px] !== stamp_id) {
+                        seen_stamp[px] = stamp_id;
+                        u_px.push(px);
+                      }
+                    }
+                  }
+                };
+                collectUnique(blk.masks_a);
+                collectUnique(blk.masks_b);
 
-              for (let x = 0; x < pxs.length; x++) {
-                let px = pxs[x];
-                if (in_scope && in_scope[px] === 0) continue;
-                covered_px[px] = 1;
-                t_m += sub_f32[px];
-                c_m += arg1_r_out[px] + arg2_u_out[px];
-              }
-              if (t_m <= 0) {
-                for (let x = 0; x < pxs.length; x++) {
-                  let px = pxs[x];
-                  if (in_scope && in_scope[px] === 0) continue;
-                  arg1_r_out[px] = 0;
-                  arg2_u_out[px] = 0;
-                  arg3_t_out[px] = 0;
+                let n_u = u_px.length;
+                if (n_u === 0) continue;
+                let r_saved = new Float32Array(n_u);
+                let u_saved = new Float32Array(n_u);
+                for (let k = 0; k < n_u; k++) {
+                  let px = u_px[k];
+                  r_saved[k] = arg1_r_out[px];
+                  u_saved[k] = arg2_u_out[px];
+                  covered_px[px] = 1;
                 }
-              } else if (c_m > 0) {
-                let km = t_m/c_m;
-                for (let x = 0; x < pxs.length; x++) {
-                  let px = pxs[x];
-                  if (in_scope && in_scope[px] === 0) continue;
-                  arg1_r_out[px] *= km;
-                  arg2_u_out[px] *= km;
+
+                applyMaskListInPlace(blk.masks_a, arg1_r_out, arg2_u_out, null, null);
+                let r_a = new Float32Array(n_u);
+                let u_a = new Float32Array(n_u);
+                for (let k = 0; k < n_u; k++) {
+                  let px = u_px[k];
+                  r_a[k] = arg1_r_out[px];
+                  u_a[k] = arg2_u_out[px];
+                  arg1_r_out[px] = r_saved[k];
+                  arg2_u_out[px] = u_saved[k];
+                }
+
+                applyMaskListInPlace(blk.masks_b, arg1_r_out, arg2_u_out, null, null);
+                for (let k = 0; k < n_u; k++) {
+                  let px = u_px[k];
+                  arg1_r_out[px] = omw_b*r_a[k] + w_b*arg1_r_out[px];
+                  arg2_u_out[px] = omw_b*u_a[k] + w_b*arg2_u_out[px];
                   arg3_t_out[px] = arg1_r_out[px] + arg2_u_out[px];
                 }
+              } else if (blk.masks_a && blk.masks_a.length > 0) {
+                applyMaskListInPlace(blk.masks_a, arg1_r_out, arg2_u_out, arg3_t_out, covered_px);
               }
             }
+          } else if (layer.masks) {
+            applyMaskListInPlace(layer.masks, arg1_r_out, arg2_u_out, arg3_t_out, covered_px);
           }
         }
 
@@ -2068,7 +2131,9 @@
         }
       };
 
-      if (bracketed_layers) {
+      if (bracketed_layers && Array.isArray(bracketed_layers.layers) && bracketed_layers.layers.length > 0) {
+        runSingleMaskPass(bracketed_layers.layers, r_f32, u_f32, t_f32);
+      } else if (bracketed_layers && bracketed_layers.layers_a && bracketed_layers.layers_b && bracketed_layers.w > 0 && bracketed_layers.w < 1) {
         let omw_b = 1.0 - bracketed_layers.w;
         let w_b = bracketed_layers.w;
         let r_b = new Float32Array(sub_f32.length);
