@@ -57,9 +57,9 @@
      * @param {Object} arg0_context
      * @param {Object} [arg1_options]
      *
-     * @returns {Object}
+     * @returns {Promise<Object>}
      */
-    static calibrateAndCompositeGenericProject (arg0_context, arg1_options) {
+    static async calibrateAndCompositeGenericProject (arg0_context, arg1_options) {
       //Convert from parameters
       let context = arg0_context;
       let options = (arg1_options) ? arg1_options : {};
@@ -85,6 +85,9 @@
         path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
       let start_ms = Date.now();
       let subadmin_year_stats = {};
+      let write_years_set = (Array.isArray(options.write_years) && options.write_years.length > 0) ?
+        new Set(options.write_years.map(Number)) :
+        ((options.write_years instanceof Set) ? options.write_years : null);
       let year_summaries = {};
 
       //Function body
@@ -106,6 +109,96 @@
       let urban_series = [];
       let zone_targets_series = [];
 
+      //Preload all unique input rasters asynchronously via native sharp codec
+      let preload_paths = new Set();
+      let src_avail_map = new Map();
+
+      if (!context._visc_avail_years_cache) context._visc_avail_years_cache = {};
+      for (let s = 0; s < source_keys.length; s++) {
+        let src_cfg = context.manifest.substrata_sources[source_keys[s]];
+        let src_dir = path.join(context.root_dir, src_cfg.rasters_folder);
+        if (!fs.existsSync(src_dir)) continue;
+        if (!context._visc_avail_years_cache[src_dir]) {
+          let yrs = [];
+          let files = fs.readdirSync(src_dir);
+          for (let f_i = 0; f_i < files.length; f_i++) {
+            let m = files[f_i].match(/^popc_(-?\d+)\.png$/);
+            if (m) yrs.push(parseInt(m[1]));
+          }
+          yrs.sort((a, b) => a - b);
+          context._visc_avail_years_cache[src_dir] = yrs;
+        }
+        src_avail_map.set(src_dir, context._visc_avail_years_cache[src_dir]);
+      }
+
+      for (let i = 0; i < hyde_years.length; i++) {
+        let yr = hyde_years[i];
+        let is_ghsl_era = (yr >= 1975);
+        let need_urban = (yr > 0 && yr < 1800 && Boolean(subadmin_disc && subadmin_disc.years_map && subadmin_disc.years_map.has(yr)));
+
+        if (need_urban) {
+          let base_p = path.join(context.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_base_rasters", `stadester_base_${yr}.png`);
+          let urb_p = path.join(context.root_dir, "histmap/2.data_cleaning/population_Stadester/stadester_urban_rasters", `stadester_urban_${yr}.png`);
+          if (fs.existsSync(base_p)) preload_paths.add(base_p);
+          else if (fs.existsSync(urb_p)) preload_paths.add(urb_p);
+          if (yr <= 0) {
+            let c14_p = path.join(context.root_dir, "histmap/2.data_cleaning/population_c14bazAAR/3.rasters_urban", `urbc_${yr}.png`);
+            if (fs.existsSync(c14_p)) preload_paths.add(c14_p);
+          }
+        }
+        if (is_ghsl_era) {
+          let gp = path.join(context.root_dir, "histmap/2.data_cleaning/population_GHSL/cleaned_rasters", `GHS_POP_${yr}.png`);
+          if (fs.existsSync(gp)) preload_paths.add(gp);
+        } else {
+          src_avail_map.forEach((arg0_avail, arg1_dir) => {
+            if (arg0_avail.length === 0) return;
+            let y0 = arg0_avail[0];
+            let y1 = arg0_avail[arg0_avail.length - 1];
+            if (yr <= y0) {
+              y1 = y0;
+            } else if (yr >= y1) {
+              y0 = y1;
+            } else {
+              for (let k = 0; k < arg0_avail.length; k++) {
+                if (arg0_avail[k] === yr) { y0 = yr; y1 = yr; break; }
+                if (k + 1 < arg0_avail.length && yr > arg0_avail[k] && yr < arg0_avail[k + 1]) {
+                  y0 = arg0_avail[k];
+                  y1 = arg0_avail[k + 1];
+                  break;
+                }
+              }
+            }
+            for (let yy of [y0, y1]) {
+              let fp_yy = path.join(arg1_dir, `popc_${yy}.png`);
+              if (fs.existsSync(fp_yy)) preload_paths.add(fp_yy);
+              let ky = arg0_avail.indexOf(yy);
+              if (yy < 1975 && ky > 0 && ky + 1 < arg0_avail.length && (arg0_avail[ky + 1] - arg0_avail[ky - 1]) <= 2500) {
+                let fp_p = path.join(arg1_dir, `popc_${arg0_avail[ky - 1]}.png`);
+                let fp_n = path.join(arg1_dir, `popc_${arg0_avail[ky + 1]}.png`);
+                if (fs.existsSync(fp_p)) preload_paths.add(fp_p);
+                if (fs.existsSync(fp_n)) preload_paths.add(fp_n);
+              }
+            }
+          });
+        }
+      }
+
+      let raw_rgba_preload = new Map();
+      let preload_list = Array.from(preload_paths);
+      for (let p_i = 0; p_i < preload_list.length; p_i += 6) {
+        let batch = preload_list.slice(p_i, p_i + 6);
+        let decoded = await Promise.all(batch.map((arg0_p) => this.loadRGBAFastAsync(arg0_p)));
+        for (let b_i = 0; b_i < batch.length; b_i++) {
+          if (decoded[b_i]) raw_rgba_preload.set(batch[b_i], decoded[b_i]);
+        }
+      }
+
+      let readPngCachedOrSync = (arg0_p) => {
+        if (raw_rgba_preload.has(arg0_p)) return raw_rgba_preload.get(arg0_p);
+        if (!fs.existsSync(arg0_p)) return null;
+        return PNG.sync.read(fs.readFileSync(arg0_p));
+      };
+
       let raw_rural_series = new Array(hyde_years.length).fill(null);
       let raw_urban_series = new Array(hyde_years.length).fill(null);
       let is_ghsl_loaded_series = new Uint8Array(hyde_years.length);
@@ -124,7 +217,7 @@
           let u_read_path = fs.existsSync(base_path) ? base_path : urban_path;
 
           if (fs.existsSync(u_read_path)) {
-            let u_png = PNG.sync.read(fs.readFileSync(u_read_path));
+            let u_png = readPngCachedOrSync(u_read_path);
             let u_dv = new DataView(u_png.data.buffer, u_png.data.byteOffset, u_png.data.byteLength);
             for (let x = 0; x < n_valid; x++) {
               let u_val = this.readPositiveFloat32(u_png.data, u_dv, context.valid_indices[x]*4);
@@ -135,7 +228,7 @@
           if (yr <= 0) {
             let c14_urb_path = path.join(context.root_dir, "histmap/2.data_cleaning/population_c14bazAAR/3.rasters_urban", `urbc_${yr}.png`);
             if (fs.existsSync(c14_urb_path)) {
-              let c14_png = PNG.sync.read(fs.readFileSync(c14_urb_path));
+              let c14_png = readPngCachedOrSync(c14_urb_path);
               let c14_dv = new DataView(c14_png.data.buffer, c14_png.data.byteOffset, c14_png.data.byteLength);
               for (let x = 0; x < n_valid; x++) {
                 let c14_val = this.readPositiveFloat32(c14_png.data, c14_dv, context.valid_indices[x]*4);
@@ -185,7 +278,7 @@
             }
           }
           if (fs.existsSync(ghsl_file)) {
-            let g_png = PNG.sync.read(fs.readFileSync(ghsl_file));
+            let g_png = readPngCachedOrSync(ghsl_file);
             let g_dv = new DataView(g_png.data.buffer, g_png.data.byteOffset, g_png.data.byteLength);
             for (let x = 0; x < n_valid; x++) {
               let idx = context.valid_indices[x];
@@ -212,7 +305,7 @@
               delete context._visc_raw_anchor_cache[dir_keys.shift()];
             }
 
-            let s_png = PNG.sync.read(fs.readFileSync(fp));
+            let s_png = readPngCachedOrSync(fp);
             let s_dv = new DataView(s_png.data.buffer, s_png.data.byteOffset, s_png.data.byteLength);
             let out_arr = new Float32Array(n_valid);
             for (let x = 0; x < n_valid; x++) {
@@ -413,6 +506,21 @@
       }
       context._visc_knot_cache = null;
       context._visc_raw_anchor_cache = null;
+      raw_rgba_preload.clear();
+      raw_rgba_preload = null;
+
+      //Async preload subadmin snapshots into expanded LRU (sharp native decode) prior to Pass 2c
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.B_preloadSubadminSnapshotsAsync === "function") {
+        let pre1975_years = hyde_years.filter(function (arg0_y) { return arg0_y < 1975; });
+        if (pre1975_years.length > 0) {
+          await global.ViscountSubadminScaler.B_preloadSubadminSnapshotsAsync(
+            global.ViscountSubadminScaler.resolveProjectDirFromContext(context),
+            pre1975_years,
+            [3, 2, 1, "legacy"],
+            6
+          );
+        }
+      }
 
       for (let i = 0; i < hyde_years.length; i++) {
         let yr = hyde_years[i];
@@ -675,69 +783,46 @@
       base_rural_series = null;
       chapter_id_series = null;
 
-      //Pass 2c: Apply top-down normalised subadmin scalars strictly ON TOP of temporally continuous chapter rasters
-      let pre_sub_zone_series = new Array(hyde_years.length).fill(null);
-      let subadmin_cov_series = new Array(hyde_years.length).fill(null);
-
-      for (let i = 0; i < hyde_years.length; i++) {
-        let yr = hyde_years[i];
-        if (yr >= 1975) continue;
-        let rural_valid = calibrated_series[i];
-        let urban_valid = urban_series[i];
-        let active_zone_of_v = active_zone_series[i];
-        let zone_targets_by_id = zone_targets_series[i];
-        let ccf_active = Boolean(ccf_cfg && ccf_cls && yr >= ccf_cfg.start_year && yr <= ccf_cfg.end_year);
-        let county_mask = ccf_active ? ccf_cls.D_loadMosaicCountyMaskForYear(context, yr, ccf_cfg) : null;
-        let pre_sub_copy = Float32Array.from(rural_valid);
-        let sub_res = null;
-
-        pre_sub_zone_series[i] = active_zone_of_v ? Int32Array.from(active_zone_of_v) : null;
-        pre_subadmin_series[i] = pre_sub_copy;
-        if (global.ViscountSubadminScaler) {
-          sub_res = global.ViscountSubadminScaler.C_applyPycnophylacticScalingForYear(
-            context,
-            yr,
-            rural_valid,
-            urban_valid,
-            active_zone_of_v,
-            null,
-            zone_targets_by_id,
-            { base_rural: pre_sub_copy, ccf_cfg: ccf_active ? ccf_cfg : null, county_mask: county_mask, is_ghsl_era: false }
-          );
-          if (sub_res && sub_res.applied && sub_res.scaled_units > 0)
-            subadmin_year_stats[yr] = sub_res;
-        }
-        subadmin_applied_flags[i] = (sub_res && sub_res.applied && sub_res.scaled_units > 0) ? (sub_res.finest_split_level || 0) : -1;
-        subadmin_cov_series[i] = (sub_res && sub_res.cov_lvl) ? sub_res.cov_lvl : null;
-      }
-
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps === "function") {
-        global.ViscountSubadminScaler.C2_interpolateSubadminAcrossSparseGaps(
+      //Pass 2c: Level-ordered sequential multiplicative scaling (ADM3 -> ADM2 -> ADM1 -> Legacy) with in-between spatial bridging (< 1975 AD; >= 1975 AD exempt)
+      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.C_applyLevelOrderedTemporalSubadminScaling === "function") {
+        subadmin_year_stats = global.ViscountSubadminScaler.C_applyLevelOrderedTemporalSubadminScaling(
           context,
           hyde_years,
-          pre_subadmin_series,
           calibrated_series,
+          urban_series,
           active_zone_series,
-          subadmin_applied_flags,
-          subadmin_cov_series
+          zone_targets_series,
+          { ccf_cfg: ccf_cfg, ccf_cls: ccf_cls }
         );
       }
-      pre_sub_zone_series = null;
-      subadmin_cov_series = null;
       pre_subadmin_series = null;
+
+      let write_tasks = [];
+      let flushWriteBatch = async function (arg0_tasks) {
+        if (!arg0_tasks || arg0_tasks.length === 0) return;
+        let batch = arg0_tasks.splice(0, arg0_tasks.length);
+        await Promise.all(batch.map((arg0_w) => ViscountSubstrataMosaic.saveRGBAFastAsync(arg0_w.out_path, arg0_w.data, arg0_w.width, arg0_w.height)));
+      };
 
       for (let t = 0; t < hyde_years.length; t++) {
         let yr = hyde_years[t];
+        if (write_years_set && !write_years_set.has(yr)) continue;
         let is_ghsl_era = (yr >= 1975);
         let out_png_path = path.join(out_folder, `popc_${yr}.png`);
-        let fallback_path = path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_outliers_removed", `popc_${yr}.png`);
-        let read_path = fs.existsSync(out_png_path) ? out_png_path : (fs.existsSync(fallback_path) ? fallback_path : null);
-        if (!read_path) continue;
+        let fallback_dir = (options.fallback_r2_dir) ?
+          options.fallback_r2_dir :
+          path.join(context.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_outliers_removed");
+        let fallback_path = path.join(fallback_dir, `popc_${yr}.png`);
+        let read_path = fs.existsSync(out_png_path) ? out_png_path : ((!options.sandbox_isolated && fs.existsSync(fallback_path)) ? fallback_path : null);
+        if (!read_path && !options.sandbox_isolated) continue;
 
         let active_zones = active_zone_series[t];
         let active_v_mask = (is_pre1ad_series[t] && context.active_v_pre1ad) ? context.active_v_pre1ad : context.active_v_post1ad;
         let cal_arr = calibrated_series[t];
-        let out_png = PNG.sync.read(fs.readFileSync(read_path));
+        let out_png = read_path ?
+          (await this.loadRGBAFastAsync(read_path)) :
+          { data: Buffer.alloc(context.width*context.height*4), height: context.height, width: context.width };
+        if (!out_png) continue;
         let out_dv = new DataView(out_png.data.buffer, out_png.data.byteOffset, out_png.data.byteLength);
         let pinhole_touched_zones = new Set();
         let smoothed_r = new Float32Array(n_valid);
@@ -812,11 +897,14 @@
 
         if (!is_ghsl_era)
           this.applyOneSidedSeamBlend(context, out_png.data, out_dv, { ...options, year: yr });
-        fs.writeFileSync(out_png_path, PNG.sync.write(out_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
         year_summaries[yr] = { combined: Math.round(total_pop) };
+        write_tasks.push({ data: out_png.data, height: context.height, out_path: out_png_path, width: context.width });
+        if (write_tasks.length >= 6) await flushWriteBatch(write_tasks);
       }
+      await flushWriteBatch(write_tasks);
 
       if (
+        !options.skip_audit_write &&
         global.ViscountSubadminScaler &&
         typeof global.ViscountSubadminScaler.F_writeMassConservationAudit === "function" &&
         Object.keys(subadmin_year_stats).length > 0
@@ -830,6 +918,7 @@
       //Return statement
       return {
         elapsed_seconds: Number(((Date.now() - start_ms)/1000).toFixed(2)),
+        subadmin_year_stats: subadmin_year_stats,
         year_summaries: year_summaries
       };
     }
@@ -1231,6 +1320,25 @@
         }
       }
 
+      if (options.domain_only) {
+        //Fast domain-only return for owner_z computation on skipped higher-z projects
+        return {
+          fallback_hab_mask: fallback_hab_mask,
+          height: height,
+          key: proj_cfg.key,
+          manifest: manifest_obj,
+          n_valid: valid_indices.length,
+          order: proj_cfg.order,
+          pixel_domain: pixel_domain,
+          pixel_to_valid: pixel_to_valid,
+          root_dir: root_dir,
+          seam_feather_px: proj_cfg.seam_feather_px || 24,
+          valid_indices: Int32Array.from(valid_indices),
+          width: width,
+          z_priority: proj_cfg.z_priority
+        };
+      }
+
       //Return statement
       let raw_nat_masks = (Array.isArray(manifest_obj.national_epoch_masks) && manifest_obj.national_epoch_masks.length > 0) ?
         manifest_obj.national_epoch_masks :
@@ -1257,6 +1365,33 @@
         width: width,
         z_priority: proj_cfg.z_priority
       };
+    }
+
+
+    /**
+     * Loads and decodes a float32/RGBA PNG raster asynchronously via native sharp when available,
+     * falling back to `pngjs` when unavailable.
+     * @alias ViscountSubstrataMosaic.loadRGBAFastAsync
+     *
+     * @param {string} arg0_file_path
+     *
+     * @returns {Promise<{data: Buffer, height: number, width: number}|null>}
+     */
+    static async loadRGBAFastAsync (arg0_file_path) {
+      //Convert from parameters
+      let file_path = arg0_file_path;
+
+      //Guard clauses
+      if (!file_path || !fs.existsSync(file_path)) return null;
+
+      //Function body
+      if (global.GeoPNG && typeof global.GeoPNG.loadRawRGBAAsync === "function")
+        return await global.GeoPNG.loadRawRGBAAsync(file_path);
+
+      let p_obj = PNG.sync.read(fs.readFileSync(file_path));
+
+      //Return statement
+      return { data: p_obj.data, height: p_obj.height, width: p_obj.width };
     }
 
 
@@ -1593,10 +1728,13 @@
       let options = (arg1_options) ? arg1_options : {};
 
       //Declare local instance variables
+      let cached_owner_z = (options.cached_owner_z && options.cached_owner_z.owner_z_grid) ? options.cached_owner_z : null;
       let height = 2160;
       let n_pixels = 4320*2160;
-      let owner_z_grid = new Uint8Array(n_pixels);
+      let owner_z_grid = cached_owner_z ? cached_owner_z.owner_z_grid : new Uint8Array(n_pixels);
+      let owner_z_grid_pre1ad = cached_owner_z ? (cached_owner_z.owner_z_grid_pre1ad || cached_owner_z.owner_z_grid) : new Uint8Array(n_pixels);
       let stats = [];
+      let temporal_overrides = [];
       let width = 4320;
 
       //Sort strictly descending by z_priority (14 -> 1)
@@ -1604,59 +1742,60 @@
         return (arg1_b.z_priority || arg1_b.order || 0) - (arg0_a.z_priority || arg0_a.order || 0);
       });
 
-      let registry = (global.StadesterPartitionIO && typeof global.StadesterPartitionIO.loadPrecedenceRegistry === "function") ?
-        global.StadesterPartitionIO.loadPrecedenceRegistry(options.precedence_config_path) : { projects_by_key: {}, temporal_iso3_overrides: [] };
-      let temporal_overrides = Array.isArray(registry.temporal_iso3_overrides) ? registry.temporal_iso3_overrides : [];
-      let root_dir_ref = options.project_root || (ordered_contexts[0] && ordered_contexts[0].root_dir) || process.cwd();
-      let ov_claim_post_exclude = new Map();
-      let ov_claim_pre_z = [];
+      if (!cached_owner_z) {
+        let registry = (global.StadesterPartitionIO && typeof global.StadesterPartitionIO.loadPrecedenceRegistry === "function") ?
+          global.StadesterPartitionIO.loadPrecedenceRegistry(options.precedence_config_path) : { projects_by_key: {}, temporal_iso3_overrides: [] };
+        temporal_overrides = Array.isArray(registry.temporal_iso3_overrides) ? registry.temporal_iso3_overrides : [];
+        let root_dir_ref = options.project_root || (ordered_contexts[0] && ordered_contexts[0].root_dir) || process.cwd();
+        let ov_claim_post_exclude = new Map();
+        let ov_claim_pre_z = [];
 
-      for (let t_i = 0; t_i < temporal_overrides.length; t_i++) {
-        let ov = temporal_overrides[t_i];
-        let owner_key = String(ov.owner_project || "").toUpperCase();
-        let owner_ctx = ordered_contexts.find(function (arg0_c) { return String(arg0_c.key || "").toUpperCase() === owner_key; });
-        let owner_reg = (registry.projects_by_key && registry.projects_by_key[owner_key]) ? registry.projects_by_key[owner_key] : null;
-        let ov_z = owner_ctx ? Number(owner_ctx.z_priority || owner_ctx.order || 0) : Number(owner_reg ? (owner_reg.z_priority || owner_reg.order || 0) : 0);
-        if (ov_z <= 0 || !ov.mask_paths || typeof ov.mask_paths !== "object") continue;
+        for (let t_i = 0; t_i < temporal_overrides.length; t_i++) {
+          let ov = temporal_overrides[t_i];
+          let owner_key = String(ov.owner_project || "").toUpperCase();
+          let owner_ctx = ordered_contexts.find(function (arg0_c) { return String(arg0_c.key || "").toUpperCase() === owner_key; });
+          let owner_reg = (registry.projects_by_key && registry.projects_by_key[owner_key]) ? registry.projects_by_key[owner_key] : null;
+          let ov_z = owner_ctx ? Number(owner_ctx.z_priority || owner_ctx.order || 0) : Number(owner_reg ? (owner_reg.z_priority || owner_reg.order || 0) : 0);
+          if (ov_z <= 0 || !ov.mask_paths || typeof ov.mask_paths !== "object") continue;
 
-        let combined_m = new Uint8Array(n_pixels);
-        let mask_keys = Object.keys(ov.mask_paths);
-        for (let m_k = 0; m_k < mask_keys.length; m_k++) {
-          let m_abs = path.resolve(root_dir_ref, ov.mask_paths[mask_keys[m_k]]);
-          if (!fs.existsSync(m_abs)) continue;
-          let m_png = PNG.sync.read(fs.readFileSync(m_abs));
-          for (let idx = 0; idx < n_pixels; idx++) {
-            let p4 = idx*4;
-            if (m_png.data[p4 + 3] > 0 && (m_png.data[p4] | m_png.data[p4 + 1] | m_png.data[p4 + 2]) !== 0)
-              combined_m[idx] = 1;
+          let combined_m = new Uint8Array(n_pixels);
+          let mask_keys = Object.keys(ov.mask_paths);
+          for (let m_k = 0; m_k < mask_keys.length; m_k++) {
+            let m_abs = path.resolve(root_dir_ref, ov.mask_paths[mask_keys[m_k]]);
+            if (!fs.existsSync(m_abs)) continue;
+            let m_png = PNG.sync.read(fs.readFileSync(m_abs));
+            for (let idx = 0; idx < n_pixels; idx++) {
+              let p4 = idx*4;
+              if (m_png.data[p4 + 3] > 0 && (m_png.data[p4] | m_png.data[p4 + 1] | m_png.data[p4 + 2]) !== 0)
+                combined_m[idx] = 1;
+            }
+          }
+          ov_claim_post_exclude.set(owner_key, combined_m);
+          ov_claim_pre_z.push({ mask: combined_m, z: ov_z });
+        }
+
+        //Function body
+        for (let i = 0; i < ordered_contexts.length; i++) {
+          let ctx = ordered_contexts[i];
+          let exclude_post = ov_claim_post_exclude.get(String(ctx.key || "").toUpperCase()) || null;
+          let old_valid = ctx.valid_indices || [];
+          let proj_z = Number(ctx.z_priority || ctx.order || 1);
+
+          for (let x = 0; x < old_valid.length; x++) {
+            let idx = old_valid[x];
+            if (owner_z_grid_pre1ad[idx] === 0) owner_z_grid_pre1ad[idx] = proj_z;
+            if (owner_z_grid[idx] === 0 && (!exclude_post || exclude_post[idx] === 0)) owner_z_grid[idx] = proj_z;
           }
         }
-        ov_claim_post_exclude.set(owner_key, combined_m);
-        ov_claim_pre_z.push({ mask: combined_m, z: ov_z });
-      }
 
-      //Function body
-      let owner_z_grid_pre1ad = new Uint8Array(n_pixels);
-      for (let i = 0; i < ordered_contexts.length; i++) {
-        let ctx = ordered_contexts[i];
-        let exclude_post = ov_claim_post_exclude.get(String(ctx.key || "").toUpperCase()) || null;
-        let old_valid = ctx.valid_indices || [];
-        let proj_z = Number(ctx.z_priority || ctx.order || 1);
-
-        for (let x = 0; x < old_valid.length; x++) {
-          let idx = old_valid[x];
-          if (owner_z_grid_pre1ad[idx] === 0) owner_z_grid_pre1ad[idx] = proj_z;
-          if (owner_z_grid[idx] === 0 && (!exclude_post || exclude_post[idx] === 0)) owner_z_grid[idx] = proj_z;
-        }
-      }
-
-      //Explicitly enforce temporal pre-1 AD ISO3 mask ownership on owner_z_grid_pre1ad (zero bbox clips; ESH unaffected)
-      for (let t_i = 0; t_i < ov_claim_pre_z.length; t_i++) {
-        let ov_entry = ov_claim_pre_z[t_i];
-        let ov_m = ov_entry.mask;
-        let ov_z = ov_entry.z;
-        for (let idx = 0; idx < n_pixels; idx++) {
-          if (ov_m[idx] === 1) owner_z_grid_pre1ad[idx] = ov_z;
+        //Explicitly enforce temporal pre-1 AD ISO3 mask ownership on owner_z_grid_pre1ad (zero bbox clips; ESH unaffected)
+        for (let t_i = 0; t_i < ov_claim_pre_z.length; t_i++) {
+          let ov_entry = ov_claim_pre_z[t_i];
+          let ov_m = ov_entry.mask;
+          let ov_z = ov_entry.z;
+          for (let idx = 0; idx < n_pixels; idx++) {
+            if (ov_m[idx] === 1) owner_z_grid_pre1ad[idx] = ov_z;
+          }
         }
       }
 
@@ -1688,7 +1827,7 @@
           }
         }
 
-        if (superseded_count > 0 || temporal_overrides.length > 0) {
+        if (superseded_count > 0 || temporal_overrides.length > 0 || cached_owner_z) {
           let new_px_to_v = new Int32Array(n_pixels).fill(-1);
           for (let x = 0; x < kept_valid.length; x++)
             new_px_to_v[kept_valid[x]] = x;
@@ -1795,6 +1934,41 @@
 
       //Return statement
       return -1;
+    }
+
+
+    /**
+     * Saves a packed RGBA buffer asynchronously via native sharp when available,
+     * falling back to `pngjs` when unavailable.
+     * @alias ViscountSubstrataMosaic.saveRGBAFastAsync
+     *
+     * @param {string} arg0_file_path
+     * @param {Buffer|Uint8Array} arg1_data
+     * @param {number} [arg2_width=4320]
+     * @param {number} [arg3_height=2160]
+     *
+     * @returns {Promise<string|null>}
+     */
+    static async saveRGBAFastAsync (arg0_file_path, arg1_data, arg2_width, arg3_height) {
+      //Convert from parameters
+      let file_path = arg0_file_path;
+      let data = arg1_data;
+      let width = (arg2_width !== undefined) ? Number(arg2_width) : 4320;
+      let height = (arg3_height !== undefined) ? Number(arg3_height) : 2160;
+
+      //Guard clauses
+      if (!file_path || !data) return null;
+
+      //Function body
+      if (global.GeoPNG && typeof global.GeoPNG.saveRawRGBAAsync === "function")
+        return await global.GeoPNG.saveRawRGBAAsync({ data: data, file_path: file_path, height: height, width: width });
+
+      let out_png = new PNG({ colorType: 6, height: height, width: width });
+      Buffer.from(data.buffer, data.byteOffset, data.byteLength).copy(out_png.data);
+      fs.writeFileSync(file_path, PNG.sync.write(out_png, { colorType: 6, deflateLevel: 1, filterType: 0 }));
+
+      //Return statement
+      return file_path;
     }
 
 

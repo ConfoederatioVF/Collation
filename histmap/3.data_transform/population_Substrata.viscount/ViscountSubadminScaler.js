@@ -19,6 +19,48 @@
    */
   global.ViscountSubadminScaler = class {
     /**
+     * Counts scalable vs total units in a subadmin JSON metadata file, memoised by `meta_path`.
+     * @alias ViscountSubadminScaler.A_countScalableUnitsForMeta
+     *
+     * @param {string} arg0_meta_path
+     *
+     * @returns {{ scalable_count: number, total_count: number }}
+     */
+    static A_countScalableUnitsForMeta (arg0_meta_path) {
+      //Convert from parameters
+      let meta_path = String(arg0_meta_path || "");
+
+      //Guard clauses
+      if (!meta_path || !fs.existsSync(meta_path)) return { scalable_count: 0, total_count: 0 };
+
+      //Declare local instance variables
+      if (!global._viscount_subadmin_scalable_count_cache)
+        global._viscount_subadmin_scalable_count_cache = new Map();
+      let cached = global._viscount_subadmin_scalable_count_cache.get(meta_path);
+      if (cached) return cached;
+
+      //Function body
+      let scalable_count = 0;
+      let total_count = 0;
+      try {
+        let meta = JSON.parse(fs.readFileSync(meta_path, "utf8"));
+        let units_raw = meta.units;
+        let units = Array.isArray(units_raw) ? units_raw :
+          (units_raw && typeof units_raw === "object" ? Object.values(units_raw) : []);
+        total_count = units.length;
+        for (let i = 0; i < units.length; i++) {
+          if (this.isUnitPopulationScalable(units[i])) scalable_count++;
+        }
+      } catch (e) {}
+
+      let out = { scalable_count: scalable_count, total_count: total_count };
+      global._viscount_subadmin_scalable_count_cache.set(meta_path, out);
+
+      //Return statement
+      return out;
+    }
+
+    /**
      * Step A: Discovers attested per-level (`rasters/adm{1,2,3}/subadmin_adm<L>_id_<year>.png`) and
      * legacy root (`rasters/subadmin_id_<year>.png`) files plus metadata JSONs for a project.
      * @alias ViscountSubadminScaler.A_discoverSubadminRasters
@@ -231,69 +273,204 @@
     }
 
     /**
-     * Step B: Loads and caches the decoded RGB24/16-bit unit-ID grid and metadata for one `(project_dir, year, adm_level)`.
-     * @alias ViscountSubadminScaler.B_loadSubadminSnapshotForYear
+     * Step B (Bracketing Partitions): Resolves either a single exact subadmin partition (`is_bracketed: false`)
+     * or the nearest bracketing partitions `(snaps_a, snaps_b, w)` for convex in-between mask reconciliation
+     * (`year < 1975`; `>= 1975 AD` strictly bypassed).
+     * @alias ViscountSubadminScaler.B_loadSubadminBracketingPartitionsForYear
      *
      * @param {string} arg0_project_dir
      * @param {number} arg1_year
-     * @param {number|string} [arg2_adm_level]
      *
-     * @returns {Object|null}
+     * @returns {{ is_bracketed: boolean, snaps_a: Array<Object>, snaps_b: Array<Object>, w: number }}
      */
-    static B_loadSubadminSnapshotForYear (arg0_project_dir, arg1_year, arg2_adm_level) {
+    static B_loadSubadminBracketingPartitionsForYear (arg0_project_dir, arg1_year) {
       //Convert from parameters
       let project_dir = String(arg0_project_dir || "");
       let year = Number(arg1_year);
 
-      //Declare local instance variables
-      let disc = this.A_discoverSubadminRasters(project_dir);
-      let entry = null;
-      let level_key = "auto";
-
       //Guard clauses
-      if (!disc.present || !Number.isFinite(year)) return null;
+      if (!Number.isFinite(year) || year >= 1975)
+        return { is_bracketed: false, snaps_a: [], snaps_b: [], w: 0 };
 
-      if (arg2_adm_level !== undefined && arg2_adm_level !== null) {
-        let req_lvl = (String(arg2_adm_level).toLowerCase() === "legacy") ? "legacy" : Number(arg2_adm_level);
-        if (disc.level_years_map[req_lvl] && disc.level_years_map[req_lvl].has(year)) {
-          entry = disc.level_years_map[req_lvl].get(year);
-          level_key = req_lvl;
+      let disc = this.A_discoverSubadminRasters(project_dir);
+      if (!disc.present)
+        return { is_bracketed: false, snaps_a: [], snaps_b: [], w: 0 };
+
+      //Declare local instance variables
+      let max_bracket_span = (year >= 1950) ? 25 : ((year >= 1800) ? 60 : 250);
+      let max_tail_lag = (year >= 1950) ? 25 : 2;
+      let offsets = (year < 1950) ? [0, 1, -1, 2, -2] : [0];
+      let self = this;
+
+      let resolveLevelBracket = function (arg0_map) {
+        if (!arg0_map || arg0_map.size === 0) return null;
+        let entries = [];
+        arg0_map.forEach(function (arg0_ent, arg1_yr) {
+          let cnt = self.A_countScalableUnitsForMeta(arg0_ent.meta_path).scalable_count;
+          if (cnt > 0) entries.push({ count: cnt, yr: Number(arg1_yr) });
+        });
+        if (entries.length === 0) return null;
+        entries.sort(function (arg0_a, arg1_b) { return arg0_a.yr - arg1_b.yr; });
+
+        let exact_it = null;
+        for (let o = 0; o < offsets.length && !exact_it; o++) {
+          let target_y = year + offsets[o];
+          exact_it = entries.find(function (arg0_e) { return arg0_e.yr === target_y; }) || null;
         }
-      } else if (disc.years_map.has(year)) {
-        entry = disc.years_map.get(year);
-        level_key = entry.adm_level !== undefined ? entry.adm_level : "legacy";
-      }
-      if (!entry) return null;
+        if (exact_it) {
+          //Detect partial-coverage intermediate stub (e.g. 5 units vs 23 in immediate bracket)
+          let prev_full = null;
+          let next_full = null;
+          for (let i = 0; i < entries.length; i++) {
+            let e = entries[i];
+            if (e.yr < exact_it.yr && e.count >= 2*exact_it.count) prev_full = e;
+            if (e.yr > exact_it.yr && e.count >= 2*exact_it.count && !next_full) next_full = e;
+          }
+          if (prev_full && next_full && (next_full.yr - prev_full.yr) <= max_bracket_span) {
+            return {
+              w: (year - prev_full.yr)/Math.max(1, next_full.yr - prev_full.yr),
+              ya: prev_full.yr,
+              yb: next_full.yr
+            };
+          }
+          return { w: 0, ya: exact_it.yr, yb: exact_it.yr };
+        }
+
+        let prev_it = null;
+        let next_it = null;
+        for (let i = 0; i < entries.length; i++) {
+          let e = entries[i];
+          if (e.yr < year) prev_it = e;
+          if (e.yr > year && !next_it) next_it = e;
+        }
+        if (prev_it && next_it && (next_it.yr - prev_it.yr) <= max_bracket_span) {
+          return {
+            w: (year - prev_it.yr)/Math.max(1, next_it.yr - prev_it.yr),
+            ya: prev_it.yr,
+            yb: next_it.yr
+          };
+        }
+        if (prev_it && (year - prev_it.yr) <= max_tail_lag)
+          return { w: 0, ya: prev_it.yr, yb: prev_it.yr };
+        return null;
+      };
 
       //Function body
-      if (!global._viscount_subadmin_snapshot_lru)
-        global._viscount_subadmin_snapshot_lru = new Map();
-      let ckey = `${project_dir}|${year}|${level_key}`;
-      if (global._viscount_subadmin_snapshot_lru.has(ckey))
-        return global._viscount_subadmin_snapshot_lru.get(ckey);
+      let any_bracketed = false;
+      let chosen_w = 0;
+      let snaps_a = [];
+      let snaps_b = [];
+      let split_lvls = [3, 2, 1];
 
+      for (let i = 0; i < split_lvls.length; i++) {
+        let lvl = split_lvls[i];
+        let br = resolveLevelBracket(disc.level_years_map[lvl]);
+        if (!br) continue;
+        let sa = this.B_loadSubadminSnapshotForYear(project_dir, br.ya, lvl);
+        let sb = (br.yb === br.ya) ? sa : this.B_loadSubadminSnapshotForYear(project_dir, br.yb, lvl);
+        if (sa) snaps_a.push(sa);
+        if (sb) snaps_b.push(sb);
+        if (br.w > 0 && br.w < 1 && !any_bracketed) {
+          any_bracketed = true;
+          chosen_w = br.w;
+        }
+      }
+
+      if (snaps_a.length === 0 && snaps_b.length === 0 && disc.level_years_map.legacy) {
+        let has_split_file_at_yr = Boolean(
+          (disc.level_years_map[3] && disc.level_years_map[3].has(year)) ||
+          (disc.level_years_map[2] && disc.level_years_map[2].has(year)) ||
+          (disc.level_years_map[1] && disc.level_years_map[1].has(year))
+        );
+        if (!has_split_file_at_yr) {
+          let lbr = resolveLevelBracket(disc.level_years_map.legacy);
+          if (lbr) {
+            let lsa = this.B_loadSubadminSnapshotForYear(project_dir, lbr.ya, "legacy");
+            let lsb = (lbr.yb === lbr.ya) ? lsa : this.B_loadSubadminSnapshotForYear(project_dir, lbr.yb, "legacy");
+            if (lsa) snaps_a.push(lsa);
+            if (lsb) snaps_b.push(lsb);
+            if (lbr.w > 0 && lbr.w < 1) {
+              any_bracketed = true;
+              chosen_w = lbr.w;
+            }
+          }
+        }
+      }
+
+      //Return statement
+      return {
+        is_bracketed: any_bracketed,
+        snaps_a: snaps_a,
+        snaps_b: snaps_b,
+        w: any_bracketed ? chosen_w : 0
+      };
+    }
+
+    /**
+     * Step B (Decode): Decodes an RGBA buffer + JSON metadata + optional VSFR fractional table into a
+     * compact sub-administrative snapshot (`Int32Array` per-unit pixel lists, omitting bulky `9,33M`-cell grids).
+     * @alias ViscountSubadminScaler.B_decodeSubadminSnapshotFromRGBA
+     *
+     * @param {Object} arg0_entry
+     * @param {number|string} arg1_level_key
+     * @param {number} arg2_year
+     * @param {Buffer|Uint8Array} arg3_rgba_buf
+     * @param {number} arg4_width
+     * @param {number} arg5_height
+     *
+     * @returns {Object}
+     */
+    static B_decodeSubadminSnapshotFromRGBA (arg0_entry, arg1_level_key, arg2_year, arg3_rgba_buf, arg4_width, arg5_height) {
+      //Convert from parameters
+      let buf = arg3_rgba_buf;
+      let entry = arg0_entry;
+      let h = Number(arg5_height) || 2160;
+      let level_key = arg1_level_key;
+      let w = Number(arg4_width) || 4320;
+      let year = Number(arg2_year);
+
+      //Declare local instance variables
+      let has_frac_weights = false;
+      let is_rgb24 = false;
       let meta = JSON.parse(fs.readFileSync(entry.meta_path, "utf8"));
-      let png = PNG.sync.read(fs.readFileSync(entry.png_path));
-      let w = png.width;
-      let h = png.height;
       let n_px = w*h;
-      let buf = png.data;
-      let id_grid = new Uint32Array(n_px);
-      let is_rgb24 = (meta.encoding === "rgb24_big_endian" || meta.id_encoding === "rgb24_big_endian" || meta.schema_version === "3.0_attested_subadmin");
       let unit_by_id = new Map();
+      let unit_counts = new Map();
+      let unit_fracs = new Map();
       let unit_pixels = new Map();
-
+      let unit_pos = new Map();
       let units_raw = meta.units;
       let units = Array.isArray(units_raw) ? units_raw :
         (units_raw && typeof units_raw === "object" ? Object.values(units_raw) : []);
+
+      //Function body
+      is_rgb24 = (meta.encoding === "rgb24_big_endian" || meta.id_encoding === "rgb24_big_endian" || meta.schema_version === "3.0_attested_subadmin");
       for (let i = 0; i < units.length; i++) {
         let u = units[i] || {};
         let uid = Number(u.id !== undefined ? u.id : u.rgb_id);
+
         if (Number.isFinite(uid) && uid > 0) {
           unit_by_id.set(uid, u);
-          unit_pixels.set(uid, []);
+          unit_counts.set(uid, 0);
         }
       }
+
+      //Two-pass compact Int32Array build: count pixels per unit ID, then write flat typed pixel lists (6x smaller RAM)
+      for (let i = 0; i < n_px; i++) {
+        let p4 = i*4;
+        if (buf[p4 + 3] === 0) continue;
+        let uid = is_rgb24 ?
+          ((buf[p4] << 16) | (buf[p4 + 1] << 8) | buf[p4 + 2]) :
+          ((buf[p4] << 8) | buf[p4 + 1]);
+
+        if (uid > 0 && unit_counts.has(uid))
+          unit_counts.set(uid, unit_counts.get(uid) + 1);
+      }
+
+      unit_counts.forEach(function (arg0_cnt, arg1_uid) {
+        unit_pixels.set(arg1_uid, new Int32Array(arg0_cnt));
+        unit_pos.set(arg1_uid, 0);
+      });
 
       for (let i = 0; i < n_px; i++) {
         let p4 = i*4;
@@ -301,27 +478,31 @@
         let uid = is_rgb24 ?
           ((buf[p4] << 16) | (buf[p4 + 1] << 8) | buf[p4 + 2]) :
           ((buf[p4] << 8) | buf[p4 + 1]);
-        if (uid > 0 && unit_pixels.has(uid)) {
-          id_grid[i] = uid;
-          unit_pixels.get(uid).push(i);
+
+        if (uid > 0) {
+          let dst_arr = unit_pixels.get(uid);
+          if (dst_arr) {
+            let k_pos = unit_pos.get(uid);
+            dst_arr[k_pos] = i;
+            unit_pos.set(uid, k_pos + 1);
+          }
         }
       }
 
-      let unit_fracs = new Map();
-      let has_frac_weights = false;
       if (entry.frac_path && fs.existsSync(entry.frac_path)) {
         try {
           let fbuf = fs.readFileSync(entry.frac_path);
           if (fbuf.length >= 16 && fbuf.toString("ascii", 0, 4) === "VSFR") {
-            let num_rec = fbuf.readUInt32LE(12);
             let cnt_by_uid = new Map();
+            let num_rec = fbuf.readUInt32LE(12);
             let max_off = Math.min(fbuf.length, 16 + num_rec*10);
+            let pos_by_uid = new Map();
+
             for (let off = 16; off + 10 <= max_off; off += 10) {
               let uid = fbuf.readUInt32LE(off + 4);
               if (!unit_by_id.has(uid)) continue;
               cnt_by_uid.set(uid, (cnt_by_uid.get(uid) || 0) + 1);
             }
-            let pos_by_uid = new Map();
             cnt_by_uid.forEach(function (arg0_cnt, arg1_uid) {
               unit_fracs.set(arg1_uid, { fracs: new Float32Array(arg0_cnt), pixels: new Uint32Array(arg0_cnt) });
               pos_by_uid.set(arg1_uid, 0);
@@ -342,11 +523,11 @@
         }
       }
 
-      let snap = {
+      //Return statement
+      return {
         adm_level: level_key,
         has_frac_weights: has_frac_weights,
         height: h,
-        id_grid: id_grid,
         meta: meta,
         unit_by_id: unit_by_id,
         unit_fracs: unit_fracs,
@@ -354,8 +535,180 @@
         width: w,
         year: year
       };
+    }
 
-      if (global._viscount_subadmin_snapshot_lru.size >= 24) {
+
+    /**
+     * Step B (Preload Async): Decodes unique required subadmin PNG snapshots in parallel using native C++ sharp
+     * (`GeoPNG.loadRawRGBAAsync`) into `_viscount_subadmin_snapshot_lru` to eliminate single-threaded PNG thrashing.
+     * @alias ViscountSubadminScaler.B_preloadSubadminSnapshotsAsync
+     *
+     * @param {string} arg0_project_dir
+     * @param {Array<number>} arg1_years
+     * @param {Array<number|string>} [arg2_levels]
+     * @param {number} [arg3_concurrency=6]
+     *
+     * @returns {Promise<number>}
+     */
+    static async B_preloadSubadminSnapshotsAsync (arg0_project_dir, arg1_years, arg2_levels, arg3_concurrency) {
+      //Convert from parameters
+      let conc = Number.isFinite(arg3_concurrency) ? Math.max(1, Math.min(12, Math.floor(Number(arg3_concurrency)))) : 6;
+      let levels = Array.isArray(arg2_levels) && arg2_levels.length > 0 ? arg2_levels : [3, 2, 1, "legacy"];
+      let project_dir = String(arg0_project_dir || "");
+      let years = Array.isArray(arg1_years) ? arg1_years : [];
+
+      //Declare local instance variables
+      let disc = this.A_discoverSubadminRasters(project_dir);
+      let has_async_png = Boolean(global.GeoPNG && typeof global.GeoPNG.loadRawRGBAAsync === "function");
+      let loaded_cnt = 0;
+      let lru_cap = Math.max(256, Number(global._viscount_subadmin_lru_cap) || 256);
+      let seen = new Set();
+      let self = this;
+      let tasks = [];
+
+      //Guard clauses
+      if (!disc.present || years.length === 0) return 0;
+      if (!global._viscount_subadmin_snapshot_lru)
+        global._viscount_subadmin_snapshot_lru = new Map();
+
+      //Function body
+      let queueEntry = function (arg0_yr, arg1_lvl, arg2_ent) {
+        if (!arg2_ent) return;
+        if (self.A_countScalableUnitsForMeta(arg2_ent.meta_path).scalable_count <= 0) return;
+        let ckey = `${project_dir}|${arg0_yr}|${arg1_lvl}`;
+        if (seen.has(ckey) || global._viscount_subadmin_snapshot_lru.has(ckey)) return;
+        seen.add(ckey);
+        tasks.push({ ckey: ckey, entry: arg2_ent, level_key: arg1_lvl, year: arg0_yr });
+      };
+
+      let hasSplitForPreloadYear = function (arg0_yr) {
+        for (let sl of [3, 2, 1]) {
+          let smap = disc.level_years_map[sl];
+          if (!smap || smap.size === 0) continue;
+          if (smap.has(arg0_yr)) return true;
+          if (arg0_yr < 1950) {
+            for (let cy of [arg0_yr + 1, arg0_yr - 1, arg0_yr + 2, arg0_yr - 2]) {
+              if (smap.has(cy)) return true;
+            }
+          }
+        }
+        return false;
+      };
+
+      for (let x = 0; x < levels.length; x++) {
+        let lvl = levels[x];
+        let lmap = disc.level_years_map[lvl];
+        if (!lmap || lmap.size === 0) continue;
+        let avail_yrs = Array.from(lmap.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
+        for (let i = 0; i < years.length; i++) {
+          let yr = Number(years[i]);
+          if (!Number.isFinite(yr) || yr >= 1975) continue;
+          if (lvl === "legacy" && hasSplitForPreloadYear(yr)) continue;
+          if (lmap.has(yr)) {
+            queueEntry(yr, lvl, lmap.get(yr));
+          } else {
+            let prev_yr = null;
+            let next_yr = null;
+            for (let k = 0; k < avail_yrs.length; k++) {
+              let ay = avail_yrs[k];
+              if (ay <= yr) prev_yr = ay;
+              if (ay >= yr && next_yr === null) next_yr = ay;
+            }
+            if (prev_yr !== null) queueEntry(prev_yr, lvl, lmap.get(prev_yr));
+            if (next_yr !== null) queueEntry(next_yr, lvl, lmap.get(next_yr));
+          }
+        }
+      }
+
+      for (let i = 0; i < tasks.length; i += conc) {
+        let batch = tasks.slice(i, i + conc);
+        let loaded_batch = await Promise.all(batch.map(async (arg0_t) => {
+          let raw = has_async_png ? await global.GeoPNG.loadRawRGBAAsync(arg0_t.entry.png_path) : null;
+          if (!raw) {
+            let png = PNG.sync.read(fs.readFileSync(arg0_t.entry.png_path));
+            raw = { data: png.data, height: png.height, width: png.width };
+          }
+          return { task: arg0_t, raw: raw };
+        }));
+
+        for (let b = 0; b < loaded_batch.length; b++) {
+          let item = loaded_batch[b];
+          if (!item.raw || !item.raw.data) continue;
+          let snap = this.B_decodeSubadminSnapshotFromRGBA(
+            item.task.entry,
+            item.task.level_key,
+            item.task.year,
+            item.raw.data,
+            item.raw.width,
+            item.raw.height
+          );
+          if (global._viscount_subadmin_snapshot_lru.size >= lru_cap) {
+            let oldest = global._viscount_subadmin_snapshot_lru.keys().next().value;
+            global._viscount_subadmin_snapshot_lru.delete(oldest);
+          }
+          global._viscount_subadmin_snapshot_lru.set(item.task.ckey, snap);
+          loaded_cnt++;
+        }
+      }
+
+      //Return statement
+      return loaded_cnt;
+    }
+
+
+    /**
+     * Step B: Loads and caches the decoded RGB24/16-bit unit-ID pixel lists and metadata for one `(project_dir, year, adm_level)`.
+     * @alias ViscountSubadminScaler.B_loadSubadminSnapshotForYear
+     *
+     * @param {string} arg0_project_dir
+     * @param {number} arg1_year
+     * @param {number|string} [arg2_adm_level]
+     *
+     * @returns {Object|null}
+     */
+    static B_loadSubadminSnapshotForYear (arg0_project_dir, arg1_year, arg2_adm_level) {
+      //Convert from parameters
+      let project_dir = String(arg0_project_dir || "");
+      let year = Number(arg1_year);
+
+      //Declare local instance variables
+      let disc = this.A_discoverSubadminRasters(project_dir);
+      let entry = null;
+      let level_key = "auto";
+      let lru_cap = Math.max(256, Number(global._viscount_subadmin_lru_cap) || 256);
+
+      //Guard clauses
+      if (!disc.present || !Number.isFinite(year)) return null;
+
+      if (arg2_adm_level !== undefined && arg2_adm_level !== null) {
+        let req_lvl = (String(arg2_adm_level).toLowerCase() === "legacy") ? "legacy" : Number(arg2_adm_level);
+        if (disc.level_years_map[req_lvl] && disc.level_years_map[req_lvl].has(year)) {
+          entry = disc.level_years_map[req_lvl].get(year);
+          level_key = req_lvl;
+        }
+      } else if (disc.years_map.has(year)) {
+        entry = disc.years_map.get(year);
+        level_key = entry.adm_level !== undefined ? entry.adm_level : "legacy";
+      }
+      if (!entry) return null;
+
+      //Function body
+      if (!global._viscount_subadmin_snapshot_lru)
+        global._viscount_subadmin_snapshot_lru = new Map();
+      let ckey = `${project_dir}|${year}|${level_key}`;
+      if (global._viscount_subadmin_snapshot_lru.has(ckey)) {
+        let hit = global._viscount_subadmin_snapshot_lru.get(ckey);
+        //Touch LRU entry
+        global._viscount_subadmin_snapshot_lru.delete(ckey);
+        global._viscount_subadmin_snapshot_lru.set(ckey, hit);
+        return hit;
+      }
+
+      let png = PNG.sync.read(fs.readFileSync(entry.png_path));
+      let snap = this.B_decodeSubadminSnapshotFromRGBA(entry, level_key, year, png.data, png.width, png.height);
+
+      if (global._viscount_subadmin_snapshot_lru.size >= lru_cap) {
         let oldest = global._viscount_subadmin_snapshot_lru.keys().next().value;
         global._viscount_subadmin_snapshot_lru.delete(oldest);
       }
@@ -453,6 +806,17 @@
         let final_snap = (ccf_active && year < final_yr) ?
           (this.B_loadSubadminSnapshotForYear(project_dir, final_yr, snap.adm_level) || this.B_loadSubadminSnapshotForYear(project_dir, final_yr)) :
           null;
+        let final_id_grid = null;
+        if (final_snap) {
+          if (!final_snap._lazy_id_grid) {
+            let fg = new Uint32Array(final_snap.width*final_snap.height);
+            final_snap.unit_pixels.forEach(function (arg0_pxs, arg1_uid) {
+              for (let k = 0; k < arg0_pxs.length; k++) fg[arg0_pxs[k]] = arg1_uid;
+            });
+            final_snap._lazy_id_grid = fg;
+          }
+          final_id_grid = final_snap._lazy_id_grid;
+        }
         let next_frac = new Float32Array(n_valid);
         let next_val = new Float64Array(n_valid);
         let unit_stamp_records = [];
@@ -492,7 +856,7 @@
           let prior_sum = 0;
           let vs = [];
 
-          if (is_settler_census && final_snap) f_counts = new Map();
+          if (is_settler_census && final_id_grid) f_counts = new Map();
 
           for (let i = 0; i < raw_len; i++) {
             let px = use_frac ? frac_ent.pixels[i] : dom_px[i];
@@ -514,7 +878,7 @@
               let lat_rad = (90 - (r + 0.5)*(180/grid_h))*(Math.PI/180);
               area_km2 += f*dy_km*dy_km*Math.max(0.05, Math.cos(lat_rad));
               if (is_settler_census && f_counts) {
-                let fid = final_snap.id_grid[px];
+                let fid = final_id_grid[px];
                 if (fid > 0) f_counts.set(fid, (f_counts.get(fid) || 0) + f);
               }
             }
@@ -739,6 +1103,578 @@
         total_actual_pop: total_actual_pop,
         total_target_pop: total_target_pop
       };
+    }
+
+    /**
+     * Step C (Level-Ordered Temporal Scaling + Bridging): Executes linear sequential non-claiming
+     * multiplicative scaling across `ADM3 -> ADM2 -> ADM1 -> Legacy` over the entire pre-1975 timeline,
+     * bridging spatial share factors `rho_L` strictly between attested epochs (`<= 250 / 60 / 25 yr` spans)
+     * without ever mutating attested units, before conserving enclosing Chapter totals (`>= 1975 AD` exempt).
+     * @alias ViscountSubadminScaler.C_applyLevelOrderedTemporalSubadminScaling
+     *
+     * @param {Object} arg0_context
+     * @param {Array<number>} arg1_hyde_years
+     * @param {Array<Float32Array>} arg2_calibrated_series
+     * @param {Array<Float32Array>} arg3_urban_series
+     * @param {Array<Int32Array|null>} arg4_active_zone_series
+     * @param {Array<Array<Object>>} arg5_zone_targets_series
+     * @param {Object} [arg6_options]
+     *
+     * @returns {Object} Per-year mass conservation statistics map
+     */
+    static C_applyLevelOrderedTemporalSubadminScaling (
+      arg0_context,
+      arg1_hyde_years,
+      arg2_calibrated_series,
+      arg3_urban_series,
+      arg4_active_zone_series,
+      arg5_zone_targets_series,
+      arg6_options
+    ) {
+      //Convert from parameters
+      let active_zone_series = arg4_active_zone_series;
+      let calibrated_series = arg2_calibrated_series;
+      let context = arg0_context;
+      let hyde_years = arg1_hyde_years;
+      let options = arg6_options || {};
+      let urban_series = arg3_urban_series;
+      let zone_targets_series = arg5_zone_targets_series;
+
+      //Declare local instance variables
+      let project_dir = this.resolveProjectDirFromContext(context);
+      let subadmin_year_stats = {};
+
+      //Guard clauses
+      if (!context || !Array.isArray(hyde_years) || !Array.isArray(calibrated_series) || !project_dir)
+        return subadmin_year_stats;
+
+      let disc = this.A_discoverSubadminRasters(project_dir);
+      if (!disc.present) return subadmin_year_stats;
+
+      //Function body
+      let ccf_cfg = (options.ccf_cfg && options.ccf_cfg.enabled) ? options.ccf_cfg : null;
+      let ccf_cls = options.ccf_cls || global.ViscountCountyCensusFrontier || null;
+      let dy_km = (Math.PI/180)*(1/12)*6371.0088;
+      let grid_h = Number(context.height) || 2160;
+      let grid_w = Number(context.width) || 4320;
+      let iso_grid = this.loadIsoCountryGrid(context.root_dir);
+      let n_valid = context.n_valid;
+      let pre_indices = [];
+
+      for (let i = 0; i < hyde_years.length; i++) {
+        if (hyde_years[i] < 1975 && calibrated_series[i]) pre_indices.push(i);
+      }
+      if (pre_indices.length === 0) return subadmin_year_stats;
+
+      let m = pre_indices.length;
+      let orig_active_zone_series = new Array(m);
+      let pre_chapter_series = new Array(m);
+      let year_touched = new Uint8Array(m);
+
+      for (let k = 0; k < m; k++) {
+        let ti = pre_indices[k];
+        pre_chapter_series[k] = Float32Array.from(calibrated_series[ti]);
+        orig_active_zone_series[k] = (active_zone_series && active_zone_series[ti]) ?
+          Int32Array.from(active_zone_series[ti]) : null;
+      }
+
+      let has_split_snap = new Uint8Array(m);
+      let matchEntryForYearLevel = (arg0_yr, arg1_lvl) => {
+        let lmap = disc.level_years_map[arg1_lvl];
+        if (!lmap) return null;
+        if (lmap.has(arg0_yr)) {
+          let ent = lmap.get(arg0_yr);
+          if (this.A_countScalableUnitsForMeta(ent.meta_path).scalable_count > 0)
+            return { entry: ent, matched_yr: arg0_yr };
+        }
+        if (arg0_yr < 1950 && arg1_lvl !== "legacy") {
+          let offsets = [1, -1, 2, -2];
+          for (let o = 0; o < offsets.length; o++) {
+            let cy = arg0_yr + offsets[o];
+            if (lmap.has(cy)) {
+              let ent = lmap.get(cy);
+              if (this.A_countScalableUnitsForMeta(ent.meta_path).scalable_count > 0)
+                return { entry: ent, matched_yr: cy };
+            }
+          }
+        }
+        return null;
+      };
+
+      let hasSplitFileForYear = (arg0_yr) => {
+        for (let sl of [3, 2, 1]) {
+          let lmap = disc.level_years_map[sl];
+          if (!lmap) continue;
+          if (lmap.has(arg0_yr)) return true;
+          if (arg0_yr < 1950) {
+            for (let cy of [arg0_yr + 1, arg0_yr - 1, arg0_yr + 2, arg0_yr - 2]) {
+              if (lmap.has(cy)) return true;
+            }
+          }
+        }
+        return false;
+      };
+
+      for (let k = 0; k < m; k++) {
+        let yr = hyde_years[pre_indices[k]];
+        if (hasSplitFileForYear(yr))
+          has_split_snap[k] = 1;
+      }
+
+      let level_seq = [3, 2, 1, "legacy"];
+      for (let l_i = 0; l_i < level_seq.length; l_i++) {
+        let lvl = level_seq[l_i];
+        let is_legacy = (lvl === "legacy");
+        let lvl_num = is_legacy ? 0 : Number(lvl);
+        let lvl_key = is_legacy ? "legacy" : `adm${lvl_num}`;
+        let any_attested_in_level = false;
+        let cov_series = new Array(m);
+        let prev_level_series = new Array(m);
+
+        for (let k = 0; k < m; k++) {
+          let ti = pre_indices[k];
+          let yr = hyde_years[ti];
+          let cur_arr = calibrated_series[ti];
+          prev_level_series[k] = Float32Array.from(cur_arr);
+          let cov = new Uint8Array(n_valid);
+          cov_series[k] = cov;
+
+          if (is_legacy && has_split_snap[k] === 1) continue;
+          let matched = matchEntryForYearLevel(yr, lvl);
+          if (!matched) continue;
+          let snap = this.B_loadSubadminSnapshotForYear(project_dir, matched.matched_yr, lvl);
+          if (!snap) continue;
+
+          let bnd_max = 0.85;
+          let bnd_min = 0.15;
+          let ccf_active = Boolean(ccf_cfg && ccf_cls && yr >= Number(ccf_cfg.start_year || 1700) && yr <= Number(ccf_cfg.end_year || 1870));
+          if (ccf_active) {
+            bnd_max = Number(ccf_cfg.boundary_maturity_max) || 0.85;
+            bnd_min = Number(ccf_cfg.boundary_maturity_min) || 0.15;
+          }
+          let final_yr = ccf_active ? (Number(ccf_cfg.final_boundary_reference_year) || Number(ccf_cfg.end_year) || 1870) : yr;
+          let final_snap = (ccf_active && yr < final_yr) ?
+            (this.B_loadSubadminSnapshotForYear(project_dir, final_yr, lvl) || this.B_loadSubadminSnapshotForYear(project_dir, final_yr)) :
+            null;
+          let final_id_grid = null;
+          if (final_snap) {
+            if (!final_snap._lazy_id_grid) {
+              let fg = new Uint32Array(final_snap.width*final_snap.height);
+              final_snap.unit_pixels.forEach(function (arg0_pxs, arg1_uid) {
+                for (let x = 0; x < arg0_pxs.length; x++) fg[arg0_pxs[x]] = arg1_uid;
+              });
+              final_snap._lazy_id_grid = fg;
+            }
+            final_id_grid = final_snap._lazy_id_grid;
+          }
+
+          let next_frac = new Float32Array(n_valid);
+          let next_val = new Float64Array(n_valid);
+          let unit_stamp_records = [];
+          let units = [];
+
+          snap.unit_by_id.forEach(function (arg0_u, arg1_uid) {
+            let u = arg0_u;
+            let frac_ent = (snap.has_frac_weights && snap.unit_fracs) ? snap.unit_fracs.get(arg1_uid) : null;
+            let dom_px = snap.unit_pixels.get(arg1_uid) || [];
+            let use_frac = Boolean(frac_ent && frac_ent.pixels && frac_ent.pixels.length > 0);
+            let raw_len = use_frac ? frac_ent.pixels.length : dom_px.length;
+            if (!u || raw_len === 0) return;
+            if (!ViscountSubadminScaler.isUnitPopulationScalable(u)) return;
+
+            let pop_raw = Number((u.population !== undefined) ? u.population : u.pop);
+            if (!(pop_raw >= 0) || !Number.isFinite(pop_raw)) return;
+
+            let area_km2 = 0;
+            let f_counts = null;
+            let f_raw = 0;
+            let f_val = 0;
+            let fs_arr = [];
+            let u_name_str = String(u.name || u.unit_name || "");
+            let u_src_str = String(u.source || "");
+            let is_austral_settler = Boolean(yr < 1967 && /\bABS\b/i.test(u_src_str));
+            let is_colonial_brazil_settler = Boolean(yr < 1872 && /Colonial Brazil.*Alden/i.test(u_src_str));
+            let is_settler_census = Boolean(
+              ccf_active &&
+              (/^ahcb_|^borealis_|^ohm_colonial_provinces/i.test(u_src_str) ||
+                /North American Colonial Provincial Compendia|Historical Atlas of Canada|Rupert's Land/i.test(u_src_str))
+            );
+            let is_subarctic_can = Boolean(
+              yr <= 1940 &&
+              /Keewatin|North-West Territories|Northwest Territories|Rupert|Unorganized|Yukon|New Québec|Nouveau-Québec/i.test(u_name_str)
+            );
+            let need_area = Boolean(is_settler_census || is_austral_settler || is_colonial_brazil_settler || is_subarctic_can);
+            let prior_sum = 0;
+            let vs = [];
+
+            if (is_settler_census && final_id_grid) f_counts = new Map();
+
+            for (let i = 0; i < raw_len; i++) {
+              let px = use_frac ? frac_ent.pixels[i] : dom_px[i];
+              let f = use_frac ? frac_ent.fracs[i] : 1.0;
+              if (!(f > 0)) continue;
+              f_raw += f;
+
+              let v_idx = context.pixel_to_valid[px];
+              if (v_idx < 0) continue;
+              f_val += f;
+              vs.push(v_idx);
+              fs_arr.push(f);
+
+              let pv = (cur_arr[v_idx] > 0) ? cur_arr[v_idx] : 0;
+              prior_sum += f*pv;
+
+              if (need_area) {
+                let r = Math.floor(px/grid_w);
+                let lat_rad = (90 - (r + 0.5)*(180/grid_h))*(Math.PI/180);
+                area_km2 += f*dy_km*dy_km*Math.max(0.05, Math.cos(lat_rad));
+                if (is_settler_census && f_counts) {
+                  let fid = final_id_grid[px];
+                  if (fid > 0) f_counts.set(fid, (f_counts.get(fid) || 0) + f);
+                }
+              }
+            }
+            if (vs.length === 0 || f_raw <= 0) return;
+            if (pop_raw === 0 && prior_sum > 0 && u.explicit_zero !== true) return;
+            if (prior_sum === 0 && vs.length > 64) return;
+
+            let dom_frac = Math.min(1.0, f_val/f_raw);
+            let raw_target = pop_raw*dom_frac;
+
+            if (is_settler_census) {
+              let u_bnd = 1.0;
+              if (f_counts) {
+                let hhi = 0;
+                f_counts.forEach(function (arg0_cnt) {
+                  let frac = arg0_cnt/Math.max(1e-6, f_val);
+                  hhi += frac*frac;
+                });
+                let m_bnd = Math.sqrt(Math.max(0, Math.min(1, hhi)));
+                let t_b = Math.max(0, Math.min(1, (m_bnd - bnd_min)/Math.max(1e-4, bnd_max - bnd_min)));
+                u_bnd = t_b*t_b*(3 - 2*t_b);
+              }
+              let c_dens = raw_target/Math.max(1, area_km2);
+              let t_d = Math.max(0, Math.min(1, (c_dens - 1.2)/1.8));
+              let u_dens = t_d*t_d*(3 - 2*t_d);
+              let u_c = Math.max(u_bnd, u_dens);
+              if (u_c < 0.999 && prior_sum > raw_target) raw_target = prior_sum;
+            } else if (is_austral_settler && (raw_target/Math.max(1, area_km2)) < 1.2 && prior_sum > raw_target) {
+              raw_target = prior_sum;
+            } else if (is_colonial_brazil_settler && (raw_target/Math.max(1, area_km2)) < 0.5 && prior_sum > raw_target) {
+              raw_target = prior_sum;
+            } else if (is_subarctic_can && (raw_target/Math.max(1, area_km2)) < 0.05 && prior_sum > raw_target) {
+              raw_target = prior_sum;
+            }
+
+            units.push({
+              explicit_zero: (u.explicit_zero === true),
+              fs: fs_arr,
+              prior_sum: prior_sum,
+              raw_target: raw_target,
+              vs: vs
+            });
+          });
+
+          if (units.length === 0) continue;
+
+          if (!subadmin_year_stats[yr]) {
+            subadmin_year_stats[yr] = {
+              applied: true,
+              finest_split_level: lvl_num,
+              max_err_by_level: { adm1: 0, adm2: 0, adm3: 0, legacy: 0 },
+              max_unit_rel_err: 0,
+              scaled_units: 0,
+              scaled_units_by_level: { adm1: 0, adm2: 0, adm3: 0, legacy: 0 },
+              total_actual_pop: 0,
+              total_target_pop: 0
+            };
+          }
+          let st_yr = subadmin_year_stats[yr];
+          if (lvl_num > st_yr.finest_split_level) st_yr.finest_split_level = lvl_num;
+
+          for (let j = 0; j < units.length; j++) {
+            let u = units[j];
+            let tgt = u.raw_target;
+            let u_actual = 0;
+
+            if (u.prior_sum > 0 && tgt > 0) {
+              let sc = tgt/u.prior_sum;
+              for (let x = 0; x < u.vs.length; x++) {
+                let v_idx = u.vs[x];
+                let f = u.fs[x];
+                let pv = (cur_arr[v_idx] > 0) ? cur_arr[v_idx] : 0;
+                let add_m = f*pv*sc;
+
+                next_val[v_idx] += add_m;
+                next_frac[v_idx] += f;
+                u_actual += add_m;
+              }
+            } else if (u.prior_sum === 0 && tgt > 0) {
+              let seed_idx = [];
+              if (u.vs.length > 25 && context.fallback_hab_mask) {
+                for (let x = 0; x < u.vs.length; x++) {
+                  if (context.fallback_hab_mask[context.valid_indices[u.vs[x]]] === 1) seed_idx.push(x);
+                }
+              }
+              if (seed_idx.length === 0) {
+                for (let x = 0; x < u.vs.length; x++) seed_idx.push(x);
+              }
+              let sum_sf = 0;
+              for (let x = 0; x < seed_idx.length; x++) sum_sf += u.fs[seed_idx[x]];
+              let per_f = (sum_sf > 0) ? (tgt/sum_sf) : 0;
+              for (let x = 0; x < seed_idx.length; x++) {
+                let idx_k = seed_idx[x];
+                let v_idx = u.vs[idx_k];
+                let f = u.fs[idx_k];
+                let add_m = f*per_f;
+
+                next_val[v_idx] += add_m;
+                u_actual += add_m;
+              }
+              for (let x = 0; x < u.vs.length; x++)
+                next_frac[u.vs[x]] += u.fs[x];
+            } else if (tgt === 0 && u.explicit_zero) {
+              for (let x = 0; x < u.vs.length; x++)
+                next_frac[u.vs[x]] += u.fs[x];
+            }
+
+            for (let x = 0; x < u.vs.length; x++) cov[u.vs[x]] = 1;
+            let u_err = Math.abs(u_actual - tgt)/Math.max(1.0, tgt);
+            if (u_err > st_yr.max_unit_rel_err) st_yr.max_unit_rel_err = u_err;
+            if (u_err > (st_yr.max_err_by_level[lvl_key] || 0)) st_yr.max_err_by_level[lvl_key] = u_err;
+            st_yr.total_actual_pop += u_actual;
+            st_yr.total_target_pop += tgt;
+            st_yr.scaled_units++;
+            st_yr.scaled_units_by_level[lvl_key] = (st_yr.scaled_units_by_level[lvl_key] || 0) + 1;
+            any_attested_in_level = true;
+            year_touched[k] = 1;
+
+            if (active_zone_series && active_zone_series[ti] && zone_targets_series && zone_targets_series[ti])
+              unit_stamp_records.push({ adm_level: lvl_num, target_pop: tgt, vs: u.vs });
+          }
+
+          for (let v = 0; v < n_valid; v++) {
+            let nf = next_frac[v];
+            if (nf > 0) {
+              let val_c = (nf > 1.0) ? (next_val[v]/nf) : next_val[v];
+              let rem_f = Math.max(0.0, 1.0 - nf);
+              let pv = (cur_arr[v] > 0) ? cur_arr[v] : 0;
+              let final_v = val_c + rem_f*pv;
+              cur_arr[v] = (final_v > 0) ? Math.max(1e-8, final_v) : 0;
+            }
+          }
+
+          if (active_zone_series && active_zone_series[ti] && zone_targets_series && zone_targets_series[ti] && unit_stamp_records.length > 0) {
+            let az_t = active_zone_series[ti];
+            let zt_t = zone_targets_series[ti];
+            for (let r_i = 0; r_i < unit_stamp_records.length; r_i++) {
+              let rec = unit_stamp_records[r_i];
+              let z_id = zt_t.length;
+              zt_t.push({
+                adm_level: rec.adm_level,
+                is_subadmin: true,
+                rural_target_pop: rec.target_pop,
+                settled_scale: 0.0,
+                target_pop: rec.target_pop
+              });
+              for (let x = 0; x < rec.vs.length; x++) az_t[rec.vs[x]] = z_id;
+            }
+          }
+        }
+
+        //Substep 1b: Log-linear spatial allocation bridging strictly between attested years on unattested pixels (`cov === 0`)
+        if (any_attested_in_level && m >= 2) {
+          let left_k = new Array(m);
+          let left_rho = new Array(m);
+          let prev_k = new Int16Array(n_valid).fill(-1);
+          let prev_rho = new Float32Array(n_valid);
+
+          for (let k = 0; k < m; k++) {
+            let cov = cov_series[k];
+            let cur_arr = calibrated_series[pre_indices[k]];
+            let p_lvl = prev_level_series[k];
+            let lk = new Int16Array(n_valid);
+            let lr = new Float32Array(n_valid);
+
+            for (let v = 0; v < n_valid; v++) {
+              if (cov[v] === 1 && p_lvl[v] > 0) {
+                prev_k[v] = k;
+                prev_rho[v] = Math.max(0, cur_arr[v]/p_lvl[v]);
+              }
+              lk[v] = prev_k[v];
+              lr[v] = prev_rho[v];
+            }
+            left_k[k] = lk;
+            left_rho[k] = lr;
+          }
+
+          let next_k = new Int16Array(n_valid).fill(-1);
+          let next_rho = new Float32Array(n_valid);
+          let bridged_mask = new Uint8Array(n_valid);
+
+          for (let k = m - 1; k >= 0; k--) {
+            let ti = pre_indices[k];
+            let yr = hyde_years[ti];
+            let cov = cov_series[k];
+            let cur_arr = calibrated_series[ti];
+            let p_lvl = prev_level_series[k];
+            let lk = left_k[k];
+            let lr = left_rho[k];
+            let max_span = (yr < 1800) ? 250 : ((yr < 1950) ? 60 : 25);
+            let orig_az = orig_active_zone_series[k];
+            let bridged_cnt = 0;
+            let grp_pre = new Map();
+            let grp_post = new Map();
+
+            bridged_mask.fill(0);
+            for (let v = 0; v < n_valid; v++) {
+              if (cov[v] === 1) {
+                if (p_lvl[v] > 0) {
+                  next_k[v] = k;
+                  next_rho[v] = Math.max(0, cur_arr[v]/p_lvl[v]);
+                }
+                continue; //NEVER mutate attested unit pixels!
+              }
+              let pv = p_lvl[v];
+              if (!(pv > 0)) continue;
+
+              let ka = lk[v];
+              let kb = next_k[v];
+              let has_bracket = (ka >= 0 && kb >= 0 && (hyde_years[pre_indices[kb]] - hyde_years[pre_indices[ka]]) <= max_span);
+              let is_trailing_modern = (yr >= 1950 && yr < 1975 && ka >= 0 && kb < 0 && (yr - hyde_years[pre_indices[ka]]) <= 25);
+              let rho_tilde = NaN;
+
+              if (has_bracket) {
+                let ya = hyde_years[pre_indices[ka]];
+                let yb = hyde_years[pre_indices[kb]];
+                let w = (yr - ya)/Math.max(1, yb - ya);
+                let r0 = lr[v];
+                let r1 = next_rho[v];
+
+                if (r0 > 0 && r1 > 0) {
+                  let ls0 = Math.log(Math.max(1e-4, Math.min(1e4, r0)));
+                  let ls1 = Math.log(Math.max(1e-4, Math.min(1e4, r1)));
+                  rho_tilde = Math.exp((1.0 - w)*ls0 + w*ls1);
+                } else {
+                  rho_tilde = (1.0 - w)*Math.max(0, r0) + w*Math.max(0, r1);
+                }
+              } else if (is_trailing_modern) {
+                rho_tilde = lr[v];
+              } else if (ka >= 0) {
+                let ya = hyde_years[pre_indices[ka]];
+                let dt = yr - ya;
+                let decay_span = (yr < 1800) ? 400 : 60;
+
+                if (dt > 0 && dt < decay_span) {
+                  let w_hold = 1.0 - dt/decay_span;
+                  let r0 = lr[v];
+
+                  if (r0 > 0) {
+                    rho_tilde = Math.exp(w_hold*Math.log(Math.max(1e-4, Math.min(1e4, r0))));
+                  } else {
+                    rho_tilde = (1.0 - w_hold)*1.0 + w_hold*Math.max(0, r0);
+                  }
+                }
+              }
+
+              if (Number.isFinite(rho_tilde)) {
+                cur_arr[v] = (rho_tilde > 0) ? Math.max(1e-8, pv*rho_tilde) : 0;
+                bridged_mask[v] = 1;
+                bridged_cnt++;
+                let gid = (orig_az && orig_az[v] >= 0) ?
+                  (2000000 + orig_az[v]) :
+                  (iso_grid ? iso_grid[context.valid_indices[v]] : 0);
+                grp_pre.set(gid, (grp_pre.get(gid) || 0) + pv);
+                if (cur_arr[v] > 0) grp_post.set(gid, (grp_post.get(gid) || 0) + cur_arr[v]);
+              }
+            }
+
+            if (bridged_cnt > 0) {
+              //Conserve enclosing parent mass STRICTLY across the unattested bridged subset (`bridged_mask === 1`)
+              let grp_sc = new Map();
+              grp_pre.forEach(function (arg0_pre, arg1_gid) {
+                let ps = grp_post.get(arg1_gid) || 0;
+                grp_sc.set(arg1_gid, (ps > 0 && arg0_pre > 0) ? (arg0_pre/ps) : 1.0);
+              });
+              for (let v = 0; v < n_valid; v++) {
+                if (bridged_mask[v] !== 1 || !(cur_arr[v] > 0)) continue;
+                let gid = (orig_az && orig_az[v] >= 0) ?
+                  (2000000 + orig_az[v]) :
+                  (iso_grid ? iso_grid[context.valid_indices[v]] : 0);
+                let sc = grp_sc.get(gid);
+                if (sc !== undefined && sc !== 1.0)
+                  cur_arr[v] = Math.max(1e-8, cur_arr[v]*sc);
+              }
+              year_touched[k] = 1;
+            }
+          }
+          left_k = null;
+          left_rho = null;
+        }
+        prev_level_series = null;
+        cov_series = null;
+      }
+
+      //Final Coarser Pass: Scale each enclosing Chapter zone multiplicatively where touched, then refresh pinhole targets
+      for (let k = 0; k < m; k++) {
+        if (year_touched[k] !== 1) continue;
+        let ti = pre_indices[k];
+        let cur_arr = calibrated_series[ti];
+        let pre_chap = pre_chapter_series[k];
+        let orig_az = orig_active_zone_series[k];
+
+        if (orig_az) {
+          let coarse_t = new Map();
+          let coarse_s = new Map();
+
+          for (let v = 0; v < n_valid; v++) {
+            let az_v = orig_az[v];
+            if (az_v < 0) continue;
+            let gid = 2000000 + az_v;
+            if (pre_chap[v] > 0) coarse_t.set(gid, (coarse_t.get(gid) || 0) + pre_chap[v]);
+            if (cur_arr[v] > 0) coarse_s.set(gid, (coarse_s.get(gid) || 0) + cur_arr[v]);
+          }
+          let coarse_sc = new Map();
+          coarse_t.forEach(function (arg0_t, arg1_gid) {
+            let s_c = coarse_s.get(arg1_gid) || 0;
+            if (s_c > 0 && arg0_t > 0) coarse_sc.set(arg1_gid, arg0_t/s_c);
+          });
+          for (let v = 0; v < n_valid; v++) {
+            if (!(cur_arr[v] > 0)) continue;
+            let az_v = orig_az[v];
+            if (az_v < 0) continue;
+            let sc = coarse_sc.get(2000000 + az_v);
+            if (sc !== undefined && sc !== 1.0)
+              cur_arr[v] = Math.max(1e-8, cur_arr[v]*sc);
+          }
+        }
+
+        if (active_zone_series && active_zone_series[ti] && zone_targets_series && zone_targets_series[ti] && zone_targets_series[ti].length > 0) {
+          let az_t = active_zone_series[ti];
+          let zt_t = zone_targets_series[ti];
+          let total_zones = zt_t.length;
+          let final_cnt = new Int32Array(total_zones);
+          let final_sum = new Float64Array(total_zones);
+
+          for (let v = 0; v < n_valid; v++) {
+            let z = az_t[v];
+            if (z >= 0 && z < total_zones) {
+              final_cnt[z]++;
+              if (cur_arr[v] > 0) final_sum[z] += cur_arr[v];
+            }
+          }
+          for (let z = 0; z < total_zones; z++) {
+            let zt = zt_t[z];
+            if (!zt || zt.target_pop === 0) continue;
+            let rem = (final_cnt[z] > 0 && final_sum[z] > 0) ? final_sum[z] : -1;
+            zt.rural_target_pop = rem;
+            zt.target_pop = rem;
+          }
+        }
+      }
+
+      //Return statement
+      return subadmin_year_stats;
     }
 
 
@@ -982,6 +1918,7 @@
             let lk = left_k[k];
             let ll = left_l[k];
             let max_gap = (yr < 1950) ? 35 : 15;
+            let mod_mask = new Uint8Array(n_valid);
             let mod_px = 0;
             let grp_pre = new Map();
             let grp_tot_post = new Map();
@@ -1012,12 +1949,14 @@
 
               if (Number.isFinite(l_new) && Math.abs(l_new) > 1e-4) {
                 c_arr[v] = Math.max(1e-8, p_arr[v]*Math.exp(l_new));
+                mod_mask[v] = 1;
                 mod_px++;
               }
             }
 
             if (mod_px > 0) {
               for (let v = 0; v < n_valid; v++) {
+                if (mod_mask[v] !== 1) continue;
                 let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
                 if (p_arr[v] > 0) grp_pre.set(g_id, (grp_pre.get(g_id) || 0) + p_arr[v]);
                 if (c_arr[v] > 0) grp_tot_post.set(g_id, (grp_tot_post.get(g_id) || 0) + c_arr[v]);
@@ -1028,7 +1967,7 @@
                 grp_sc.set(arg1_g, (tot_p > 0 && arg0_pre > 0) ? (arg0_pre/tot_p) : 1.0);
               });
               for (let v = 0; v < n_valid; v++) {
-                if (!(c_arr[v] > 0)) continue;
+                if (mod_mask[v] !== 1 || !(c_arr[v] > 0)) continue;
                 let g_id = iso_grid ? iso_grid[context.valid_indices[v]] : 0;
                 let sc = grp_sc.get(g_id);
                 if (sc !== undefined && sc !== 1.0)
@@ -1055,7 +1994,98 @@
       //Declare local instance variables
       global._viscount_subadmin_discovery_cache = null;
       global._viscount_subadmin_iso_grid = null;
+      global._viscount_subadmin_scalable_count_cache = null;
       global._viscount_subadmin_snapshot_lru = null;
+    }
+
+
+
+    /**
+     * Step D (Bracketing Partitions): Collects unclaimed per-level bracketing masks `(levels_a, levels_b, w)`
+     * across `adm3 -> adm2 -> adm1 -> legacy` without pixel claiming (`< 1975 AD`).
+     * @alias ViscountSubadminScaler.D_collectBracketingLevelMasksForProjectYear
+     *
+     * @param {Object} arg0_proj
+     * @param {number} arg1_year
+     * @param {string} [arg2_root_dir]
+     * @param {Uint8Array|null} [arg3_owner_z_grid]
+     *
+     * @returns {{ is_bracketed: boolean, levels_a: Object, levels_b: Object, sig_a: string, sig_b: string, w: number }}
+     */
+    static D_collectBracketingLevelMasksForProjectYear (arg0_proj, arg1_year, arg2_root_dir, arg3_owner_z_grid) {
+      //Convert from parameters
+      let owner_z_grid = arg3_owner_z_grid || null;
+      let proj = arg0_proj || {};
+      let root_dir = arg2_root_dir || proj.root_dir || process.cwd();
+      let year = Number(arg1_year);
+
+      //Declare local instance variables
+      let project_dir = this.resolveProjectDirFromContext({ manifest_dir: proj.manifest_dir, project_dir: proj.project_dir, root_dir: root_dir, key: proj.key });
+      let proj_z = Number(proj.z_priority || 0);
+      let part = this.B_loadSubadminBracketingPartitionsForYear(project_dir, year);
+      let self = this;
+
+      let extractFromSnaps = function (arg0_snaps) {
+        let levels = { 0: [], 1: [], 2: [], 3: [] };
+        let snap_tags = [];
+        for (let s_i = 0; s_i < arg0_snaps.length; s_i++) {
+          let snap = arg0_snaps[s_i];
+          let lvl_tag = (snap.adm_level === "legacy") ? 0 : Number(snap.adm_level || 1);
+          snap_tags.push(`L${lvl_tag}_${snap.year}`);
+          let unit_ids = Array.from(snap.unit_pixels.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
+          for (let i = 0; i < unit_ids.length; i++) {
+            let uid = unit_ids[i];
+            let u = snap.unit_by_id.get(uid);
+            let raw_px = snap.unit_pixels.get(uid) || [];
+            if (!u || raw_px.length === 0) continue;
+            if (!self.isUnitPopulationScalable(u)) continue;
+
+            let px_arr = [];
+            for (let k = 0; k < raw_px.length; k++) {
+              let p_idx = raw_px[k];
+              if (owner_z_grid && proj_z > 0 && owner_z_grid[p_idx] !== proj_z) continue;
+              px_arr.push(p_idx);
+            }
+            if (px_arr.length === 0) continue;
+
+            levels[lvl_tag].push({
+              adm_level: lvl_tag,
+              label: `V:${proj.key}:SUBADMIN_${year}:L${lvl_tag}:${uid}`,
+              pixels: px_arr
+            });
+          }
+        }
+        let sig_tag = "";
+        if (levels[3].length + levels[2].length + levels[1].length + levels[0].length > 0)
+          sig_tag = `SUB_${proj.key}_${year}_L3_${levels[3].length}_L2_${levels[2].length}_L1_${levels[1].length}_LG_${levels[0].length}_${snap_tags.join("_")}`;
+        return { levels: levels, sig_tag: sig_tag };
+      };
+
+      //Function body
+      let res_a = extractFromSnaps(part.snaps_a || []);
+      if (!part.is_bracketed || !(part.w > 0 && part.w < 1)) {
+        return {
+          is_bracketed: false,
+          levels_a: res_a.levels,
+          levels_b: res_a.levels,
+          sig_a: res_a.sig_tag,
+          sig_b: res_a.sig_tag,
+          w: 0
+        };
+      }
+      let res_b = extractFromSnaps(part.snaps_b || []);
+      let same_sig = (res_a.sig_tag === res_b.sig_tag);
+
+      //Return statement
+      return {
+        is_bracketed: !same_sig,
+        levels_a: res_a.levels,
+        levels_b: res_b.levels,
+        sig_a: res_a.sig_tag,
+        sig_b: res_b.sig_tag,
+        w: same_sig ? 0 : part.w
+      };
     }
 
 

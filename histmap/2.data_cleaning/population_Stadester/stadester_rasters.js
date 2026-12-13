@@ -627,8 +627,28 @@
 
       dump_mtime = partition_io.getDatasetMtimeMs(dump_path);
       let cache_key = `${dump_path}|${viscount_filter}`;
+      let full_key = `${cache_key}::${dump_mtime}`;
+      if (!global._cached_stadester_lite_by_key)
+        global._cached_stadester_lite_by_key = new Map();
+      let mem_hit = global._cached_stadester_lite_by_key.get(full_key);
+      if (mem_hit) return mem_hit;
+
       if (global._cached_stadester_lite && global._cached_stadester_lite_key === cache_key && global._cached_stadester_lite_mtime === dump_mtime)
         return global._cached_stadester_lite;
+
+      if (!viscount_filter && options.lite_cache_path && fs.existsSync(options.lite_cache_path)) {
+        try {
+          let v8_mod = global.v8 || require("v8");
+          let cached_obj = v8_mod.deserialize(fs.readFileSync(options.lite_cache_path));
+          if (cached_obj && cached_obj.mtime === dump_mtime && Array.isArray(cached_obj.lite_list)) {
+            global._cached_stadester_lite_by_key.set(full_key, cached_obj.lite_list);
+            global._cached_stadester_lite = cached_obj.lite_list;
+            global._cached_stadester_lite_key = cache_key;
+            global._cached_stadester_lite_mtime = dump_mtime;
+            return cached_obj.lite_list;
+          }
+        } catch (e) {}
+      }
 
       let target = partition_io.resolveDatasetTarget(dump_path);
       if (target && target.mode === "partitioned") {
@@ -673,9 +693,25 @@
             shard_obj = null;
           }
         }
+        if (global._cached_stadester_lite_by_key.size >= 8) {
+          let oldest_k = global._cached_stadester_lite_by_key.keys().next().value;
+          global._cached_stadester_lite_by_key.delete(oldest_k);
+        }
+        global._cached_stadester_lite_by_key.set(full_key, lite_list);
         global._cached_stadester_lite = lite_list;
         global._cached_stadester_lite_key = cache_key;
         global._cached_stadester_lite_mtime = dump_mtime;
+
+        if (!viscount_filter && options.lite_cache_path) {
+          try {
+            let v8_mod = global.v8 || require("v8");
+            let cache_dir = path.dirname(options.lite_cache_path);
+            if (!fs.existsSync(cache_dir)) fs.mkdirSync(cache_dir, { recursive: true });
+            let tmp_p = `${options.lite_cache_path}.tmp_${process.pid}`;
+            fs.writeFileSync(tmp_p, v8_mod.serialize({ lite_list: lite_list, mtime: dump_mtime }));
+            fs.renameSync(tmp_p, options.lite_cache_path);
+          } catch (e) {}
+        }
 
         //Return statement
         return lite_list;

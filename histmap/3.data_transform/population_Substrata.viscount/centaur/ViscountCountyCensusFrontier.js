@@ -81,7 +81,7 @@
           id: cid,
           is_giant_frontier: giant_flag,
           name: m.name || "",
-          u_bnd: 1.0
+          u_bnd: (snap_yr >= final_yr && giant_flag) ? 0.0 : 1.0
         });
       }
 

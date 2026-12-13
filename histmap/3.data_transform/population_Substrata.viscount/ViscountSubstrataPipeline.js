@@ -87,11 +87,31 @@
       }
 
       //Function body
-      if (global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
+      if (!options.preserve_subadmin_cache && global.ViscountSubadminScaler && typeof global.ViscountSubadminScaler.clearCaches === "function")
         global.ViscountSubadminScaler.clearCaches();
       let cfg_files = fs.readdirSync(config_dir).filter(function (arg0_f) {
         return (arg0_f.endsWith(".json5") || arg0_f.endsWith(".json")) && !arg0_f.endsWith("_dasymetric_admixture.json5");
       });
+      let only_set = (Array.isArray(options.only_projects) && options.only_projects.length > 0) ?
+        new Set(options.only_projects.map(function (arg0_k) { return String(arg0_k || "").toUpperCase(); })) : null;
+      let owner_z_cache_path = options.owner_z_cache_path ? path.resolve(root_dir, options.owner_z_cache_path) : "";
+      let cached_owner_z = null;
+      let n_grid_px = 4320*2160;
+
+      if (owner_z_cache_path && fs.existsSync(owner_z_cache_path)) {
+        try {
+          let buf = fs.readFileSync(owner_z_cache_path);
+          if (buf.byteLength === 8 + n_grid_px*2 && buf.toString("ascii", 0, 4) === "OWNZ") {
+            let hdr_n = buf.readUInt32LE(4);
+            if (hdr_n === n_grid_px) {
+              cached_owner_z = {
+                owner_z_grid: new Uint8Array(buf.buffer, buf.byteOffset + 8, n_grid_px),
+                owner_z_grid_pre1ad: new Uint8Array(buf.buffer, buf.byteOffset + 8 + n_grid_px, n_grid_px)
+              };
+            }
+          }
+        } catch (e) {}
+      }
 
       let descriptors = [];
       for (let i = 0; i < cfg_files.length; i++) {
@@ -122,11 +142,14 @@
         let desc = descriptors[i];
         let manifest_abs = desc.areal_masks_manifest ? path.resolve(root_dir, desc.areal_masks_manifest) : "";
         if (!manifest_abs || !fs.existsSync(manifest_abs)) continue;
+        let is_target_proj = (!only_set || only_set.has(desc.key));
+        if (cached_owner_z && !is_target_proj) continue;
 
         let ctx = null;
         if (desc.pipeline_mode === "polaris_russia_delegate" && typeof global.population_Substrata_russia !== "undefined") {
           ctx = global.population_Substrata_russia.A_loadManifestAndMasks({
             config_path: manifest_abs,
+            domain_only: !is_target_proj,
             project_root: root_dir,
             ...options
           });
@@ -139,8 +162,9 @@
           }
         } else {
           ctx = global.ViscountSubstrataMosaic.loadGenericProjectContext(desc, {
-            project_root: root_dir,
-            ...options
+            ...options,
+            domain_only: !is_target_proj,
+            project_root: root_dir
           });
         }
 
@@ -148,7 +172,26 @@
           contexts.push(ctx);
       }
 
-      lock_result = global.ViscountSubstrataMosaic.resolveMultiProjectZIndexLocks(contexts, options);
+      lock_result = global.ViscountSubstrataMosaic.resolveMultiProjectZIndexLocks(contexts, {
+        ...options,
+        cached_owner_z: cached_owner_z
+      });
+
+      if (owner_z_cache_path && !cached_owner_z && lock_result && lock_result.owner_z_grid && lock_result.owner_z_grid_pre1ad) {
+        try {
+          let cache_dir = path.dirname(owner_z_cache_path);
+          if (!fs.existsSync(cache_dir)) fs.mkdirSync(cache_dir, { recursive: true });
+          let out_buf = Buffer.allocUnsafe(8 + n_grid_px*2);
+          out_buf.write("OWNZ", 0, 4, "ascii");
+          out_buf.writeUInt32LE(n_grid_px, 4);
+          Buffer.from(lock_result.owner_z_grid).copy(out_buf, 8);
+          Buffer.from(lock_result.owner_z_grid_pre1ad).copy(out_buf, 8 + n_grid_px);
+          fs.writeFileSync(owner_z_cache_path, out_buf);
+        } catch (e) {}
+      }
+
+      if (only_set)
+        contexts = contexts.filter(function (arg0_c) { return only_set.has(arg0_c.key); });
 
       //Return statement
       return {
@@ -206,7 +249,7 @@
             });
           }
         } else {
-          project_summaries[ctx.key] = global.ViscountSubstrataMosaic.calibrateAndCompositeGenericProject(ctx, {
+          project_summaries[ctx.key] = await global.ViscountSubstrataMosaic.calibrateAndCompositeGenericProject(ctx, {
             output_folder: out_folder,
             ...options
           });
@@ -232,9 +275,11 @@
       //Declare local instance variables
       let discovery = options._viscount_discovery || this.A_discoverActiveViscountContexts(options);
       let root_dir = discovery.root_dir;
-      let r2_dir = path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
-      let r3_dir = path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_3.scaled_to_global");
-      let r4_dir = path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_4.interpolated_to_GHSL");
+      let r2_dir = options.r2_dir || path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
+      let r3_dir = options.r3_dir || path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_3.scaled_to_global");
+      let r4_dir = options.r4_dir || path.join(root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_4.interpolated_to_GHSL");
+      let target_years_set = (Array.isArray(options.years) && options.years.length > 0) ?
+        new Set(options.years.map(Number)) : null;
 
       //Guard clauses
       if (!discovery || !discovery.contexts || discovery.contexts.length === 0) return;
@@ -271,17 +316,24 @@
       let target_dirs = [r3_dir, r4_dir];
       for (let d = 0; d < target_dirs.length; d++) {
         let t_dir = target_dirs[d];
-        if (!fs.existsSync(t_dir)) continue;
+        let t_src_dir = (t_dir === r4_dir && options.r4_src_dir) ?
+          options.r4_src_dir :
+          ((t_dir === r3_dir && options.r3_src_dir) ? options.r3_src_dir : t_dir);
+        if (!fs.existsSync(t_src_dir)) continue;
+        if (!fs.existsSync(t_dir)) fs.mkdirSync(t_dir, { recursive: true });
 
-        let files = fs.readdirSync(t_dir).filter(function (arg0_f) {
+        let files = fs.readdirSync(t_src_dir).filter(function (arg0_f) {
           let m = arg0_f.match(/^popc_(-?\d+)\.png$/);
           if (!m) return false;
-          return (!allowed_years || allowed_years.has(parseInt(m[1])));
+          let fy = parseInt(m[1], 10);
+          if (target_years_set && !target_years_set.has(fy)) return false;
+          return (!allowed_years || allowed_years.has(fy));
         });
         if (t_dir === r4_dir && !iso_r2_1974 && iso_grid && ghsl_1975_png && fs.existsSync(path.join(r2_dir, "popc_1974.png"))) {
           let r2_74_png = PNG.sync.read(fs.readFileSync(path.join(r2_dir, "popc_1974.png")));
           let r2_74_dv = new DataView(r2_74_png.data.buffer, r2_74_png.data.byteOffset, r2_74_png.data.byteLength);
-          let r3_74_path = path.join(r3_dir, "popc_1974.png");
+          let r3_src_dir = options.r3_src_dir || r3_dir;
+          let r3_74_path = path.join(r3_src_dir, "popc_1974.png");
           let r3_74_png = fs.existsSync(r3_74_path) ? PNG.sync.read(fs.readFileSync(r3_74_path)) : r2_74_png;
           let r3_74_dv = new DataView(r3_74_png.data.buffer, r3_74_png.data.byteOffset, r3_74_png.data.byteLength);
           let total_px_74 = r2_74_png.width*r2_74_png.height;
@@ -316,15 +368,17 @@
           let yr = fm ? parseInt(fm[1], 10) : 0;
           if (t_dir === r4_dir && yr >= 1975) continue; //1975-2026 r4 is authoritative verbatim/UN-WPP-adjusted GHS-POP
           let r2_path = path.join(r2_dir, files[f]);
+          let src_file_path = path.join(t_src_dir, files[f]);
           let dst_path = path.join(t_dir, files[f]);
-          if (!fs.existsSync(r2_path)) continue;
+          if (!fs.existsSync(r2_path) || !fs.existsSync(src_file_path)) continue;
 
           let r2_png = PNG.sync.read(fs.readFileSync(r2_path));
-          let dst_png = PNG.sync.read(fs.readFileSync(dst_path));
+          let dst_png = PNG.sync.read(fs.readFileSync(src_file_path));
           let r2_dv = new DataView(r2_png.data.buffer, r2_png.data.byteOffset, r2_png.data.byteLength);
           let dst_dv = new DataView(dst_png.data.buffer, dst_png.data.byteOffset, dst_png.data.byteLength);
           let use_c1_lin = Boolean(t_dir === r4_dir && yr >= 1950 && yr < 1975 && ghsl_1975_png && ghsl_1975_dv);
-          let r3_path = path.join(r3_dir, files[f]);
+          let r3_src_dir = options.r3_src_dir || r3_dir;
+          let r3_path = path.join(r3_src_dir, files[f]);
           let r3_png = (use_c1_lin && fs.existsSync(r3_path)) ? PNG.sync.read(fs.readFileSync(r3_path)) : r2_png;
           let r3_dv = new DataView(r3_png.data.buffer, r3_png.data.byteOffset, r3_png.data.byteLength);
           let t_ghsl = use_c1_lin ? ((yr - 1950)/25.0) : 0;
@@ -419,66 +473,100 @@
               }
             }
 
-            //Linear sequential multiplicative areal scaling: ADM3 -> ADM2 -> ADM1 -> ISO3/Chapter (no pixel claiming)
-            if (scaler && typeof scaler.B_loadSubadminHierarchyForYear === "function") {
-              let seq_lvls = [3, 2, 1];
+            //Linear sequential multiplicative areal scaling: ADM3 -> ADM2 -> ADM1 -> ISO3/Chapter (convex bracketing < 1975 AD, no pixel claiming)
+            if (scaler && (typeof scaler.B_loadSubadminBracketingPartitionsForYear === "function" || typeof scaler.B_loadSubadminHierarchyForYear === "function")) {
+              let applySubadminPartitionSnaps = function (arg0_snaps_by_ctx, arg1_out_arr) {
+                let seq_lvls = [3, 2, 1];
 
-              for (let l_i = 0; l_i < seq_lvls.length; l_i++) {
-                let req_lvl = seq_lvls[l_i];
+                for (let l_i = 0; l_i < seq_lvls.length; l_i++) {
+                  let req_lvl = seq_lvls[l_i];
 
-                for (let c_i = 0; c_i < discovery.contexts.length; c_i++) {
-                  let ctx = discovery.contexts[c_i];
-                  let pdir = scaler.resolveProjectDirFromContext(ctx);
-                  let snaps = (typeof scaler.B_loadSubadminBoundaryHierarchyForYear === "function") ?
-                    scaler.B_loadSubadminBoundaryHierarchyForYear(pdir, yr) :
-                    scaler.B_loadSubadminHierarchyForYear(pdir, yr);
-                  let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
-                  if (!snaps || snaps.length === 0) continue;
+                  for (let c_i = 0; c_i < discovery.contexts.length; c_i++) {
+                    let ctx = discovery.contexts[c_i];
+                    let snaps = arg0_snaps_by_ctx[c_i];
+                    let active_v_mask = (yr <= 0 && ctx.active_v_pre1ad) ? ctx.active_v_pre1ad : ctx.active_v_post1ad;
+                    if (!snaps || snaps.length === 0) continue;
 
-                  for (let s_i = 0; s_i < snaps.length; s_i++) {
-                    let snap = snaps[s_i];
-                    if (Number(snap.adm_level) !== req_lvl) continue;
+                    for (let s_i = 0; s_i < snaps.length; s_i++) {
+                      let snap = snaps[s_i];
+                      if (Number(snap.adm_level) !== req_lvl) continue;
 
-                    snap.unit_by_id.forEach(function (arg0_u, arg1_uid) {
-                      let u = arg0_u;
-                      let raw_px = snap.unit_pixels.get(arg1_uid) || [];
-                      if (!u || raw_px.length === 0) return;
-                      if (typeof scaler.isUnitPopulationScalable === "function" && !scaler.isUnitPopulationScalable(u)) return;
+                      snap.unit_by_id.forEach(function (arg0_u, arg1_uid) {
+                        let u = arg0_u;
+                        let raw_px = snap.unit_pixels.get(arg1_uid) || [];
+                        if (!u || raw_px.length === 0) return;
+                        if (typeof scaler.isUnitPopulationScalable === "function" && !scaler.isUnitPopulationScalable(u)) return;
 
-                      let by_iso = new Map();
-                      for (let k = 0; k < raw_px.length; k++) {
-                        let px = raw_px[k];
-                        let v_idx = ctx.pixel_to_valid[px];
-                        if (v_idx < 0) continue;
-                        if (active_v_mask && active_v_mask[v_idx] === 0) continue;
-                        let iso_k = iso_grid ? iso_grid[px] : 0;
-                        let grp = by_iso.get(iso_k);
-                        if (!grp) { grp = []; by_iso.set(iso_k, grp); }
-                        grp.push(px);
-                      }
-
-                      by_iso.forEach(function (arg0_pxs) {
-                        let pxs = arg0_pxs;
-                        let t_m = 0;
-                        let s_m = 0;
-
-                        for (let k = 0; k < pxs.length; k++) {
-                          let px = pxs[k];
-                          t_m += target_f[px];
-                          s_m += blend_f[px];
+                        let by_iso = new Map();
+                        for (let k = 0; k < raw_px.length; k++) {
+                          let px = raw_px[k];
+                          let v_idx = ctx.pixel_to_valid[px];
+                          if (v_idx < 0) continue;
+                          if (active_v_mask && active_v_mask[v_idx] === 0) continue;
+                          let iso_k = iso_grid ? iso_grid[px] : 0;
+                          let grp = by_iso.get(iso_k);
+                          if (!grp) { grp = []; by_iso.set(iso_k, grp); }
+                          grp.push(px);
                         }
-                        if (t_m <= 0) {
-                          for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] = 0;
-                        } else if (s_m > 0) {
-                          let sc = t_m/s_m;
-                          for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] *= sc;
-                        } else {
-                          for (let k = 0; k < pxs.length; k++) blend_f[pxs[k]] = target_f[pxs[k]];
-                        }
+
+                        by_iso.forEach(function (arg0_pxs) {
+                          let pxs = arg0_pxs;
+                          let t_m = 0;
+                          let s_m = 0;
+
+                          for (let k = 0; k < pxs.length; k++) {
+                            let px = pxs[k];
+                            t_m += target_f[px];
+                            s_m += arg1_out_arr[px];
+                          }
+                          if (t_m <= 0) {
+                            for (let k = 0; k < pxs.length; k++) arg1_out_arr[pxs[k]] = 0;
+                          } else if (s_m > 0) {
+                            let sc = t_m/s_m;
+                            for (let k = 0; k < pxs.length; k++) arg1_out_arr[pxs[k]] *= sc;
+                          } else {
+                            for (let k = 0; k < pxs.length; k++) arg1_out_arr[pxs[k]] = target_f[pxs[k]];
+                          }
+                        });
                       });
-                    });
+                    }
                   }
                 }
+              };
+
+              let any_br = false;
+              let chosen_w = 0;
+              let snaps_a_by_ctx = new Array(discovery.contexts.length);
+              let snaps_b_by_ctx = new Array(discovery.contexts.length);
+
+              for (let c_i = 0; c_i < discovery.contexts.length; c_i++) {
+                let pdir = scaler.resolveProjectDirFromContext(discovery.contexts[c_i]);
+                if (typeof scaler.B_loadSubadminBracketingPartitionsForYear === "function") {
+                  let part = scaler.B_loadSubadminBracketingPartitionsForYear(pdir, yr);
+                  snaps_a_by_ctx[c_i] = part.snaps_a || [];
+                  snaps_b_by_ctx[c_i] = part.snaps_b || [];
+                  if (part.is_bracketed && part.w > 0 && part.w < 1 && !any_br) {
+                    any_br = true;
+                    chosen_w = part.w;
+                  }
+                } else {
+                  let fallback_s = scaler.B_loadSubadminBoundaryHierarchyForYear(pdir, yr);
+                  snaps_a_by_ctx[c_i] = fallback_s;
+                  snaps_b_by_ctx[c_i] = fallback_s;
+                }
+              }
+
+              if (any_br && chosen_w > 0 && chosen_w < 1) {
+                let blend_a = Float32Array.from(blend_f);
+                let blend_b = Float32Array.from(blend_f);
+                let omw_e = 1.0 - chosen_w;
+
+                applySubadminPartitionSnaps(snaps_a_by_ctx, blend_a);
+                applySubadminPartitionSnaps(snaps_b_by_ctx, blend_b);
+                for (let idx = 0; idx < total_px_dst; idx++)
+                  blend_f[idx] = omw_e*blend_a[idx] + chosen_w*blend_b[idx];
+              } else {
+                applySubadminPartitionSnaps(snaps_a_by_ctx, blend_f);
               }
             }
 

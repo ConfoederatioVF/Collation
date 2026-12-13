@@ -917,6 +917,80 @@
 
 
     /**
+     * Resolves the bracketing year-tagged raster files and linear weight `w` in `arg0_dir`
+     * matching `arg1_prefix<yr>[BC|AD]arg2_suffix`, preventing hard nearest-file cliffs across epochs.
+     * @alias ViscountEpochHabitabilityIO.resolveBracketingYearFiles
+     *
+     * @param {string} arg0_dir
+     * @param {string} arg1_prefix
+     * @param {string} arg2_suffix
+     * @param {number} arg3_year
+     *
+     * @returns {Object|null}
+     */
+    static resolveBracketingYearFiles (arg0_dir, arg1_prefix, arg2_suffix, arg3_year) {
+      //Convert from parameters
+      let dir = arg0_dir;
+      let prefix = arg1_prefix;
+      let suffix = arg2_suffix;
+      let year = Number(arg3_year) || 0;
+
+      //Guard clauses
+      if (!dir || !fs.existsSync(dir)) return null;
+
+      //Function body
+      if (!global._viscount_dir_year_index) global._viscount_dir_year_index = new Map();
+      let ikey = `${dir}|${prefix}|${suffix}`;
+      let list = global._viscount_dir_year_index.get(ikey);
+
+      if (!list) {
+        list = [];
+        let files = fs.readdirSync(dir);
+
+        for (let i = 0; i < files.length; i++) {
+          let fn = files[i];
+
+          if (!fn.startsWith(prefix) || !fn.endsWith(suffix)) continue;
+          let mid = fn.slice(prefix.length, fn.length - suffix.length);
+          let y = NaN;
+
+          if (mid.endsWith("BC")) y = -parseInt(mid.slice(0, -2), 10);
+          else if (mid.endsWith("AD")) y = parseInt(mid.slice(0, -2), 10);
+          else y = parseInt(mid, 10);
+
+          if (Number.isFinite(y)) list.push({ fp: path.join(dir, fn), y: y });
+        }
+        list.sort(function (arg0_a, arg1_b) { return arg0_a.y - arg1_b.y; });
+        global._viscount_dir_year_index.set(ikey, list);
+      }
+      if (list.length === 0) return null;
+      if (year <= list[0].y) {
+        return { fp0: list[0].fp, fp1: list[0].fp, w: 0.0, y0: list[0].y, y1: list[0].y };
+      }
+      let last = list[list.length - 1];
+
+      if (year >= last.y) {
+        return { fp0: last.fp, fp1: last.fp, w: 0.0, y0: last.y, y1: last.y };
+      }
+      for (let i = 0; i < list.length - 1; i++) {
+        let a = list[i];
+        let b = list[i + 1];
+
+        if (year === a.y) return { fp0: a.fp, fp1: a.fp, w: 0.0, y0: a.y, y1: a.y };
+        if (year === b.y) return { fp0: b.fp, fp1: b.fp, w: 0.0, y0: b.y, y1: b.y };
+        if (year > a.y && year < b.y) {
+          let w = (year - a.y)/Math.max(1, b.y - a.y);
+
+          return { fp0: a.fp, fp1: b.fp, w: w, y0: a.y, y1: b.y };
+        }
+      }
+
+      //Return statement
+      return { fp0: last.fp, fp1: last.fp, w: 0.0, y0: last.y, y1: last.y };
+    }
+
+
+    /**
      * Resolves the closest year-tagged raster file in `arg0_dir` matching `arg1_prefix<yr>[BC|AD]arg2_suffix`.
      * @alias ViscountEpochHabitabilityIO.resolveClosestYearFile
      *

@@ -331,6 +331,8 @@ audit_demographic_shocks.checkSettlementsAndCitations = function (arg0_events, a
             unresolved_ids++;
             cit_issues.push(`${city_entry.key}:unresolved_source_${sid}`);
           } else {
+            if (/chapter\s+gazetteer\s+source:|and\s+George\s+Modelski|modelled\s+strictly|^&\s+\*/i.test(resolved))
+              cit_issues.push(`${city_entry.key}:malformed_source_${sid}`);
             resolved_texts.push(resolved);
             if (dv_sources_obj && dv_sources_obj[sid] !== resolved)
               dv_parity_ok = false;
@@ -937,7 +939,7 @@ audit_demographic_shocks.runAudit = function (arg0_options) {
 
   //Load citations & registry
   let local_src_path = path.join(root_dir, "histmap/5.data_visualisation/stadester/stadester_2.0/stadester_sources.json");
-  let dv_src_path = "F:/Active Projects/Project 1436 - Dataview/data/stadester/cache/stadester_2.0/stadester_sources.json";
+  let dv_src_path = "F:/Active Projects/Project 1436 - Dataview/data/stadester/stadester_2.0/stadester_sources.json";
   let reg_path = path.join(root_dir, "histmap/2.data_cleaning/population_Stadester/config/stadester_source_registry.json5");
   let local_sources_obj = fs.existsSync(local_src_path) ? (JSON.parse(fs.readFileSync(local_src_path, "utf8")).sources || {}) : {};
   let dv_sources_obj = fs.existsSync(dv_src_path) ? (JSON.parse(fs.readFileSync(dv_src_path, "utf8")).sources || {}) : null;

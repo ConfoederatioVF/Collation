@@ -470,23 +470,30 @@
           }
 
           let raw_granular = [];
-          let addGranularField = function (arg0_val) {
+          let addGranularField = function (arg0_val, arg1_require_structured) {
             if (Array.isArray(arg0_val)) {
-              for (let gi = 0; gi < arg0_val.length; gi++) addGranularField(arg0_val[gi]);
+              for (let gi = 0; gi < arg0_val.length; gi++) addGranularField(arg0_val[gi], arg1_require_structured);
             } else if (typeof arg0_val === "string" && arg0_val.trim().length > 0) {
-              let g_clean = arg0_val.trim();
+              let g_clean = arg0_val.replace(/[\t\r\n]+/g, " ").replace(/\s+/g, " ").trim();
+              if (!g_clean) return;
+              if (arg1_require_structured) {
+                let is_tag = /^(?:[A-Z]{2,6}_[A-Za-z0-9_]+|W\d+_[A-Za-z0-9_]+|SHK_S\d+[A-Za-z0-9_]*)$/.test(g_clean);
+                let has_bib_signal = /(\b(?:1[0-9]{3}|20[0-2][0-9])\b|https?:\/\/|doi:|Archive|Archivo|Census|Perepis)/i.test(g_clean);
+                let is_prose = /^(?:Note:|absent\s+from|absorbed\s|accompained|modelled\s+strictly)/i.test(g_clean) || /modelled\s+strictly|anchor\s+fortress|\bhorizon\.?$/i.test(g_clean);
+                if (is_prose || (!is_tag && !has_bib_signal)) return;
+              }
               if (!raw_granular.includes(g_clean)) raw_granular.push(g_clean);
             }
           };
-          addGranularField(raw_city.sources);
-          addGranularField(raw_city.source);
-          addGranularField(raw_city.source_citation);
-          addGranularField(raw_city.provenance);
-          addGranularField(raw_city.provenance_source);
-          addGranularField(raw_city.citation);
-          addGranularField(raw_city.bib_key);
-          addGranularField(raw_city.reference);
-          addGranularField(raw_city.evidence_basis);
+          addGranularField(raw_city.sources, false);
+          addGranularField(raw_city.source, false);
+          addGranularField(raw_city.source_citation, false);
+          addGranularField(raw_city.provenance_source, false);
+          addGranularField(raw_city.citation, false);
+          addGranularField(raw_city.bib_key, false);
+          addGranularField(raw_city.provenance, true);
+          addGranularField(raw_city.reference, true);
+          addGranularField(raw_city.evidence_basis, true);
           if (ledger_by_key.has(city_key)) addGranularField(ledger_by_key.get(city_key));
           let has_shk_anchor = (shock_years_list.length > 0 && raw_granular.some(function (arg0_s) {
             return /^SHK_S\d+/i.test(String(arg0_s || ""));

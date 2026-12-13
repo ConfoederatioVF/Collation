@@ -275,14 +275,38 @@
       //Function body
       //1. Ocean distance & carrying capacity (k_eff, coastal-halo-deconvolved k_terr, restrained k_eff_krig, 13x13 means)
       let ocean_dist = ViscountEpochHabitabilityIO.getOrComputeOceanDistKmValid(mask_data, s_ctx, la_yr, year);
-      let k_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(cc_dir, "k_eff_", ".png", year);
-      let w_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(cc_dir, "w_eff_", ".png", year);
-      let kw_key = `ehab_kw2_${k_file ? path.basename(k_file) : "none"}_${sea_bucket}`;
+      let k_br = ViscountEpochHabitabilityIO.resolveBracketingYearFiles(cc_dir, "k_eff_", ".png", year);
+      let w_br = ViscountEpochHabitabilityIO.resolveBracketingYearFiles(cc_dir, "w_eff_", ".png", year);
+      let kw_w = (k_br && k_br.w > 0 && k_br.fp0 !== k_br.fp1) ? Math.round(k_br.w*10000) : 0;
+      let kw_key = `ehab_kw2_${k_br ? `${k_br.y0}_${k_br.y1}_${kw_w}` : "none"}_${sea_bucket}`;
       let kw_obj = (cache && cache.has(kw_key)) ? cache.get(kw_key) : null;
 
       if (!kw_obj) {
-        let k_arr = k_file ? ViscountEpochHabitabilityIO.readFloat32Valid(k_file, v_idx) : null;
-        let w_arr = w_file ? ViscountEpochHabitabilityIO.readFloat32Valid(w_file, v_idx) : null;
+        let loadRawCC = function (arg0_tag, arg1_fp) {
+          if (!arg1_fp) return null;
+          let rkey = `ehab_raw_${arg0_tag}_${path.basename(arg1_fp)}`;
+          if (cache && cache.has(rkey)) return cache.get(rkey);
+          let arr = ViscountEpochHabitabilityIO.readFloat32Valid(arg1_fp, v_idx);
+          if (cache && arr) cache.set(rkey, arr);
+          return arr;
+        };
+        let blendCC = function (arg0_tag, arg1_br) {
+          if (!arg1_br) return null;
+          let a0 = loadRawCC(arg0_tag, arg1_br.fp0);
+
+          if (!a0 || arg1_br.w <= 0 || arg1_br.fp0 === arg1_br.fp1) return a0;
+          let a1 = loadRawCC(arg0_tag, arg1_br.fp1);
+
+          if (!a1) return a0;
+          let out = new Float32Array(n_valid);
+          let omw = 1.0 - arg1_br.w;
+          let w_lin = arg1_br.w;
+
+          for (let i = 0; i < n_valid; i++) out[i] = omw*a0[i] + w_lin*a1[i];
+          return out;
+        };
+        let k_arr = blendCC("k", k_br);
+        let w_arr = blendCC("w", w_br);
         let k_bg = null;
         let k_eff_krig = null;
         let k_terr = null;

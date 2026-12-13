@@ -478,6 +478,8 @@
 
     let layered_masks = (typeof population_Stadester_rasters.getLayeredArealMasks === "function") ?
       population_Stadester_rasters.getLayeredArealMasks(year, options) : null;
+    let bracketed_masks = (typeof population_Stadester_rasters.getBracketingLayeredArealMasks === "function") ?
+      population_Stadester_rasters.getBracketingLayeredArealMasks(year, options) : null;
     compact_mask = population_Stadester_rasters.getCompactArealMaskMapping(year, options);
     mask_ids = (compact_mask && compact_mask.id_grid) ? compact_mask.id_grid : null;
     num_masks = (compact_mask && compact_mask.num_masks) ? compact_mask.num_masks : 1;
@@ -524,6 +526,7 @@
 
     let sub_target_f32 = Float32Array.from(pop_f32);
     let had_support = population_Stadester_rasters.applyAdditiveDivideToMasks({
+      bracketed_layers: bracketed_masks,
       indices: viscount_pixels,
       mask_ids: mask_ids,
       mask_layers: layered_masks,

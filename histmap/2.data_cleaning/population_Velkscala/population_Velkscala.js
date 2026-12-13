@@ -193,7 +193,15 @@
         path.join(discovery.root_dir, "histmap/1.data_raw/landuse_Hollinger/landarea/3.rasters/land_area_0.png");
       let owner_grid = discovery.owner_z_grid_pre1ad || discovery.owner_z_grid;
       let png_cls = (global.pngjs && global.pngjs.PNG) ? global.pngjs.PNG : (global.PNG || require("pngjs").PNG);
-      let r2_dir = path.join(discovery.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
+      let r2_dir = options.r2_dir || path.join(discovery.root_dir, "histmap/3.data_transform/population_Substrata.outlier_removal/rasters_2.scaled_to_regions");
+      let dst_popc_dir = options.input_popc_folder || this.input_popc_folder;
+      let dst_rurc_dir = options.input_rurc_folder || this.input_rurc_folder;
+      let dst_urbc_dir = options.input_urbc_folder || this.input_urbc_folder;
+      let dst_popd_dir = options.intermediate_popd_folder || this.intermediate_popd_folder;
+      let c14_popc_dir = options.input_c14_popc || this.input_c14_popc;
+      let c14_rurc_dir = options.input_c14_rurc || this.input_c14_rurc;
+      let c14_urbc_dir = options.input_c14_urbc || this.input_c14_urbc;
+      let c14_popd_dir = options.input_c14_popd || this.input_c14_popd;
       let seam_px = 16;
       let total_px = 4320*2160;
       let viscount_pixels = [];
@@ -432,15 +440,15 @@
             let ga_rgba = await getAnchorRaw(a0);
             let gb_rgba = (a1 !== a0) ? await getAnchorRaw(a1) : ga_rgba;
 
-            let dst_popc = path.join(this.input_popc_folder, `population_${yr}.png`);
-            let dst_rurc = path.join(this.input_rurc_folder, `population_rural_${yr}.png`);
-            let dst_urbc = path.join(this.input_urbc_folder, `population_urban_${yr}.png`);
-            let dst_popd = path.join(this.intermediate_popd_folder, `population_density_${yr}.png`);
+            let dst_popc = path.join(dst_popc_dir, `population_${yr}.png`);
+            let dst_rurc = path.join(dst_rurc_dir, `population_rural_${yr}.png`);
+            let dst_urbc = path.join(dst_urbc_dir, `population_urban_${yr}.png`);
+            let dst_popd = path.join(dst_popd_dir, `population_density_${yr}.png`);
 
-            let src_popc = read_c14_fallback ? path.join(this.input_c14_popc, `popc_${yr}.png`) : dst_popc;
-            let src_rurc = read_c14_fallback ? path.join(this.input_c14_rurc, `rurc_${yr}.png`) : dst_rurc;
-            let src_urbc = read_c14_fallback ? path.join(this.input_c14_urbc, `urbc_${yr}.png`) : dst_urbc;
-            let src_popd = read_c14_fallback ? path.join(this.input_c14_popd, `popd_${yr}.png`) : dst_popd;
+            let src_popc = read_c14_fallback ? path.join(c14_popc_dir, `popc_${yr}.png`) : dst_popc;
+            let src_rurc = read_c14_fallback ? path.join(c14_rurc_dir, `rurc_${yr}.png`) : dst_rurc;
+            let src_urbc = read_c14_fallback ? path.join(c14_urbc_dir, `urbc_${yr}.png`) : dst_urbc;
+            let src_popd = read_c14_fallback ? path.join(c14_popd_dir, `popd_${yr}.png`) : dst_popd;
 
             if (!ga_rgba || !gb_rgba) {
               if (read_c14_fallback) {
@@ -565,10 +573,10 @@
 
         if (!grid_a || !grid_b) continue;
 
-        let dst_popc = path.join(this.input_popc_folder, `population_${yr}.png`);
-        let dst_rurc = path.join(this.input_rurc_folder, `population_rural_${yr}.png`);
-        let dst_urbc = path.join(this.input_urbc_folder, `population_urban_${yr}.png`);
-        let dst_popd = path.join(this.intermediate_popd_folder, `population_density_${yr}.png`);
+        let dst_popc = path.join(dst_popc_dir, `population_${yr}.png`);
+        let dst_rurc = path.join(dst_rurc_dir, `population_rural_${yr}.png`);
+        let dst_urbc = path.join(dst_urbc_dir, `population_urban_${yr}.png`);
+        let dst_popd = path.join(dst_popd_dir, `population_density_${yr}.png`);
         let popc_arr = loadFloatGrid(dst_popc);
         let urbc_arr = loadFloatGrid(dst_urbc) || new Float32Array(total_px);
         let rurc_arr = loadFloatGrid(dst_rurc) || new Float32Array(total_px);
@@ -866,20 +874,33 @@
       let h_la_cache = new Map();
       let png_cls = global.pngjs?.PNG || require("pngjs").PNG;
 
-      this.ensureDirectories();
+      let stad_popc_dir = options.input_stad_popc || this.input_stad_popc;
+      let stad_rurc_dir = options.input_stad_rurc || this.input_stad_rurc;
+      let stad_urbc_dir = options.input_stad_urbc || this.input_stad_urbc;
+      let stad_popd_dir = options.input_stad_popd || this.input_stad_popd;
+      let dst_popc_dir = options.input_popc_folder || this.input_popc_folder;
+      let dst_rurc_dir = options.input_rurc_folder || this.input_rurc_folder;
+      let dst_urbc_dir = options.input_urbc_folder || this.input_urbc_folder;
+      let dst_popd_dir = options.intermediate_popd_folder || this.intermediate_popd_folder;
+      let has_fast_raw = (typeof GeoPNG !== "undefined" && typeof GeoPNG.loadRawRGBAAsync === "function" && typeof GeoPNG.saveRawRGBAAsync === "function");
+
+      if (!options.skip_ensure_dirs) this.ensureDirectories();
+      for (let d of [dst_popc_dir, dst_rurc_dir, dst_urbc_dir, dst_popd_dir]) {
+        if (d && !fs.existsSync(d)) fs.mkdirSync(d, { recursive: true });
+      }
       console.log(`[population_Velkscala] Step B: Compositing ${target_years.length} post-1AD timesteps from population_Stadester ...`);
 
       for (let i = 0; i < target_years.length; i++) {
         let yr = target_years[i];
-        let src_popc = path.join(this.input_stad_popc, `stadester_population_${yr}.png`);
-        let src_rurc = path.join(this.input_stad_rurc, `stadester_rural_${yr}.png`);
-        let src_urbc = path.join(this.input_stad_urbc, `stadester_urban_${yr}.png`);
-        let src_popd = path.join(this.input_stad_popd, `stadester_density_${yr}.png`);
+        let src_popc = path.join(stad_popc_dir, `stadester_population_${yr}.png`);
+        let src_rurc = path.join(stad_rurc_dir, `stadester_rural_${yr}.png`);
+        let src_urbc = path.join(stad_urbc_dir, `stadester_urban_${yr}.png`);
+        let src_popd = path.join(stad_popd_dir, `stadester_density_${yr}.png`);
 
-        let dst_popc = path.join(this.input_popc_folder, `population_${yr}.png`);
-        let dst_rurc = path.join(this.input_rurc_folder, `population_rural_${yr}.png`);
-        let dst_urbc = path.join(this.input_urbc_folder, `population_urban_${yr}.png`);
-        let dst_popd = path.join(this.intermediate_popd_folder, `population_density_${yr}.png`);
+        let dst_popc = path.join(dst_popc_dir, `population_${yr}.png`);
+        let dst_rurc = path.join(dst_rurc_dir, `population_rural_${yr}.png`);
+        let dst_urbc = path.join(dst_urbc_dir, `population_urban_${yr}.png`);
+        let dst_popd = path.join(dst_popd_dir, `population_density_${yr}.png`);
 
         if (fs.existsSync(src_popc) && (overwrite || !fs.existsSync(dst_popc))) fs.copyFileSync(src_popc, dst_popc);
         if (fs.existsSync(src_rurc) && (overwrite || !fs.existsSync(dst_rurc))) fs.copyFileSync(src_rurc, dst_rurc);
@@ -893,7 +914,9 @@
           let h_la_yr = (h_helpers && typeof h_helpers.loadHollingerLandAreaGlobal === "function") ?
             h_helpers.loadHollingerLandAreaGlobal(root_dir, yr, h_la_cache) : null;
           let paths = [dst_popc, dst_rurc, dst_urbc, dst_popd];
-          let imgs = paths.map((p) => (fs.existsSync(p) ? png_cls.sync.read(fs.readFileSync(p)) : null));
+          let imgs = has_fast_raw ?
+            await Promise.all(paths.map((p) => (fs.existsSync(p) ? GeoPNG.loadRawRGBAAsync(p) : Promise.resolve(null)))) :
+            paths.map((p) => (fs.existsSync(p) ? png_cls.sync.read(fs.readFileSync(p)) : null));
           let pop_img = imgs[0];
 
           if (pop_img) {
@@ -1022,8 +1045,14 @@
             }
 
             if (changed) {
-              for (let m = 0; m < imgs.length; m++) {
-                if (imgs[m]) fs.writeFileSync(paths[m], png_cls.sync.write(imgs[m]));
+              if (has_fast_raw) {
+                await Promise.all(imgs.map((im, arg1_m) => (
+                  im ? GeoPNG.saveRawRGBAAsync({ data: im.data, file_path: paths[arg1_m], height: im.height || h_img, width: im.width || w_img }) : Promise.resolve(null)
+                )));
+              } else {
+                for (let m = 0; m < imgs.length; m++) {
+                  if (imgs[m]) fs.writeFileSync(paths[m], png_cls.sync.write(imgs[m]));
+                }
               }
             }
           }
