@@ -2,11 +2,13 @@
 //to Dataview `city_metadata/*.json` and streams Stadestér 2.0 shards 1-by-1 while enforcing the 1% deletion cap
 //and MLA-9 `.source` integrity.
 
+let crypto = require("crypto");
 let fs = require("fs");
 let JSON5 = require("json5");
 let path = require("path");
 
 require("./JevRegressionGuard.js");
+require("./JevTrancheAuditor.js");
 let {
   REGISTRY_PATH,
   StadesterShardStreamUtils
@@ -101,12 +103,31 @@ function applyToponymPatches (arg0_options) {
     return out.join(";");
   };
 
+  let budget_p = path.join(ledger_dir, "budget_ledger.json");
+  let active_tranche = fs.existsSync(budget_p) ? Number(JSON.parse(fs.readFileSync(budget_p, "utf8")).tranche_index || 1) : 1;
+  let changelogs_dir = path.resolve(cfg.paths.changelogs_dir || path.join(ledger_dir, "changelogs"));
+  let cl_rows = [];
+
   for (let sf of shard_files) {
     let obj = JSON.parse(fs.readFileSync(path.join(visu_dir, sf.fn), "utf8"));
     let dirty_set = new Set();
 
     for (let ck of Object.keys(obj)) {
       if (delete_keys.has(ck)) {
+        let dead = obj[ck];
+        if (dead && typeof dead === "object") {
+          cl_rows.push({
+            action: "toponym_deleted",
+            after_name: "",
+            before_name: dead.name || ck,
+            benchmark_year: 1950,
+            coords: dead.coords || [],
+            country: dead.country || "",
+            key: ck,
+            pass: "pass_b_toponyms",
+            shard: sf.fn
+          });
+        }
         delete obj[ck];
         stats.deleted++;
       }
@@ -116,7 +137,9 @@ function applyToponymPatches (arg0_options) {
       let city = obj[ck];
       if (!city || typeof city !== "object") continue;
 
+      let resolved_before = StadesterShardStreamUtils.resolveCleanCitations(city, sf.proj_code, cur_old_dict, registry, []);
       let patch = rename_map.get(ck);
+      let old_name = city.name || "";
       if (patch) {
         if (patch.new_name && String(patch.new_name).trim()) {
           if (!Array.isArray(city.other_names)) city.other_names = [];
@@ -134,6 +157,21 @@ function applyToponymPatches (arg0_options) {
       for (let rc of resolved) {
         let chk = global.JevRegressionGuard.isValidMlaCitationForCountry(rc, city.country || "");
         if (!chk.ok) erroneous_sources.push({ key: ck, reason: chk.reason });
+      }
+      if (patch) {
+        cl_rows.push({
+          action: "toponym_renamed",
+          after_name: city.name || "",
+          before_name: old_name,
+          benchmark_year: Number(patch.benchmark_year || 1950),
+          coords: city.coords || [],
+          country: city.country || "",
+          key: ck,
+          pass: "pass_b_toponyms",
+          shard: sf.fn,
+          sources_after_count: resolved.length,
+          sources_before_count: resolved_before.length
+        });
       }
       city.source = assignTmpCitIds(resolved);
       if (city.sources !== undefined) delete city.sources;
@@ -154,13 +192,17 @@ function applyToponymPatches (arg0_options) {
     erroneous_merges: erroneous_sources,
     stage: "pass_b_toponyms_commit"
   });
+  global.JevTrancheAuditor.appendChangelogBatch(changelogs_dir, active_tranche, cl_rows);
 
   //2. Update city_metadata/*.json cleanly
   if (fs.existsSync(dv_meta_dir)) {
     let meta_files = fs.readdirSync(dv_meta_dir).filter(function (f) { return f.endsWith(".json") && !f.includes("manifest"); }).sort();
+    let shard_counts = new Map();
+    let shard_hashes = new Map();
     for (let mf of meta_files) {
       let mp = path.join(dv_meta_dir, mf);
-      let arr = JSON.parse(fs.readFileSync(mp, "utf8"));
+      let raw_str = fs.readFileSync(mp, "utf8");
+      let arr = JSON.parse(raw_str);
       if (!Array.isArray(arr)) continue;
       let changed = false;
       let out_arr = [];
@@ -180,10 +222,34 @@ function applyToponymPatches (arg0_options) {
         }
         out_arr.push(m);
       }
+      let final_str = raw_str;
       if (changed) {
-        StadesterShardStreamUtils.atomicWriteSync(mp, JSON.stringify(out_arr, null, 2));
+        final_str = JSON.stringify(out_arr, null, 2);
+        StadesterShardStreamUtils.atomicWriteSync(mp, final_str);
         stats.meta_files_updated++;
       }
+      shard_counts.set(mf, out_arr.length);
+      shard_hashes.set(mf, crypto.createHash("sha256").update(final_str).digest("hex"));
+    }
+    let man_path = path.join(dv_meta_dir, "city_metadata_manifest.json");
+    if (fs.existsSync(man_path)) {
+      let man = JSON.parse(fs.readFileSync(man_path, "utf8"));
+      let sum_all = 0;
+      if (Array.isArray(man.shards)) {
+        for (let s of man.shards) {
+          if (shard_counts.has(s.file)) {
+            s.count = shard_counts.get(s.file);
+            s.sha256 = shard_hashes.get(s.file);
+          }
+          sum_all += Number(s.count || 0);
+        }
+      }
+      let now_iso = new Date().toISOString();
+      man.generated_at_gmt0 = now_iso;
+      man.updated_at_gmt0 = now_iso;
+      man.total_entries = sum_all;
+      man.total_records = sum_all;
+      StadesterShardStreamUtils.atomicWriteSync(man_path, JSON.stringify(man, null, 2));
     }
   }
 

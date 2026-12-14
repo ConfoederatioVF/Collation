@@ -69,43 +69,85 @@
 
       //Declare local instance variables
       let batches = [];
+      let by_macro = new Map();
       let sorted_caps = capitals.slice().sort(function (a, b) {
         return String(a.region_shard || "").localeCompare(String(b.region_shard || "")) ||
           String(a.key || "").localeCompare(String(b.key || ""));
       });
 
+      for (let i = 0; i < sorted_caps.length; i++) {
+        let mreg = String(sorted_caps[i].region_shard || "GLOBAL").replace(/_\d+\.json$|\.json$/, "");
+        if (!by_macro.has(mreg)) by_macro.set(mreg, []);
+        by_macro.get(mreg).push(sorted_caps[i]);
+      }
+
+      let raw_slices_by_macro = [];
+      for (let arr of by_macro.values()) {
+        let r_slices = [];
+        for (let i = 0; i < arr.length; i += items_per_batch) {
+          r_slices.push(arr.slice(i, i + items_per_batch));
+        }
+        raw_slices_by_macro.push(r_slices);
+      }
+
+      let interleaved_slices = [];
+      let max_rounds = 0;
+      for (let r_arr of raw_slices_by_macro) {
+        if (r_arr.length > max_rounds) max_rounds = r_arr.length;
+      }
+      for (let r_i = 0; r_i < max_rounds; r_i++) {
+        for (let m_i = 0; m_i < raw_slices_by_macro.length; m_i++) {
+          if (r_i < raw_slices_by_macro[m_i].length) {
+            interleaved_slices.push(raw_slices_by_macro[m_i][r_i]);
+          }
+        }
+      }
+
       //Function body
-      for (let i = 0; i < sorted_caps.length; i += items_per_batch) {
-        let slice = sorted_caps.slice(i, i + items_per_batch);
+      for (let i = 0; i < interleaved_slices.length; i++) {
+        let slice = interleaved_slices[i];
         let cap_state = [];
         let questions = {};
 
         for (let x = 0; x < slice.length; x++) {
           let cap = slice[x];
           let cid = `c${x}`;
-          let cap_dates = cap.capital ? Object.keys(cap.capital).sort() : [];
+          let spans = [];
+          if (Array.isArray(cap.state_timeline_refs) && cap.state_timeline_refs.length > 0) {
+            for (let t_idx = 0; t_idx < cap.state_timeline_refs.length && spans.length < 16; t_idx++) {
+              let ref = cap.state_timeline_refs[t_idx];
+              let pol = ref.polity ? ref.polity : `State#${ref.sid}`;
+              let rcity = ref.city ? ref.city : cap.name;
+              spans.push(`${pol} (sid=${ref.sid}, ${ref.start || "?"}..${ref.stop || "2026"}): recorded_capital='${rcity}'`);
+            }
+          } else if (cap.capital) {
+            let cap_dates = Object.keys(cap.capital).sort();
+            for (let d_idx = 0; d_idx < cap_dates.length && spans.length < 16; d_idx++) {
+              let dk = cap_dates[d_idx];
+              spans.push(`${cap.capital[dk]}@${dk}`);
+            }
+          }
           cap_state.push({
-            capital_transitions: cap.capital || {},
             coords: cap.coords,
             country: cap.country,
-            historical_names: Array.isArray(cap.historical_names) ? cap.historical_names.slice(0, 12) : [],
+            historical_names: Array.isArray(cap.historical_names) ? cap.historical_names.slice(0, 8) : [],
             id: cid,
             key: cap.key,
             name: cap.name,
-            state_timeline_refs: Array.isArray(cap.state_timeline_refs) ? cap.state_timeline_refs.slice(0, 12) : [],
-            transition_count: cap_dates.length
+            spans: spans
           });
-          questions[`cap_ok_${cid}`] = {
+          questions[`cap_defect_${cid}`] = {
             type: "noul",
-            instructions: `Is the capital-city status and date timeline for "${cap.name}" (${cap.country}) historically accurate across all ${benchmark_years.length} benchmark years (${benchmark_years[0]} to ${benchmark_years[benchmark_years.length - 1]})?`
+            instructions: `For linked settlement "${cap.name}" (key="${cap.key}", ${cap.country}) with recorded polity-capital spans [${spans.join("; ")}], is there a CONCRETE error: (1) WRONG SETTLEMENT LINK — the recorded_capital in a span is a physically different town/city than "${cap.name}" (e.g. Bannack linked to Butte, Biak-na-Bato linked to Manila, Korucutepe linked to Tyana/Kemerhisar, Rajgir linked to Rajgarh), OR (2) MAJOR DATE ERROR — the span dates are factually wrong by decades/centuries for that polity, OR (3) FABRICATED CAPITAL — the polity never had a capital here? Answer near 0 (valid) if "${cap.name}" IS the modern/historical equivalent of recorded_capital at the same site (e.g. Al-'Arābah al-Madfūnah=Abydos, Bismāyah=Adab, Al-Uqṣur=Thebes, Abu Sîr Banâ=Busiris, Jeju=Tamna, Ganghwa=Goryeo, Afyonkarahisar=Sahip Ataids) and served that polity (including ancient city-states, Egyptian nomes, Korean/Pacific/Indian kingdoms, Anatolian beylics, colonial territories, or rebel/interim governments). Answer near 1 ONLY for a genuine mismatch or major factual error.`
           };
-          questions[`cap_act_${cid}`] = {
+          questions[`cap_cat_${cid}`] = {
             type: "choice",
-            instructions: `Choose capital status disposition for ${cid}.`,
+            instructions: `Classify capital status for ${cid}.`,
             criteria: {
-              confirm_accurate: "Capital status and historical date transitions match the historical record",
-              correct_span_dates: "Settlement was a capital, but start/end dates or polity transitions need correction",
-              remove_false_capital: "Settlement was never a sovereign/polity capital and should not carry capital status"
+              ok_valid: "Settlement matches recorded_capital (including modern/archaeological equivalents at the same site) and served the named historical polity during roughly those dates",
+              wrong_settlement_link: "recorded_capital refers to a physically different town/site than this linked settlement (e.g. Bannack->Butte, Biak-na-Bato->Manila, Korucutepe->Tyana, Rajgir->Rajgarh)",
+              correct_span_dates: "Settlement IS the right capital for the named polity, but its recorded start/end dates contain a major factual error",
+              remove_false_capital: "The named polity/capital link is completely fabricated and neither this settlement nor an ancient site at its coordinates was ever a capital of that polity"
             }
           };
         }
@@ -191,12 +233,14 @@
       //2. Include any explicit `<->` pairs flagged in proximity_duplicates_report.json
       for (let i = 0; i < report_pair_strings.length; i++) {
         let line = String(report_pair_strings[i] || "");
-        let sep_idx = line.indexOf(":");
+        let sep_idx = line.lastIndexOf(":");
         let body = sep_idx >= 0 ? line.slice(sep_idx + 1) : line;
         let parts = body.split("<->");
         if (parts.length !== 2) continue;
-        let ra = by_key.get(parts[0].trim());
-        let rb = by_key.get(parts[1].trim());
+        let ka = parts[0].replace(/\([^)]*=[^)]*\)$/, "").trim();
+        let kb = parts[1].replace(/\([^)]*=[^)]*\)$/, "").trim();
+        let ra = by_key.get(ka);
+        let rb = by_key.get(kb);
         if (!ra || !rb || ra.key === rb.key) continue;
         let pair_sig = (ra.key < rb.key) ? `${ra.key}|${rb.key}` : `${rb.key}|${ra.key}`;
         if (seen_pair_sigs.has(pair_sig) || protected_pairs.has(pair_sig)) continue;
@@ -208,6 +252,37 @@
           dist_km: Number(dist_km.toFixed(3)),
           match_signal: "audit_report"
         });
+      }
+
+      //2b. Same-country exact-normalised-stem & _2/_3 suffix-clone discovery (up to 250 km)
+      let stem_buckets = new Map();
+      for (let i = 0; i < records.length; i++) {
+        let r = records[i];
+        if (!r._full_stem || r._full_stem.length < 3 || r._lat === undefined) continue;
+        let skey = `${String(r.city.country || "").toLowerCase()}|${r._full_stem}`;
+        if (!stem_buckets.has(skey)) stem_buckets.set(skey, []);
+        stem_buckets.get(skey).push(r);
+      }
+      for (let bucket of stem_buckets.values()) {
+        if (bucket.length < 2 || bucket.length > 20) continue;
+        for (let a_i = 0; a_i < bucket.length; a_i++) {
+          for (let b_i = a_i + 1; b_i < bucket.length; b_i++) {
+            let ra = bucket[a_i];
+            let rb = bucket[b_i];
+            let pair_sig = (ra.key < rb.key) ? `${ra.key}|${rb.key}` : `${rb.key}|${ra.key}`;
+            if (seen_pair_sigs.has(pair_sig) || protected_pairs.has(pair_sig)) continue;
+            let has_suffix = /_\d+$/.test(ra.key) || /_\d+$/.test(rb.key);
+            let dist_km = this.haversineKm([ra._lat, ra._lon], [rb._lat, rb._lon]);
+            if (dist_km > (has_suffix ? 250.0 : 60.0)) continue;
+            seen_pair_sigs.add(pair_sig);
+            candidate_pairs.push({
+              a: ra,
+              b: rb,
+              dist_km: Number(dist_km.toFixed(3)),
+              match_signal: has_suffix ? "suffix_clone" : "exact_stem_country"
+            });
+          }
+        }
       }
 
       //3. Compare neighbourhood buckets read-only for close-in, soft-stem, qualifier, or same-spot overlaps
@@ -311,7 +386,7 @@
           });
           questions[`same_${pid}`] = {
             type: "noul",
-            instructions: `In candidate pair ${pid}, are settlement 'a' and settlement 'b' duplicate records of the SAME historical settlement or municipality (including orthographic/prefix/mojibake variants like 's-Hertogenbosch vs Hertogenbosch or Mühlheim an der Ruhr vs Mühlheim), rather than distinct settlements, twin cities, numbered reserves/sites, or distinct boroughs like City of London vs London?`
+            instructions: `In candidate pair ${pid}, are settlement 'a' and settlement 'b' duplicate records of the SAME historical settlement or municipality — YES for orthographic/prefix/mojibake variants ('s-Hertogenbosch vs Hertogenbosch, Mühlheim an der Ruhr vs Mühlheim, Dania Beach vs Dania), _2/_3 suffix clones, or a pre-1950 indigenous/archaeological name at the exact same location as its modern town (Chunky Choctaw vs Chunky, Donaldsonville River Town vs Donaldsonville, Doña Ana Pueblo vs Doña Ana); NO for distinct settlements, separate compass-prefixed CDPs/suburbs (East Palatka vs Palatka, North/South/Upper/Lower X when distinct communities), distinct twin cities, numbered reserves/sites, or City of London vs London?`
           };
           questions[`act_${pid}`] = {
             type: "choice",
@@ -326,7 +401,7 @@
           questions[`conf_${pid}`] = {
             type: "score",
             instructions: `Rate historical certainty for pair ${pid} (0=uncertain, 4=certain).`,
-            levels: ["Uncertain", "Low", "Moderate", "High", "Certain"]
+            criteria: ["Uncertain", "Low", "Moderate", "High", "Certain"]
           };
           questions[`backfill_${pid}`] = {
             type: "noul",
@@ -339,7 +414,7 @@
           pairs: slice,
           payload: {
             state: {
-              guidance: "Evaluate each settlement pair individually against historical geography. Never merge distinct twin cities, numbered hillforts/reserves, independent suburbs, or City of London vs London.",
+              guidance: "Evaluate each settlement pair individually against historical geography. Merge orthographic/prefix/suffix duplicates and identical-site pre-1950 predecessors (keeping the historically canonical name and combining timelines); NEVER merge distinct compass suburbs/CDPs (East Palatka vs Palatka), twin cities, numbered reserves/sites, or City of London vs London.",
               pairs: state_pairs
             },
             questions: questions
@@ -432,12 +507,49 @@
       }
 
       candidates.sort(function (a, b) {
-        return a.shard.localeCompare(b.shard) || a.era_span[0] - b.era_span[0] || a.key.localeCompare(b.key);
+        if (a.shard !== b.shard) return a.shard.localeCompare(b.shard);
+        let ax = Array.isArray(a.coords) ? Math.floor(Number(a.coords[1] || 0) * 2) : 0;
+        let bx = Array.isArray(b.coords) ? Math.floor(Number(b.coords[1] || 0) * 2) : 0;
+        if (ax !== bx) return ax - bx;
+        let ay = Array.isArray(a.coords) ? Math.floor(Number(a.coords[0] || 0) * 2) : 0;
+        let by_c = Array.isArray(b.coords) ? Math.floor(Number(b.coords[0] || 0) * 2) : 0;
+        if (ay !== by_c) return ay - by_c;
+        return a.era_span[0] - b.era_span[0] || a.key.localeCompare(b.key);
       });
 
+      //Group into proximity-chunked per-region batches first, then round-robin interleave across macroregions
+      let by_macro = new Map();
+      for (let i = 0; i < candidates.length; i++) {
+        let mreg = String(candidates[i].shard || "").replace(/_\d+\.json$|\.json$/, "");
+        if (!by_macro.has(mreg)) by_macro.set(mreg, []);
+        by_macro.get(mreg).push(candidates[i]);
+      }
+
+      let raw_slices_by_macro = [];
+      for (let arr of by_macro.values()) {
+        let r_slices = [];
+        for (let i = 0; i < arr.length; i += items_per_batch) {
+          r_slices.push(arr.slice(i, i + items_per_batch));
+        }
+        raw_slices_by_macro.push(r_slices);
+      }
+
+      let interleaved_slices = [];
+      let max_rounds = 0;
+      for (let r_arr of raw_slices_by_macro) {
+        if (r_arr.length > max_rounds) max_rounds = r_arr.length;
+      }
+      for (let r_i = 0; r_i < max_rounds; r_i++) {
+        for (let m_i = 0; m_i < raw_slices_by_macro.length; m_i++) {
+          if (r_i < raw_slices_by_macro[m_i].length) {
+            interleaved_slices.push(raw_slices_by_macro[m_i][r_i]);
+          }
+        }
+      }
+
       let batches = [];
-      for (let i = 0; i < candidates.length; i += items_per_batch) {
-        let slice = candidates.slice(i, i + items_per_batch);
+      for (let b_idx = 0; b_idx < interleaved_slices.length; b_idx++) {
+        let slice = interleaved_slices[b_idx];
         let items_state = [];
         let questions = {};
 
@@ -454,16 +566,18 @@
             key: item.key,
             other_names: item.other_names
           });
-          questions[`valid_${tid}`] = {
+          questions[`defect_${tid}`] = {
             type: "noul",
-            instructions: `Under /stadester-fix-toponyms rules, is "${item.displayed_name}" (${item.country}, ${item.era_span[0]}..${item.era_span[1]}) historically contemporaneous, period-accurate Latin script, and free of anachronisms, colonial retrofits, survey codes, or POI hijacks?`
+            instructions: `Does "${item.displayed_name}" (${item.country}, ${item.era_span[0]}..${item.era_span[1]}) have a concrete historical toponym defect: anachronistic colonial/Soviet/modern name for that era (e.g. modern European name like Soissons/Marseille/Trier in <1 AD antiquity, colonial name pre-1500 in Americas/Oceania, Soviet name pre-1917), English exonym instead of local endonym (Munich/Warsaw/Vienna), non-Latin/mojibake script, administrative wrapper ('City of ...', 'Rural Municipality of ...'), survey code (A061, Site 2), or non-settlement POI (university/street/hospital/farm)? Answer false (0) for valid contemporaneous local/Latin names and valid indigenous or canonical archaeological type-site names.`
           };
-          questions[`act_${tid}`] = {
+          questions[`cat_${tid}`] = {
             type: "choice",
-            instructions: `Select action for ${tid}.`,
+            instructions: `Classify toponym status of ${tid}.`,
             criteria: {
-              keep_current: "Displayed name is historically accurate across this benchmark span",
-              needs_llm_research: "Anachronistic, wrong ruling-era name, non-settlement POI, or script defect; route to specialist toponymy remediation"
+              ok_valid: "Historically contemporaneous local endonym (Latin script) or valid indigenous/type-site name for this era",
+              anachronistic_or_wrong_era: "Name is anachronistic for this era (e.g. modern European name in antiquity, colonial name pre-1500, Soviet name pre-1917, post-conquest name pre-conquest)",
+              exonym_wrapper_or_script: "English exonym instead of local endonym, non-Latin script, mojibake, or administrative wrapper ('City of', 'Rural Municipality')",
+              poi_or_survey_code: "Non-settlement POI (university, street, farm, hospital) or opaque survey code (A061, Site 2)"
             }
           };
         }
@@ -474,7 +588,7 @@
           payload: {
             state: {
               items: items_state,
-              rules: "Follow /stadester-fix-toponyms: contemporaneous de facto ruling authority endonym in Latin script, no modern retrofits onto antiquity, no survey codes, no POI hijacks."
+              rules: "Follow /stadester-fix-toponyms strictly for each item's era_span. Ordinary modern towns in 1800..2026 and accurate historical endonyms or indigenous/canonical type-sites are ok_valid. Flag ONLY genuine anachronisms (including modern European names in <1 AD antiquity, colonial names pre-1500 in Americas/Oceania, Soviet names pre-1917), English exonyms, non-Latin/mojibake, admin wrappers, survey codes, or non-settlement POIs."
             },
             questions: questions
           }

@@ -73,8 +73,9 @@
           return { ok: false, reason: `cross_country_citation_mismatch (${country})` };
       }
 
-      //Require structural MLA markers: italicised title (`*...*`) or quoted work + URL/DOI/period/year
-      let has_title_or_link = /(\*[^*]{3,}\*|\[[^\]]+\]\(https?:\/\/|https?:\/\/|"[^"]{4,}"|\b(?:1[5-9]\d{2}|20[0-2]\d)\b)/.test(cit);
+      //Require structural MLA markers: italicised title (`*...*`), quoted title, single-quoted archival work, or URL/year
+      let has_title_or_link = /(\*[^*]{3,}\*|\[[^\]]+\]\(https?:\/\/|https?:\/\/|"[^"]{4,}"|\b(?:1[5-9]\d{2}|20[0-2]\d)\b)/.test(cit) ||
+        (/'[^']{4,}'/.test(cit) && /\b(?:Archivo|Archive|Biblioth|Fond|Contaduria|MISCELANEA)\b/i.test(cit));
       if (!has_title_or_link)
         return { ok: false, reason: "missing_mla_title_or_link" };
 

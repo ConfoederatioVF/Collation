@@ -53,6 +53,8 @@
       this.request_timeout_ms = Number(options.request_timeout_ms || 45000);
       this.soft_stop_usd = Math.min(this.budget_cap_usd, Number(options.soft_stop_usd !== undefined ?
         options.soft_stop_usd : 195.0));
+      this.tranche_checkpoint_usd = Math.max(0.000001, Number(options.tranche_checkpoint_usd !== undefined ?
+        options.tranche_checkpoint_usd : 10.0));
 
       this._api_key = this.resolveApiKey(options.api_key);
       this.ledger = this.loadLedger();
@@ -148,26 +150,69 @@
      */
     loadLedger () {
       //Declare local instance variables
+      let initial_ceiling = Math.min(this.soft_stop_usd, this.tranche_checkpoint_usd);
       let default_ledger = {
         budget_cap_usd: this.budget_cap_usd,
         last_updated_gmt0: new Date().toISOString(),
         requests_completed: 0,
         soft_stop_usd: this.soft_stop_usd,
         total_input_tokens: 0,
-        total_spent_usd: 0.0
+        total_spent_usd: 0.0,
+        tranche_index: 1,
+        tranche_reports_completed: [],
+        tranche_spend_ceiling_usd: initial_ceiling
       };
 
       //Function body
       if (fs.existsSync(this.ledger_path)) {
         try {
           let parsed = JSON.parse(fs.readFileSync(this.ledger_path, "utf8"));
-          if (parsed && typeof parsed === "object")
-            return Object.assign(default_ledger, parsed);
+          if (parsed && typeof parsed === "object") {
+            let merged = Object.assign(default_ledger, parsed);
+            if (!Array.isArray(merged.tranche_reports_completed)) merged.tranche_reports_completed = [];
+            if (!(merged.tranche_index >= 1)) merged.tranche_index = 1;
+            if (!(merged.tranche_spend_ceiling_usd > 0)) merged.tranche_spend_ceiling_usd = initial_ceiling;
+            return merged;
+          }
         } catch (e) {}
       }
 
       //Return statement
       return default_ledger;
+    }
+
+
+    /**
+     * Records a completed tranche Orchestrator report and unlocks the next spend tranche.
+     * @alias JevApiClient.advanceTranche
+     *
+     * @param {string} [arg0_verified_report_path]
+     *
+     * @returns {Object} Updated ledger state
+     */
+    advanceTranche (arg0_verified_report_path) {
+      let report_path = arg0_verified_report_path ? String(arg0_verified_report_path) : "";
+      let cur_idx = Number(this.ledger.tranche_index || 1);
+      if (!Array.isArray(this.ledger.tranche_reports_completed))
+        this.ledger.tranche_reports_completed = [];
+      let already_recorded = this.ledger.tranche_reports_completed.some(function (x) {
+        return Number(typeof x === "object" ? x.tranche_index : x) === cur_idx;
+      });
+      if (!already_recorded) {
+        this.ledger.tranche_reports_completed.push({
+          completed_at_gmt0: new Date().toISOString(),
+          report_path: report_path,
+          spent_usd: Number(this.ledger.total_spent_usd.toFixed(6)),
+          tranche_index: cur_idx
+        });
+      }
+      this.ledger.tranche_index = cur_idx + 1;
+      let next_ceiling = Number((this.ledger.tranche_spend_ceiling_usd + this.tranche_checkpoint_usd).toFixed(6));
+      this.ledger.tranche_spend_ceiling_usd = Math.min(this.soft_stop_usd, next_ceiling);
+      this.saveLedger();
+
+      //Return statement
+      return this.ledger;
     }
 
 
@@ -221,13 +266,28 @@
       let est_tokens = Math.max(1, Number(arg0_est_tokens) || 1);
       let est_cost = (est_tokens / 1000000.0) * this.price_per_m_input;
 
-      //Serialise slot reservation to avoid concurrent budget overshoots
+      //Serialise slot reservation to avoid concurrent budget or tranche overshoots
       let slot_promise = this._pending_chain.then(async () => {
         if (this.ledger.total_spent_usd + est_cost > this.soft_stop_usd) {
+          this.saveLedger();
           throw new Error(
             `[JevApiClient] BUDGET_LIMIT_REACHED: spent=$${this.ledger.total_spent_usd.toFixed(4)} + ` +
             `est=$${est_cost.toFixed(6)} exceeds soft_stop=$${this.soft_stop_usd.toFixed(2)} (hard_cap=$${this.budget_cap_usd.toFixed(2)}).`
           );
+        }
+
+        let ceiling = Number(this.ledger.tranche_spend_ceiling_usd || this.tranche_checkpoint_usd);
+        if (ceiling < this.soft_stop_usd && this.ledger.total_spent_usd + est_cost >= ceiling) {
+          this.saveLedger();
+          let err = new Error(
+            `[JevApiClient] TRANCHE_CHECKPOINT_REACHED: tranche=${this.ledger.tranche_index}, ` +
+            `spent=$${this.ledger.total_spent_usd.toFixed(6)}, ceiling=$${ceiling.toFixed(6)}.`
+          );
+          err.code = "TRANCHE_CHECKPOINT_REACHED";
+          err.exit_code = 43;
+          err.tranche_index = Number(this.ledger.tranche_index || 1);
+          err.spent_usd = this.ledger.total_spent_usd;
+          throw err;
         }
 
         for (let iter = 0; iter < 120; iter++) {
@@ -343,9 +403,10 @@
           return data;
         } catch (err) {
           clearTimeout(timer);
+          if (err && err.code === "TRANCHE_CHECKPOINT_REACHED") throw err;
           let safe_msg = this.redactSecrets(err && err.message ? err.message : String(err));
           last_err = new Error(safe_msg);
-          if (safe_msg.includes("BUDGET_LIMIT_REACHED") || attempt >= this.max_retries)
+          if (safe_msg.includes("BUDGET_LIMIT_REACHED") || safe_msg.includes("TRANCHE_CHECKPOINT_REACHED") || attempt >= this.max_retries)
             throw last_err;
           let wait_ms = Math.min(15000, 500 * Math.pow(2, attempt));
           await new Promise(resolve => setTimeout(resolve, wait_ms));

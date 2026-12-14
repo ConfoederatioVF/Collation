@@ -79,33 +79,44 @@ buildVelkscalaChronologicalGif <- function (arg0_png_paths, arg1_raster_prefix, 
   year_pattern <- paste0("^", raster_prefix, "|\\.png$")
   years <- suppressWarnings(as.numeric(gsub(year_pattern, "", basename(png_paths))))
   valid_idx <- !is.na(years)
-  ordered_pngs <- png_paths[valid_idx][order(years[valid_idx])]
+  ord <- order(years[valid_idx])
+  ordered_pngs <- png_paths[valid_idx][ord]
+  ordered_years <- years[valid_idx][ord]
+  delays_cs <- computeVelkscalaFrameDelaysCs(ordered_years, gif_cfg)
+  total_sec <- sum(delays_cs) / 100
 
   #Function body
   message(sprintf(
-    "[Velkscala] Assembling GIF (%d frames, %d fps) -> %s",
+    "[Velkscala] Assembling GIF (%d frames, %.1fs total, %d..%d cs/frame) -> %s",
     length(ordered_pngs),
-    gif_cfg$fps,
+    total_sec,
+    min(delays_cs),
+    max(delays_cs),
     gif_path
   ))
 
-  gif_ok <- tryCatch({
-    img_list <- magick::image_read(ordered_pngs)
-    gif_obj <- magick::image_animate(
-      img_list,
-      fps = gif_cfg$fps,
-      loop = gif_cfg$loop,
-      dispose = gif_cfg$dispose,
-      optimize = isTRUE(gif_cfg$optimize)
-    )
-    magick::image_write(gif_obj, path = gif_path)
-    rm(img_list, gif_obj)
-    invisible(gc(FALSE))
-    TRUE
-  }, error = function (arg0_err) {
-    message(sprintf("[Velkscala] R magick GIF assembly failed (%s); falling back to CLI magick.exe...", arg0_err$message))
-    FALSE
-  })
+  use_variable_delays <- length(unique(delays_cs)) > 1L
+  gif_ok <- FALSE
+
+  if (!use_variable_delays) {
+    gif_ok <- tryCatch({
+      img_list <- magick::image_read(ordered_pngs)
+      gif_obj <- magick::image_animate(
+        img_list,
+        fps = gif_cfg$fps,
+        loop = gif_cfg$loop,
+        dispose = gif_cfg$dispose,
+        optimize = isTRUE(gif_cfg$optimize)
+      )
+      magick::image_write(gif_obj, path = gif_path)
+      rm(img_list, gif_obj)
+      invisible(gc(FALSE))
+      TRUE
+    }, error = function (arg0_err) {
+      message(sprintf("[Velkscala] R magick GIF assembly failed (%s); falling back to CLI magick.exe...", arg0_err$message))
+      FALSE
+    })
+  }
 
   if (!gif_ok) {
     magick_exe <- Sys.which("magick")
@@ -117,22 +128,43 @@ buildVelkscalaChronologicalGif <- function (arg0_png_paths, arg1_raster_prefix, 
       stop("Unable to build GIF: both R magick and CLI magick.exe failed or are unavailable.")
     }
 
-    list_file <- tempfile(pattern = "velkscala_frames_", fileext = ".txt")
-    on.exit(unlink(list_file), add = TRUE)
-    writeLines(sprintf('"%s"', normalizePath(ordered_pngs, winslash = "/", mustWork = TRUE)), list_file)
-    delay_cs <- max(1L, as.integer(round(100 / gif_cfg$fps)))
     dispose_flag <- if (identical(tolower(gif_cfg$dispose), "background")) "Background" else "Previous"
 
-    cli_args <- c(
-      "-delay", as.character(delay_cs),
-      "-loop", as.character(gif_cfg$loop),
-      "-dispose", dispose_flag,
-      paste0("@", list_file),
-      gif_path
-    )
-    status <- system2(magick_exe, args = cli_args)
-    if (!identical(status, 0L)) {
-      stop(sprintf("CLI magick.exe exited with status %s while building %s", status, gif_path))
+    if (use_variable_delays) {
+      mgk_file <- tempfile(pattern = "velkscala_gif_", fileext = ".mgk")
+      on.exit(unlink(mgk_file), add = TRUE)
+      norm_pngs <- normalizePath(ordered_pngs, winslash = "/", mustWork = TRUE)
+      norm_gif <- normalizePath(gif_path, winslash = "/", mustWork = FALSE)
+
+      script_lines <- c(
+        sprintf("-loop %d", as.integer(gif_cfg$loop)),
+        sprintf("-dispose %s", dispose_flag),
+        sprintf('-delay %d "%s"', delays_cs, norm_pngs),
+        if (isTRUE(gif_cfg$optimize)) "-layers Optimize" else character(0L),
+        sprintf('-write "%s"', norm_gif)
+      )
+      writeLines(script_lines, mgk_file)
+      status <- system2(magick_exe, args = c("-script", mgk_file))
+      if (!identical(status, 0L)) {
+        stop(sprintf("CLI magick.exe -script exited with status %s while building %s", status, gif_path))
+      }
+    } else {
+      list_file <- tempfile(pattern = "velkscala_frames_", fileext = ".txt")
+      on.exit(unlink(list_file), add = TRUE)
+      writeLines(sprintf('"%s"', normalizePath(ordered_pngs, winslash = "/", mustWork = TRUE)), list_file)
+      delay_cs <- delays_cs[1L]
+
+      cli_args <- c(
+        "-delay", as.character(delay_cs),
+        "-loop", as.character(gif_cfg$loop),
+        "-dispose", dispose_flag,
+        paste0("@", list_file),
+        gif_path
+      )
+      status <- system2(magick_exe, args = cli_args)
+      if (!identical(status, 0L)) {
+        stop(sprintf("CLI magick.exe exited with status %s while building %s", status, gif_path))
+      }
     }
   }
 
@@ -168,6 +200,179 @@ checkRequiredPackages <- function () {
 
   #Return statement
   return(invisible(TRUE))
+}
+
+
+#' Compute per-frame GIF delays in centiseconds scaled by chronological data density
+#'
+#' Slows coarse 100-year AD frames (`0..1700 AD`, e.g. `1 AD–1700 AD`) relative to
+#' decennial (`1710..1950 AD`) and annual (`1951..2026 AD`) eras using a power-law
+#' of local timestep span, with optional prehistory scaling for BC frames and a
+#' final-frame hold. Returns uniform delays from `fps` when `chronological_pacing`
+#' is disabled.
+#'
+#' @param arg0_years Numeric vector of sorted frame years.
+#' @param arg1_gif_cfg Named list of GIF settings from `config$gif`.
+#' @return Integer vector of centisecond frame delays matching `arg0_years`.
+computeVelkscalaFrameDelaysCs <- function (arg0_years, arg1_gif_cfg) {
+  #Convert from parameters
+  gif_cfg <- if (is.list(arg1_gif_cfg)) arg1_gif_cfg else list()
+  years <- as.numeric(arg0_years)
+
+  #Declare local instance variables
+  base_1yr_cs <- if (!is.null(gif_cfg$base_1yr_cs)) as.numeric(gif_cfg$base_1yr_cs) else 10
+  density_exp <- if (!is.null(gif_cfg$density_exponent)) as.numeric(gif_cfg$density_exponent) else log10(3)
+  fps_val <- if (!is.null(gif_cfg$fps) && gif_cfg$fps > 0) as.numeric(gif_cfg$fps) else 5
+  max_cs <- if (!is.null(gif_cfg$max_delay_cs)) as.numeric(gif_cfg$max_delay_cs) else 120
+  min_cs <- if (!is.null(gif_cfg$min_delay_cs)) as.numeric(gif_cfg$min_delay_cs) else 8
+  n <- length(years)
+  prehist_scale <- if (!is.null(gif_cfg$prehistory_scale)) as.numeric(gif_cfg$prehistory_scale) else 0.16
+
+  #Guard clause
+  if (n == 0L) {
+    return(integer(0L))
+  }
+  if (!isTRUE(gif_cfg$chronological_pacing)) {
+    return(rep(max(1L, as.integer(round(100 / fps_val))), n))
+  }
+
+  #Function body
+  dt_yr <- numeric(n)
+  dt_yr[1L] <- if (n >= 2L) max(1, abs(years[2L] - years[1L])) else 1
+  if (n >= 2L) {
+    for (i in 2L:n) {
+      dt_yr[i] <- max(1, abs(years[i] - years[i - 1L]))
+    }
+  }
+
+  raw_cs <- pmin(max_cs, pmax(min_cs, base_1yr_cs * (dt_yr ^ density_exp)))
+  bc_mask <- years < 0
+  if (any(bc_mask)) {
+    raw_cs[bc_mask] <- pmax(min_cs, raw_cs[bc_mask] * prehist_scale)
+  }
+
+  delays_cs <- as.integer(round(raw_cs))
+  if (!is.null(gif_cfg$final_frame_hold_cs) && !is.na(gif_cfg$final_frame_hold_cs)) {
+    delays_cs[n] <- max(min_cs, as.integer(round(as.numeric(gif_cfg$final_frame_hold_cs))))
+  }
+
+  #Return statement
+  return(delays_cs)
+}
+
+
+#' Compress a rendered Velkscala GIF to stay under a target megabyte threshold
+#'
+#' Iteratively tests ordered ImageMagick palette/fuzz/resolution presets from
+#' highest fidelity downward using `-coalesce` + `-layers Optimize` and stops
+#' once the output file is at or below `compressed_target_mb` (`20 * 1e6` bytes).
+#'
+#' @param arg0_src_gif_path Character path to the full-resolution source GIF.
+#' @param arg1_dst_gif_path Character path for the compressed output GIF.
+#' @param arg2_gif_cfg Named list of GIF settings from `config$gif`.
+#' @return Named list containing `path`, `preset`, and `size_bytes`.
+compressVelkscalaGifToTargetMb <- function (arg0_src_gif_path, arg1_dst_gif_path, arg2_gif_cfg) {
+  #Convert from parameters
+  dst_gif_path <- arg1_dst_gif_path
+  gif_cfg <- if (is.list(arg2_gif_cfg)) arg2_gif_cfg else list()
+  src_gif_path <- arg0_src_gif_path
+
+  #Declare local instance variables
+  loop_val <- if (!is.null(gif_cfg$loop)) as.integer(gif_cfg$loop) else 0L
+  magick_exe <- Sys.which("magick")
+  norm_dst <- normalizePath(dst_gif_path, winslash = "/", mustWork = FALSE)
+  norm_src <- normalizePath(src_gif_path, winslash = "/", mustWork = TRUE)
+  presets <- if (is.list(gif_cfg$compressed_presets) && length(gif_cfg$compressed_presets) > 0L) {
+    gif_cfg$compressed_presets
+  } else {
+    list(
+      list(colors = 128L, fuzz = "2%", resize = NULL),
+      list(colors = 128L, fuzz = "3%", resize = "1440x840"),
+      list(colors = 128L, fuzz = "3%", resize = "1280x747"),
+      list(colors = 96L, fuzz = "4%", resize = "1200x700"),
+      list(colors = 96L, fuzz = "5%", resize = "1080x630"),
+      list(colors = 64L, fuzz = "5%", resize = "960x560"),
+      list(colors = 64L, fuzz = "6%", resize = "840x490")
+    )
+  }
+  target_mb <- if (!is.null(gif_cfg$compressed_target_mb) && gif_cfg$compressed_target_mb > 0) {
+    as.numeric(gif_cfg$compressed_target_mb)
+  } else {
+    20
+  }
+  target_bytes <- target_mb * 1e6
+
+  #Guard clause
+  if (!file.exists(src_gif_path)) {
+    stop(sprintf("Source GIF not found for compression: %s", src_gif_path))
+  }
+  if (!nzchar(magick_exe)) {
+    cand <- "C:/Program Files/ImageMagick-7.1.1-Q16-HDRI/magick.exe"
+    if (file.exists(cand)) magick_exe <- cand
+  }
+  if (!nzchar(magick_exe)) {
+    stop("Unable to compress GIF: ImageMagick CLI magick.exe is unavailable.")
+  }
+
+  #Function body
+  src_size <- as.numeric(file.info(src_gif_path)$size)
+  start_idx <- if (!is.na(src_size) && src_size > (2.2 * target_bytes) && length(presets) >= 2L) 2L else 1L
+
+  for (idx in seq.int(start_idx, length(presets))) {
+    preset <- presets[[idx]]
+    mgk_file <- tempfile(pattern = "velkscala_compress_", fileext = ".mgk")
+    resize_line <- if (!is.null(preset$resize) && nzchar(preset$resize)) {
+      sprintf("-filter Lanczos -resize %s", preset$resize)
+    } else {
+      character(0L)
+    }
+    script_lines <- c(
+      sprintf('"%s"', norm_src),
+      "-coalesce",
+      resize_line,
+      sprintf("-dither None -colors %d", as.integer(preset$colors)),
+      sprintf("-fuzz %s", preset$fuzz),
+      "-layers Optimize",
+      sprintf("-loop %d", loop_val),
+      sprintf('-write "%s"', norm_dst)
+    )
+    writeLines(script_lines, mgk_file)
+    status <- system2(magick_exe, args = c("-script", mgk_file))
+    unlink(mgk_file)
+
+    if (!identical(status, 0L) || !file.exists(dst_gif_path)) {
+      stop(sprintf("CLI magick.exe -script exited with status %s while compressing %s", status, dst_gif_path))
+    }
+
+    out_size <- as.numeric(file.info(dst_gif_path)$size)
+    resize_label <- if (!is.null(preset$resize) && nzchar(preset$resize)) preset$resize else "1800x1050"
+    message(sprintf(
+      "[Velkscala] Compressed preset %d (%s, %d colors, fuzz %s) -> %.2f MB (%s)",
+      idx,
+      resize_label,
+      as.integer(preset$colors),
+      preset$fuzz,
+      out_size / 1e6,
+      basename(dst_gif_path)
+    ))
+
+    if (!is.na(out_size) && out_size <= target_bytes) {
+      #Return statement
+      return(list(
+        path = dst_gif_path,
+        preset = preset,
+        size_bytes = out_size
+      ))
+    }
+  }
+
+  final_size <- as.numeric(file.info(dst_gif_path)$size)
+  stop(sprintf(
+    "Unable to compress %s under %.2f MB; smallest achieved size was %.2f MB.",
+    dst_gif_path,
+    target_mb,
+    final_size / 1e6
+  ))
 }
 
 
@@ -379,11 +584,13 @@ parseCliOptions <- function (arg0_args) {
 
   #Declare local instance variables
   opts <- list(
+    compressed_only = FALSE,
     fps = NULL,
     max_year = NULL,
     min_year = NULL,
     optimize_gif = FALSE,
     overwrite = FALSE,
+    skip_compressed_gif = FALSE,
     skip_gif = FALSE,
     skip_grid = FALSE,
     workers = NULL,
@@ -403,8 +610,12 @@ parseCliOptions <- function (arg0_args) {
       opts$workers <- as.integer(sub("^--workers=", "", arg))
     } else if (grepl("^--fps=", arg)) {
       opts$fps <- as.integer(sub("^--fps=", "", arg))
+    } else if (identical(arg, "--compressed-only")) {
+      opts$compressed_only <- TRUE
     } else if (identical(arg, "--overwrite")) {
       opts$overwrite <- TRUE
+    } else if (identical(arg, "--skip-compressed-gif")) {
+      opts$skip_compressed_gif <- TRUE
     } else if (identical(arg, "--skip-gif")) {
       opts$skip_gif <- TRUE
     } else if (identical(arg, "--skip-grid")) {
@@ -637,6 +848,7 @@ runVelkscalaLayerPipeline <- function (arg0_layer_key, arg1_options = list()) {
 
   if (!is.null(options$fps) && !is.na(options$fps) && options$fps > 0L) {
     config$gif$fps <- options$fps
+    config$gif$chronological_pacing <- FALSE
   }
   if (isTRUE(options$optimize_gif)) {
     config$gif$optimize <- TRUE
@@ -646,7 +858,28 @@ runVelkscalaLayerPipeline <- function (arg0_layer_key, arg1_options = list()) {
   input_dir <- file.path(config$input_root, layer_cfg$input_subdir)
   output_plot_dir <- file.path(config$output_root, layer_cfg$output_subdir)
   gif_path <- file.path(config$output_root, paste0(layer_cfg$output_prefix, "chronological.gif"))
+  compressed_suffix <- if (!is.null(config$gif$compressed_suffix)) config$gif$compressed_suffix else "_20mb"
+  compressed_gif_path <- file.path(config$output_root, paste0(layer_cfg$output_prefix, "chronological", compressed_suffix, ".gif"))
   grid_path <- file.path(config$output_root, paste0(layer_cfg$output_prefix, "benchmark_grid.png"))
+
+  if (isTRUE(options$compressed_only)) {
+    if (!file.exists(gif_path)) {
+      stop(sprintf("Cannot compress missing source GIF: %s", gif_path))
+    }
+    comp_res <- compressVelkscalaGifToTargetMb(
+      arg0_src_gif_path = gif_path,
+      arg1_dst_gif_path = compressed_gif_path,
+      arg2_gif_cfg = config$gif
+    )
+    #Return statement
+    return(list(
+      compressed_gif_path = comp_res$path,
+      frame_paths = character(0L),
+      gif_path = gif_path,
+      grid_path = NULL,
+      layer = layer_key
+    ))
+  }
 
   if (!dir.exists(input_dir)) {
     stop(sprintf("Input raster directory not found: %s", input_dir))
@@ -777,6 +1010,7 @@ runVelkscalaLayerPipeline <- function (arg0_layer_key, arg1_options = list()) {
   }
 
   out_gif <- NULL
+  out_compressed_gif <- NULL
   if (!isTRUE(options$skip_gif)) {
     out_gif <- buildVelkscalaChronologicalGif(
       arg0_png_paths = target_outputs,
@@ -784,10 +1018,19 @@ runVelkscalaLayerPipeline <- function (arg0_layer_key, arg1_options = list()) {
       arg2_gif_path = gif_path,
       arg3_gif_cfg = config$gif
     )
+    if (!isTRUE(options$skip_compressed_gif) && !is.null(out_gif)) {
+      comp_res <- compressVelkscalaGifToTargetMb(
+        arg0_src_gif_path = out_gif,
+        arg1_dst_gif_path = compressed_gif_path,
+        arg2_gif_cfg = config$gif
+      )
+      out_compressed_gif <- comp_res$path
+    }
   }
 
   #Return statement
   return(list(
+    compressed_gif_path = out_compressed_gif,
     frame_paths = target_outputs,
     gif_path = out_gif,
     grid_path = out_grid,

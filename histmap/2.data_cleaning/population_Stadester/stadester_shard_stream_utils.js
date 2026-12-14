@@ -543,6 +543,7 @@ let StadesterShardStreamUtils = {
         format: cur_man.format || "stadester_viscount_v1",
         generated_at: new Date().toISOString(),
         regions: new_regions,
+        total_cities: total_entries,
         total_entries: total_entries,
         version: cur_man.version || "2.0"
       }, null, 2);

@@ -539,24 +539,49 @@
     let dyn_avail = fs.existsSync(dyn_manifest_p);
     let rebinned_shelf_count = 0;
 
+    let calibrated_records = [];
+
     for (let i = 1; i < lines.length; i++) {
       let line = lines[i].trim();
       if (!line) continue;
       let parts = line.split(",");
       let age = parseInt(parts[idx_age]);
-      let curve_map = intcal_lookup;
       let err = parseInt(parts[idx_std]);
       let lat = parseFloat(parts[idx_lat]);
       let lon = (idx_lon >= 0) ? parseFloat(parts[idx_lon]) : NaN;
       let wmobb = parts[idx_wmobb];
 
       if (isNaN(age) || isNaN(err)) continue;
-      if (lat < 0) curve_map = shcal_lookup;
 
+      let cal_med = 0;
+      let land_key = "";
       if (dyn_avail && Number.isFinite(lat) && Number.isFinite(lon)) {
         let bin_c = Math.max(0, Math.min(5999, Math.round(age/10)));
-        let cal_med = (lat < 0) ? shcal_age_map[bin_c] : intcal_age_map[bin_c];
-        let dyn_b = population_c14bazAAR_watersheds.lookupDynamicWatershedAtCoord(lat, lon, cal_med, options);
+        cal_med = (lat < 0) ? shcal_age_map[bin_c] : intcal_age_map[bin_c];
+        land_key = population_c14bazAAR_watersheds._resolveLandAreaKey(cal_med, options);
+      }
+      calibrated_records.push({ age: age, cal_med: cal_med, err: err, land_key: land_key, lat: lat, lon: lon, wmobb: wmobb });
+    }
+
+    if (dyn_avail) {
+      calibrated_records.sort(function (arg0_a, arg1_b) {
+        if (arg0_a.land_key < arg1_b.land_key) return -1;
+        if (arg0_a.land_key > arg1_b.land_key) return 1;
+        return 0;
+      });
+    }
+
+    for (let i = 0; i < calibrated_records.length; i++) {
+      let rec = calibrated_records[i];
+      let age = rec.age;
+      let curve_map = (rec.lat < 0) ? shcal_lookup : intcal_lookup;
+      let err = rec.err;
+      let lat = rec.lat;
+      let lon = rec.lon;
+      let wmobb = rec.wmobb;
+
+      if (dyn_avail && Number.isFinite(lat) && Number.isFinite(lon)) {
+        let dyn_b = population_c14bazAAR_watersheds.lookupDynamicWatershedAtCoord(lat, lon, rec.cal_med, options);
         if (dyn_b > 0 && watershed_spds[String(dyn_b)]) {
           if (String(dyn_b) !== wmobb) rebinned_shelf_count++;
           wmobb = String(dyn_b);
@@ -732,6 +757,8 @@
     let dyn_manifest_p = path.join(config_folder, "dynamic_watersheds", "dynamic_watersheds_manifest.json");
     let dyn_avail = fs.existsSync(dyn_manifest_p);
 
+    let pre_records = [];
+
     for (let i = 1; i < csv_lines.length; i++) {
       let line = csv_lines[i].trim();
       if (!line) continue;
@@ -749,6 +776,26 @@
       } else {
         cal_yr = intcal_age_map[bin];
       }
+      let land_key = (dyn_avail && Number.isFinite(lat) && Number.isFinite(lon)) ?
+        population_c14bazAAR_watersheds._resolveLandAreaKey(cal_yr, options) : "";
+      pre_records.push({ cal_yr: cal_yr, land_key: land_key, lat: lat, lon: lon, wmobb: wmobb });
+    }
+
+    if (dyn_avail) {
+      pre_records.sort(function (arg0_a, arg1_b) {
+        if (arg0_a.land_key < arg1_b.land_key) return -1;
+        if (arg0_a.land_key > arg1_b.land_key) return 1;
+        return 0;
+      });
+    }
+
+    for (let i = 0; i < pre_records.length; i++) {
+      let rec = pre_records[i];
+      let cal_yr = rec.cal_yr;
+      let lat = rec.lat;
+      let lon = rec.lon;
+      let wmobb = rec.wmobb;
+
       if (dyn_avail && Number.isFinite(lat) && Number.isFinite(lon)) {
         let dyn_b = population_c14bazAAR_watersheds.lookupDynamicWatershedAtCoord(lat, lon, cal_yr, options);
         if (dyn_b > 0 && bucket_counts[String(dyn_b)] !== undefined)
@@ -947,6 +994,29 @@
 
 
   /**
+   * Resolves the canonical discrete Hollinger land_area raster path key for cache indexing.
+   * @alias population_c14bazAAR_watersheds._resolveLandAreaKey
+   */
+  population_c14bazAAR_watersheds._resolveLandAreaKey = function (arg0_year, arg1_options) {
+    let options = (arg1_options) ? arg1_options : {};
+    let year = Number(arg0_year) || 0;
+
+    if (options.land_area_data)
+      return options.land_area_data.path || String(year);
+    if (typeof global.landuse_Hollinger === "undefined" || typeof global.landuse_Hollinger.getLandAreaRasterPath !== "function")
+      return "";
+    if (!global._c14_land_path_by_yr)
+      global._c14_land_path_by_yr = new Map();
+    let yr_i = parseInt(year, 10);
+    if (global._c14_land_path_by_yr.has(yr_i))
+      return global._c14_land_path_by_yr.get(yr_i);
+    let resolved = global.landuse_Hollinger.getLandAreaRasterPath(yr_i) || "";
+    global._c14_land_path_by_yr.set(yr_i, resolved);
+    return resolved;
+  };
+
+
+  /**
    * Loads the nearest epoch Hollinger palaeoriver-routed WMO watershed raster (int32).
    * @alias population_c14bazAAR_watersheds.loadDynamicWMOBBForYear
    */
@@ -973,19 +1043,41 @@
 
     let dyn_path = path.join(dyn_dir, `wmobb_hollinger_${best_ep}.png`);
     let target_path = fs.existsSync(dyn_path) ? dyn_path : (options.wmobb_path || c14_cls.input_wmobb_raster);
-    let land_grid = options.land_area_data ||
-      ((typeof global.landuse_Hollinger !== "undefined" && typeof global.landuse_Hollinger.loadLandAreaGrid === "function") ?
-        global.landuse_Hollinger.loadLandAreaGrid(year) : null);
-    let land_data = (land_grid && land_grid.data) ? land_grid.data : land_grid;
-    let cache_key = `${target_path}|${options.unbuffered ? "raw" : "buf"}|${land_data ? year : "noland"}`;
+    let land_key = population_c14bazAAR_watersheds._resolveLandAreaKey(year, options);
+    let cache_key = `${target_path}|${options.unbuffered ? "raw" : "buf"}|${land_key || "noland"}`;
 
     if (!global._c14_dyn_wmobb_lru) global._c14_dyn_wmobb_lru = new Map();
-    if (global._c14_dyn_wmobb_lru.has(cache_key))
-      return global._c14_dyn_wmobb_lru.get(cache_key);
+    if (global._c14_dyn_wmobb_lru.has(cache_key)) {
+      let cached = global._c14_dyn_wmobb_lru.get(cache_key);
+      global._c14_dyn_wmobb_lru.delete(cache_key);
+      global._c14_dyn_wmobb_lru.set(cache_key, cached);
+      return cached;
+    }
 
-    let base_res = options.unbuffered ?
-      GeoPNG.loadNumberRasterImage(target_path, { format: "int32" }) :
-      population_c14bazAAR_watersheds.loadBufferedWMOBBRaster(target_path);
+    let base_key = `${target_path}|${options.unbuffered ? "raw" : "buf"}`;
+    if (!global._c14_base_wmobb_lru) global._c14_base_wmobb_lru = new Map();
+    let base_res = null;
+    if (global._c14_base_wmobb_lru.has(base_key)) {
+      base_res = global._c14_base_wmobb_lru.get(base_key);
+      global._c14_base_wmobb_lru.delete(base_key);
+      global._c14_base_wmobb_lru.set(base_key, base_res);
+    } else {
+      base_res = options.unbuffered ?
+        GeoPNG.loadNumberRasterImage(target_path, { format: "int32" }) :
+        population_c14bazAAR_watersheds.loadBufferedWMOBBRaster(target_path);
+      if (global._c14_base_wmobb_lru.size >= 4) {
+        let bfk = global._c14_base_wmobb_lru.keys().next().value;
+        global._c14_base_wmobb_lru.delete(bfk);
+      }
+      global._c14_base_wmobb_lru.set(base_key, base_res);
+    }
+
+    let land_grid = land_key ?
+      (options.land_area_data ||
+        ((typeof global.landuse_Hollinger !== "undefined" && typeof global.landuse_Hollinger.loadLandAreaGrid === "function") ?
+          global.landuse_Hollinger.loadLandAreaGrid(year) : null)) :
+      null;
+    let land_data = (land_grid && land_grid.data) ? land_grid.data : land_grid;
     let res = { data: base_res.data, epoch: best_ep, height: base_res.height, width: base_res.width };
 
     //Extend nearest valid watershed ID onto any exposed epoch land_area > 0 shelf cells with wmobb === 0

@@ -1,7 +1,7 @@
 {
-  "command": "node --max-old-space-size=16384 tests/velkscala_flickering_audit/run_nwm_ab_only.js",
+  "command": "node --expose-gc --max-old-space-size=24576 tests/velkscala_flickering_audit/run_nwm_cj.js",
   "lock_name": "stadester_velkscala",
-  "pid": 42612,
-  "project": "VELKSCALA_REV8",
-  "started_utc": "2026-12-13T09:07:44.501Z"
+  "pid": 23412,
+  "project": "UNSPECIFIED",
+  "started_utc": "2026-12-14T01:40:03.797Z"
 }

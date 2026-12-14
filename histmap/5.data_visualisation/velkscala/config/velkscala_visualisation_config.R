@@ -28,10 +28,28 @@ getVelkscalaVisualisationConfig <- function (arg0_base_dir) {
       wgs84 = "EPSG:4326"
     ),
     gif = list(
+      base_1yr_cs = 10L,
+      chronological_pacing = TRUE,
+      compressed_presets = list(
+        list(colors = 128L, fuzz = "2%", resize = NULL),
+        list(colors = 128L, fuzz = "3%", resize = "1440x840"),
+        list(colors = 128L, fuzz = "3%", resize = "1280x747"),
+        list(colors = 96L, fuzz = "4%", resize = "1200x700"),
+        list(colors = 96L, fuzz = "5%", resize = "1080x630"),
+        list(colors = 64L, fuzz = "5%", resize = "960x560"),
+        list(colors = 64L, fuzz = "6%", resize = "840x490")
+      ),
+      compressed_suffix = "_20mb",
+      compressed_target_mb = 20,
+      density_exponent = log10(3),
       dispose = "background",
+      final_frame_hold_cs = 150L,
       fps = 5L,
       loop = 0L,
-      optimize = FALSE
+      max_delay_cs = 120L,
+      min_delay_cs = 8L,
+      optimize = FALSE,
+      prehistory_scale = 0.16
     ),
     grid = list(
       bg = "white",

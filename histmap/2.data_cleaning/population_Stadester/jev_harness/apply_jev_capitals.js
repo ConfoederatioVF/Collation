@@ -2,10 +2,12 @@
 //`tests/jev_harness/pass_c_patches.json` to `state_capitals.json` and `city_metadata/00_capitals.json`,
 //following the Pass-3 reconciliation pattern from `apply_phase2_structural_and_capitals.js`.
 
+let crypto = require("crypto");
 let fs = require("fs");
 let JSON5 = require("json5");
 let path = require("path");
 
+require("./JevTrancheAuditor.js");
 let { StadesterShardStreamUtils } = require("../stadester_shard_stream_utils.js");
 let CONFIG_PATH = path.join(__dirname, "config/jev_harness_config.json5");
 
@@ -49,6 +51,8 @@ function applyCapitalPatches (arg0_options) {
   let remove_keys = new Set(Array.isArray(patch.remove_false_capitals) ? patch.remove_false_capitals : []);
   let span_updates = Array.isArray(patch.state_timeline_updates) ? patch.state_timeline_updates : [];
   let key_remaps = Array.isArray(patch.key_remaps) ? patch.key_remaps : [];
+  let remove_timeline_entries = Array.isArray(patch.remove_timeline_entries) ? patch.remove_timeline_entries : [];
+  let add_timeline_entries = Array.isArray(patch.add_timeline_entries) ? patch.add_timeline_entries : [];
 
   //Stream shard metadata keys read-only (~100 MB) to ensure all referenced keys exist in stadester_2.0
   let { shard_files } = StadesterShardStreamUtils.getShardFilesFromManifest(visu_dir);
@@ -71,14 +75,29 @@ function applyCapitalPatches (arg0_options) {
   }
 
   let sc = JSON.parse(fs.readFileSync(state_cap_path, "utf8"));
+  let pass_a_remaps_p = path.join(ledger_dir, "pass_a_key_remaps.json");
+  let pass_a_remaps = fs.existsSync(pass_a_remaps_p) ? JSON.parse(fs.readFileSync(pass_a_remaps_p, "utf8")) : {};
   let sc_updated = 0;
   let sc_removed = 0;
+
+  for (let entry of Object.values(sc)) {
+    if (!entry || !Array.isArray(entry.timeline)) continue;
+    for (let tl of entry.timeline) {
+      if (tl && tl.key && pass_a_remaps[tl.key] && cur_cities_meta.has(pass_a_remaps[tl.key])) {
+        tl.key = pass_a_remaps[tl.key];
+        sc_updated++;
+      }
+    }
+  }
 
   for (let fx of key_remaps) {
     if (sc[fx.sid] && Array.isArray(sc[fx.sid].timeline) && sc[fx.sid].timeline[fx.idx]) {
       if (fx.new_key && cur_cities_meta.has(fx.new_key) && sc[fx.sid].timeline[fx.idx].key !== fx.new_key) {
+        let c_new = cur_cities_meta.get(fx.new_key);
         sc[fx.sid].timeline[fx.idx].key = fx.new_key;
         if (fx.new_city) sc[fx.sid].timeline[fx.idx].city = fx.new_city;
+        if (c_new && Array.isArray(c_new.coords) && c_new.coords.length >= 2)
+          sc[fx.sid].timeline[fx.idx].coords = [c_new.coords[1], c_new.coords[0]];
         sc_updated++;
       }
     }
@@ -95,6 +114,39 @@ function applyCapitalPatches (arg0_options) {
         tl.stop = upd.stop;
         tl.stop_frac = parseDateFrac(upd.stop);
       }
+      sc_updated++;
+    }
+  }
+
+  if (remove_timeline_entries.length > 0) {
+    for (let rm of remove_timeline_entries) {
+      if (!rm || !sc[rm.sid] || !Array.isArray(sc[rm.sid].timeline)) continue;
+      let before_len = sc[rm.sid].timeline.length;
+      sc[rm.sid].timeline = sc[rm.sid].timeline.filter(function (tl) {
+        if (!tl) return false;
+        let same_key = tl.key === rm.key;
+        let same_start = rm.start ? String(tl.start).trim() === String(rm.start).trim() : true;
+        return !(same_key && same_start);
+      });
+      sc_removed += (before_len - sc[rm.sid].timeline.length);
+    }
+  }
+
+  if (add_timeline_entries.length > 0) {
+    for (let ad of add_timeline_entries) {
+      if (!ad || !ad.entry || !ad.entry.key || !cur_cities_meta.has(ad.entry.key)) continue;
+      let sid_k = String(ad.sid);
+      if (!sc[sid_k] || !Array.isArray(sc[sid_k].timeline)) continue;
+      let c_meta = cur_cities_meta.get(ad.entry.key);
+      let ent = Object.assign({
+        city: c_meta.name || ad.entry.key,
+        coords: [c_meta.coords[1], c_meta.coords[0]],
+        start_frac: parseDateFrac(ad.entry.start),
+        stop_frac: ad.entry.stop ? parseDateFrac(ad.entry.stop) : 2026
+      }, ad.entry);
+      if (!Number.isFinite(Number(ent.start_frac))) ent.start_frac = parseDateFrac(ent.start);
+      if (!Number.isFinite(Number(ent.stop_frac))) ent.stop_frac = ent.stop ? parseDateFrac(ent.stop) : 2026;
+      sc[sid_k].timeline.push(ent);
       sc_updated++;
     }
   }
@@ -142,21 +194,39 @@ function applyCapitalPatches (arg0_options) {
   let meta_synced = 0;
   let meta_added = 0;
   for (let [k, ivs] of cap_ivs_by_key) {
-    ivs.sort(function (a, b) {
-      return a.start_frac !== b.start_frac ? a.start_frac - b.start_frac : a.stop_frac - b.stop_frac;
-    });
-    let raw_evs = [];
-    for (let i = 0; i < ivs.length; i++) {
-      let cur_iv = ivs[i];
-      raw_evs.push({ date: cur_iv.start, frac: cur_iv.start_frac, val: cur_iv.state_id });
-      let nxt = (i + 1 < ivs.length) ? ivs[i + 1] : null;
-      if (!nxt || nxt.start_frac > cur_iv.stop_frac + 0.005) {
-        raw_evs.push({ date: cur_iv.stop, frac: cur_iv.stop_frac, val: null });
+    //Sweep line over all interval endpoints so enclosed intervals do not null out still-active enclosing spans
+    let ev_map = new Map();
+    for (let iv of ivs) {
+      let fk1 = Math.round(iv.start_frac * 1e5);
+      if (!ev_map.has(fk1)) ev_map.set(fk1, { date: iv.start, frac: iv.start_frac });
+      let fk2 = Math.round(iv.stop_frac * 1e5);
+      if (!ev_map.has(fk2)) ev_map.set(fk2, { date: iv.stop, frac: iv.stop_frac });
+    }
+    let sorted_evs = Array.from(ev_map.values()).sort(function (a, b) { return a.frac - b.frac; });
+    let cap_dict = {};
+    let prev_val = "__UNSET__";
+
+    for (let ev of sorted_evs) {
+      let active = [];
+      for (let iv of ivs) {
+        if (iv.start_frac <= ev.frac + 1e-5 && iv.stop_frac > ev.frac + 1e-5) active.push(iv);
+      }
+      let next_val = null;
+      if (active.length > 0) {
+        active.sort(function (a, b) {
+          if (Math.abs(b.start_frac - a.start_frac) > 1e-5) return b.start_frac - a.start_frac;
+          if (Math.abs(b.stop_frac - a.stop_frac) > 1e-5) return b.stop_frac - a.stop_frac;
+          return a.state_id - b.state_id;
+        });
+        next_val = active[0].state_id;
+      }
+      if (next_val !== prev_val) {
+        if (!(next_val === null && ev.frac >= 2026 - 1e-5)) {
+          cap_dict[ev.date] = next_val;
+          prev_val = next_val;
+        }
       }
     }
-    raw_evs.sort(function (a, b) { return a.frac - b.frac; });
-    let cap_dict = {};
-    for (let ev of raw_evs) cap_dict[ev.date] = ev.val;
 
     let c_info = cur_cities_meta.get(k);
     if (meta_by_key.has(k)) {
@@ -193,7 +263,71 @@ function applyCapitalPatches (arg0_options) {
 
   if (apply_mode) {
     StadesterShardStreamUtils.atomicWriteSync(state_cap_path, JSON.stringify(sc, null, 2));
-    StadesterShardStreamUtils.atomicWriteSync(meta_cap_path, JSON.stringify(Array.from(meta_by_key.values()), null, 2));
+    let cap_str = JSON.stringify(Array.from(meta_by_key.values()), null, 2);
+    StadesterShardStreamUtils.atomicWriteSync(meta_cap_path, cap_str);
+
+    let man_path = path.join(dv_meta_dir, "city_metadata_manifest.json");
+    if (fs.existsSync(man_path)) {
+      let man = JSON.parse(fs.readFileSync(man_path, "utf8"));
+      let sum_all = 0;
+      if (Array.isArray(man.shards)) {
+        for (let s of man.shards) {
+          if (s.file === "00_capitals.json") {
+            s.count = meta_by_key.size;
+            s.sha256 = crypto.createHash("sha256").update(cap_str).digest("hex");
+          }
+          sum_all += Number(s.count || 0);
+        }
+      }
+      let now_iso = new Date().toISOString();
+      man.generated_at_gmt0 = now_iso;
+      man.updated_at_gmt0 = now_iso;
+      man.total_entries = sum_all;
+      man.total_records = sum_all;
+      StadesterShardStreamUtils.atomicWriteSync(man_path, JSON.stringify(man, null, 2));
+    }
+
+    let budget_p = path.join(ledger_dir, "budget_ledger.json");
+    let active_tranche = fs.existsSync(budget_p) ? Number(JSON.parse(fs.readFileSync(budget_p, "utf8")).tranche_index || 1) : 1;
+    let changelogs_dir = path.resolve(cfg.paths.changelogs_dir || path.join(ledger_dir, "changelogs"));
+    let cap_rows = [];
+    for (let rk of remove_keys) {
+      let info = cur_cities_meta.get(rk) || {};
+      cap_rows.push({
+        action: "remove_false_capital",
+        after_capital: false,
+        after_name: info.name || rk,
+        before_capital: true,
+        before_name: info.name || rk,
+        benchmark_year: 1950,
+        coords: info.coords || [],
+        country: info.country || "",
+        key: rk,
+        pass: "pass_c_capitals",
+        shard: info.region_shard || "GLOBAL"
+      });
+    }
+    for (let upd of span_updates) {
+      let tl = sc[upd.sid] && sc[upd.sid].timeline && sc[upd.sid].timeline[upd.idx];
+      let k = tl ? tl.key : (upd.key || "");
+      let info = cur_cities_meta.get(k) || {};
+      if (k) {
+        cap_rows.push({
+          action: "capital_updated",
+          after_capital: true,
+          after_name: info.name || k,
+          before_capital: true,
+          before_name: info.name || k,
+          benchmark_year: tl && tl.start ? parseInt(String(tl.start).split(".")[0], 10) || 1950 : 1950,
+          coords: info.coords || [],
+          country: info.country || "",
+          key: k,
+          pass: "pass_c_capitals",
+          shard: info.region_shard || "GLOBAL"
+        });
+      }
+    }
+    global.JevTrancheAuditor.appendChangelogBatch(changelogs_dir, active_tranche, cap_rows);
   }
 
   console.log(`[ApplyJevCapitals] Done: ${JSON.stringify(stats)}`);
