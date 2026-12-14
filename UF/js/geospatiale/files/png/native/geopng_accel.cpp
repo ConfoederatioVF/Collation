@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <condition_variable>
 #include <functional>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -627,6 +628,142 @@ __declspec(dllexport) void geopng_expand_mask_fringe_i32(
             }
           }
           if (best_d2 < 255) id_grid[idx] = best_id;
+        }
+      }
+    }
+  });
+}
+
+// ============================================================================
+// 5. Fast BE-RGBA Float32 <-> TypedArray Codecs & Multinomial Logit Ensemble
+// ============================================================================
+
+__declspec(dllexport) void geopng_decode_be_f32_to_f32(
+  const uint32_t* in_rgba,
+  float* out_f32,
+  int pixel_count,
+  int num_threads
+) {
+  if (!in_rgba || !out_f32 || pixel_count <= 0) return;
+  int T = std::max(1, std::min(16, num_threads));
+
+  g_pool.parallel_for(pixel_count, T, [&](int, int s, int e) {
+    for (int i = s; i < e; i++) {
+      uint32_t raw = in_rgba[i];
+      out_f32[i] = (raw == 0u) ? 0.0f : decode_be_f32(raw);
+    }
+  });
+}
+
+__declspec(dllexport) void geopng_decode_be_f32_to_f64(
+  const uint32_t* in_rgba,
+  double* out_f64,
+  int pixel_count,
+  int num_threads
+) {
+  if (!in_rgba || !out_f64 || pixel_count <= 0) return;
+  int T = std::max(1, std::min(16, num_threads));
+
+  g_pool.parallel_for(pixel_count, T, [&](int, int s, int e) {
+    for (int i = s; i < e; i++) {
+      uint32_t raw = in_rgba[i];
+      out_f64[i] = (raw == 0u) ? 0.0 : (double)decode_be_f32(raw);
+    }
+  });
+}
+
+__declspec(dllexport) void geopng_encode_f32_to_be_rgba(
+  const float* in_f32,
+  uint32_t* out_rgba,
+  int pixel_count,
+  int num_threads
+) {
+  if (!in_f32 || !out_rgba || pixel_count <= 0) return;
+  int T = std::max(1, std::min(16, num_threads));
+
+  g_pool.parallel_for(pixel_count, T, [&](int, int s, int e) {
+    for (int i = s; i < e; i++) {
+      out_rgba[i] = encode_be_f32(in_f32[i]);
+    }
+  });
+}
+
+__declspec(dllexport) void geopng_mnl_ensemble_predict(
+  const float* X_soa,
+  const float* W_flat,
+  const float* B_flat,
+  const float* model_weights,
+  const int32_t* target_indices,
+  float* out_soa,
+  int tile_n,
+  int num_models,
+  int num_classes,
+  int num_features,
+  int num_targets,
+  int output_mode,
+  int num_threads
+) {
+  if (!X_soa || !W_flat || !B_flat || !model_weights || !out_soa) return;
+  if (tile_n <= 0 || num_models <= 0 || num_classes <= 0 || num_features <= 0) return;
+  int T = std::max(1, std::min(16, num_threads));
+
+  g_pool.parallel_for(tile_n, T, [&](int, int s, int e) {
+    std::vector<float> x_loc((size_t)num_features);
+    std::vector<float> probs((size_t)num_classes);
+    std::vector<float> logits((size_t)num_classes);
+    std::vector<float> exps((size_t)num_classes);
+
+    for (int p = s; p < e; p++) {
+      for (int k = 0; k < num_features; k++) {
+        x_loc[k] = X_soa[(size_t)k * (size_t)tile_n + (size_t)p];
+      }
+      std::fill(probs.begin(), probs.end(), 0.0f);
+
+      for (int m = 0; m < num_models; m++) {
+        float w_m = model_weights[m];
+        if (w_m == 0.0f) continue;
+
+        float max_l = -std::numeric_limits<float>::infinity();
+        const float* b_ptr = B_flat + (size_t)m * (size_t)num_classes;
+        const float* w_model_ptr = W_flat + (size_t)m * (size_t)num_classes * (size_t)num_features;
+
+        for (int c = 0; c < num_classes; c++) {
+          const float* w_row = w_model_ptr + (size_t)c * (size_t)num_features;
+          float sum = b_ptr[c];
+          for (int k = 0; k < num_features; k++) {
+            sum += x_loc[k] * w_row[k];
+          }
+          logits[c] = sum;
+          if (sum > max_l) max_l = sum;
+        }
+
+        float sum_exp = 0.0f;
+        for (int c = 0; c < num_classes; c++) {
+          float ev = std::exp(logits[c] - max_l);
+          exps[c] = ev;
+          sum_exp += ev;
+        }
+        float inv_sum = (sum_exp > 0.0f) ? (w_m / sum_exp) : 0.0f;
+        for (int c = 0; c < num_classes; c++) {
+          probs[c] += exps[c] * inv_sum;
+        }
+      }
+
+      if (output_mode == 0) {
+        int argmax_c = 0;
+        float max_p = -1.0f;
+        for (int c = 0; c < num_classes; c++) {
+          if (probs[c] > max_p) {
+            max_p = probs[c];
+            argmax_c = c;
+          }
+        }
+        out_soa[p] = (float)argmax_c;
+      } else if (target_indices) {
+        for (int tc = 0; tc < num_targets; tc++) {
+          int c_idx = target_indices[tc];
+          out_soa[(size_t)tc * (size_t)tile_n + (size_t)p] =
+            (c_idx >= 0 && c_idx < num_classes) ? probs[c_idx] : 0.0f;
         }
       }
     }

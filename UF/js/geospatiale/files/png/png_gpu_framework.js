@@ -107,6 +107,12 @@
     let dv = new DataView(rgba.buffer, rgba.byteOffset, rgba.byteLength);
     let format = options.format || "int32";
     let pixel_count = Math.floor(rgba.byteLength/4);
+
+    if (format === "float32" && GeoPNG.native && GeoPNG.native.isAvailable() && typeof GeoPNG.native.decodeBeF32 === "function") {
+      let native_arr = GeoPNG.native.decodeBeF32(rgba, Boolean(options.float32_output));
+      if (native_arr) return native_arr;
+    }
+
     let out = (options.float32_output) ? new Float32Array(pixel_count) : new Float64Array(pixel_count);
 
     if (format === "float32") {
@@ -145,6 +151,12 @@
 
     //Declare local instance variables
     let format = options.format || "int32";
+
+    if (format === "float32" && (values instanceof Float32Array) && GeoPNG.native && GeoPNG.native.isAvailable() && typeof GeoPNG.native.encodeF32ToBeRGBA === "function") {
+      let native_buf = GeoPNG.native.encodeF32ToBeRGBA(values);
+      if (native_buf) return native_buf;
+    }
+
     let pixel_count = values.length;
     let out = Buffer.alloc(pixel_count*4);
     let dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
@@ -701,6 +713,7 @@
       let kernel_names = [
         "binary_op_be_rgba",
         "convert_f32_to_u32_be_rgba",
+        "mnl_ensemble_predict",
         "reduce_sum_be_rgba",
         "regional_scale_be_rgba",
         "regional_sum_be_rgba",
@@ -835,6 +848,155 @@
 
     //Return statement
     return Boolean(GeoPNG.gpu._ready);
+  };
+
+  /**
+   * Executes exact multinomial logit ensemble prediction over active pixels in bounded OpenCL VRAM tiles.
+   * Uploads ensemble weights once per call, tiles pixel features into Coalesced SoA layout, and scatters results back.
+   * @alias GeoPNG.gpu.predictMultinomialEnsemble
+   *
+   * @param {Object} arg0_options
+   *  @param {Float32Array} arg0_options.B_flat
+   *  @param {Float32Array} arg0_options.W_flat
+   *  @param {number} arg0_options.active_count
+   *  @param {Int32Array} arg0_options.active_indices
+   *  @param {Array<Float32Array|Float64Array>} arg0_options.feature_data
+   *  @param {Float32Array} arg0_options.model_weights
+   *  @param {number} arg0_options.num_classes
+   *  @param {number} arg0_options.num_features
+   *  @param {number} arg0_options.num_models
+   *  @param {number} arg0_options.num_targets
+   *  @param {Array<Float32Array>} arg0_options.output_buffers
+   *  @param {number} arg0_options.output_mode - 0 = argmax class, 1 = target probabilities
+   *  @param {Int32Array} [arg0_options.target_indices]
+   *  @param {number} [arg0_options.tile_size=65536]
+   *
+   * @returns {Promise<boolean>}
+   */
+  GeoPNG.gpu.predictMultinomialEnsemble = async function (arg0_options) {
+    //Convert from parameters
+    let options = (arg0_options) ? arg0_options : {};
+
+    //Declare local instance variables
+    let B_flat = options.B_flat;
+    let W_flat = options.W_flat;
+    let active_count = Math.floor(Number(options.active_count) || 0);
+    let active_indices = options.active_indices;
+    let feature_data = options.feature_data;
+    let model_weights = options.model_weights;
+    let num_classes = Math.floor(Number(options.num_classes) || 0);
+    let num_features = Math.floor(Number(options.num_features) || 0);
+    let num_models = Math.floor(Number(options.num_models) || 0);
+    let num_targets = Math.floor(Number(options.num_targets) || 0);
+    let out_slots = (options.output_mode === 0) ? 1 : num_targets;
+    let output_buffers = options.output_buffers;
+    let output_mode = (options.output_mode === 0) ? 0 : 1;
+    let target_indices = options.target_indices || new Int32Array(1);
+    let tile_size = Math.max(256, Math.min(262144, Math.floor(Number(options.tile_size) || 65536)));
+
+    //Guard clauses
+    if (!GeoPNG.gpu.isAvailable()) return false;
+    if (num_classes <= 0 || num_classes > 64 || num_features <= 0 || num_features > 64 || num_models <= 0)
+      return false;
+    if (active_count <= 0) return true;
+    if (!W_flat || !B_flat || !model_weights || !active_indices || !feature_data || !output_buffers || out_slots <= 0)
+      return false;
+
+    //Return statement
+    return GeoPNG.gpu.runSerialised(async function () {
+      let cl = GeoPNG.gpu._cl;
+      let kernel = GeoPNG.gpu._kernels.mnl_ensemble_predict;
+      if (!kernel) return false;
+
+      let effective_tile = Math.min(tile_size, active_count);
+      let d_B = GeoPNG.gpu.acquireBuffer("mnl_b", B_flat.byteLength, 4n);
+      let d_W = GeoPNG.gpu.acquireBuffer("mnl_w", W_flat.byteLength, 4n);
+      let d_X = GeoPNG.gpu.acquireBuffer("mnl_x", effective_tile*num_features*4, 4n);
+      let d_mw = GeoPNG.gpu.acquireBuffer("mnl_mw", model_weights.byteLength, 4n);
+      let d_out = GeoPNG.gpu.acquireBuffer("mnl_out", effective_tile*out_slots*4, 2n);
+      let d_tidx = GeoPNG.gpu.acquireBuffer("mnl_tidx", Math.max(4, target_indices.byteLength), 4n);
+      if (!d_W || !d_B || !d_mw || !d_tidx || !d_X || !d_out) return false;
+
+      let b_bytes = new Uint8Array(B_flat.buffer, B_flat.byteOffset, B_flat.byteLength);
+      let mw_bytes = new Uint8Array(model_weights.buffer, model_weights.byteOffset, model_weights.byteLength);
+      let tidx_bytes = new Uint8Array(target_indices.buffer, target_indices.byteOffset, target_indices.byteLength);
+      let w_bytes = new Uint8Array(W_flat.buffer, W_flat.byteOffset, W_flat.byteLength);
+
+      cl.clEnqueueWriteBuffer(GeoPNG.gpu._queue, d_W.mem, 1, 0, w_bytes.byteLength, w_bytes, 0, null, null);
+      cl.clEnqueueWriteBuffer(GeoPNG.gpu._queue, d_B.mem, 1, 0, b_bytes.byteLength, b_bytes, 0, null, null);
+      cl.clEnqueueWriteBuffer(GeoPNG.gpu._queue, d_mw.mem, 1, 0, mw_bytes.byteLength, mw_bytes, 0, null, null);
+      cl.clEnqueueWriteBuffer(GeoPNG.gpu._queue, d_tidx.mem, 1, 0, tidx_bytes.byteLength, tidx_bytes, 0, null, null);
+
+      let X_tile = new Float32Array(effective_tile*num_features);
+      let out_tile = new Float32Array(effective_tile*out_slots);
+      let X_tile_bytes = new Uint8Array(X_tile.buffer, X_tile.byteOffset, X_tile.byteLength);
+      let local_size = 256;
+      let out_tile_bytes = new Uint8Array(out_tile.buffer, out_tile.byteOffset, out_tile.byteLength);
+
+      for (let tile_start = 0; tile_start < active_count; tile_start += effective_tile) {
+        let tile_n = Math.min(effective_tile, active_count - tile_start);
+
+        for (let k = 0; k < num_features; k++) {
+          let col = feature_data[k];
+          let x_off = k*tile_n;
+          if (col) {
+            for (let p = 0; p < tile_n; p++)
+              X_tile[x_off + p] = col[active_indices[tile_start + p]];
+          } else {
+            X_tile.fill(0, x_off, x_off + tile_n);
+          }
+        }
+
+        let write_bytes = tile_n*num_features*4;
+        let read_bytes = tile_n*out_slots*4;
+        let global_size = Math.ceil(tile_n/local_size)*local_size;
+        let t_wave = (GeoPNG.governor && typeof GeoPNG.governor.nowMs === "function") ? GeoPNG.governor.nowMs() : Date.now();
+
+        cl.clEnqueueWriteBuffer(GeoPNG.gpu._queue, d_X.mem, 1, 0, write_bytes, X_tile_bytes, 0, null, null);
+        cl.clSetKernelArgMem(kernel, 0, 8, [d_X.mem]);
+        cl.clSetKernelArgMem(kernel, 1, 8, [d_W.mem]);
+        cl.clSetKernelArgMem(kernel, 2, 8, [d_B.mem]);
+        cl.clSetKernelArgMem(kernel, 3, 8, [d_mw.mem]);
+        cl.clSetKernelArgMem(kernel, 4, 8, [d_tidx.mem]);
+        cl.clSetKernelArgMem(kernel, 5, 8, [d_out.mem]);
+        cl.clSetKernelArgU32(kernel, 6, 4, [0]);
+        cl.clSetKernelArgU32(kernel, 7, 4, [tile_n]);
+        cl.clSetKernelArgU32(kernel, 8, 4, [tile_n]);
+        cl.clSetKernelArgU32(kernel, 9, 4, [num_models]);
+        cl.clSetKernelArgU32(kernel, 10, 4, [num_classes]);
+        cl.clSetKernelArgU32(kernel, 11, 4, [num_features]);
+        cl.clSetKernelArgU32(kernel, 12, 4, [num_targets]);
+        cl.clSetKernelArgU32(kernel, 13, 4, [output_mode]);
+        cl.clEnqueueNDRangeKernel(GeoPNG.gpu._queue, kernel, 1, null, [global_size], [local_size], 0, null, null);
+        cl.clFinish(GeoPNG.gpu._queue);
+
+        let wave_ms = ((GeoPNG.governor && typeof GeoPNG.governor.nowMs === "function") ? GeoPNG.governor.nowMs() : Date.now()) - t_wave;
+        cl.clEnqueueReadBuffer(GeoPNG.gpu._queue, d_out.mem, 1, 0, read_bytes, out_tile_bytes, 0, null, null);
+
+        if (output_mode === 0) {
+          let out_buf = output_buffers[0];
+          for (let p = 0; p < tile_n; p++)
+            out_buf[active_indices[tile_start + p]] = out_tile[p];
+        } else {
+          for (let tc = 0; tc < out_slots; tc++) {
+            let out_buf = output_buffers[tc];
+            let y_off = tc*tile_n;
+            for (let p = 0; p < tile_n; p++)
+              out_buf[active_indices[tile_start + p]] = out_tile[y_off + p];
+          }
+        }
+
+        if (tile_start + tile_n < active_count) {
+          if (GeoPNG.governor && typeof GeoPNG.governor.paceGpuWaveAsync === "function")
+            await GeoPNG.governor.paceGpuWaveAsync(wave_ms);
+        } else if (GeoPNG.governor && typeof GeoPNG.governor.recordGpuWaveSync === "function") {
+          GeoPNG.governor.recordGpuWaveSync(wave_ms);
+        }
+      }
+
+      //Return statement
+      return true;
+    });
   };
 
   /**

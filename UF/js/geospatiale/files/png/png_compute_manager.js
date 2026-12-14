@@ -255,6 +255,72 @@
   };
 
   /**
+   * Decodes big-endian float32 RGBA bytes into a Float32Array or Float64Array natively.
+   * @alias GeoPNG.native.decodeBeF32
+   *
+   * @param {Buffer|Uint8Array} arg0_in_rgba
+   * @param {boolean} [arg1_float32_output=false]
+   *
+   * @returns {Float32Array|Float64Array|null}
+   */
+  GeoPNG.native.decodeBeF32 = function (arg0_in_rgba, arg1_float32_output) {
+    //Convert from parameters
+    let float32_output = Boolean(arg1_float32_output);
+    let in_rgba = arg0_in_rgba;
+
+    //Guard clauses
+    if (!in_rgba || !GeoPNG.native.isAvailable()) return null;
+
+    //Declare local instance variables
+    let pixel_count = Math.floor(in_rgba.byteLength/4);
+    if (pixel_count <= 0) return float32_output ? new Float32Array(0) : new Float64Array(0);
+    let rgba_view = (in_rgba.byteOffset === 0) ? in_rgba : new Uint8Array(in_rgba.buffer, in_rgba.byteOffset, in_rgba.byteLength);
+    let threads = GeoPNG.native.getThreadCount();
+
+    //Function body
+    if (float32_output) {
+      let out_f32 = new Float32Array(pixel_count);
+      GeoPNG.native._fn.geopng_decode_be_f32_to_f32(rgba_view, out_f32, pixel_count, threads);
+
+      //Return statement
+      return out_f32;
+    }
+
+    let out_f64 = new Float64Array(pixel_count);
+    GeoPNG.native._fn.geopng_decode_be_f32_to_f64(rgba_view, out_f64, pixel_count, threads);
+
+    //Return statement
+    return out_f64;
+  };
+
+  /**
+   * Encodes a Float32Array directly into big-endian RGBA bytes natively.
+   * @alias GeoPNG.native.encodeF32ToBeRGBA
+   *
+   * @param {Float32Array} arg0_in_f32
+   *
+   * @returns {Buffer|null}
+   */
+  GeoPNG.native.encodeF32ToBeRGBA = function (arg0_in_f32) {
+    //Convert from parameters
+    let in_f32 = arg0_in_f32;
+
+    //Guard clauses
+    if (!(in_f32 instanceof Float32Array) || !GeoPNG.native.isAvailable()) return null;
+
+    //Declare local instance variables
+    let out_buf = Buffer.allocUnsafe(in_f32.length*4);
+    let pixel_count = in_f32.length;
+
+    //Function body
+    if (pixel_count > 0)
+      GeoPNG.native._fn.geopng_encode_f32_to_be_rgba(in_f32, out_buf, pixel_count, GeoPNG.native.getThreadCount());
+
+    //Return statement
+    return out_buf;
+  };
+
+  /**
    * Expands a 2-pixel coastal fringe on a compact Int32Array mask grid natively.
    * @alias GeoPNG.native.expandMaskFringeI32
    *
@@ -347,8 +413,12 @@
         geopng_assign_pid_to_job: lib.func("int geopng_assign_pid_to_job(uint32_t)"),
         geopng_binary_op_be_rgba: lib.func("void geopng_binary_op_be_rgba(const uint8_t*, const uint8_t*, _Out_ uint8_t*, int, uint32_t, uint32_t, uint32_t, float, float, float, float, int)"),
         geopng_convert_f32_to_u32_be_rgba: lib.func("void geopng_convert_f32_to_u32_be_rgba(const uint8_t*, _Out_ uint8_t*, int, uint32_t, int)"),
+        geopng_decode_be_f32_to_f32: lib.func("void geopng_decode_be_f32_to_f32(const uint8_t*, _Out_ float*, int, int)"),
+        geopng_decode_be_f32_to_f64: lib.func("void geopng_decode_be_f32_to_f64(const uint8_t*, _Out_ double*, int, int)"),
+        geopng_encode_f32_to_be_rgba: lib.func("void geopng_encode_f32_to_be_rgba(const float*, _Out_ uint8_t*, int, int)"),
         geopng_expand_mask_fringe_i32: lib.func("void geopng_expand_mask_fringe_i32(_Inout_ int32_t*, const uint8_t*, const uint8_t*, int, int, int)"),
         geopng_init_job_object: lib.func("int geopng_init_job_object()"),
+        geopng_mnl_ensemble_predict: lib.func("void geopng_mnl_ensemble_predict(const float*, const float*, const float*, const float*, const int32_t*, _Out_ float*, int, int, int, int, int, int, int)"),
         geopng_parse_asc_grid: lib.func("int geopng_parse_asc_grid(const uint8_t*, size_t, _Out_ float*, int)"),
         geopng_regional_scale_be_rgba: lib.func("void geopng_regional_scale_be_rgba(const uint8_t*, const int32_t*, const float*, _Out_ uint8_t*, int, int, float, int)"),
         geopng_regional_sum_be_rgba: lib.func("void geopng_regional_sum_be_rgba(const uint8_t*, const int32_t*, _Out_ double*, int, int, int, int)"),
@@ -409,6 +479,61 @@
 
     //Return statement
     return out;
+  };
+
+  /**
+   * Executes exact multinomial logit ensemble prediction over a packed SoA pixel tile natively on CPU.
+   * @alias GeoPNG.native.predictMultinomialEnsemble
+   *
+   * @param {Object} arg0_options
+   *  @param {Float32Array} arg0_options.B_flat
+   *  @param {Float32Array} arg0_options.W_flat
+   *  @param {Float32Array} arg0_options.X_soa
+   *  @param {Float32Array} arg0_options.model_weights
+   *  @param {number} arg0_options.num_classes
+   *  @param {number} arg0_options.num_features
+   *  @param {number} arg0_options.num_models
+   *  @param {number} arg0_options.num_targets
+   *  @param {Float32Array} arg0_options.out_soa
+   *  @param {number} arg0_options.output_mode - 0 = argmax class, 1 = target probabilities
+   *  @param {Int32Array} [arg0_options.target_indices]
+   *  @param {number} arg0_options.tile_n
+   *
+   * @returns {boolean}
+   */
+  GeoPNG.native.predictMultinomialEnsemble = function (arg0_options) {
+    //Convert from parameters
+    let options = (arg0_options) ? arg0_options : {};
+
+    //Guard clauses
+    if (!GeoPNG.native.isAvailable()) return false;
+    if (!options.X_soa || !options.W_flat || !options.B_flat || !options.model_weights || !options.out_soa)
+      return false;
+
+    //Declare local instance variables
+    let B_flat = options.B_flat;
+    let W_flat = options.W_flat;
+    let X_soa = options.X_soa;
+    let model_weights = options.model_weights;
+    let num_classes = Math.floor(Number(options.num_classes) || 0);
+    let num_features = Math.floor(Number(options.num_features) || 0);
+    let num_models = Math.floor(Number(options.num_models) || 0);
+    let num_targets = Math.floor(Number(options.num_targets) || 0);
+    let out_soa = options.out_soa;
+    let output_mode = (options.output_mode === 0) ? 0 : 1;
+    let target_indices = options.target_indices || new Int32Array(1);
+    let tile_n = Math.floor(Number(options.tile_n) || 0);
+
+    if (tile_n <= 0 || num_models <= 0 || num_classes <= 0 || num_features <= 0) return false;
+
+    //Function body
+    GeoPNG.native._fn.geopng_mnl_ensemble_predict(
+      X_soa, W_flat, B_flat, model_weights, target_indices, out_soa,
+      tile_n, num_models, num_classes, num_features, num_targets, output_mode, GeoPNG.native.getThreadCount()
+    );
+
+    //Return statement
+    return true;
   };
 
   /**

@@ -80,7 +80,7 @@
 		height = png.height;
 		let pixel_count = png.width*png.height;
 		let dv = new DataView(png.data.buffer, png.data.byteOffset, png.data.byteLength);
-		pixel_values = new Float64Array(pixel_count);
+		pixel_values = (options.float32_output) ? new Float32Array(pixel_count) : new Float64Array(pixel_count);
 		width = png.width;
 		
 		//Zero-allocation decode
@@ -402,7 +402,10 @@
 		let child_process = (typeof require !== "undefined") ? require("child_process") : null;
 		let is_renderer = (typeof process !== "undefined" && process.type === "renderer");
 		let NodeWorker = (!is_renderer && typeof require !== "undefined") ? require("worker_threads").Worker : null;
+		let os_mod = (typeof require !== "undefined") ? require("os") : null;
+		let total_ram_mb = (os_mod && typeof os_mod.totalmem === "function") ? (os_mod.totalmem()/1048576) : 16384;
 		let worker_file_path = GeoPNG._resolveWorkerFilePath();
+		let worker_old_gen_mb = Math.min(8192, Math.max(4096, Math.floor((total_ram_mb*0.55)/Math.max(1, max_workers))));
 		
 		if ((!NodeWorker && !child_process) || !worker_file_path) return [];
 		
@@ -427,6 +430,7 @@
 				if (NodeWorker) {
 					try {
 						worker = new NodeWorker(worker_file_path, {
+							resourceLimits: { maxOldGenerationSizeMb: worker_old_gen_mb },
 							workerData: {
 								parent_pid: process.pid,
 								worker_config: serialisable_worker_config,
@@ -645,8 +649,15 @@
 		let consecutive_worker_failures = 0;
 		let current_index = 0;
 		let last_logged_milestone = -1;
+		let local_fallback_mutex = Promise.resolve();
 		let results = new Array(items.length);
+		let serialise_local_fallback = false;
 		let total_items = items.length;
+		let runLocalSerialised = (arg0_fn) => {
+			let run_promise = local_fallback_mutex.then(arg0_fn, arg0_fn);
+			local_fallback_mutex = run_promise.catch(() => {});
+			return run_promise;
+		};
 		
 		if (total_items === 0) return [];
 		
@@ -698,27 +709,32 @@
 								consecutive_worker_failures = 0;
 							} catch (worker_err) {
 								consecutive_worker_failures++;
+								serialise_local_fallback = true;
 								if (consecutive_worker_failures <= 3) {
 									console.warn(`- [${task_name}] Worker task failed for item ${item}:`, worker_err.message || worker_err);
 								} else if (consecutive_worker_failures === 4) {
-									console.warn(`- [${task_name}] Multiple worker tasks failed. Disabling worker thread execution for remaining items in this batch; falling back to local execution.`);
+									console.warn(`- [${task_name}] Multiple worker tasks failed. Disabling worker thread execution for remaining items in this batch; falling back to serialised local execution.`);
 									can_use_worker_threads = false;
 								}
-								//Fallback to local handler on serialization or worker failure
+								//Fallback to serialised local handler on serialization or worker failure
 								if (typeof handler === "function") {
 									if (consecutive_worker_failures <= 3)
-										console.warn(`- [${task_name}] Falling back to local execution for item ${item} ..`);
-									results[index_to_run] = await handler(item, index_to_run, context);
+										console.warn(`- [${task_name}] Falling back to serialised local execution for item ${item} ..`);
+									results[index_to_run] = await runLocalSerialised(() => handler(item, index_to_run, context));
 								} else {
 									throw worker_err;
 								}
 							}
 						} else if (typeof handler === "function") {
-							results[index_to_run] = await handler(item, index_to_run, context);
+							results[index_to_run] = serialise_local_fallback ?
+								await runLocalSerialised(() => handler(item, index_to_run, context)) :
+								await handler(item, index_to_run, context);
 						}
 					} else {
-						//Local async execution with cooperative yield
-						results[index_to_run] = await handler(item, index_to_run, context);
+						//Local async execution (serialised when triggered by worker circuit breaker)
+						results[index_to_run] = serialise_local_fallback ?
+							await runLocalSerialised(() => handler(item, index_to_run, context)) :
+							await handler(item, index_to_run, context);
 					}
 				} catch (e) {
 					console.error(`- [${task_name}] Error processing item ${item} at index ${index_to_run}:`, e);

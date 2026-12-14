@@ -363,9 +363,14 @@
 			if (!options.formatting_parameters) options.formatting_parameters = [];
 
 			//Declare local instance variables
-			let { rasters_obj, valid_keys } = Statistics.loadCovariateRasters(options.covariates_obj, {
-				formatting_parameters: options.formatting_parameters
-			});
+			let { rasters_obj, valid_keys } = (typeof Statistics.loadCovariateRastersAsync === "function") ?
+				await Statistics.loadCovariateRastersAsync(options.covariates_obj, {
+					float32_output: (mode === "multinomial_logit"),
+					formatting_parameters: options.formatting_parameters
+				}) :
+				Statistics.loadCovariateRasters(options.covariates_obj, {
+					formatting_parameters: options.formatting_parameters
+				});
 			let mask_keys = Array.isArray(options.mask_keys) && options.mask_keys.length > 0 ? options.mask_keys : ["popd_"];
 			let mask_threshold = (options.mask_threshold !== undefined) ? Number(options.mask_threshold) : 0;
 
@@ -430,29 +435,46 @@
 				}
 
 				let num_models = sub_models_data.length;
-				let sub_intercepts = new Array(num_models);
-				let sub_weights = new Array(num_models);
-				let sub_weight_vals = new Float64Array(num_models);
+				let model_weights = new Float32Array(num_models);
+				let B_flat = new Float32Array(num_models*num_all_classes);
+				let W_flat = new Float32Array(num_models*num_all_classes*num_features);
+				let classes_sig = all_classes.join(",");
+				let keys_sig = valid_keys.join(",");
+
+				if (!Statistics._mnl_submodel_pack_cache)
+					Statistics._mnl_submodel_pack_cache = new Map();
 
 				for (let m = 0; m < num_models; m++) {
+					let entry = (is_ensemble && m < model_obj.models.length) ? model_obj.models[m] : null;
 					let sub = sub_models_data[m].model;
-					let s_intercepts = new Float64Array(num_all_classes);
-					let s_weights = new Array(num_all_classes);
+					let sub_id = (entry && typeof entry.model === "string") ? entry.model : ((sub && sub.key) ? String(sub.key) : null);
+					let cache_key = sub_id ? `${sub_id}|${classes_sig}|${keys_sig}` : null;
+					let packed = cache_key ? Statistics._mnl_submodel_pack_cache.get(cache_key) : null;
 
-					for (let c = 0; c < num_all_classes; c++) {
-						let coeff_block = sub.coefficients ? sub.coefficients[all_classes[c]] : null;
-						let weights = new Float64Array(num_features);
-						if (coeff_block) {
-							s_intercepts[c] = Math.returnSafeNumber(coeff_block._intercept, 0);
-							for (let k = 0; k < num_features; k++) {
-								weights[k] = Math.returnSafeNumber(coeff_block[valid_keys[k]], 0);
+					if (!packed) {
+						let B_m = new Float32Array(num_all_classes);
+						let W_m = new Float32Array(num_all_classes*num_features);
+
+						for (let c = 0; c < num_all_classes; c++) {
+							let coeff_block = sub.coefficients ? sub.coefficients[all_classes[c]] : null;
+							if (coeff_block) {
+								B_m[c] = Math.returnSafeNumber(coeff_block._intercept, 0);
+								let row_off = c*num_features;
+								for (let k = 0; k < num_features; k++)
+									W_m[row_off + k] = Math.returnSafeNumber(coeff_block[valid_keys[k]], 0);
 							}
 						}
-						s_weights[c] = weights;
+						packed = { B_m: B_m, W_m: W_m };
+						if (cache_key) {
+							if (Statistics._mnl_submodel_pack_cache.size >= 256)
+								Statistics._mnl_submodel_pack_cache.clear();
+							Statistics._mnl_submodel_pack_cache.set(cache_key, packed);
+						}
 					}
-					sub_intercepts[m] = s_intercepts;
-					sub_weights[m] = s_weights;
-					sub_weight_vals[m] = sub_models_data[m].weight;
+
+					B_flat.set(packed.B_m, m*num_all_classes);
+					W_flat.set(packed.W_m, m*num_all_classes*num_features);
+					model_weights[m] = sub_models_data[m].weight;
 				}
 
 				let custom_guard = options.guard_clause;
@@ -461,66 +483,177 @@
 				let popd_data = (options.guard_type === "uninhabited" || options.mask_uninhabited) ?
 					rasters_obj["popd_"]?.data : null;
 
-				if (output_mode === "class") {
-					let format = options.format || "int32";
+				let is_class_mode = (output_mode === "class");
+				let is_single_prob = (output_mode === "probability");
+				if (!is_class_mode && output_mode !== "probability" && output_mode !== "probabilities") {
+					console.error(`- [LearningFramework.predictRaster] Unknown multinomial output_mode: ${output_mode}`);
+					return;
+				}
+
+				let target_classes = is_class_mode ? ["_class_"] : (is_single_prob ? [String(options.class)] : all_classes);
+				let num_targets = target_classes.length;
+				let target_indices = new Int32Array(num_targets);
+				if (is_class_mode) {
+					target_indices[0] = 0;
+				} else {
+					for (let tc = 0; tc < num_targets; tc++)
+						target_indices[tc] = all_classes.indexOf(target_classes[tc]);
+				}
+
+				let output_buffers = new Array(num_targets);
+				for (let tc = 0; tc < num_targets; tc++)
+					output_buffers[tc] = new Float32Array(total_pixels);
+
+				//Compact inhabited / active pixel indices matching guard semantics
+				let active_indices = new Int32Array(total_pixels);
+				let active_count = 0;
+				if (has_custom_guard) {
+					for (let i = 0; i < total_pixels; i++) {
+						if (custom_guard(i, rasters_obj)) active_indices[active_count++] = i;
+					}
+				} else if (popd_data) {
+					if (land_data) {
+						for (let i = 0; i < total_pixels; i++) {
+							if (popd_data[i] !== 0 && land_data[i] !== 0) active_indices[active_count++] = i;
+						}
+					} else {
+						for (let i = 0; i < total_pixels; i++) {
+							if (popd_data[i] !== 0) active_indices[active_count++] = i;
+						}
+					}
+				} else {
+					for (let i = 0; i < total_pixels; i++)
+						active_indices[active_count++] = i;
+				}
+				active_indices = active_indices.subarray(0, active_count);
+
+				let computed = false;
+				let force_backend = options.force_backend ? String(options.force_backend) : null;
+				let output_mode_int = is_class_mode ? 0 : 1;
+
+				//1. Fast NVIDIA OpenCL GPU path
+				if (active_count > 0 && (!force_backend || force_backend === "gpu") &&
+					num_all_classes <= 64 && num_features <= 64 &&
+					typeof GeoPNG !== "undefined" && GeoPNG.gpu &&
+					typeof GeoPNG.gpu.predictMultinomialEnsemble === "function" && GeoPNG.gpu.isAvailable()
+				) {
+					computed = await GeoPNG.gpu.predictMultinomialEnsemble({
+						B_flat: B_flat,
+						W_flat: W_flat,
+						active_count: active_count,
+						active_indices: active_indices,
+						feature_data: feature_data,
+						model_weights: model_weights,
+						num_classes: num_all_classes,
+						num_features: num_features,
+						num_models: num_models,
+						num_targets: num_targets,
+						output_buffers: output_buffers,
+						output_mode: output_mode_int,
+						target_indices: target_indices,
+						tile_size: 65536
+					});
+				}
+
+				//2. Fast C++20 AVX2 BelowNormal thread-pool path
+				if (!computed && active_count > 0 && (!force_backend || force_backend === "native") &&
+					typeof GeoPNG !== "undefined" && GeoPNG.native &&
+					typeof GeoPNG.native.predictMultinomialEnsemble === "function" && GeoPNG.native.isAvailable()
+				) {
+					let tile_size = Math.min(65536, active_count);
+					let X_tile = new Float32Array(tile_size*num_features);
+					let out_tile = new Float32Array(tile_size*num_targets);
+					let all_tiles_ok = true;
+
+					for (let tile_start = 0; tile_start < active_count; tile_start += tile_size) {
+						let tile_n = Math.min(tile_size, active_count - tile_start);
+						for (let k = 0; k < num_features; k++) {
+							let col = feature_data[k];
+							let x_off = k*tile_n;
+							if (col) {
+								for (let p = 0; p < tile_n; p++)
+									X_tile[x_off + p] = col[active_indices[tile_start + p]];
+							} else {
+								X_tile.fill(0, x_off, x_off + tile_n);
+							}
+						}
+
+						let ok = GeoPNG.native.predictMultinomialEnsemble({
+							B_flat: B_flat,
+							W_flat: W_flat,
+							X_soa: X_tile,
+							model_weights: model_weights,
+							num_classes: num_all_classes,
+							num_features: num_features,
+							num_models: num_models,
+							num_targets: num_targets,
+							out_soa: out_tile,
+							output_mode: output_mode_int,
+							target_indices: target_indices,
+							tile_n: tile_n
+						});
+						if (!ok) {
+							all_tiles_ok = false;
+							break;
+						}
+
+						for (let tc = 0; tc < num_targets; tc++) {
+							let out_buf = output_buffers[tc];
+							let y_off = tc*tile_n;
+							for (let p = 0; p < tile_n; p++)
+								out_buf[active_indices[tile_start + p]] = out_tile[y_off + p];
+						}
+
+						if (typeof Blacktraffic !== "undefined" && Blacktraffic.yield)
+							await Blacktraffic.yield(0);
+					}
+					computed = all_tiles_ok;
+				}
+
+				//3. Flat-typed-array JS fallback (if both GPU and Native are disabled/unavailable)
+				if (!computed && active_count > 0) {
 					let local_exps = new Float64Array(num_all_classes);
 					let local_logits = new Float64Array(num_all_classes);
-					let output_buffer = new Float32Array(total_pixels);
 					let pixel_features = new Float64Array(num_features);
 					let pixel_probs = new Float64Array(num_all_classes);
 
-					for (let start_idx = 0; start_idx < total_pixels; start_idx += chunk_pixels) {
-						let end_idx = Math.min(start_idx + chunk_pixels, total_pixels);
-						for (let local_index = start_idx; local_index < end_idx; local_index++) {
-							if (has_custom_guard) {
-								if (!custom_guard(local_index, rasters_obj)) {
-									output_buffer[local_index] = 0;
-									continue;
-								}
-							} else if (popd_data) {
-								if (popd_data[local_index] === 0 || (land_data && land_data[local_index] === 0)) {
-									output_buffer[local_index] = 0;
-									continue;
-								}
+					for (let a = 0; a < active_count; a++) {
+						let local_index = active_indices[a];
+						for (let k = 0; k < num_features; k++) {
+							let fd = feature_data[k];
+							pixel_features[k] = fd ? fd[local_index] : 0;
+						}
+						pixel_probs.fill(0);
+
+						for (let m = 0; m < num_models; m++) {
+							let w_m = model_weights[m];
+							if (w_m === 0) continue;
+
+							let max_l = -Infinity;
+							let b_base = m*num_all_classes;
+							let w_m_base = b_base*num_features;
+
+							for (let c = 0; c < num_all_classes; c++) {
+								let sum = B_flat[b_base + c];
+								let w_off = w_m_base + c*num_features;
+								for (let k = 0; k < num_features; k++)
+									sum += pixel_features[k]*W_flat[w_off + k];
+								local_logits[c] = sum;
+								if (sum > max_l) max_l = sum;
 							}
 
-							for (let k = 0; k < num_features; k++) {
-								let fd = feature_data[k];
-								pixel_features[k] = (fd) ? fd[local_index] : 0;
+							let sum_exp = 0;
+							for (let c = 0; c < num_all_classes; c++) {
+								let e = Math.exp(local_logits[c] - max_l);
+								local_exps[c] = e;
+								sum_exp += e;
 							}
+							let inv_sum = (sum_exp > 0) ? (w_m/sum_exp) : 0;
+							for (let c = 0; c < num_all_classes; c++)
+								pixel_probs[c] += local_exps[c]*inv_sum;
+						}
 
-							pixel_probs.fill(0);
-
-							for (let m = 0; m < num_models; m++) {
-								let w_m = sub_weight_vals[m];
-								if (w_m === 0) continue;
-
-								let max_l = -Infinity;
-								let s_intercepts = sub_intercepts[m];
-								let s_weights = sub_weights[m];
-
-								for (let c = 0; c < num_all_classes; c++) {
-									let sum = s_intercepts[c];
-									let w = s_weights[c];
-									for (let k = 0; k < num_features; k++) {
-										sum += pixel_features[k]*w[k];
-									}
-									local_logits[c] = sum;
-									if (sum > max_l) max_l = sum;
-								}
-
-								let sum_exp = 0;
-								for (let c = 0; c < num_all_classes; c++) {
-									let e = Math.exp(local_logits[c] - max_l);
-									local_exps[c] = e;
-									sum_exp += e;
-								}
-								let inv_sum = (sum_exp > 0) ? (w_m/sum_exp) : 0;
-
-								for (let c = 0; c < num_all_classes; c++)
-									pixel_probs[c] += local_exps[c]*inv_sum;
-							}
-
+						if (is_class_mode) {
 							let argmax_c = 0;
 							let max_p = -1;
 							for (let c = 0; c < num_all_classes; c++) {
@@ -529,116 +662,61 @@
 									argmax_c = c;
 								}
 							}
-							output_buffer[local_index] = argmax_c;
+							output_buffers[0][local_index] = argmax_c;
+						} else {
+							for (let tc = 0; tc < num_targets; tc++) {
+								let c_idx = target_indices[tc];
+								output_buffers[tc][local_index] = (c_idx >= 0 && c_idx < num_all_classes) ? pixel_probs[c_idx] : 0;
+							}
 						}
-						
-						if (typeof Blacktraffic !== "undefined" && Blacktraffic.yield)
+
+						if ((a & 65535) === 65535 && typeof Blacktraffic !== "undefined" && Blacktraffic.yield)
 							await Blacktraffic.yield(0);
 					}
+				}
 
-					for (let k = 0; k < num_features; k++) feature_data[k] = null;
-					rasters_obj = null;
-					
+				//Immediately release covariate raster memory before PNG encode
+				for (let k = 0; k < num_features; k++) feature_data[k] = null;
+				rasters_obj = null;
+				land_raster_data = null;
+
+				if (is_class_mode) {
+					let format = options.format || "int32";
 					await GeoPNG.saveNumberRasterImageAsync({
-						data: output_buffer,
+						data: output_buffers[0],
 						file_path: output_file_path,
 						format: format,
 						height: options.height,
+						return_data: false,
 						width: options.width
 					});
-					
+					output_buffers[0] = null;
 					console.log(`Saved multinomial class raster for ${output_file_path}.`);
-				} else if (output_mode === "probability" || output_mode === "probabilities") {
-					let is_single = (output_mode === "probability");
-					let local_exps = new Float64Array(num_all_classes);
-					let local_logits = new Float64Array(num_all_classes);
-					let pixel_features = new Float64Array(num_features);
-					let target_classes = is_single ?
-						[String(options.class)] : all_classes;
-					let target_indices = target_classes.map(tc => all_classes.indexOf(tc));
-					let num_targets = target_classes.length;
-					let pixel_probs = new Float64Array(num_targets);
+				} else {
+					let save_batch_size = 8;
+					for (let start = 0; start < num_targets; start += save_batch_size) {
+						let end = Math.min(num_targets, start + save_batch_size);
+						let save_promises = [];
 
-					let output_buffers = new Array(num_targets);
-					for (let tc = 0; tc < num_targets; tc++)
-						output_buffers[tc] = new Float32Array(total_pixels);
+						for (let tc = start; tc < end; tc++) {
+							let local_class = target_classes[tc];
+							let local_path = is_single_prob ?
+								output_file_path : output_file_path.replace(/(\.[^.]+)$/, `_class_${local_class}$1`);
+							let buf_ref = output_buffers[tc];
 
-					//Single contiguous pass over all pixels
-					for (let start_idx = 0; start_idx < total_pixels; start_idx += chunk_pixels) {
-						let end_idx = Math.min(start_idx + chunk_pixels, total_pixels);
-						for (let local_index = start_idx; local_index < end_idx; local_index++) {
-							if (has_custom_guard) {
-								if (!custom_guard(local_index, rasters_obj)) continue;
-							} else if (popd_data) {
-								if (popd_data[local_index] === 0 || (land_data && land_data[local_index] === 0)) continue;
-							}
-
-							for (let k = 0; k < num_features; k++) {
-								let fd = feature_data[k];
-								pixel_features[k] = (fd) ? fd[local_index] : 0;
-							}
-
-							pixel_probs.fill(0);
-
-							for (let m = 0; m < num_models; m++) {
-								let w_m = sub_weight_vals[m];
-								if (w_m === 0) continue;
-
-								let max_l = -Infinity;
-								let s_intercepts = sub_intercepts[m];
-								let s_weights = sub_weights[m];
-
-								for (let c = 0; c < num_all_classes; c++) {
-									let sum = s_intercepts[c];
-									let w = s_weights[c];
-									for (let k = 0; k < num_features; k++) {
-										sum += pixel_features[k]*w[k];
-									}
-									local_logits[c] = sum;
-									if (sum > max_l) max_l = sum;
-								}
-
-								let sum_exp = 0;
-								for (let c = 0; c < num_all_classes; c++) {
-									let e = Math.exp(local_logits[c] - max_l);
-									local_exps[c] = e;
-									sum_exp += e;
-								}
-								let inv_sum = (sum_exp > 0) ? (w_m/sum_exp) : 0;
-
-								for (let tc = 0; tc < num_targets; tc++) {
-									let c_idx = target_indices[tc];
-									if (c_idx >= 0)
-										pixel_probs[tc] += local_exps[c_idx]*inv_sum;
-								}
-							}
-
-							for (let tc = 0; tc < num_targets; tc++)
-								output_buffers[tc][local_index] = pixel_probs[tc];
+							save_promises.push(GeoPNG.saveNumberRasterImageAsync({
+								data: buf_ref,
+								file_path: local_path,
+								format: "float32",
+								height: options.height,
+								return_data: false,
+								width: options.width
+							}).then(() => {
+								output_buffers[tc] = null;
+							}));
 						}
-						
-						if (typeof Blacktraffic !== "undefined" && Blacktraffic.yield)
-							await Blacktraffic.yield(0);
+						await Promise.all(save_promises);
 					}
-
-					for (let k = 0; k < num_features; k++) feature_data[k] = null;
-					rasters_obj = null;
-
-					let save_promises = [];
-					for (let tc = 0; tc < num_targets; tc++) {
-						let local_class = target_classes[tc];
-						let local_path = is_single ?
-							output_file_path : output_file_path.replace(/(\.[^.]+)$/, `_class_${local_class}$1`);
-
-						save_promises.push(GeoPNG.saveNumberRasterImageAsync({
-							data: output_buffers[tc],
-							file_path: local_path,
-							format: "float32",
-							height: options.height,
-							width: options.width
-						}));
-					}
-					await Promise.all(save_promises);
 					console.log(`Saved ${num_targets} probability rasters for ${output_file_path}.`);
 				}
 			} else if (Statistics.LearningFramework.hasPredictor(mode)) {
@@ -694,6 +772,7 @@
 					file_path: output_file_path,
 					format: format,
 					height: options.height,
+					return_data: false,
 					width: options.width
 				});
 				

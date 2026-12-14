@@ -103,7 +103,9 @@ loadDirectory("UF/js/geospatiale/operations");
 loadDirectory("UF/js/geospatiale/files");
 loadDirectory("UF/js/geospatiale/files/png");
 
-//Apply background CPU priority and prevent CPU worker threads from duplicating GPU contexts
+//Apply background CPU priority and load compute limits (keep GPU disabled inside worker threads)
+if (global.GeoPNG && typeof global.GeoPNG.loadComputeLimits === "function")
+  global.GeoPNG.loadComputeLimits({ config_path: path.join(root_dir, "common/defines/geopng_compute.json5") });
 if (global.GeoPNG && typeof global.GeoPNG.applyBackgroundProcessPriority === "function")
   global.GeoPNG.applyBackgroundProcessPriority();
 if (global.GeoPNG && global.GeoPNG.compute_limits && global.GeoPNG.compute_limits.gpu)

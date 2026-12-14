@@ -469,22 +469,24 @@ extractEqualEarthPixels <- function (arg0_decoded, arg1_min_value, arg2_crs_cfg)
 }
 
 
-#' Format an integer model year into historical BC/AD notation
+#' Format an integer model year into compact historical BC/AD notation
 #'
-#' Maps negative years to `BC` and non-negative years to `AD`, matching the
-#' original Stadestér visualisations.
+#' Maps negative years to `BC` (with no space), model year `0` to `"1AD"`, and
+#' positive years to `AD` (with no space).
 #'
 #' @param arg0_year Integer or numeric year.
-#' @return Character string such as `"10000 BC"`, `"0 AD"`, or `"2026 AD"`.
+#' @return Character string such as `"10000BC"`, `"500BC"`, `"1AD"`, `"1000AD"`, or `"2026AD"`.
 formatDisplayYear <- function (arg0_year) {
   #Convert from parameters
   yr <- as.integer(arg0_year)
 
   #Return statement
   if (yr < 0L) {
-    return(paste(abs(yr), "BC"))
+    return(paste0(abs(yr), "BC"))
+  } else if (yr == 0L) {
+    return("1AD")
   } else {
-    return(paste(abs(yr), "AD"))
+    return(paste0(abs(yr), "AD"))
   }
 }
 

@@ -887,15 +887,21 @@
 		let options = (arg2_options) ? arg2_options : {};
 		
 		//Declare local instance variables
+		let has_fast_accel = (typeof GeoPNG !== "undefined") &&
+			((GeoPNG.gpu && typeof GeoPNG.gpu.isAvailable === "function" && GeoPNG.gpu.isAvailable()) ||
+			(GeoPNG.native && typeof GeoPNG.native.isAvailable === "function" && GeoPNG.native.isAvailable()));
 		let name = options.name || "Multinomial Logit Raster Generation";
-		
+		let use_workers = (options.use_workers !== undefined) ? options.use_workers : !has_fast_accel;
+		let concurrency = (!use_workers && options.use_workers === undefined) ? 1 : options.concurrency;
+
 		if (items.length === 0) return [];
-		
+
 		//Return statement
 		return await GeoPNG.processTimeseriesParallel({
-			concurrency: options.concurrency,
+			concurrency: concurrency,
 			items: items,
 			name: name,
+			use_workers: use_workers,
 			task_generator: (item, index) => {
 				let task_def = task_generator(item, index);
 				if (!task_def) return null;
