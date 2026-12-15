@@ -562,6 +562,17 @@ def _try_split_multiline_crop(arg0_upright_rgb):
 
 @torch.inference_mode()
 def recognise_crops_trocr(arg0_crops_rgb, arg1_options=None):
+  """Zero-Meta v7.0 redirect: delegates directly to RapidOCR PP-OCRv4 SVTR (`harbinger_ocr_v7`), retiring RoBERTa/DeiT TrOCR."""
+  import harbinger_ocr_v7 as hocr7
+  crops = list(arg0_crops_rgb or [])
+  if not crops:
+    #Return statement
+    return []
+  #Return statement
+  return hocr7.recognise_carto_batch(crops, arg1_use_orient_vote=True)
+
+
+def _legacy_disabled_recognise_crops_trocr(arg0_crops_rgb, arg1_options=None):
   """Runs aspect-bucketed CUDA bfloat16 TrOCR decoding and returns `(text, prob)` pairs."""
   #Convert from parameters
   crops = list(arg0_crops_rgb or [])

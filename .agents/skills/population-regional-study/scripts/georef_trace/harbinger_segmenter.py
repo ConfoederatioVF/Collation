@@ -35,6 +35,7 @@ import harbinger_graph_partition as hgp  # noqa: E402
 import harbinger_line_ensemble as hle  # noqa: E402
 import harbinger_stroke_pathway as hsp  # noqa: E402
 import harbinger_vlm_consolidator as hvc  # noqa: E402
+import harbinger_vlm_steering as hv7s  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import verify_georef_env as vge  # noqa: E402
 import viscount_plot_utils as vpu  # noqa: E402
@@ -79,6 +80,132 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
   ui_cfg = cfg["ui"]
   use_cuda = bool(torch is not None and torch.cuda.is_available())
   empty_b = np.zeros((ch, cw), dtype=bool)
+
+  #Harbinger.Segmentation v7.0 Fast Path: Inverse Cartography (UGSRTopoNetV7 + Planar DCEL + External Steering)
+  engine_req = str(params.get("engine") or "auto").strip().lower()
+  v7_mdl = hv7s.load_v7_model() if engine_req in ("auto", "v7", "v7_inverse_carto") else None
+  if v7_mdl is not None and pathway != "fill":
+    t_v7 = time.perf_counter()
+    work_v7, act_v7, ui_v7 = hd.apply_ui_masks(src_rgb, alpha_mask, ui_cfg, arg3_scale=scale)
+    steer_trials = int(params.get("v7_steering_trials", 8))
+    use_tta = bool(params.get("v7_tta", True))
+    theta_ov = dict(params.get("v7_theta") or {})
+    #On pre-masked warped plates with explicit NE land mask (`alpha_mask` partial), intersect cleanly
+    if float(np.mean(act_v7)) < 0.96 and "use_pred_land" not in theta_ov:
+      theta_ov["use_pred_land"] = False
+    v7_out = hv7s.steer_plate_externally(
+      v7_mdl, work_v7, arg2_active_alpha=act_v7, arg3_ocr_boxes=ocr_boxes_in,
+      arg4_trials=steer_trials, arg5_tta=use_tta, arg6_theta_override=theta_ov,
+    )
+    atomic_id = v7_out["atomic_id"]
+    f7 = v7_out["fields"]
+    dc7 = v7_out["dcel"]
+    dt_v7 = time.perf_counter() - t_v7
+    print(f"[harbinger-v7] InverseCarto DCEL={dt_v7:.2f}s | K={dc7['k_final']} | typ=T{f7['typology_id']} | mod={v7_out['gom_ast']['capture_modality']} | pts={len(dc7['point_symbols'])}", flush=True)
+
+    #Convert Z-1 predicted amodal RGB -> CIELAB float32 so existing render_raw_vs_pred_vlm_audit displays Z-1 natively!
+    amo_rgb = f7["z1_rgb"]
+    amo_lab_u8 = cv2.cvtColor(amo_rgb, cv2.COLOR_RGB2LAB).astype(np.float32)
+    amo_lab_f = np.empty_like(amo_lab_u8)
+    amo_lab_f[:, :, 0] = amo_lab_u8[:, :, 0] / 2.55
+    amo_lab_f[:, :, 1] = amo_lab_u8[:, :, 1] - 128.0
+    amo_lab_f[:, :, 2] = amo_lab_u8[:, :, 2] - 128.0
+    p_b_comb = np.maximum(f7["p_edge"], f7["p_int_edge"])
+    dcel_wall = dc7["dcel_seam"] & act_v7
+    z3_bin = (f7["p_z3"] >= 0.48) & act_v7
+    se2_compat = {
+      "amodal_lab_3d": amo_lab_f,
+      "p_border_3d": p_b_comb,
+      "p_clutter_3d": f7["p_z3"],
+      "p_hatch_mat_3d": np.zeros((ch, cw), dtype=np.float32),
+      "typology_key": str(v7_out["gom_ast"]["panels"][0]["typology_key"]),
+      "typology_probs": list(f7["typology_probs"]),
+    }
+    if arg8_out_dir:
+      try:
+        os.makedirs(str(arg8_out_dir), exist_ok=True)
+        with open(os.path.join(str(arg8_out_dir), "gom_plate_ast.json"), "w", encoding="utf-8") as fh_g:
+          json.dump({"gom_ast": v7_out["gom_ast"], "theta_used": v7_out["theta_used"], "oracle_diag": v7_out["oracle_diag"], "point_symbols": dc7["point_symbols"][:500]}, fh_g, indent=2)
+      except Exception:
+        pass
+    active_px = max(1, int(np.count_nonzero(act_v7)))
+    layer_masks = {
+      "closed_dotted": empty_b,
+      "ocr_crossing_boxes": empty_b,
+      "pattern_areas": empty_b,
+      "rivers": empty_b,
+      "stroke": dcel_wall,
+      "symbol": empty_b,
+      "text": z3_bin,
+    }
+    stage_telemetry = {
+      "active_alpha_px": active_px,
+      "bridge_px": 0,
+      "buffer_closure_stats": {"buffer_closure_enabled": False},
+      "corner_closures": 0,
+      "dotted_stats": [],
+      "engine": "harbinger_v7_inverse_carto_dcel",
+      "ensemble_dash_count": 0,
+      "explicit_fill_edges_px": int(np.count_nonzero(dcel_wall)),
+      "fill_mode": "v7_amodal_z1",
+      "hard_walls_px": int(np.count_nonzero(dcel_wall)),
+      "k_fill": dc7["k_final"],
+      "k_raw_shatter": dc7["k_final"],
+      "k_stroke": dc7["k_final"],
+      "local_livewire_bridges": 0,
+      "merge_count": 0,
+      "ocr_border_intersections_detected": 0,
+      "ocr_box_count": len(ocr_boxes_in or []),
+      "ocr_crossings_bridged": 0,
+      "ocr_engine": "harbinger_ocr_v7_rapidocr_svtr",
+      "oracle_diag": v7_out["oracle_diag"],
+      "pathway": pathway,
+      "pattern_areas_matched": [],
+      "pattern_mode": "v7_prenet_fft",
+      "point_symbol_count": len(dc7["point_symbols"]),
+      "protected_border_px": int(np.count_nonzero(dcel_wall)),
+      "river_px": 0,
+      "shatter_slivers_absorbed": 0,
+      "soft_fill_edges_px": 0,
+      "stroke_mode": "v7_dcel",
+      "stroke_px_count": int(np.count_nonzero(dcel_wall)),
+      "symbol_counts": {"point_symbols_0cell": len(dc7["point_symbols"])},
+      "symbol_px": 0,
+      "text_glyph_pct_of_alpha": round(100.0 * float(np.count_nonzero(z3_bin)) / float(active_px), 2),
+      "text_glyph_px": int(np.count_nonzero(z3_bin)),
+      "typology_key": se2_compat["typology_key"],
+      "typology_probs": se2_compat["typology_probs"],
+      "ui_excl_px": int(np.count_nonzero(ui_v7)),
+      "vlm_merged_count": 0,
+      "vlm_uncertain_count": 0,
+      "watertight": bool(dc7["watertight"]),
+    }
+    #Return statement
+    return {
+      "active_alpha": act_v7,
+      "atomic_id": atomic_id,
+      "bridge_mask": empty_b,
+      "closed_strokes": dcel_wall,
+      "denoised_base_rgb": amo_rgb,
+      "denoised_rgb": amo_rgb,
+      "fill_mode": "v7_amodal_z1",
+      "fill_seg_id": atomic_id,
+      "hatch_mask": empty_b,
+      "layer_masks": layer_masks,
+      "ocr_boxes": list(ocr_boxes_in or []),
+      "pathway": pathway,
+      "pattern_areas_matched": [],
+      "pattern_mode": "v7_prenet_fft",
+      "protected_border": dcel_wall,
+      "restored_edges": dcel_wall,
+      "se2_fields": se2_compat,
+      "stage_telemetry": stage_telemetry,
+      "stroke_mode": "v7_dcel",
+      "stroke_px_count": int(np.count_nonzero(dcel_wall)),
+      "stroke_seg_id": atomic_id,
+      "stroke_wall_raw": dcel_wall,
+      "ui_excl": ui_v7,
+    }
 
   #Stage 0A: Lightweight pre-shield so OCR glyph extraction never erases thin border corridors
   precomputed = None

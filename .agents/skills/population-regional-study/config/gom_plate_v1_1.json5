@@ -1,0 +1,169 @@
+{
+  // Formal Grammar of Maps (`gom_plate_v1_1.json5`) — Harbinger.Segmentation v7.0
+  // Defines the recursive spatial AST (`plate -> panel -> typology -> Z-layers -> DCEL topology -> gazetteer`)
+  // and the strictly external Iterative VLM hyperparameter control vector `theta_t`.
+  "schema_version": "gom_plate_v1.1",
+  "paradigm": "inverse_cartography_cartographer_intent",
+  "zero_meta_compliance": true,
+
+  // Capture physical acquisition modalities (Stage 0)
+  "capture_modalities": [
+    "born_digital",
+    "antique_atlas_scan",
+    "physical_photograph"
+  ],
+
+  // Recursive panel roles parsed by Stage 1 (`DocLayout-YOLO` / `Florence-2` / `Qwen2.5-VL` + CFG)
+  "panel_roles": [
+    "main_map",
+    "inset_map",
+    "legend",
+    "title_cartouche",
+    "scale_bar",
+    "neatline_margin",
+    "index_table"
+  ],
+
+  // Non-exclusive physical cartographic Z-layers (Inverse Cartographic Rendering)
+  "z_layers": {
+    "Z0_substrate": "Paper cellulose, fold warp, spine curvature, uneven diffuse shading, specular flash glare, bleed-through.",
+    "Z1_amodal_materials": "Continuous boundary-free territory fills: solid washes, misregistered chromolithographic tints, diagonal/cross hatching, stipple patterns, hillshade/relief.",
+    "Z2_intended_topology": "Unbroken enclosing planar vector borders (ADM1-ADM3 interior seams + coastlines), inclusive of dashed/dotted/text-occluded/borderless intent.",
+    "Z3_symbolic_overlay": "Typography (horizontal, rotated, curved, wide-tracked, Fraktur/Arabic/Cyrillic/Latin), settlement 0-cell symbols, callout leader lines, rivers, lat/lon graticules."
+  },
+
+  // Generalised cartographic typology ontology (synced with Poincaré-Ball Continual MoE-LoRA)
+  "typology_hierarchy": {
+    "root": "cartographic_plate",
+    "branches": [
+      {
+        "id": 0,
+        "key": "T0_clean_vector_digital",
+        "parent": "cartographic_plate",
+        "bypass_z0_intrinsic": true,
+        "bypass_prenet_prior": 0.75,
+        "default_theta": {
+          "prenet_notch_gain": 0.20,
+          "wall_thr": 0.44,
+          "afm_steps": 2,
+          "cls_step_weight": 0.55,
+          "dissolve_wall_thr": 0.36,
+          "min_face_area_px": 140,
+          "dcel_simplify_eps": 0.75,
+          "ocr_exclusion_dilate": 1
+        }
+      },
+      {
+        "id": 1,
+        "key": "T1_polychrome_engraved_atlas",
+        "parent": "cartographic_plate",
+        "bypass_z0_intrinsic": false,
+        "bypass_prenet_prior": 0.15,
+        "default_theta": {
+          "prenet_notch_gain": 0.85,
+          "wall_thr": 0.46,
+          "afm_steps": 3,
+          "cls_step_weight": 0.50,
+          "dissolve_wall_thr": 0.42,
+          "min_face_area_px": 120,
+          "dcel_simplify_eps": 0.85,
+          "ocr_exclusion_dilate": 2
+        }
+      },
+      {
+        "id": 2,
+        "key": "T2_heavy_relief_monochrome",
+        "parent": "cartographic_plate",
+        "bypass_z0_intrinsic": false,
+        "bypass_prenet_prior": 0.10,
+        "default_theta": {
+          "prenet_notch_gain": 1.00,
+          "wall_thr": 0.42,
+          "afm_steps": 3,
+          "cls_step_weight": 0.40,
+          "dissolve_wall_thr": 0.44,
+          "min_face_area_px": 160,
+          "dcel_simplify_eps": 0.90,
+          "ocr_exclusion_dilate": 2
+        }
+      },
+      {
+        "id": 3,
+        "key": "T3_hatched_patterned_thematic",
+        "parent": "cartographic_plate",
+        "bypass_z0_intrinsic": false,
+        "bypass_prenet_prior": 0.05,
+        "default_theta": {
+          "prenet_notch_gain": 1.15,
+          "wall_thr": 0.48,
+          "afm_steps": 3,
+          "cls_step_weight": 0.65,
+          "dissolve_wall_thr": 0.48,
+          "min_face_area_px": 150,
+          "dcel_simplify_eps": 0.85,
+          "ocr_exclusion_dilate": 1
+        }
+      },
+      {
+        "id": 4,
+        "key": "T4_dense_hydro_symbology",
+        "parent": "cartographic_plate",
+        "bypass_z0_intrinsic": false,
+        "bypass_prenet_prior": 0.15,
+        "default_theta": {
+          "prenet_notch_gain": 0.75,
+          "wall_thr": 0.46,
+          "afm_steps": 3,
+          "cls_step_weight": 0.48,
+          "dissolve_wall_thr": 0.45,
+          "min_face_area_px": 120,
+          "dcel_simplify_eps": 0.80,
+          "ocr_exclusion_dilate": 2
+        }
+      },
+      {
+        "id": 5,
+        "key": "T5_borderless_chromatic_wash",
+        "parent": "cartographic_plate",
+        "bypass_z0_intrinsic": false,
+        "bypass_prenet_prior": 0.25,
+        "default_theta": {
+          "prenet_notch_gain": 0.65,
+          "wall_thr": 0.42,
+          "afm_steps": 2,
+          "cls_step_weight": 0.78,
+          "dissolve_wall_thr": 0.38,
+          "min_face_area_px": 140,
+          "dcel_simplify_eps": 0.80,
+          "ocr_exclusion_dilate": 1
+        }
+      }
+    ]
+  },
+
+  // Bounded search space for external Stage-5 Optuna TPE + Iterative VLM hyperparameter steering (`theta_t`)
+  "external_steering_bounds": {
+    "prenet_notch_gain": [0.0, 1.5],
+    "wall_thr": [0.28, 0.68],
+    "afm_steps": [0, 4],
+    "cls_step_weight": [0.15, 0.90],
+    "dissolve_wall_thr": [0.20, 0.65],
+    "min_face_area_px": [60, 400],
+    "dcel_simplify_eps": [0.40, 1.50],
+    "ocr_exclusion_dilate": [0, 3]
+  },
+
+  // 0-cell point symbol ontology co-embedded inside Planar DCEL host faces
+  "point_symbol_classes": [
+    "capital_city",
+    "major_town",
+    "minor_settlement",
+    "fortress_or_garrison",
+    "port_or_anchorage",
+    "religious_or_archaeological_site",
+    "battle_or_event_marker"
+  ],
+
+  // CFG EBNF summary for XGrammar-constrained Grammar of Maps AST generation
+  "ebnf_grammar": "plate ::= '{' ws '\"capture_modality\"' ':' modality ',' '\"panels\"' ':' '[' panel (',' panel)* ']' '}'; panel ::= '{' '\"panel_id\"' ':' string ',' '\"role\"' ':' role ',' '\"polygon_norm\"' ':' ring ',' '\"typology_key\"' ':' typology ',' '\"legend_entries\"' ':' '[' legend_item* ']' '}'"
+}
