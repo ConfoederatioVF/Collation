@@ -4,11 +4,12 @@ import math
 
 import cv2
 import numpy as np
+from scipy import ndimage
 from scipy.spatial import cKDTree
 
 
 def _build_all_colour_symbol_ink(arg0_caches, arg1_active_alpha, arg2_excl_mask):
-  """Extracts compact sharp symbology ink across ALL hues strictly via local-neighbourhood contrast (never grabs province fills!)."""
+  """Extracts compact sharp symbology ink across ALL hues via flat-fill-masked background estimation (never poisoned by dense symbol clusters!)."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   caches = arg0_caches
@@ -24,41 +25,51 @@ def _build_all_colour_symbol_ink(arg0_caches, arg1_active_alpha, arg2_excl_mask)
   if lab_grad is None:
     lab_grad = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).astype(np.float32)
 
-  #Function body — Measure tight 15x15 local median Lab residual so broad pink/red/blue/green province fills ALWAYS score ~0!
+  #Function body — Estimate flat province background strictly from low-gradient un-inked pixels (`lab_grad < 10`) so wall-to-wall TAVO symbol clouds NEVER poison the median!
+  lab_f = caches["lab_f32"]
   if lab_u8 is not None:
-    loc_med = cv2.medianBlur(lab_u8, 15).astype(np.float32)
-    lab_f = caches["lab_f32"]
+    from scipy import ndimage as _ndi
+    flat_bg = active_alpha & (~excl_m) & (lab_grad < 10.5)
+    if int(np.count_nonzero(flat_bg)) >= 50:
+      _, bg_idx = _ndi.distance_transform_edt(~flat_bg, return_indices=True)
+      bg_est = lab_f[bg_idx[0], bg_idx[1]]
+    else:
+      bg_est = cv2.medianBlur(lab_u8, 31).astype(np.float32)
     loc_de = np.sqrt(
-      ((lab_f[:, :, 0] - loc_med[:, :, 0]) * (100.0 / 255.0)) ** 2
-      + (lab_f[:, :, 1] - loc_med[:, :, 1]) ** 2
-      + (lab_f[:, :, 2] - loc_med[:, :, 2]) ** 2
+      ((lab_f[:, :, 0] - bg_est[:, :, 0]) * (100.0 / 255.0)) ** 2
+      + (lab_f[:, :, 1] - bg_est[:, :, 1]) ** 2
+      + (lab_f[:, :, 2] - bg_est[:, :, 2]) ** 2
     )
-    loc_lum_drop = (loc_med[:, :, 0] - lab_f[:, :, 0]) * (100.0 / 255.0)
+    loc_lum_drop = (bg_est[:, :, 0] - lab_f[:, :, 0]) * (100.0 / 255.0)
   else:
     loc_de = caches.get("bg_lab_dist", ab_thin)
     loc_lum_drop = bg_drop
 
-  #Dark compact symbols (black rings, dots, crosses, castles) + sharp chromatic compact symbols (green/red/orange dots, diamonds, bullseyes)
+  #Dark compact symbols + sharp chromatic symbols across ALL hues (raise chroma bar slightly so fine 1970s print halftone wash stays clean!)
   dark_ink = (bh_ms >= 14.0) & (gray < 192) & (loc_lum_drop >= 9.0) & (loc_de >= 12.0)
-  chroma_ink = (ab_thin >= 16.0) & (loc_de >= 18.0) & (lab_grad >= 20.0)
+  chroma_ink = (loc_de >= 18.0) & (ab_thin >= 17.0) & (lab_grad >= 19.0)
   red_dot_ink = (
-    (caches["hsv"][:, :, 1] >= 110)
-    & ((caches["hsv"][:, :, 0] <= 12) | (caches["hsv"][:, :, 0] >= 168))
-    & (caches["hsv"][:, :, 2] < 220)
-    & (loc_de >= 22.0)
-    & (loc_lum_drop >= 7.0)
+    (caches["hsv"][:, :, 1] >= 100)
+    & ((caches["hsv"][:, :, 0] <= 14) | (caches["hsv"][:, :, 0] >= 166))
+    & (caches["hsv"][:, :, 2] < 230)
+    & (loc_de >= 18.0)
+    & (loc_lum_drop >= 6.0)
   )
   raw_ink = (dark_ink | chroma_ink | red_dot_ink) & active_alpha & (~excl_m)
   if not np.any(raw_ink):
     #Return statement
     return raw_ink
 
-  #Strip thick interior cores (> 16 px diameter) so broad solid regions never enter symbology masking
+  #Strip ONLY genuinely uniform solid wide regions (diameter > 22 px AND low interior gradient), preserving overlapping cluster blobs!
   dt = cv2.distanceTransform(raw_ink.astype(np.uint8), cv2.DIST_L2, 3)
-  thick = dt > 8.0
-  if np.any(thick):
-    k_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (21, 21))
-    raw_ink &= ~(cv2.dilate(thick.astype(np.uint8), k_th) > 0)
+  flat_thick = (dt > 11.0) & (lab_grad < 8.0)
+  if np.any(flat_thick):
+    nl_f, lbl_f, st_f, _ = cv2.connectedComponentsWithStats(flat_thick.astype(np.uint8), connectivity=8)
+    drop_f = st_f[:, cv2.CC_STAT_AREA] >= 350
+    drop_f[0] = False
+    if np.any(drop_f):
+      k_th = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (23, 23))
+      raw_ink &= ~(cv2.dilate(drop_f[lbl_f].astype(np.uint8), k_th) > 0)
 
   #Return statement
   return raw_ink
@@ -105,12 +116,12 @@ def _extract_hollow_ring_and_cluster_symbols(arg0_ink_u8, arg1_active_alpha, arg
     if hole_px < 1 or hole_px > min(max_hole_px, 110):
       continue
     fill_rat = float(hole_px) / float(max(1, w * h))
-    if hole_px >= 9 and fill_rat < 0.48:
+    if hole_px >= 6 and fill_rat < 0.56:
       continue
-    if hole_px >= 16:
+    if hole_px >= 9:
       peri_h = float(cv2.arcLength(cnt, True))
       circ_h = (4.0 * math.pi * float(hole_px)) / max(1e-3, peri_h * peri_h)
-      if circ_h < 0.58 and fill_rat < 0.64:
+      if circ_h < 0.70:
         continue
 
     #Peel surrounding ink ring (thickness 2..4 px proportional to hole size) without deleting long attached borders!
@@ -204,16 +215,39 @@ def _protect_1d_dotted_border_chains(arg0_dot_records):
     #Return statement
     return set()
 
-  #Function body — Build 1D opposite-neighbour adjacency graph with strict colour & 2D-cloud rejection
+  #Function body — HDBSCAN 2D cloud guard + 1D opposite-neighbour adjacency graph with strict colour & rhythmic spacing check
   pts = np.array([(d["cy"], d["cx"]) for d in dots], dtype=np.float64)
+  in_2d_cloud = np.zeros(len(dots), dtype=bool)
+  if len(dots) >= 8:
+    try:
+      from sklearn.cluster import HDBSCAN
+      cl_lbl = HDBSCAN(min_cluster_size=5, min_samples=3, cluster_selection_epsilon=18.0, copy=True).fit_predict(pts)
+      for cid_h in np.unique(cl_lbl):
+        if cid_h < 0:
+          continue
+        idx_h = np.where(cl_lbl == cid_h)[0]
+        if len(idx_h) < 5:
+          continue
+        sub_pts = pts[idx_h] - np.mean(pts[idx_h], axis=0, keepdims=True)
+        cov = np.cov(sub_pts.T)
+        eigv = np.sort(np.maximum(1e-4, np.linalg.eigvalsh(cov)))
+        elong = float(math.sqrt(eigv[1] / eigv[0]))
+        #A dense isotropic cloud (aspect < 3.6 across >= 5 dots) is a 2D settlement cluster, NEVER a 1D dotted border!
+        if elong < 3.6:
+          in_2d_cloud[idx_h] = True
+    except Exception:
+      pass
+
   tree = cKDTree(pts)
   cos_opp = math.cos(math.radians(38.0))
   adj = {}
 
   for i, di in enumerate(dots):
+    if in_2d_cloud[i]:
+      continue
     nbrs = []
     for j in tree.query_ball_point((di["cy"], di["cx"]), r=22.0):
-      if i == j:
+      if i == j or in_2d_cloud[j]:
         continue
       dj = dots[j]
       dy, dx = dj["cy"] - di["cy"], dj["cx"] - di["cx"]
@@ -329,9 +363,13 @@ def _extract_isolated_micro_and_icon_symbols(arg0_ink_u8, arg1_caches, arg2_acti
       med_lab = np.median(lab_cie[y:y + bh, x:x + bw][sub], axis=0)
       micro_dots.append({"cid": cid, "cx": float(cents[cid][0]), "cy": float(cents[cid][1]), "lab": med_lab})
     elif rot_asp < 1.80 and span <= 24.0:
-      #Compact isolated solid square/diamond/circle/castle/cross/triangle/double-dot cluster
+      #Compact isolated solid square/diamond/circle/castle OR closed hollow town ring (`fill_holes > area`)!
       fill_r = float(area) / max(1.0, float(bw * bh))
-      if fill_r >= 0.34:
+      sub_filled = ndimage.binary_fill_holes(sub)
+      f_area = int(np.count_nonzero(sub_filled))
+      hull_fill_r = float(f_area) / max(1.0, float(bw * bh))
+      is_hollow_ring = (f_area > int(round(1.20 * float(area)))) and (hull_fill_r >= 0.56) and (rot_asp < 1.50)
+      if fill_r >= 0.34 or is_hollow_ring:
         icon_ids[cid] = True
 
   prot_idxs = _protect_1d_dotted_border_chains(micro_dots)
@@ -346,11 +384,12 @@ def _extract_isolated_micro_and_icon_symbols(arg0_ink_u8, arg1_caches, arg2_acti
   return (out_u8 > 0) & active_alpha
 
 
-def detect_symbols_v4(arg0_caches, arg1_active_alpha, arg2_symbol_cfg, arg3_scale=1, arg4_text_exclude=None, arg5_legacy_shape_fn=None, arg6_color_rule_fn=None, arg7_eval_thresh_fn=None):
+def detect_symbols_v4(arg0_caches, arg1_active_alpha, arg2_symbol_cfg, arg3_scale=1, arg4_text_exclude=None, arg5_legacy_shape_fn=None, arg6_color_rule_fn=None, arg7_eval_thresh_fn=None, arg8_extra_exclude=None):
   """Generalised Harbinger v4.3 symbology denoiser catching micro-dots, hollow rings, touching clusters, icons & on-line markers."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   caches = arg0_caches
+  extra_excl = (arg8_extra_exclude > 0) if arg8_extra_exclude is not None else None
   scale = max(1, int(arg3_scale))
   sym_cfg = arg2_symbol_cfg or {}
   text_excl = (arg4_text_exclude > 0) if arg4_text_exclude is not None else None
@@ -379,6 +418,8 @@ def detect_symbols_v4(arg0_caches, arg1_active_alpha, arg2_symbol_cfg, arg3_scal
     excl_m = np.zeros((ch, cw), dtype=bool)
   if excl_ocr and text_excl is not None:
     excl_m |= text_excl
+  if extra_excl is not None:
+    excl_m |= extra_excl
 
   all_ink = _build_all_colour_symbol_ink(caches, active_alpha, excl_m)
 
@@ -398,37 +439,60 @@ def detect_symbols_v4(arg0_caches, arg1_active_alpha, arg2_symbol_cfg, arg3_scal
       sym_mask |= hit
       counts[str(rule.get("label") or rule.get("name") or sh_name)] = int(np.count_nonzero(hit))
 
-  #2. Generalised v4 multi-colour catch-all symbology denoiser
+  #2. Generalised v4/v6 multi-colour catch-all symbology denoiser (honouring configured `shapes` & `radius_px`!)
   if mode in ("hybrid", "all"):
     ca = sym_cfg.get("catch_all") or {}
     ct_spec = ca.get("colour_threshold")
+    ca_shapes = {str(s).strip().lower() for s in (ca.get("shapes") or ["circle_hollow", "circle_solid", "square"])}
+    rad_range = ca.get("radius_px") or [2, 15]
+    r_max_sym = max(6, int(round(float(rad_range[1]))))
     if ct_spec is not None and arg7_eval_thresh_fn is not None:
       ca_cand = arg7_eval_thresh_fn(caches, ct_spec, active_alpha, scale) & (~excl_m) & (~sym_mask)
     else:
       ca_cand = all_ink & (~sym_mask)
 
     #Archetype A: Hollow rings, bullseyes, hollow triangles/squares & touching ring clusters (peeled cleanly off borders!)
-    h_rings = _extract_hollow_ring_and_cluster_symbols(ca_cand.astype(np.uint8), active_alpha)
-    sym_mask |= h_rings
-    detached_mask |= h_rings
-    counts["v4_hollow_rings"] = int(np.count_nonzero(h_rings))
+    if ("circle_hollow" in ca_shapes) or ("all" in ca_shapes):
+      h_rings = _extract_hollow_ring_and_cluster_symbols(ca_cand.astype(np.uint8), active_alpha, arg2_max_hole_px=max(24, int(round(math.pi * r_max_sym * r_max_sym * 1.1))))
+      sym_mask |= h_rings
+      detached_mask |= h_rings
+      counts["v4_hollow_rings"] = int(np.count_nonzero(h_rings))
 
     #Archetype B: Morphologically detached solid circles/diamonds/squares sitting directly ON border lines!
-    det_solid = _extract_detached_solid_symbols_on_lines((ca_cand & (~sym_mask)).astype(np.uint8), active_alpha)
-    sym_mask |= det_solid
-    detached_mask |= det_solid
-    counts["v4_detached_on_line"] = int(np.count_nonzero(det_solid))
+    if ("circle_solid" in ca_shapes) or ("square" in ca_shapes) or ("triangle" in ca_shapes) or ("all" in ca_shapes):
+      det_solid = _extract_detached_solid_symbols_on_lines((ca_cand & (~sym_mask)).astype(np.uint8), active_alpha)
+      sym_mask |= det_solid
+      detached_mask |= det_solid
+      counts["v4_detached_on_line"] = int(np.count_nonzero(det_solid))
 
-    #Archetype C: Isolated micro-dots (area >= 3) & compact icons (with 1D rhythmic dotted-border chain protection!)
+    #Archetype C: Isolated micro-dots (area >= 3) & compact icons (with HDBSCAN + 1D rhythmic dotted-border chain protection!)
     iso_micro = _extract_isolated_micro_and_icon_symbols((ca_cand & (~sym_mask)).astype(np.uint8), caches, active_alpha)
     sym_mask |= iso_micro
     counts["v4_micro_and_icons"] = int(np.count_nonzero(iso_micro))
 
   if np.any(sym_mask):
-    #Swallow 1-2 px dark ink slivers pinched inside tight touching circle clusters so Telea always inpaints from clean surrounding fill!
-    cl_sym = (cv2.morphologyEx(sym_mask.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0) & all_ink
-    sym_mask |= cl_sym
-    sym_mask = (cv2.dilate(sym_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & active_alpha
+    #Close tight 1-px interior pinches inside touching circle clusters without swelling halftone wash patches!
+    cl_sym = (cv2.morphologyEx(sym_mask.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0) & all_ink
+    sym_mask = (sym_mask | cl_sym) & active_alpha
+    #Reject broad low-contrast halftone texture worms AND elongated coastal wave snakes (`span >= 42 & aspect >= 2.4`) so coastlines are NEVER eaten!
+    nl_s, lbl_s, st_s, _ = cv2.connectedComponentsWithStats(sym_mask.astype(np.uint8), connectivity=8)
+    drop_s = np.zeros(nl_s, dtype=bool)
+    for cid_s in range(1, nl_s):
+      area_s = int(st_s[cid_s, cv2.CC_STAT_AREA])
+      x0_s, y0_s, bw_s, bh_s = int(st_s[cid_s, 0]), int(st_s[cid_s, 1]), int(st_s[cid_s, 2]), int(st_s[cid_s, 3])
+      span_s = math.hypot(float(bw_s), float(bh_s))
+      if span_s >= 38.0 or area_s >= 240:
+        cm_s = lbl_s[y0_s:y0_s + bh_s, x0_s:x0_s + bw_s] == cid_s
+        ys_s, xs_s = np.where(cm_s)
+        pts_s = np.column_stack((xs_s, ys_s)).astype(np.float32)
+        (_, _), (rw_s, rh_s), _ = cv2.minAreaRect(pts_s)
+        asp_s = max(float(rw_s), float(rh_s), 1.0) / max(1.0, min(float(rw_s), float(rh_s)))
+        fill_s = float(area_s) / max(1.0, float(bw_s * bh_s))
+        p75_bg = float(np.percentile(caches["bg_lab_dist"][y0_s:y0_s + bh_s, x0_s:x0_s + bw_s][cm_s], 75))
+        if (asp_s >= 2.35 and span_s >= 38.0 and fill_s < 0.36) or (area_s >= 280 and p75_bg < 22.0):
+          drop_s[cid_s] = True
+    if np.any(drop_s):
+      sym_mask &= (~drop_s[lbl_s])
 
   #Return statement
   return sym_mask, counts, detached_mask

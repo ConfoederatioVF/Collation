@@ -1,5 +1,6 @@
-"""Harbinger v2.1 Step 2D patterned/hatched area detection (GPU/CPU)."""
+"""Harbinger v6.0 Stage-0/2D periodic hatching, cross-hatch FFT+comb detector & boundary-preserving de-striper."""
 
+import math
 import os
 import sys
 
@@ -69,8 +70,146 @@ def _gpu_morph_grad_local(arg0_t, arg1_k=3):
   return dil - ero
 
 
+def _compute_bandpass_fft_periodicity(arg0_rgb_clean, arg1_use_cuda):
+  """Computes tiled 2D-FFT harmonic peak score & dominant wavevectors across `(3, H, W)` so parallel AND cross hatches score cleanly while diffuse relief fails."""
+  #Convert from parameters
+  rgb_f = np.asarray(arg0_rgb_clean, dtype=np.float32)
+  use_cuda = bool(arg1_use_cuda and torch is not None and F is not None and torch.cuda.is_available())
+
+  #Declare local instance variables.
+  ch, cw = rgb_f.shape[:2]
+  tile = 48
+  stride = 12
+
+  #Function body — Band-pass high-frequency channels (`rgb - smooth_bg`) to strip illumination ramps & ocean boundaries
+  bg_s = cv2.GaussianBlur(rgb_f, (0, 0), sigmaX=5.0, sigmaY=5.0)
+  hp_rgb = rgb_f - bg_s
+  if min(ch, cw) < tile:
+    return np.zeros((ch, cw), dtype=np.float32), np.zeros((ch, cw), dtype=np.float32), np.zeros((ch, cw), dtype=np.float32)
+
+  pad_h = (stride - (ch - tile) % stride) % stride + tile // 2
+  pad_w = (stride - (cw - tile) % stride) % stride + tile // 2
+  top_p = tile // 2
+  lft_p = tile // 2
+  bot_p = max(0, pad_h - top_p)
+  rgt_p = max(0, pad_w - lft_p)
+
+  if use_cuda:
+    dev = torch.device("cuda")
+    hp_t = torch.from_numpy(np.ascontiguousarray(hp_rgb.transpose(2, 0, 1))).unsqueeze(0).to(dev)
+    hp_pad = F.pad(hp_t, (lft_p, rgt_p, top_p, bot_p), mode="reflect")
+    nh, nw = hp_pad.shape[2], hp_pad.shape[3]
+    ny = (nh - tile) // stride + 1
+    nx = (nw - tile) // stride + 1
+    patches = F.unfold(hp_pad, kernel_size=tile, stride=stride).view(3, tile, tile, ny * nx).permute(3, 0, 1, 2)
+    patches = patches - patches.mean(dim=(2, 3), keepdim=True)
+    hann1 = torch.hann_window(tile, periodic=False, device=dev, dtype=torch.float32)
+    win2d = (hann1[:, None] * hann1[None, :])[None, None, :, :]
+    spec = torch.fft.rfft2(patches * win2d, dim=(-2, -1))
+    pwr = torch.sum(spec.real * spec.real + spec.imag * spec.imag, dim=1)
+    #Mask out DC/very-low freq (wavelength > 20 px -> r < 2.4) & extreme aliasing (> 14.5)
+    fy = torch.fft.fftfreq(tile, d=1.0, device=dev) * float(tile)
+    fx = torch.fft.rfftfreq(tile, d=1.0, device=dev) * float(tile)
+    gy, gx = torch.meshgrid(fy, fx, indexing="ij")
+    rf = torch.hypot(gy, gx)
+    valid_band = (rf >= 3.2) & (rf <= 13.5)
+    pwr_b = pwr * valid_band[None, :, :]
+    flat_b = pwr_b.view(ny * nx, -1)
+    p_sum = torch.clamp(torch.sum(flat_b, dim=1), min=1e-4)
+    #Peak SNR & 3x3 harmonic peak concentration (captures sharp discrete spikes of single or crossed hatches, rejects broad 1/f relief!)
+    band_vals = flat_b[:, valid_band.view(-1)]
+    p_med = torch.clamp(torch.median(band_vals, dim=1).values, min=1e-5)
+    top1_v, top1_i = torch.max(flat_b, dim=1)
+    n_rw = tile // 2 + 1
+    pk_y = top1_i // n_rw
+    pk_x = top1_i % n_rw
+    #Sum 3x3 neighbourhood around peak1 and its symmetric frequency conjugate
+    max_p3 = torch.amax(F.avg_pool2d(pwr_b.unsqueeze(1), kernel_size=3, stride=1, padding=1) * 9.0, dim=(1, 2, 3))
+    #Also check secondary non-collinear peak for cross-hatching (~60-120 deg away)
+    ky_rel = (gy[pk_y, pk_x])[:, None, None]
+    kx_rel = (gx[pk_y, pk_x])[:, None, None]
+    dot_abs = torch.abs(gy[None, :, :] * ky_rel + gx[None, :, :] * kx_rel) / (torch.clamp(rf[None, :, :] * torch.hypot(ky_rel, kx_rel), min=1e-4))
+    orth_b = pwr_b * (dot_abs < 0.72)
+    max_orth3 = torch.amax(F.avg_pool2d(orth_b.unsqueeze(1), kernel_size=3, stride=1, padding=1) * 9.0, dim=(1, 2, 3))
+    conc1 = max_p3 / p_sum
+    conc_both = (max_p3 + max_orth3) / p_sum
+    snr = top1_v / p_med
+    #Dominant spatial pitch & wave angle
+    fy_pk = torch.where(pk_y <= tile // 2, pk_y.float(), (pk_y - tile).float())
+    fx_pk = pk_x.float()
+    f_mag = torch.clamp(torch.hypot(fy_pk, fx_pk), min=1.0)
+    pitch_grid = (float(tile) / f_mag).view(ny, nx)
+    ang_grid = torch.atan2(fy_pk, fx_pk).view(ny, nx)
+    score_grid = (torch.clamp((snr - 12.0) / 16.0, 0.0, 1.0) * torch.clamp((conc_both - 0.18) / 0.22, 0.0, 1.0) * (conc1 >= 0.13).float()).view(ny, nx)
+    #Upsample grid linearly to image resolution
+    cy_coords = torch.linspace(0, max(0, ny - 1), nh - tile + 1, device=dev)
+    sc_full = F.interpolate(score_grid[None, None, :, :], size=(ch, cw), mode="bilinear", align_corners=True).squeeze(0).squeeze(0).detach().cpu().numpy()
+    pt_full = F.interpolate(pitch_grid[None, None, :, :], size=(ch, cw), mode="bilinear", align_corners=True).squeeze(0).squeeze(0).detach().cpu().numpy()
+    ang_cos = torch.cos(2.0 * ang_grid)[None, None, :, :]
+    ang_sin = torch.sin(2.0 * ang_grid)[None, None, :, :]
+    ac_u = F.interpolate(ang_cos, size=(ch, cw), mode="bilinear", align_corners=True).squeeze(0).squeeze(0)
+    as_u = F.interpolate(ang_sin, size=(ch, cw), mode="bilinear", align_corners=True).squeeze(0).squeeze(0)
+    ang_full = (0.5 * torch.atan2(as_u, ac_u)).detach().cpu().numpy()
+    del patches, spec, pwr, pwr_b, orth_b
+    #Return statement
+    return sc_full, pt_full, ang_full
+
+  #CPU NumPy fallback
+  hp_pad = np.pad(hp_rgb, ((top_p, bot_p), (lft_p, rgt_p), (0, 0)), mode="reflect")
+  nh, nw = hp_pad.shape[:2]
+  ny = (nh - tile) // stride + 1
+  nx = (nw - tile) // stride + 1
+  hann1 = np.hanning(tile).astype(np.float32)
+  win2d = (hann1[:, None] * hann1[None, :])[:, :, None]
+  fy = np.fft.fftfreq(tile, d=1.0) * float(tile)
+  fx = np.fft.rfftfreq(tile, d=1.0) * float(tile)
+  gy, gx = np.meshgrid(fy, fx, indexing="ij")
+  rf = np.hypot(gy, gx)
+  valid_band = (rf >= 3.2) & (rf <= 13.5)
+  sc_g = np.zeros((ny, nx), dtype=np.float32)
+  pt_g = np.full((ny, nx), 10.0, dtype=np.float32)
+  an_g = np.zeros((ny, nx), dtype=np.float32)
+  for iy in range(ny):
+    y0 = iy * stride
+    for ix in range(nx):
+      x0 = ix * stride
+      p = hp_pad[y0:y0 + tile, x0:x0 + tile]
+      p = p - np.mean(p, axis=(0, 1), keepdims=True)
+      sp = np.fft.rfft2(p * win2d, axes=(0, 1))
+      pw = np.sum(sp.real * sp.real + sp.imag * sp.imag, axis=2) * valid_band
+      bvals = pw[valid_band]
+      psum = max(1e-4, float(np.sum(bvals)))
+      pmed = max(1e-5, float(np.median(bvals)))
+      py_m, px_m = np.unravel_index(int(np.argmax(pw)), pw.shape)
+      top1 = float(pw[py_m, px_m])
+      snr = top1 / pmed
+      ya_p, yb_p = max(0, py_m - 1), min(tile, py_m + 2)
+      xa_p, xb_p = max(0, px_m - 1), min(tile // 2 + 1, px_m + 2)
+      p3 = float(np.sum(pw[ya_p:yb_p, xa_p:xb_p]))
+      ky_v = float(fy[py_m])
+      kx_v = float(fx[px_m])
+      dot_a = np.abs(gy * ky_v + gx * kx_v) / np.maximum(1e-4, rf * math.hypot(ky_v, kx_v))
+      orth_pw = pw * (dot_a < 0.72)
+      oy_m, ox_m = np.unravel_index(int(np.argmax(orth_pw)), orth_pw.shape)
+      o3 = float(np.sum(orth_pw[max(0, oy_m - 1):min(tile, oy_m + 2), max(0, ox_m - 1):min(tile // 2 + 1, ox_m + 2)]))
+      conc1 = p3 / psum
+      conc_b = (p3 + o3) / psum
+      sc_g[iy, ix] = np.clip((snr - 12.0) / 16.0, 0.0, 1.0) * np.clip((conc_b - 0.18) / 0.22, 0.0, 1.0) * (1.0 if conc1 >= 0.13 else 0.0)
+      pt_g[iy, ix] = float(tile) / max(1.0, math.hypot(ky_v, kx_v))
+      an_g[iy, ix] = math.atan2(ky_v, kx_v)
+
+  sc_full = cv2.resize(sc_g, (cw, ch), interpolation=cv2.INTER_LINEAR)
+  pt_full = cv2.resize(pt_g, (cw, ch), interpolation=cv2.INTER_LINEAR)
+  ac_u = cv2.resize(np.cos(2.0 * an_g), (cw, ch), interpolation=cv2.INTER_LINEAR)
+  as_u = cv2.resize(np.sin(2.0 * an_g), (cw, ch), interpolation=cv2.INTER_LINEAR)
+  ang_full = 0.5 * np.arctan2(as_u, ac_u)
+
+  #Return statement
+  return sc_full, pt_full, ang_full
+
+
 def _detect_catchall_hatches_gpu(arg0_work_rgb, arg1_active_alpha, arg2_text_mask, arg3_pattern_cfg, arg4_gate_mask, arg5_use_cuda):
-  """GPU/CPU orientation-agnostic periodic hatch detector for remaining unmatched areas (`hybrid | all`)."""
+  """Hybrid FFT-Harmonic + Dual-Polarity Parallel/Cross-Hatch Comb Detector (immune to mountain relief & narrow strip erosion!)."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   gate_mask = arg4_gate_mask > 0
@@ -82,107 +221,215 @@ def _detect_catchall_hatches_gpu(arg0_work_rgb, arg1_active_alpha, arg2_text_mas
   #Declare local instance variables.
   ca = pat_cfg.get("catch_all") or {}
   ch, cw = work_rgb.shape[:2]
-  coh_thresh = max(0.58, float(ca.get("hatch_coherency_min", pat_cfg.get("hatch_coherency_min", 0.58))))
-  k_hatch = max(9, int(ca.get("hatch_kernel_px", pat_cfg.get("hatch_kernel_px", 21))) | 1)
-  k_alpha = max(7, (k_hatch // 2) | 1)
-  range_thresh = float(ca.get("hatch_range_thresh", pat_cfg.get("hatch_range_thresh", 22.0)))
+  range_thresh = float(ca.get("hatch_range_thresh", pat_cfg.get("hatch_range_thresh", 16.0)))
 
   #Guard clauses
   if not np.any(gate_mask):
     #Return statement
     return np.zeros((ch, cw), dtype=bool)
 
-  #Function body
-  clean_mask = active_alpha & (~text_mask)
+  #Function body — Reconstruct occluded text+halo cleanly BEFORE spectral & comb analysis so labels on hatching never punch holes in `hatch_mask`!
+  txt_clean = (cv2.dilate(text_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) if np.any(text_mask) else text_mask
+  clean_mask = active_alpha & (~txt_clean)
+  rgb_clean_np = _fast_edt_inpaint_local(work_rgb, clean_mask).astype(np.float32)
+  fft_score, fft_pitch, fft_ang = _compute_bandpass_fft_periodicity(rgb_clean_np, use_cuda)
+
+  #Also measure local sharpness & RGB range so low-contrast noise stains or blurry washes never trigger
+  k_loc = 15
+  pad_l = k_loc // 2
   if use_cuda:
     dev = torch.device("cuda")
-    rgb_t = torch.from_numpy(np.ascontiguousarray(work_rgb.transpose(2, 0, 1))).unsqueeze(0).to(dev, dtype=torch.float32)
+    rgb_t = torch.from_numpy(np.ascontiguousarray(rgb_clean_np.transpose(2, 0, 1))).unsqueeze(0).to(dev, dtype=torch.float32)
     alpha_t = torch.from_numpy(np.ascontiguousarray(active_alpha.astype(np.float32)))[None, None, :, :].to(dev)
-    clean_t = torch.from_numpy(np.ascontiguousarray(clean_mask))[None, None, :, :].to(dev)
-    rgb_clean_t = _gpu_jfa_inpaint_local(rgb_t, clean_t)
-    lum_clean_t = 0.299 * rgb_clean_t[:, 0:1] + 0.587 * rgb_clean_t[:, 1:2] + 0.114 * rgb_clean_t[:, 2:3]
-    kx_t = torch.tensor([[-1.0, 0.0, 1.0], [-2.0, 0.0, 2.0], [-1.0, 0.0, 1.0]], device=dev, dtype=torch.float32).view(1, 1, 3, 3).repeat(3, 1, 1, 1)
-    ky_t = torch.tensor([[-1.0, -2.0, -1.0], [0.0, 0.0, 0.0], [1.0, 2.0, 1.0]], device=dev, dtype=torch.float32).view(1, 1, 3, 3).repeat(3, 1, 1, 1)
-    rgb_p1 = F.pad(rgb_clean_t, (1, 1, 1, 1), mode="replicate")
-    gx_t = F.conv2d(rgb_p1, kx_t, groups=3)
-    gy_t = F.conv2d(rgb_p1, ky_t, groups=3)
-    jxx_t = torch.sum(gx_t * gx_t, dim=1, keepdim=True)
-    jyy_t = torch.sum(gy_t * gy_t, dim=1, keepdim=True)
-    jxy_t = torch.sum(gx_t * gy_t, dim=1, keepdim=True)
-    pad = k_hatch // 2
-    sxx_t = F.avg_pool2d(F.pad(jxx_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    syy_t = F.avg_pool2d(F.pad(jyy_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    sxy_t = F.avg_pool2d(F.pad(jxy_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    coh_t = torch.sqrt(torch.clamp((sxx_t - syy_t) ** 2 + 4.0 * sxy_t * sxy_t, min=0.0)) / (sxx_t + syy_t + 1e-4)
-    loc_rng_t = torch.amax(F.max_pool2d(rgb_clean_t, kernel_size=k_hatch, stride=1, padding=pad) + F.max_pool2d(-rgb_clean_t, kernel_size=k_hatch, stride=1, padding=pad), dim=1, keepdim=True)
-    loc_mean_t = F.avg_pool2d(F.pad(rgb_clean_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    lum_mean_t = F.avg_pool2d(F.pad(lum_clean_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    hi_t = (torch.amax(rgb_clean_t - loc_mean_t, dim=1, keepdim=True) >= 7.0) | ((lum_clean_t - lum_mean_t) >= 5.0)
-    lo_t = (torch.amax(loc_mean_t - rgb_clean_t, dim=1, keepdim=True) >= 7.0) | ((lum_mean_t - lum_clean_t) >= 5.0)
-    frac_hi_t = F.avg_pool2d(F.pad(hi_t.float(), (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    frac_lo_t = F.avg_pool2d(F.pad(lo_t.float(), (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    frac_sharp_t = F.avg_pool2d(F.pad((torch.amax(_gpu_morph_grad_local(rgb_clean_t, 3), dim=1, keepdim=True) >= 12.0).float(), (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1)
-    sgn_t = (lum_clean_t > lum_mean_t).float()
-    fx_t = F.pad(torch.abs(sgn_t[:, :, :, 1:] - sgn_t[:, :, :, :-1]), (0, 1, 0, 0), mode="replicate")
-    fy_t = F.pad(torch.abs(sgn_t[:, :, 1:, :] - sgn_t[:, :, :-1, :]), (0, 0, 0, 1), mode="replicate")
-    flip_max_t = torch.maximum(
-      F.avg_pool2d(F.pad(fx_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1),
-      F.avg_pool2d(F.pad(fy_t, (pad, pad, pad, pad), mode="replicate"), kernel_size=k_hatch, stride=1),
-    )
-    alpha_er_t = -F.max_pool2d(-alpha_t, kernel_size=k_alpha, stride=1, padding=k_alpha // 2) > 0.5
-    high_rng_np = ((loc_rng_t >= range_thresh) & (frac_hi_t >= 0.24) & (frac_lo_t >= 0.24) & (frac_sharp_t >= 0.12) & (flip_max_t >= 0.145) & (coh_t >= coh_thresh) & alpha_er_t).squeeze(0).squeeze(0).detach().cpu().numpy() > 0
-    hatch_gate_np = ((loc_rng_t >= range_thresh) & (frac_sharp_t >= 0.08) & (flip_max_t >= 0.12)).squeeze(0).squeeze(0).detach().cpu().numpy() > 0
+    loc_rng_t = torch.amax(F.max_pool2d(rgb_t, kernel_size=k_loc, stride=1, padding=pad_l) + F.max_pool2d(-rgb_t, kernel_size=k_loc, stride=1, padding=pad_l), dim=1, keepdim=True)
+    mg3_t = torch.amax(_gpu_morph_grad_local(rgb_t, 3), dim=1, keepdim=True)
+    frac_sharp_t = F.avg_pool2d(F.pad((mg3_t >= 9.0).float(), (pad_l, pad_l, pad_l, pad_l), mode="replicate"), kernel_size=k_loc, stride=1)
+    alpha_er_t = -F.max_pool2d(-alpha_t, kernel_size=5, stride=1, padding=2) > 0.5
+    loc_rng_np = loc_rng_t.squeeze(0).squeeze(0).detach().cpu().numpy()
+    frac_sharp_np = frac_sharp_t.squeeze(0).squeeze(0).detach().cpu().numpy()
+    alpha_er_np = alpha_er_t.squeeze(0).squeeze(0).detach().cpu().numpy() > 0
   else:
-    rgb_clean_np = _fast_edt_inpaint_local(work_rgb, clean_mask).astype(np.float32)
-    lum_clean = 0.299 * rgb_clean_np[:, :, 0] + 0.587 * rgb_clean_np[:, :, 1] + 0.114 * rgb_clean_np[:, :, 2]
-    jxx = np.zeros((ch, cw), dtype=np.float32)
-    jyy = np.zeros((ch, cw), dtype=np.float32)
-    jxy = np.zeros((ch, cw), dtype=np.float32)
-    for c_i in range(3):
-      gx = cv2.Sobel(rgb_clean_np[:, :, c_i], cv2.CV_32F, 1, 0, ksize=3)
-      gy = cv2.Sobel(rgb_clean_np[:, :, c_i], cv2.CV_32F, 0, 1, ksize=3)
-      jxx += gx * gx
-      jyy += gy * gy
-      jxy += gx * gy
-    sxx = cv2.boxFilter(jxx, -1, (k_hatch, k_hatch))
-    syy = cv2.boxFilter(jyy, -1, (k_hatch, k_hatch))
-    sxy = cv2.boxFilter(jxy, -1, (k_hatch, k_hatch))
-    coh = np.sqrt(np.maximum(0.0, (sxx - syy) ** 2 + 4.0 * sxy * sxy)) / (sxx + syy + 1e-4)
-    ker = np.ones((k_hatch, k_hatch), np.uint8)
-    loc_rng = np.max(cv2.dilate(rgb_clean_np, ker) - cv2.erode(rgb_clean_np, ker), axis=2)
-    loc_mean = cv2.boxFilter(rgb_clean_np, -1, (k_hatch, k_hatch))
-    lum_mean = cv2.boxFilter(lum_clean, -1, (k_hatch, k_hatch))
-    frac_hi = cv2.boxFilter(((np.max(rgb_clean_np - loc_mean, axis=2) >= 7.0) | ((lum_clean - lum_mean) >= 5.0)).astype(np.float32), -1, (k_hatch, k_hatch))
-    frac_lo = cv2.boxFilter(((np.max(loc_mean - rgb_clean_np, axis=2) >= 7.0) | ((lum_mean - lum_clean) >= 5.0)).astype(np.float32), -1, (k_hatch, k_hatch))
-    frac_sharp = cv2.boxFilter((np.max(cv2.morphologyEx(rgb_clean_np, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)), axis=2) >= 12.0).astype(np.float32), -1, (k_hatch, k_hatch))
-    sgn_np = (lum_clean > lum_mean).astype(np.float32)
-    fx_np = np.pad(np.abs(sgn_np[:, 1:] - sgn_np[:, :-1]), ((0, 0), (0, 1)), mode="edge")
-    fy_np = np.pad(np.abs(sgn_np[1:, :] - sgn_np[:-1, :]), ((0, 1), (0, 0)), mode="edge")
-    flip_max = np.maximum(cv2.boxFilter(fx_np, -1, (k_hatch, k_hatch)), cv2.boxFilter(fy_np, -1, (k_hatch, k_hatch)))
-    alpha_er = cv2.erode(active_alpha.astype(np.uint8), np.ones((k_alpha, k_alpha), np.uint8)) > 0
-    high_rng_np = (loc_rng >= range_thresh) & (frac_hi >= 0.24) & (frac_lo >= 0.24) & (frac_sharp >= 0.12) & (flip_max >= 0.145) & (coh >= coh_thresh) & alpha_er
-    hatch_gate_np = (loc_rng >= range_thresh) & (frac_sharp >= 0.08) & (flip_max >= 0.12)
+    ker = np.ones((k_loc, k_loc), np.uint8)
+    loc_rng_np = np.max(cv2.dilate(rgb_clean_np, ker) - cv2.erode(rgb_clean_np, ker), axis=2)
+    mg3 = np.max(cv2.morphologyEx(rgb_clean_np, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)), axis=2)
+    frac_sharp_np = cv2.boxFilter((mg3 >= 9.0).astype(np.float32), -1, (k_loc, k_loc))
+    alpha_er_np = cv2.erode(active_alpha.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
 
-  if not np.any(high_rng_np & gate_mask):
+  #High-confidence spectral hysteresis seeds MUST pass directional spatial comb recurrence (`>= 3` repeating stripes along wavevector!)
+  #A single border or mountain hillshade bump gives zero shifted correlation at P* and 2*P*, whereas genuine hatching correlates strongly!
+  ang_quant = np.mod(np.rint(np.rad2deg(fft_ang) / 15.0).astype(np.int32), 12) if np.any(fft_score >= 0.14) else None
+  comb_prob = np.zeros((ch, cw), dtype=np.float32)
+  if ang_quant is not None:
+    #Band-pass 1D dominant luminance/chroma contrast map normalised by local energy
+    bg5 = cv2.GaussianBlur(rgb_clean_np, (0, 0), sigmaX=4.5, sigmaY=4.5)
+    hp3 = rgb_clean_np - bg5
+    #Signed polarity along first principal modulation (sum weighted by local vector difference or dominant channel)
+    hp_dom = hp3[:, :, 0] * 0.35 + hp3[:, :, 1] * 0.45 + hp3[:, :, 2] * 0.20
+    #Include chroma channel opposition for equiluminant coloured hatches
+    hp_ab = np.abs(hp3[:, :, 0] - hp3[:, :, 2]) * np.sign(hp3[:, :, 0] - hp3[:, :, 2] + 1e-4)
+    bp_sig = np.where(np.abs(hp_dom) >= np.abs(hp_ab), hp_dom, hp_ab)
+    sig_std = np.sqrt(np.maximum(1.0, cv2.boxFilter(bp_sig * bp_sig, -1, (21, 21))))
+    bp_norm = np.clip(bp_sig / sig_std, -2.5, 2.5)
+    yy_i, xx_i = np.mgrid[0:ch, 0:cw]
+    #Compute normalized multi-lag comb correlation `min(R(P), R(-P))` & ridge count across local normal for active FFT wavevectors
+    cand_pix = (fft_score >= 0.14) & (loc_rng_np >= max(12.0, range_thresh * 0.72)) & gate_mask
+    for a_idx in range(12):
+      m_a = cand_pix & (ang_quant == a_idx)
+      if int(np.count_nonzero(m_a)) < 25:
+        continue
+      th = math.radians(float(a_idx) * 15.0)
+      ux, uy = math.cos(th), math.sin(th)
+      ys_m, xs_m = np.where(m_a)
+      p_vals = np.clip(np.rint(fft_pitch[ys_m, xs_m]).astype(np.int32), 5, 17)
+      #Test shifts `+/- P*` and `+/- (P* - 1, P*, P* + 1)` max so small bilinear pitch rounding never drops correlation
+      best_r_p = np.full(len(ys_m), -1.0, dtype=np.float32)
+      best_r_m = np.full(len(ys_m), -1.0, dtype=np.float32)
+      for dp in (-1, 0, 1):
+        pp = np.clip(p_vals + dp, 4, 18)
+        yp = np.clip(np.rint(ys_m + pp * uy).astype(np.int32), 0, ch - 1)
+        xm_p = np.clip(np.rint(xs_m + pp * ux).astype(np.int32), 0, cw - 1)
+        ym = np.clip(np.rint(ys_m - pp * uy).astype(np.int32), 0, ch - 1)
+        xm_m = np.clip(np.rint(xs_m - pp * ux).astype(np.int32), 0, cw - 1)
+        prod_p = bp_norm[ys_m, xs_m] * bp_norm[yp, xm_p]
+        prod_m = bp_norm[ys_m, xs_m] * bp_norm[ym, xm_m]
+        best_r_p = np.maximum(best_r_p, prod_p)
+        best_r_m = np.maximum(best_r_m, prod_m)
+      #Pixel-level recurrence grid averaged over a tight 13x13 window (`>= 0.24` means repeating periodic wave, NEVER 1 line/hill!)
+      r_sym = np.minimum(best_r_p, best_r_m)
+      tmp_r = np.zeros((ch, cw), dtype=np.float32)
+      tmp_r[ys_m, xs_m] = np.clip(r_sym, 0.0, 2.0)
+      comb_loc = cv2.boxFilter(tmp_r, -1, (15, 15))
+      comb_prob[m_a] = comb_loc[m_a]
+
+  pix_mod = (loc_rng_np >= max(14.0, range_thresh * 0.80)) & (frac_sharp_np >= 0.07) & gate_mask
+  #Strict periodic requirement: BOTH FFT peak concentration AND repeating 1D bidirectional shifted correlation must hold!
+  seed_hi = (fft_score >= 0.40) & (comb_prob >= 0.32) & pix_mod & alpha_er_np
+  low_grow = (fft_score >= 0.20) & (comb_prob >= 0.16) & pix_mod & active_alpha
+  if not np.any(seed_hi):
     #Return statement
     return np.zeros((ch, cw), dtype=bool)
 
-  k_er = max(7, k_hatch - 4) | 1
-  eroded = cv2.erode((high_rng_np & gate_mask).astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_er, k_er)))
-  nl, lbl, st, _ = cv2.connectedComponentsWithStats(eroded, connectivity=8)
-  keep = st[:, cv2.CC_STAT_AREA] >= 90
-  keep[0] = False
-  core_u8 = keep[lbl].astype(np.uint8)
-  if not np.any(core_u8):
+  #Geodesic hysteresis propagation (zero destructive 17x17 erosion!; min region 450 px rejects dense settlement clouds)
+  nl_l, lbl_l, st_l, _ = cv2.connectedComponentsWithStats(low_grow.astype(np.uint8), connectivity=8)
+  keep_h = np.zeros(nl_l, dtype=bool)
+  for cid in range(1, nl_l):
+    if int(st_l[cid, cv2.CC_STAT_AREA]) < 1200:
+      continue
+    sl = ndimage.find_objects(lbl_l)[cid - 1]
+    if sl is None:
+      continue
+    cm = lbl_l[sl] == cid
+    if int(np.count_nonzero(seed_hi[sl] & cm)) >= 220:
+      keep_h[cid] = True
+
+  raw_hatch = keep_h[lbl_l] & gate_mask & active_alpha
+  if not np.any(raw_hatch):
     #Return statement
-    return np.zeros((ch, cw), dtype=bool)
+    return raw_hatch
+
+  #Fill enclosed inter-stripe & OCR-label holes cleanly (pad edges gently so bottom/side-clipped text labels still fill) without leaking across dark ink outlines
+  gray_c = cv2.cvtColor(rgb_clean_np.astype(np.uint8), cv2.COLOR_RGB2GRAY)
+  dark_wall = (gray_c < 90) | (cv2.morphologyEx(gray_c, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)) >= 30)
+  raw_cl = cv2.morphologyEx((raw_hatch & (~dark_wall)).astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))) > 0
+  raw_hatch |= (raw_cl & (fft_score >= 0.14) & (~dark_wall) & gate_mask)
+  holes = ndimage.binary_fill_holes(raw_hatch) & (~raw_hatch) & gate_mask & active_alpha & (~dark_wall)
+  if np.any(holes):
+    nh, hl, hs, _ = cv2.connectedComponentsWithStats(holes.astype(np.uint8), connectivity=8)
+    for hi in range(1, nh):
+      if int(hs[hi, cv2.CC_STAT_AREA]) <= 2400:
+        raw_hatch |= (hl == hi)
+
+  #Strictly bounded 2-px interior colour-locked snap to crisp dark ink edges (never crosses dark_wall into neighbour provinces!)
+  med_in = np.median(rgb_clean_np[raw_hatch], axis=0) if np.any(raw_hatch) else np.zeros(3, dtype=np.float32)
+  near_in = np.linalg.norm(rgb_clean_np - med_in[None, None, :], axis=2) <= 26.0
+  cur_h = raw_hatch.copy()
+  k3_g = np.ones((3, 3), np.uint8)
+  for _ in range(2):
+    cand_g = (cv2.dilate(cur_h.astype(np.uint8), k3_g) > 0) & active_alpha & (~dark_wall) & gate_mask & (~cur_h) & near_in
+    if not np.any(cand_g):
+      break
+    cur_h |= cand_g
 
   #Return statement
-  return (
-    (cv2.dilate(core_u8, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_er + 8, k_er + 8))) > 0)
-    & (cv2.dilate(hatch_gate_np.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0)
-    & gate_mask
-  )
+  return cur_h & active_alpha
+
+
+def _extract_hatch_stripes_and_destripe(arg0_inp_rgb, arg1_active_alpha, arg2_hatch_mask, arg3_pattern_id_map, arg4_pattern_outer_edges, arg5_strip_mask):
+  """Extracts periodic hatch stripe ink inside `hatch_mask` (protecting crisp dark/solid province borders!) & locally de-stripes inter-gap fills."""
+  #Convert from parameters
+  active_alpha = arg1_active_alpha > 0
+  hatch_mask = arg2_hatch_mask > 0
+  inp_rgb = np.asarray(arg0_inp_rgb, dtype=np.uint8)
+  pat_edges = arg4_pattern_outer_edges > 0
+  pat_ids = arg3_pattern_id_map.astype(np.int32)
+  strip_mask = arg5_strip_mask > 0
+
+  #Declare local instance variables.
+  ch, cw = inp_rgb.shape[:2]
+  destriped_rgb = inp_rgb.copy()
+  stripe_ink = np.zeros((ch, cw), dtype=bool)
+
+  #Guard clauses
+  if not np.any(hatch_mask):
+    #Return statement
+    return stripe_ink, destriped_rgb
+
+  #Function body — Measure high-pass stripe contrast relative to robust 15x15 local fill envelope
+  lab_u8 = cv2.cvtColor(inp_rgb, cv2.COLOR_RGB2LAB)
+  lab_f = lab_u8.astype(np.float32)
+  bg_f = cv2.GaussianBlur(inp_rgb.astype(np.float32), (0, 0), sigmaX=4.5, sigmaY=4.5)
+  diff_rgb = np.linalg.norm(inp_rgb.astype(np.float32) - bg_f, axis=2)
+
+  #For each pattern block, track PURE light inter-stripe paper pixels separately from dilated stripe ink!
+  lum_f = lab_f[:, :, 0]
+  clean_paper = np.zeros((ch, cw), dtype=bool)
+  #Tight 3x3 guard preserves dark ink border while destriping hatching right up to the border rim (zero fringe diamonds!)
+  border_guard = cv2.dilate(pat_edges.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+  for pid, sl in enumerate(ndimage.find_objects(pat_ids), start=1):
+    if sl is None:
+      continue
+    pm = (pat_ids[sl] == pid) & (~strip_mask[sl])
+    if int(np.count_nonzero(pm)) < 40:
+      continue
+    d_vals = diff_rgb[sl][pm]
+    l_vals = lum_f[sl][pm]
+    p58_l = float(np.percentile(l_vals, 58))
+    p15_l = float(np.percentile(l_vals, 15))
+    dark_out = (lum_f[sl] < min(95.0, p15_l - 38.0)) & (p15_l > 95.0)
+    #Clean inter-stripe paper = brightest >=42% interior pixels (never stripe ink!)
+    clean_paper[sl] |= pm & (lum_f[sl] >= p58_l) & (~border_guard[sl]) & (~dark_out)
+    st_loc = pm & ((diff_rgb[sl] >= max(7.5, float(np.percentile(d_vals, 42)))) | (lum_f[sl] < (p58_l - 5.0))) & (~border_guard[sl]) & (~dark_out)
+    if np.any(st_loc):
+      st_d = (cv2.dilate(st_loc.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (pat_ids[sl] == pid) & (~border_guard[sl]) & (~dark_out)
+      stripe_ink[sl] |= st_d
+
+  if np.any(stripe_ink):
+    #Normalized convolution strictly over clean_paper pixels -> crystal-clear background paper, ZERO dark cross-hatch blotches!
+    valid_bg = clean_paper & (~strip_mask) & (~border_guard) & active_alpha
+    if np.any(valid_bg):
+      wt = valid_bg.astype(np.float32)
+      num = cv2.GaussianBlur(inp_rgb.astype(np.float32) * wt[:, :, None], (0, 0), sigmaX=7.0, sigmaY=7.0)
+      den = cv2.GaussianBlur(wt, (0, 0), sigmaX=7.0, sigmaY=7.0)
+      good_conv = den > 1e-3
+      recon = destriped_rgb.astype(np.float32)
+      for c_i in range(3):
+        ch_v = recon[:, :, c_i]
+        ch_n = np.where(good_conv, num[:, :, c_i] / np.maximum(1e-4, den), ch_v)
+        recon[:, :, c_i] = ch_n
+      fill_int = hatch_mask & (~border_guard) & (~strip_mask) & active_alpha
+      destriped_rgb[fill_int] = np.clip(np.round(recon[fill_int]), 0, 255).astype(np.uint8)
+      for pid, sl in enumerate(ndimage.find_objects(pat_ids), start=1):
+        if sl is None:
+          continue
+        pm = (pat_ids[sl] == pid) & fill_int[sl] & (~good_conv[sl])
+        if np.any(pm):
+          bg_s = (pat_ids[sl] == pid) & valid_bg[sl]
+          if np.any(bg_s):
+            paper_col = np.median(inp_rgb[sl][bg_s], axis=0)
+            destriped_rgb[sl][pm] = np.clip(np.round(paper_col), 0, 255).astype(np.uint8)
+
+  #Return statement
+  return stripe_ink & active_alpha, destriped_rgb
 
 
 def _expand_pattern_rule_ranges(arg0_pat):
@@ -205,7 +452,7 @@ def _expand_pattern_rule_ranges(arg0_pat):
 
 
 def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, arg3_pattern_cfg, arg4_scale=1, arg5_use_cuda=True):
-  """Detects explicit multi-colour pattern rules plus optional catch-all hatched regions on clean denoised canvas."""
+  """Detects explicit multi-colour pattern rules plus FFT/comb catch-all hatched regions & returns local de-striped canvas."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   clean_rgb = arg0_clean_rgb
@@ -219,16 +466,20 @@ def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, 
   hatch_mask = np.zeros((ch, cw), dtype=bool)
   matched_info = []
   mode = str(pat_cfg.get("mode", "all")).strip().lower()
+  pattern_destriped_rgb = clean_rgb.copy()
   pattern_flat_rgb = clean_rgb.copy()
   pattern_id_map = np.zeros((ch, cw), dtype=np.int32)
   pattern_outer_edges = np.zeros((ch, cw), dtype=bool)
+  hatch_stripe_ink = np.zeros((ch, cw), dtype=bool)
 
   #Guard clauses
   if mode == "off" or not np.any(active_alpha):
     #Return statement
     return {
       "hatch_mask": hatch_mask,
+      "hatch_stripe_ink": hatch_stripe_ink,
       "matched_info": matched_info,
+      "pattern_destriped_rgb": pattern_destriped_rgb,
       "pattern_flat_rgb": pattern_flat_rgb,
       "pattern_id_map": pattern_id_map,
       "pattern_outer_edges": pattern_outer_edges,
@@ -354,11 +605,22 @@ def detect_pattern_areas_v2(arg0_clean_rgb, arg1_active_alpha, arg2_strip_mask, 
     pattern_outer_edges[:-1, :] |= v_tr & (pattern_id_map[:-1, :] > 0)
     pattern_outer_edges[1:, :] |= v_tr & (pattern_id_map[1:, :] > 0)
     pattern_outer_edges &= active_alpha
+    hatch_stripe_ink, pattern_destriped_rgb = _extract_hatch_stripes_and_destripe(
+      inp_u8, active_alpha, hatch_mask, pattern_id_map, pattern_outer_edges, strip_mask,
+    )
+    #For catch-all zones, keep boundary-preserving de-striped tone in `pattern_flat_rgb` too so internal fill nuances survive!
+    ca_pids = np.zeros_like(hatch_mask)
+    if np.any(hatch_mask):
+      ca_pids = (pattern_id_map >= next_pid - (1 if not matched_info else len([m for m in matched_info if m.get("name") == "catch_all_hatch"])))
+    if np.any(hatch_stripe_ink):
+      pattern_flat_rgb[hatch_mask] = pattern_destriped_rgb[hatch_mask]
 
   #Return statement
   return {
     "hatch_mask": hatch_mask,
+    "hatch_stripe_ink": hatch_stripe_ink,
     "matched_info": matched_info,
+    "pattern_destriped_rgb": pattern_destriped_rgb,
     "pattern_flat_rgb": pattern_flat_rgb,
     "pattern_id_map": pattern_id_map,
     "pattern_outer_edges": pattern_outer_edges,

@@ -31,6 +31,7 @@ import harbinger_config as hc  # noqa: E402
 import harbinger_denoising as hd  # noqa: E402
 import harbinger_diagnostics as hdiag  # noqa: E402
 import harbinger_edges_and_merge as hem  # noqa: E402
+import harbinger_graph_partition as hgp  # noqa: E402
 import harbinger_line_ensemble as hle  # noqa: E402
 import harbinger_stroke_pathway as hsp  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
@@ -148,14 +149,20 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     }
   dt_p2 = time.perf_counter() - t_p2
 
-  #Stage 3: Planar-Overlay Shattering (or single-pathway passthrough when pathway != both)
+  #Stage 3: Harbinger v6.0 3D-SE(2) + Kovesi + OWT-Watershed + Signed GAEC Graph Partitioner (or legacy shatter when explicitly configured)
   t_s3 = time.perf_counter()
+  use_legacy_shatter = bool(planar_cfg.get("use_legacy_shatter", False)) or bool(params.get("dotted_closure", {}).get("use_legacy_curve_steering", False))
   if pathway == "fill":
     atomic_id = p1["fill_seg_id"]
     s3_stats = {"k_fill": p1["k_fill"], "k_final": p1["k_fill"], "k_raw_shatter": p1["k_fill"], "k_stroke": 0, "slivers_absorbed": 0}
-  elif pathway == "stroke":
+  elif pathway == "stroke" and use_legacy_shatter:
     atomic_id = p2["stroke_seg_id"]
     s3_stats = {"k_fill": 0, "k_final": p2["k_stroke"], "k_raw_shatter": p2["k_stroke"], "k_stroke": p2["k_stroke"], "slivers_absorbed": 0}
+  elif not use_legacy_shatter:
+    atomic_id, s3_stats = hgp.partition_via_se2_mutex_gaec(s0, p1, p2, active_alpha, cfg, arg5_use_cuda=use_cuda, arg6_border_frame=border_frame)
+    if "winning_bridge_mask" in s3_stats:
+      p2["bridge_mask"] = s3_stats["winning_bridge_mask"] & active_alpha
+      p2["closed_strokes"] = (p2["stroke_wall_raw"] | p2["bridge_mask"]) & active_alpha
   else:
     atomic_id, s3_stats = hem.planar_overlay_shatter(
       p1["fill_seg_id"], p2["stroke_seg_id"], p2["closed_strokes"], active_alpha, p1["fill_clean_rgb"], planar_cfg,

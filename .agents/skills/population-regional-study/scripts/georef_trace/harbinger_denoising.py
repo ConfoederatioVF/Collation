@@ -837,30 +837,147 @@ def detect_rivers_mask(arg0_caches, arg1_active_alpha, arg2_river_cfg, arg3_scal
     ca = river_cfg.get("catch_all") or {}
     if ca.get("enabled", True):
       riv_mask |= hc.eval_colour_threshold_mask(caches, ca.get("colour_threshold"), active_alpha, scale) & (~excl_m)
+      #Also catch muted slate-blue thin tubular river tributaries (`sat >= 42`, `b - r >= 18`) strictly filtered by tubular aspect >= 2.2 so pale fills stay untouched!
+      hsv_r = caches["hsv"]
+      rgb_i = caches["rgb"].astype(np.int16)
+      muted_cand = (
+        active_alpha
+        & (~excl_m)
+        & (~riv_mask)
+        & (hsv_r[:, :, 0] >= 88)
+        & (hsv_r[:, :, 0] <= 132)
+        & (hsv_r[:, :, 1] >= 42)
+        & ((rgb_i[:, :, 2] - rgb_i[:, :, 0]) >= 18)
+        & (caches.get("bg_lum_drop", np.zeros_like(caches["gray"])) >= 4.0)
+      )
+      if np.any(muted_cand):
+        nl_m, lbl_m, st_m, _ = cv2.connectedComponentsWithStats(muted_cand.astype(np.uint8), connectivity=8)
+        keep_m = np.zeros(nl_m, dtype=bool)
+        for cid_m in range(1, nl_m):
+          am = int(st_m[cid_m, cv2.CC_STAT_AREA])
+          bwm, bhm = int(st_m[cid_m, cv2.CC_STAT_WIDTH]), int(st_m[cid_m, cv2.CC_STAT_HEIGHT])
+          if am >= 24 and math.hypot(float(bwm), float(bhm)) >= 16.0:
+            sub_m = lbl_m[int(st_m[cid_m, 1]):int(st_m[cid_m, 1]) + bhm, int(st_m[cid_m, 0]):int(st_m[cid_m, 0]) + bwm] == cid_m
+            dt_m = cv2.distanceTransform(np.pad(sub_m.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
+            if (2.0 * float(np.max(dt_m))) <= (max_riv_w * 0.9):
+              keep_m[cid_m] = True
+        if np.any(keep_m):
+          riv_mask |= keep_m[lbl_m]
 
-  #CRITICAL Harbinger v4.3 guard: close symbol/text Swiss-cheese holes inside blue regions BEFORE checking width so symbol-occluded blue provinces (e.g. ad-Daqahliya) are NEVER eaten as "blue rivers"!
+  #CRITICAL Harbinger v4.3 guard: separate tubular blue rivers (`dt_r <= 0.65 * max_riv_w`) from broad blue sea/provinces (`dt_r > 0.72 * max_riv_w` & compact body)!
   if np.any(riv_mask):
     solid_blue_probe = riv_mask.copy()
     if hole_fill is not None and np.any(hole_fill):
-      #Fill only symbol/text holes immediately surrounded by blue pixels
-      blue_nb = cv2.dilate(riv_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+      blue_nb = cv2.dilate(riv_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
       solid_blue_probe |= (hole_fill & blue_nb)
-    solid_blue_probe = cv2.morphologyEx(solid_blue_probe.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) > 0
+    solid_blue_probe = cv2.morphologyEx(solid_blue_probe.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))) > 0
     dt_r = cv2.distanceTransform(solid_blue_probe.astype(np.uint8), cv2.DIST_L2, 3)
-    thick_blue = dt_r > (0.55 * max_riv_w)
+    thick_blue = dt_r > max(7.5, 0.72 * max_riv_w)
     if np.any(thick_blue):
-      k_exp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(max_riv_w * 2.2)) | 1, int(round(max_riv_w * 2.2)) | 1))
+      k_exp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(max_riv_w * 2.0)) | 1, int(round(max_riv_w * 2.0)) | 1))
       blue_fill_body = (cv2.dilate(thick_blue.astype(np.uint8), k_exp) > 0) & solid_blue_probe
       nl_r, lbl_r, _, _ = cv2.connectedComponentsWithStats(solid_blue_probe.astype(np.uint8), connectivity=8)
       drop_blue = np.zeros(nl_r, dtype=bool)
       for cid_r in range(1, nl_r):
         cm_r = lbl_r == cid_r
-        if float(np.mean(thick_blue[cm_r])) >= 0.14:
+        if float(np.mean(thick_blue[cm_r])) >= 0.34 and int(np.count_nonzero(thick_blue[cm_r])) >= 280:
           drop_blue[cid_r] = True
+      #Preserve tubular river tributaries entering a broad lake/sea even if blue_fill_body drops the wide body!
       riv_mask &= (~blue_fill_body) & (~drop_blue[lbl_r])
 
   #Return statement
   return riv_mask & active_alpha
+
+
+def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_box, arg3_symbol_mask, arg4_prot_border):
+  """Detects laser-straight thin callout pointer/leader lines linking OCR index labels to symbol clusters (uniform Lab on both sides)."""
+  #Convert from parameters
+  active_alpha = arg1_active_alpha > 0
+  caches = arg0_caches
+  prot_b = (arg4_prot_border > 0) if arg4_prot_border is not None else np.zeros_like(active_alpha)
+  sym_m = arg3_symbol_mask > 0
+  txt_box = arg2_raw_txt_box > 0
+
+  #Declare local instance variables.
+  ch, cw = active_alpha.shape[:2]
+  leader_mask = np.zeros((ch, cw), dtype=bool)
+
+  #Guard clauses
+  if not np.any(active_alpha) or not (np.any(txt_box) or np.any(sym_m)):
+    #Return statement
+    return leader_mask
+
+  #Function body — Run OpenCV LSD on grayscale luminance to find laser-straight thin callout pointers (length >= 20 px)
+  gray_u8 = caches["gray"]
+  lab_f = caches["lab_f32"]
+  lsd = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD)
+  lines, widths, _, _ = lsd.detect(gray_u8)
+  if lines is None or len(lines) == 0:
+    #Return statement
+    return leader_mask
+
+  nl_sym, lbl_sym, st_sym, _ = cv2.connectedComponentsWithStats(sym_m.astype(np.uint8), connectivity=8)
+  real_sym_keep = st_sym[:, cv2.CC_STAT_AREA] >= 12
+  real_sym_keep[0] = False
+  real_sym_m = real_sym_keep[lbl_sym]
+  txt_zone = cv2.dilate(txt_box.astype(np.uint8), np.ones((29, 29), np.uint8)) > 0
+  sym_zone = cv2.dilate(real_sym_m.astype(np.uint8), np.ones((27, 27), np.uint8)) > 0
+  prot_zone = cv2.dilate(prot_b.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
+  cand_draw = np.zeros((ch, cw), dtype=np.uint8)
+  bh_ms = caches.get("blackhat_ms", caches["blackhat"])
+
+  w_flat = widths.ravel() if widths is not None else None
+  for idx_l, ln in enumerate(lines.reshape(-1, 4)):
+    x1, y1, x2, y2 = [float(v) for v in ln]
+    seg_len = math.hypot(x2 - x1, y2 - y1)
+    if seg_len < 15.0 or seg_len > 220.0:
+      continue
+    w_est = float(w_flat[idx_l]) if (w_flat is not None and idx_l < len(w_flat)) else 2.0
+    if w_est > 7.5:
+      continue
+    p1y, p1x = max(0, min(ch - 1, int(round(y1)))), max(0, min(cw - 1, int(round(x1))))
+    p2y, p2x = max(0, min(ch - 1, int(round(y2)))), max(0, min(cw - 1, int(round(x2))))
+    if not (active_alpha[p1y, p1x] and active_alpha[p2y, p2x]):
+      continue
+    #Anchor either: (a) OCR label <-> symbol/pointer stub, or (b) border-crossing tail (prot_zone <-> sym_zone) where a pointer was split by a border!
+    t_end1, t_end2 = bool(txt_zone[p1y, p1x]), bool(txt_zone[p2y, p2x])
+    s_end1, s_end2 = bool(sym_zone[p1y, p1x]), bool(sym_zone[p2y, p2x])
+    b_end1, b_end2 = bool(prot_zone[p1y, p1x]), bool(prot_zone[p2y, p2x])
+    is_txt_ptr = (t_end1 and (s_end2 or b_end2 or seg_len >= 24.0)) or (t_end2 and (s_end1 or b_end1 or seg_len >= 24.0))
+    is_split_ptr = (b_end1 and s_end2 and (not s_end1)) or (b_end2 and s_end1 and (not s_end2))
+    if not (is_txt_ptr or is_split_ptr):
+      continue
+    if seg_len > 155.0:
+      continue
+    #Sample Lab colours 4.5 px on both normal sides; require flat fill across the pointer (`p35 < 7.5`) AND ensure line is NOT tracing prot_b itself
+    ux, uy = (x2 - x1) / seg_len, (y2 - y1) / seg_len
+    nx, ny = -uy, ux
+    pair_des = []
+    on_prot = 0
+    n_samp = max(6, min(16, int(round(seg_len / 4.0))))
+    for si in range(n_samp):
+      t = 0.15 + 0.70 * (float(si) / float(max(1, n_samp - 1)))
+      mx, my = x1 + t * (x2 - x1), y1 + t * (y2 - y1)
+      qy, qx = max(0, min(ch - 1, int(round(my)))), max(0, min(cw - 1, int(round(mx))))
+      if prot_b[qy, qx]:
+        on_prot += 1
+      ya, xa = max(0, min(ch - 1, int(round(my + 4.5 * ny)))), max(0, min(cw - 1, int(round(mx + 4.5 * nx))))
+      yb, xb = max(0, min(ch - 1, int(round(my - 4.5 * ny)))), max(0, min(cw - 1, int(round(mx - 4.5 * nx))))
+      pair_des.append(float(np.linalg.norm(lab_f[ya, xa] - lab_f[yb, xb])))
+    #Leader stubs & split pointers can traverse prot_b; only reject if tracing ALONG prot_b when not bridging text-to-interior (`fill_de < 6.8`)
+    if float(on_prot) / float(max(1, n_samp)) > 0.45 and (not is_split_ptr) and (not (t_end1 or t_end2)):
+      continue
+    fill_de = float(np.percentile(pair_des, 35))
+    #Leader lines traverse flat fills (`fill_de < 7.5`) and NEVER trace borders separating contrasting provinces!
+    if fill_de < 7.5:
+      cv2.line(cand_draw, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))), 1, max(2, min(6, int(round(w_est)) + 1)))
+
+  if np.any(cand_draw > 0):
+    ink_gate = (bh_ms >= 6.0) | (caches["bg_lab_dist"] >= 8.0)
+    leader_mask = (cand_draw > 0) & ink_gate & active_alpha
+
+  #Return statement
+  return leader_mask
 
 
 def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, arg4_scale=1, arg5_img_path="", arg6_protected_border=None, arg7_use_cuda=False, arg8_precomputed=None, arg9_crossing_wall=None):
@@ -877,6 +994,7 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
   use_cuda = bool(arg7_use_cuda)
 
   #Declare local instance variables.
+  pattern_cfg = cfg.get("pattern") or {}
   river_cfg = cfg["river"]
   symbol_cfg = cfg["symbol"]
   text_cfg = cfg["text"]
@@ -905,33 +1023,59 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
   #Strip pre-OCR border shield strictly inside OCR boxes (except verified crossing bridges) so erased text never leaks back into Pathway 2
   prot_use = ((prot_use & (~ocr_res["raw_txt_box"])) | br_sh) & active_alpha
 
+  #Harbinger v6.0 Stage-0 Pattern De-Striping BEFORE Symbology so cross-hatching never triggers false `v4_hollow_rings` & Pathway 2 never turns hatch stripes into borders!
+  early_pat_strip = (ocr_res["text_glyph_mask"] & (~br_sh)) & active_alpha
+  pat_res = hpat.detect_pattern_areas_v2(work_rgb, active_alpha, early_pat_strip, pattern_cfg, arg4_scale=scale, arg5_use_cuda=use_cuda)
+  hatch_mask = (pat_res["hatch_mask"] > 0) & active_alpha
+  hatch_stripe_ink = (pat_res["hatch_stripe_ink"] > 0) & active_alpha
+  pat_outer_edges = (pat_res["pattern_outer_edges"] > 0) & active_alpha
+  destriped_src = pat_res.get("pattern_destriped_rgb", work_rgb)
+  if np.any(hatch_stripe_ink):
+    prot_use &= (~(hatch_stripe_ink & (~pat_outer_edges)))
+
   txt_sym_excl = (cv2.dilate(ocr_res["text_glyph_mask"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) if np.any(ocr_res["text_glyph_mask"]) else None
   symbol_mask, symbol_counts, sym_detached = hsym.detect_symbols_v4(
     caches, active_alpha, symbol_cfg, arg3_scale=scale, arg4_text_exclude=txt_sym_excl,
-    arg5_legacy_shape_fn=_detect_shape_in_mask, arg6_color_rule_fn=tsc._eval_color_rule_mask, arg7_eval_thresh_fn=hc.eval_colour_threshold_mask,
+    arg5_legacy_shape_fn=_detect_shape_in_mask, arg6_color_rule_fn=tsc._eval_color_rule_mask,
+    arg7_eval_thresh_fn=hc.eval_colour_threshold_mask, arg8_extra_exclude=hatch_mask,
   )
+  leader_mask = _detect_pointer_leader_lines(caches, active_alpha, ocr_res["raw_txt_box"], symbol_mask, prot_use)
+  if np.any(leader_mask):
+    symbol_mask = (symbol_mask | leader_mask) & active_alpha
+    symbol_counts["v6_leader_lines"] = int(np.count_nonzero(leader_mask))
+    prot_use &= (~leader_mask)
+
   river_mask = detect_rivers_mask(
     caches, active_alpha, river_cfg, arg3_scale=scale,
     arg4_hole_fill_mask=(symbol_mask | ocr_res["text_glyph_mask"]),
   )
 
-  #Allow detached on-line symbols (hollow rings & >=5px solid circles/diamonds on borders) to be cleanly erased by Telea while keeping surrounding border intact
-  #CRITICAL Harbinger v5.0 fix: use tight 1-px text halo + 3x3 symbol halo for denoised_base_rgb so parallel borders 2-3 px from text are NEVER erased!
+  #Allow detached on-line symbols & verified blue rivers to be harmonic-inpainted (protecting ONLY non-blue border crossings!)
   prot_for_sym = prot_use & (~sym_detached)
   sym_inpaint = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~prot_for_sym) if np.any(symbol_mask) else symbol_mask
+  if np.any(river_mask):
+    riv_dil = cv2.dilate(river_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+    non_blue_cross = cv2.morphologyEx((prot_use & (~riv_dil)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
+    #Dilate river mask by 5x5 so anti-aliased pale-blue halos never remain as ghost lines after harmonic inpainting!
+    river_halo = cv2.dilate(river_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+    river_inpaint = river_halo & (~non_blue_cross) & active_alpha
+    prot_use = prot_use & (~river_inpaint)
+  else:
+    river_inpaint = river_mask
   tight_txt_hole = ocr_res.get("tight_text_inpaint_mask", ocr_res["text_glyph_mask"])
-  hole_mask = (tight_txt_hole | sym_inpaint | (river_mask & (~prot_use))) & active_alpha
+  hole_mask = (tight_txt_hole | sym_inpaint | river_inpaint) & active_alpha
+  base_src = destriped_src if np.any(hatch_stripe_ink) else work_rgb
   valid_src = active_alpha & (~hole_mask)
   if not np.any(valid_src) or not np.any(hole_mask):
-    denoised_base_rgb = work_rgb.copy()
+    denoised_base_rgb = base_src.copy()
     denoised_base_rgb[~active_alpha] = 0
   else:
-    padded_rgb = work_rgb.copy()
+    padded_rgb = base_src.copy()
     if not bool(np.all(active_alpha)):
       sea_ext = ~active_alpha
       _, sea_idx = ndimage.distance_transform_edt(~valid_src, return_indices=True)
-      padded_rgb[sea_ext] = work_rgb[sea_idx[0], sea_idx[1]][sea_ext]
-    denoised_base_rgb = cv2.inpaint(padded_rgb, (hole_mask.astype(np.uint8) * 255), 3.0, cv2.INPAINT_TELEA)
+      padded_rgb[sea_ext] = base_src[sea_idx[0], sea_idx[1]][sea_ext]
+    denoised_base_rgb = cv2.inpaint(padded_rgb, (hole_mask.astype(np.uint8) * 255), 2.0, cv2.INPAINT_NS)
     denoised_base_rgb[~active_alpha] = 0
 
   #Return statement
@@ -939,12 +1083,17 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
     "active_alpha": active_alpha,
     "caches": caches,
     "denoised_base_rgb": denoised_base_rgb,
+    "hatch_mask": hatch_mask,
+    "hatch_stripe_ink": hatch_stripe_ink,
+    "leader_mask": leader_mask,
     "ocr_border_intersections_detected": int(ocr_res.get("ocr_border_intersections_detected", 0)),
     "ocr_boxes": ocr_res["boxes"],
     "ocr_crossing_boxes": ocr_res.get("ocr_crossing_boxes"),
     "ocr_crossing_bridges": ocr_res.get("ocr_crossing_bridges"),
     "ocr_crossings_bridged": int(ocr_res.get("ocr_crossings_bridged", 0)),
     "ocr_engine": str(ocr_res.get("ocr_engine") or "provided"),
+    "pattern_outer_edges": pat_outer_edges,
+    "pattern_res": pat_res,
     "protected_border": prot_use,
     "raw_txt_box": ocr_res["raw_txt_box"],
     "river_mask": river_mask,

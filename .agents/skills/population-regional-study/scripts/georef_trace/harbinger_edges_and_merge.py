@@ -97,6 +97,9 @@ def _extract_catchall_fill_edges(arg0_clean_rgb, arg1_active_alpha, arg2_gate_ma
   #Declare local instance variables.
   ca = fill_cfg.get("catch_all") or {}
   ch, cw = clean_rgb.shape[:2]
+  edge_th_cfg = float(ca.get("edge_thresh", fill_cfg.get("edge_thresh", 10.0)))
+  lab_grad_thr = max(3.0, min(4.2, 0.30 * edge_th_cfg))
+  rgb_grad_thr = max(2.8, min(4.0, 0.28 * edge_th_cfg))
   l_weight = float(ca.get("l_weight", fill_cfg.get("l_weight", 0.80)))
 
   #Guard clauses
@@ -118,9 +121,9 @@ def _extract_catchall_fill_edges(arg0_clean_rgb, arg1_active_alpha, arg2_gate_ma
     alpha_er = (-F.max_pool2d(-alpha_t, kernel_size=5, stride=1, padding=2)) > 0.5
     grad_rgb_t = torch.amax(hd.gpu_morph_grad(flat_t, 3), dim=1, keepdim=True)
     grad_lab_t = torch.amax(hd.gpu_morph_grad(lab_t, 3), dim=1, keepdim=True)
-    col_e_t = (grad_lab_t > 3.2) if l_weight < 0.5 else ((grad_rgb_t > 3.0) | (grad_lab_t > 3.2))
+    col_e_t = (grad_lab_t > lab_grad_thr) if l_weight < 0.5 else ((grad_rgb_t > rgb_grad_thr) | (grad_lab_t > lab_grad_thr))
     lum_b_t = F.avg_pool2d(F.pad(lum_t, (3, 3, 3, 3), mode="replicate"), kernel_size=7, stride=1)
-    dk_t = ((lum_b_t - lum_t) > 4.5) if l_weight >= 0.35 else torch.zeros_like(col_e_t)
+    dk_t = ((lum_b_t - lum_t) > max(4.5, 0.48 * edge_th_cfg)) if l_weight >= 0.35 else torch.zeros_like(col_e_t)
     s1_raw_t = (col_e_t | dk_t) & alpha_er
     s1_cl_t = -F.max_pool2d(-F.max_pool2d(s1_raw_t.float(), kernel_size=3, stride=1, padding=1), kernel_size=3, stride=1, padding=1) > 0.5
     dens_t = F.avg_pool2d(F.pad(s1_cl_t.float(), (15, 15, 15, 15), mode="replicate"), kernel_size=31, stride=1)
@@ -129,9 +132,9 @@ def _extract_catchall_fill_edges(arg0_clean_rgb, arg1_active_alpha, arg2_gate_ma
   else:
     k3 = np.ones((3, 3), np.uint8)
     alpha_er = cv2.erode(active_alpha.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
-    col_e = (np.max(cv2.morphologyEx(clean_rgb, cv2.MORPH_GRADIENT, k3), axis=2) > 3) | (np.max(cv2.morphologyEx(lab_w, cv2.MORPH_GRADIENT, k3), axis=2) > 3.2)
+    col_e = (np.max(cv2.morphologyEx(clean_rgb, cv2.MORPH_GRADIENT, k3), axis=2) > rgb_grad_thr) | (np.max(cv2.morphologyEx(lab_w, cv2.MORPH_GRADIENT, k3), axis=2) > lab_grad_thr)
     lum_b = cv2.GaussianBlur(lab_f[:, :, 0], (7, 7), 0)
-    dk_e = ((lum_b - lab_f[:, :, 0]) > 4.5) & (l_weight >= 0.35)
+    dk_e = ((lum_b - lab_f[:, :, 0]) > max(4.5, 0.48 * edge_th_cfg)) & (l_weight >= 0.35)
     edges = (cv2.morphologyEx(((col_e | dk_e) & alpha_er).astype(np.uint8), cv2.MORPH_CLOSE, k3) > 0) & gate_mask
     density = cv2.blur(edges.astype(np.float32), (31, 31))
 
@@ -510,10 +513,12 @@ def run_fill_pathway(arg0_work_rgb, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       "soft_fill_edges": empty,
     }
 
-  #Function body — Extract patterns BEFORE stripping local thin ink so hatch lines stay intact; dilate symbol_mask 1 px so zero dark symbol halo smears into fills!
+  #Function body — Extract/reuse Stage-0 patterns BEFORE stripping local thin ink so hatch lines stay intact; dilate symbol_mask 1 px so zero dark symbol halo smears into fills!
   sym_p1 = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & active_alpha if np.any(symbol_mask) else symbol_mask
   strip_stage0 = (text_inp | sym_p1 | river_mask) & active_alpha
-  pat_res = hpat.detect_pattern_areas_v2(work_rgb, active_alpha, strip_stage0, pat_cfg, arg4_scale=scale, arg5_use_cuda=use_cuda)
+  pat_res = stage0.get("pattern_res") if isinstance(stage0.get("pattern_res"), dict) else None
+  if pat_res is None:
+    pat_res = hpat.detect_pattern_areas_v2(work_rgb, active_alpha, strip_stage0, pat_cfg, arg4_scale=scale, arg5_use_cuda=use_cuda)
   hatch_mask = pat_res["hatch_mask"]
   pat_ids = pat_res["pattern_id_map"]
   pat_outer = pat_res["pattern_outer_edges"]
@@ -533,7 +538,10 @@ def run_fill_pathway(arg0_work_rgb, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
   )
   explicit_edges = fill_res["explicit_fill_edges"] & active_alpha
   soft_edges = fill_res["soft_fill_edges"] & active_alpha
-  hard_fill_walls = (explicit_edges | pat_outer) & active_alpha
+  #Suppress scalloped `pat_outer` pixels sitting right inside a genuine fill/dark border edge (avoids double-wall perimeter shards!)
+  near_dark_ink = cv2.dilate(thin_ink.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+  pat_outer_clean = pat_outer & (~near_dark_ink)
+  hard_fill_walls = ((explicit_edges & (~pat_outer)) | pat_outer_clean) & active_alpha
   soft_obs = (soft_edges | strip_p1) & (~hard_fill_walls) & active_alpha
 
   l1_map, merge_count = merge_regions_across_barriers(

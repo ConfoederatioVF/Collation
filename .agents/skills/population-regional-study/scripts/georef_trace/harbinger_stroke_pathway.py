@@ -304,25 +304,29 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       "stroke_wall_raw": empty,
     }
 
-  #Function body — Extract strokes on Stage 0 denoised base (text/symbols/rivers already cleanly Telea-inpainted!)
+  #Function body — Extract strokes on Stage 0 denoised & pattern-destriped base (text/symbols/rivers/hatches cleanly removed!)
   stroke_res = pre_res if isinstance(pre_res, dict) else hle.detect_stroke_ensemble_step1(caches, active_alpha, stroke_cfg, arg3_scale=scale, arg4_border_frame=border_frame)
   river_mask = (stage0.get("river_mask") > 0) & active_alpha
   symbol_mask = (stage0.get("symbol_mask") > 0) & active_alpha
   raw_txt_box = (stage0.get("raw_txt_box") > 0) & active_alpha
   txt_gl = (stage0.get("text_glyph_mask") > 0) & active_alpha
+  h_ink_s0 = stage0.get("hatch_stripe_ink")
+  hatch_stripe_ink = ((h_ink_s0 > 0) & active_alpha) if h_ink_s0 is not None else np.zeros((ch, cw), dtype=bool)
+  pat_out_s0 = stage0.get("pattern_outer_edges")
+  pat_outer_edges = ((pat_out_s0 > 0) & active_alpha) if pat_out_s0 is not None else np.zeros((ch, cw), dtype=bool)
   ocr_bridges = stage0.get("ocr_crossing_bridges")
   ocr_bridge_mask = ((ocr_bridges > 0) & active_alpha) if ocr_bridges is not None else np.zeros((ch, cw), dtype=bool)
   s0_prot = stage0.get("protected_border")
   base_prot = ((s0_prot > 0) & active_alpha) if s0_prot is not None else (stroke_res["protected_border_mask"] & active_alpha)
-  #Never re-inject pre-OCR text, symbol, or river pixels from raw stroke_res into Pathway 2!
-  erased_obj_mask = (raw_txt_box | symbol_mask | river_mask) & (~ocr_bridge_mask)
+  #Never re-inject pre-OCR text, symbol, river, or periodic hatch stripe pixels from raw stroke_res into Pathway 2!
+  erased_obj_mask = (raw_txt_box | symbol_mask | river_mask | (hatch_stripe_ink & (~pat_outer_edges))) & (~ocr_bridge_mask)
   protected_border = ((base_prot & (~erased_obj_mask)) | ocr_bridge_mask) & active_alpha
   sym_sub_mask = symbol_mask & (~protected_border)
   text_sub_mask = (cv2.dilate(txt_gl.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~protected_border) & active_alpha
   riv_guard = _build_river_halo_guard(river_mask, caches)
 
   den_rgb = stage0.get("denoised_base_rgb")
-  has_den = bool(den_rgb is not None and (np.any(txt_gl) or np.any(symbol_mask) or np.any(river_mask)))
+  has_den = bool(den_rgb is not None and (np.any(txt_gl) or np.any(symbol_mask) or np.any(river_mask) or np.any(hatch_stripe_ink)))
   if has_den:
     den_caches = hc.compute_channel_caches(den_rgb, scale, cfg["text"]["blackhat_ksize"], arg3_use_cuda=use_cuda)
     den_res = hle.detect_stroke_ensemble_step1(den_caches, active_alpha, stroke_cfg, arg3_scale=scale, arg4_border_frame=border_frame)
@@ -330,7 +334,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
     den_caches = caches
     den_res = stroke_res
 
-  stroke_wall_raw = (den_res["stroke_wall_raw"] | (stroke_res["stroke_wall_raw"] & protected_border & (~erased_obj_mask)) | ocr_bridge_mask) & active_alpha
+  stroke_wall_raw = ((den_res["stroke_wall_raw"] & (~(hatch_stripe_ink & (~pat_outer_edges)))) | (stroke_res["stroke_wall_raw"] & protected_border & (~erased_obj_mask)) | ocr_bridge_mask) & active_alpha
   protected_border = (protected_border | (den_res["protected_border_mask"] & (~erased_obj_mask)) | ocr_bridge_mask) & active_alpha
 
   bridge_zone = np.zeros((ch, cw), dtype=bool)
@@ -350,6 +354,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
   closed_strokes = ocr_bridge_mask.copy()
   dotted_stats = []
   raw_used = ocr_bridge_mask.copy()
+  use_legacy_curve = bool(dotted_cfg.get("use_legacy_curve_steering", False)) or bool((cfg.get("planar_overlay") or {}).get("use_legacy_shatter", False))
 
   if stroke_mode in ("colour_ranges", "hybrid"):
     den_named = den_res["named_stroke_items"]
@@ -373,7 +378,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       if not np.any(m_i):
         continue
       raw_used |= m_i
-      if dotted_cfg["enabled"] and bool(r_i.get("close_dotted_edges", True)):
+      if use_legacy_curve and dotted_cfg["enabled"] and bool(r_i.get("close_dotted_edges", True)):
         cp_i, br_i, st_i = hle.point_to_repair_close_edges(
           m_i, fill_anchors, active_alpha, bridge_zone, c_rule, r_i, dotted_cfg,
           arg7_bbox_lonlat=bbox_lonlat, arg8_border_frame=border_frame, arg9_existing_bridges=bridge_mask,
@@ -400,7 +405,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
     if np.any(ca_m):
       raw_used |= ca_m
       ca_cfg = stroke_cfg["catch_all"]
-      if dotted_cfg["enabled"]:
+      if use_legacy_curve and dotted_cfg["enabled"]:
         cp_ca, br_ca, st_ca = hle.point_to_repair_close_edges(
           ca_m, fill_anchors, active_alpha, bridge_zone, c_ca, ca_cfg, dotted_cfg,
           arg7_bbox_lonlat=bbox_lonlat, arg8_border_frame=border_frame, arg9_existing_bridges=bridge_mask,
@@ -439,7 +444,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
 
   lw_bridges_count = 0
   tv_stats = {}
-  geo_en = bool(dotted_cfg.get("geodesic_closure_enabled", dotted_cfg.get("local_livewire_closure_enabled", True)))
+  geo_en = use_legacy_curve and bool(dotted_cfg.get("geodesic_closure_enabled", dotted_cfg.get("local_livewire_closure_enabled", True)))
   if geo_en and np.any(raw_used | bridge_mask):
     outer_rim_lw = hcs._build_outer_rim(active_alpha, border_frame)
     #CRITICAL Harbinger v5.0 fix: pass `den_caches` (NEVER raw text-containing `caches`!) + `txt_gl` to Stick Tensor Voting & Elastica Closure!
@@ -454,6 +459,28 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
     if np.any(lw_br):
       bridge_mask |= lw_br
       closed_strokes |= lw_br
+
+  if not use_legacy_curve:
+    buf_stats = {"buffer_closure_enabled": False, "corner_closures": 0, "local_livewire_bridges": 0, "unsupported_seams_merged": 0}
+    if border_frame is not None and np.any(border_frame):
+      closed_strokes |= (border_frame > 0) & active_alpha
+      raw_used |= (border_frame > 0) & active_alpha
+    #Return statement — Fast Pathway 2 handoff to Harbinger v6.0 3D-SE(2) + Signed RAG GAEC solver
+    return {
+      "bridge_mask": bridge_mask & active_alpha,
+      "buffer_closure_stats": buf_stats,
+      "closed_strokes": (raw_used | closed_strokes) & active_alpha,
+      "corner_closures": 0,
+      "dotted_stats": dotted_stats,
+      "ensemble_dash_count": int(stroke_res.get("ensemble_dash_count", 0)),
+      "k_stroke": 0,
+      "local_livewire_bridges": 0,
+      "protected_border": protected_border,
+      "stroke_mode": stroke_mode,
+      "stroke_px_count": int(np.count_nonzero(raw_used & active_alpha)),
+      "stroke_seg_id": np.zeros((ch, cw), dtype=np.int32),
+      "stroke_wall_raw": (raw_used & active_alpha),
+    }
 
   #Prune any leftover dangling synthetic bridge spurs so unclosed stubs never bisect uniform fills
   if bool(dotted_cfg.get("prune_dangling_spurs", True)) and np.any(bridge_mask):
@@ -555,6 +582,7 @@ def run_stroke_pathway(arg0_caches, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
     "corner_closures": int(corner_closures_total),
     "dotted_stats": dotted_stats,
     "ensemble_dash_count": int(stroke_res.get("ensemble_dash_count", 0)),
+    "graticule_mask": stroke_res.get("graticule_mask", np.zeros((ch, cw), dtype=bool)),
     "k_stroke": k_stroke,
     "local_livewire_bridges": int(lw_bridges_count),
     "protected_border": protected_border,

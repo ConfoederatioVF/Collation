@@ -53,23 +53,69 @@ def _strip_thick_blob_cores(arg0_cand_mask, arg1_max_w):
 
 
 def _suppress_hachure_clutter(arg0_cand_mask, arg1_solid_mask, arg2_dash_bars, arg3_dot_mask, arg4_caches):
-  """Suppresses 2D packed terrain/relief hachure & JPEG speckle clusters while keeping 1D border lines/chains."""
+  """Suppresses 2D packed terrain/relief Lehmann hachures, multi-ridge periodic combs (incl. solid_mask) & JPEG speckles while keeping 1D border chains."""
   #Convert from parameters
   caches = arg4_caches
-  cand_mask = arg0_cand_mask > 0
-  dash_bars = arg2_dash_bars or []
-  dot_mask = arg3_dot_mask > 0
+  cand_mask = (arg0_cand_mask > 0).copy()
   solid_mask = arg1_solid_mask > 0
 
-  #Declare local instance variables.
-  frag_mask = cand_mask & (~solid_mask)
-
   #Guard clauses
+  if not np.any(cand_mask):
+    #Return statement
+    return cand_mask
+
+  #Function body
+  ch, cw = cand_mask.shape[:2]
+  bi_de = caches.get("ridge_bi_sym", caches.get("ridge_bilateral", caches["bg_lab_dist"]))
+  bg_lab = caches["bg_lab_dist"]
+
+  #1. Normal-Axis Multi-Ridge Periodic Comb Filter across ALL candidates (catches periodic hatch bars even inside `solid_mask`!)
+  gx = cv2.Sobel(caches["gray"].astype(np.float32), cv2.CV_32F, 1, 0, ksize=3)
+  gy = cv2.Sobel(caches["gray"].astype(np.float32), cv2.CV_32F, 0, 1, ksize=3)
+  sxx = cv2.boxFilter(gx * gx, -1, (9, 9))
+  syy = cv2.boxFilter(gy * gy, -1, (9, 9))
+  sxy = cv2.boxFilter(gx * gy, -1, (9, 9))
+  #Normal angle perpendicular to line direction (= dominant gradient direction!)
+  ang_n = 0.5 * np.arctan2(2.0 * sxy, sxx - syy)
+  coh_n = np.hypot(sxx - syy, 2.0 * sxy) / np.maximum(1e-4, sxx + syy)
+  c2 = np.cos(2.0 * ang_n)
+  s2 = np.sin(2.0 * ang_n)
+  ys_r, xs_r = np.where(cand_mask & (coh_n >= 0.42))
+  if len(ys_r) > 30:
+    nx_r = np.cos(ang_n[ys_r, xs_r])
+    ny_r = np.sin(ang_n[ys_r, xs_r])
+    hit_peaks = np.zeros(len(ys_r), dtype=np.int32)
+    #Count distinct periodic normal hits on BOTH +/- sides at lags 5..18 px (`>= 3` parallel neighbours = periodic hatch, never a 1-2 wall border!)
+    pos_hit = np.zeros(len(ys_r), dtype=bool)
+    neg_hit = np.zeros(len(ys_r), dtype=bool)
+    far_hit = np.zeros(len(ys_r), dtype=bool)
+    for lag in range(5, 19, 2):
+      py_p = np.clip(np.rint(ys_r + lag * ny_r).astype(np.int32), 0, ch - 1)
+      px_p = np.clip(np.rint(xs_r + lag * nx_r).astype(np.int32), 0, cw - 1)
+      py_m = np.clip(np.rint(ys_r - lag * ny_r).astype(np.int32), 0, ch - 1)
+      px_m = np.clip(np.rint(xs_r - lag * nx_r).astype(np.int32), 0, cw - 1)
+      al_p = cand_mask[py_p, px_p] & ((c2[ys_r, xs_r] * c2[py_p, px_p] + s2[ys_r, xs_r] * s2[py_p, px_p]) >= 0.72)
+      al_m = cand_mask[py_m, px_m] & ((c2[ys_r, xs_r] * c2[py_m, px_m] + s2[ys_r, xs_r] * s2[py_m, px_m]) >= 0.72)
+      pos_hit |= al_p
+      neg_hit |= al_m
+      if lag >= 11:
+        far_hit |= (al_p & al_m)
+    comb_pts = pos_hit & neg_hit & far_hit
+    if np.any(comb_pts):
+      comb_m = np.zeros((ch, cw), dtype=bool)
+      comb_m[ys_r[comb_pts], xs_r[comb_pts]] = True
+      #Strip periodic comb stripe pixels directly without touching dark black borders or outer boundaries (immune to stripes touching perimeter!)
+      comb_clean = comb_m & (bg_lab < 58.0)
+      if np.any(comb_clean):
+        comb_dil = (cv2.dilate(comb_clean.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & cand_mask & (bg_lab < 60.0) & (caches["gray"] > 62.0)
+        cand_mask &= (~comb_dil)
+
+  #2. Dense 2D Lehmann Relief & Highland Speckle Rejection (`span <= 28 px` short ticks packed in 2D mountain belts)
+  frag_mask = cand_mask & (~solid_mask)
   if not np.any(frag_mask):
     #Return statement
     return cand_mask
 
-  #Function body — Measure 2D local fragment density in a 23x23 window (hachures pack densely in 2D; 1D lines do not)
   nl, lbl, st, _ = cv2.connectedComponentsWithStats(frag_mask.astype(np.uint8), connectivity=8)
   if nl <= 2:
     #Return statement
@@ -79,17 +125,23 @@ def _suppress_hachure_clutter(arg0_cand_mask, arg1_solid_mask, arg2_dash_bars, a
     area = int(st[cid, cv2.CC_STAT_AREA])
     bw, bh = int(st[cid, cv2.CC_STAT_WIDTH]), int(st[cid, cv2.CC_STAT_HEIGHT])
     span = math.hypot(float(bw), float(bh))
-    if area <= 65 and span <= 18.0:
+    if area <= 140 and span <= 26.0:
       short_ids[cid] = True
   short_mask = short_ids[lbl]
   if not np.any(short_mask):
     #Return statement
     return cand_mask
 
-  #Count short fragments' pixel fill ratio inside 23x23 window; 1D dashed line fills ~6-15%, 2D hachures fill >=26%
-  dens = cv2.boxFilter(short_mask.astype(np.float32), -1, (23, 23), normalize=True)
-  bi_de = caches.get("ridge_bilateral", caches["bg_lab_dist"])
-  bg_lab = caches["bg_lab_dist"]
+  #2D packed mountain slope ticks fill 27x27 windows broadly (high non-collinear dispersion); 1D dashed borders stay linear!
+  dens = cv2.boxFilter(short_mask.astype(np.float32), -1, (25, 25), normalize=True)
+  #Also check 2D orientation isotropy over short fragments: genuine 1D dashes share 1 tangent orientation -> high coh_27; relief ticks cross/fan -> lower coh_27!
+  gx_f = gx * short_mask.astype(np.float32)
+  gy_f = gy * short_mask.astype(np.float32)
+  fxx = cv2.boxFilter(gx_f * gx_f, -1, (25, 25))
+  fyy = cv2.boxFilter(gy_f * gy_f, -1, (25, 25))
+  fxy = cv2.boxFilter(gx_f * gy_f, -1, (25, 25))
+  f_coh = np.hypot(fxx - fyy, 2.0 * fxy) / np.maximum(1e-4, fxx + fyy)
+
   drop_ids = np.zeros(nl, dtype=bool)
   for cid in range(1, nl):
     if not short_ids[cid]:
@@ -97,11 +149,42 @@ def _suppress_hachure_clutter(arg0_cand_mask, arg1_solid_mask, arg2_dash_bars, a
     x, y, bw, bh = int(st[cid, 0]), int(st[cid, 1]), int(st[cid, 2]), int(st[cid, 3])
     sub = lbl[y:y + bh, x:x + bw] == cid
     m_dens = float(np.mean(dens[y:y + bh, x:x + bw][sub]))
+    m_fcoh = float(np.mean(f_coh[y:y + bh, x:x + bw][sub]))
     m_bi = float(np.percentile(bi_de[y:y + bh, x:x + bw][sub], 75))
     m_bg = float(np.percentile(bg_lab[y:y + bh, x:x + bw][sub], 75))
-    #Reject densely packed 2D low-to-medium contrast hachure ticks/relief grain (never touch crisp high-contrast ink)
-    if m_dens >= 0.24 and m_bi < 24.0 and m_bg < 30.0:
+    is_dense_hach = (m_dens >= 0.16 and m_fcoh < 0.62 and m_bi < 28.0 and m_bg < 36.0)
+    is_isotropic_speck = (m_dens >= 0.22 and m_bi < 32.0 and m_bg < 38.0)
+    is_faint_relief = (m_bi < 15.8 and m_bg < 15.8 and (m_fcoh < 0.72 or int(st[cid, 4]) <= 42))
+    if is_dense_hach or is_isotropic_speck or is_faint_relief:
       drop_ids[cid] = True
+
+  #Protect genuine faint collinear dashes if a dash bar with collinear neighbours overlaps this fragment
+  if np.any(drop_ids) and arg2_dash_bars:
+    #Re-index bars against `lbl` (frag_mask CCs) cleanly via 5x5 local peak lookup
+    bars_loc = []
+    for b in arg2_dash_bars:
+      by_i = max(0, min(ch - 1, int(round(float(b["cy"])))))
+      bx_i = max(0, min(cw - 1, int(round(float(b["cx"])))))
+      patch = lbl[max(0, by_i - 2):min(ch, by_i + 3), max(0, bx_i - 2):min(cw, bx_i + 3)]
+      nz = patch[patch > 0]
+      if len(nz) > 0:
+        uv, uc = np.unique(nz, return_counts=True)
+        loc_cid = int(uv[int(np.argmax(uc))])
+        b_copy = dict(b)
+        b_copy["cid"] = loc_cid
+        bars_loc.append(b_copy)
+    if bars_loc:
+      keep_col = _filter_collinear_dashes(
+        {"dash_bars": bars_loc, "lbl": lbl, "solid_mask": solid_mask},
+        cand_mask,
+        26,
+      )
+      if np.any(keep_col):
+        for cid in np.unique(lbl[keep_col & drop_ids[lbl]]):
+          if cid > 0:
+            sub_k = lbl == cid
+            if float(np.mean(dens[sub_k])) < 0.14 or float(np.percentile(bi_de[sub_k], 75)) >= 14.0:
+              drop_ids[cid] = False
 
   if not np.any(drop_ids):
     #Return statement
@@ -480,6 +563,7 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
       catchall_mask = (dark_cand | chr_cand) & gate_mask
     stroke_wall_raw |= catchall_mask
 
+  grat_mask = np.zeros((ch, cw), dtype=bool)
   if bool(stroke_cfg.get("suppress_graticule_lines", False)) and np.any(stroke_wall_raw):
     grat_mask = _suppress_graticule_tracks(stroke_wall_raw, caches, arg2_border_frame=border_frame_in)
     if np.any(grat_mask):
@@ -497,6 +581,7 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
     "catchall_stroke_mask": catchall_mask,
     "ensemble_dash_count": ensemble_dash_count,
     "exclude_mask": excl_mask,
+    "graticule_mask": grat_mask,
     "named_stroke_items": named_items,
     "protected_border_mask": protected_border,
     "stroke_wall_raw": stroke_wall_raw,
@@ -504,7 +589,7 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
 
 
 def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=None):
-  """Detects straight & gently curved conic map-spanning graticule tracks without harming coloured or short borders."""
+  """Detects full-plate straight & curved conic map-spanning graticule tracks via LSD+Hough+parabolic tracking while protecting crossing borders."""
   #Convert from parameters
   border_frame = arg2_border_frame
   caches = arg1_caches
@@ -519,7 +604,7 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
     #Return statement
     return grat_mask
 
-  #Function body — Paper-invariant thin neutral candidate mask (desaturated relative to local fill, never magenta/crimson borders!)
+  #Function body — Paper-invariant thin neutral/sepia candidate mask (catches slate & warm taupe graticules; protects saturated red/blue borders)
   dt_gr = cv2.distanceTransform(stroke_wall.astype(np.uint8), cv2.DIST_L2, 3)
   lab_cie = caches["lab_cie"]
   pix_chroma = np.hypot(lab_cie[:, :, 1], lab_cie[:, :, 2])
@@ -529,9 +614,24 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
   thin_neutral = (
     stroke_wall
     & (dt_gr <= 2.4)
-    & (pix_chroma <= (bg_chroma + 7.5))
-    & ((caches["gray"] < 210.0) | (caches["bg_lum_drop"] >= 5.0))
+    & (pix_chroma <= (bg_chroma + 14.0))
+    & ((caches["gray"] < 215.0) | (caches["bg_lum_drop"] >= 4.0))
   )
+  #Include full-plate LSD thin neutral ridges (spans across sea + margins seamlessly without losing outer ends!)
+  try:
+    lsd = cv2.createLineSegmentDetector(cv2.LSD_REFINE_STD)
+    lsd_lines, _, _, _ = lsd.detect(caches["gray"])
+    if lsd_lines is not None and len(lsd_lines) > 0:
+      lsd_u8 = np.zeros((ch, cw), dtype=np.uint8)
+      for ln in lsd_lines.reshape(-1, 4):
+        lx1, ly1, lx2, ly2 = [float(v) for v in ln]
+        if math.hypot(lx2 - lx1, ly2 - ly1) >= max(24.0, 0.03 * float(min(ch, cw))):
+          cv2.line(lsd_u8, (int(round(lx1)), int(round(ly1))), (int(round(lx2)), int(round(ly2))), 1, 1)
+      lsd_thin = (lsd_u8 > 0) & (pix_chroma <= (bg_chroma + 14.0)) & (caches.get("bg_lum_drop", np.zeros((ch, cw))) >= 3.5)
+      thin_neutral = thin_neutral | lsd_thin
+  except Exception:
+    pass
+
   if border_frame is not None and np.any(border_frame):
     thin_neutral &= ~(cv2.dilate((border_frame > 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
   if not np.any(thin_neutral):
@@ -539,64 +639,92 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
     return grat_mask
 
   #Pass 1: Exact H/V projection band detector for ruler-straight 1-2 px meridians & parallels across scanned plates
-  def _sample_track_de(arg0_ys, arg1_xs, arg2_ny, arg3_nx):
-    yp = np.clip(np.round(arg0_ys + 5.0 * arg2_ny).astype(np.int32), 0, ch - 1)
-    xp = np.clip(np.round(arg1_xs + 5.0 * arg3_nx).astype(np.int32), 0, cw - 1)
-    ym = np.clip(np.round(arg0_ys - 5.0 * arg2_ny).astype(np.int32), 0, ch - 1)
-    xm = np.clip(np.round(arg1_xs - 5.0 * arg3_nx).astype(np.int32), 0, cw - 1)
-    return float(np.median(np.sqrt(np.sum((lab_cie[yp, xp] - lab_cie[ym, xm]) ** 2, axis=1))))
+  st_dil3 = cv2.dilate(stroke_wall.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+
+  def _sample_track_de(arg0_ys, arg1_xs, arg2_ny, arg3_nx, arg4_pct=35):
+    yp = np.clip(np.round(arg0_ys + 6.0 * arg2_ny).astype(np.int32), 0, ch - 1)
+    xp = np.clip(np.round(arg1_xs + 6.0 * arg3_nx).astype(np.int32), 0, cw - 1)
+    ym = np.clip(np.round(arg0_ys - 6.0 * arg2_ny).astype(np.int32), 0, ch - 1)
+    xm = np.clip(np.round(arg1_xs - 6.0 * arg3_nx).astype(np.int32), 0, cw - 1)
+    valid = (~st_dil3[yp, xp]) & (~st_dil3[ym, xm])
+    if int(np.count_nonzero(valid)) < max(3, len(arg0_ys) // 3):
+      valid = np.ones(len(arg0_ys), dtype=bool)
+    des = np.sqrt(np.sum((lab_cie[yp[valid], xp[valid]] - lab_cie[ym[valid], xm[valid]]) ** 2, axis=1))
+    return float(np.percentile(des, arg4_pct))
 
   tn_u8 = thin_neutral.astype(np.uint8)
   row_cov = np.mean(cv2.dilate(tn_u8, np.ones((3, 1), np.uint8)) > 0, axis=1)
   col_cov = np.mean(cv2.dilate(tn_u8, np.ones((1, 3), np.uint8)) > 0, axis=0)
-  for ry_g in np.where(row_cov >= 0.42)[0]:
-    if ry_g < 8 or ry_g >= (ch - 8):
+  for ry_g in np.where(row_cov >= 0.30)[0]:
+    if ry_g < 12 or ry_g >= (ch - 12):
       continue
     xs_r = np.where(np.any(thin_neutral[max(0, ry_g - 1):min(ch, ry_g + 2), :], axis=0))[0]
-    if len(xs_r) >= max(40, int(0.35 * cw)) and _sample_track_de(np.full(len(xs_r), float(ry_g)), xs_r.astype(np.float64), 1.0, 0.0) < 12.5:
-      grat_mask[max(0, ry_g - 2):min(ch, ry_g + 3), :] |= thin_neutral[max(0, ry_g - 2):min(ch, ry_g + 3), :]
-  for cx_g in np.where(col_cov >= 0.42)[0]:
-    if cx_g < 8 or cx_g >= (cw - 8):
+    if len(xs_r) >= max(40, int(0.30 * cw)) and _sample_track_de(np.full(len(xs_r), float(ry_g)), xs_r.astype(np.float64), 1.0, 0.0) < 11.5:
+      grat_mask[max(0, ry_g - 2):min(ch, ry_g + 3), :] |= (thin_neutral[max(0, ry_g - 2):min(ch, ry_g + 3), :] & stroke_wall[max(0, ry_g - 2):min(ch, ry_g + 3), :])
+  for cx_g in np.where(col_cov >= 0.30)[0]:
+    if cx_g < 14 or cx_g >= (cw - 12):
       continue
     ys_c = np.where(np.any(thin_neutral[:, max(0, cx_g - 1):min(cw, cx_g + 2)], axis=1))[0]
-    if len(ys_c) >= max(40, int(0.35 * ch)) and _sample_track_de(ys_c.astype(np.float64), np.full(len(ys_c), float(cx_g)), 0.0, 1.0) < 12.5:
-      grat_mask[:, max(0, cx_g - 2):min(cw, cx_g + 3)] |= thin_neutral[:, max(0, cx_g - 2):min(cw, cx_g + 3)]
+    if len(ys_c) >= max(40, int(0.30 * ch)) and _sample_track_de(ys_c.astype(np.float64), np.full(len(ys_c), float(cx_g)), 0.0, 1.0) < 11.5:
+      grat_mask[:, max(0, cx_g - 2):min(cw, cx_g + 3)] |= (thin_neutral[:, max(0, cx_g - 2):min(cw, cx_g + 3)] & stroke_wall[:, max(0, cx_g - 2):min(cw, cx_g + 3)])
 
-  #Pass 2: Smooth-chain global Hough tracker for tilted (+/-17 deg) & gently curved conic parallels/meridians
-  min_seg = max(26, int(round(0.032 * float(min(ch, cw)))))
-  h_thr = max(20, int(round(0.024 * float(min(ch, cw)))))
-  lines_p = cv2.HoughLinesP(tn_u8 * 255, 1.0, math.pi / 360.0, threshold=h_thr, minLineLength=min_seg, maxLineGap=22)
+  #Pass 2: Smooth-chain global LSD + Hough conic quadratic polynomial tracker (tilted +/-20 deg conic parallels & meridians)
+  min_seg = max(20, int(round(0.024 * float(min(ch, cw)))))
+  h_thr = max(16, int(round(0.018 * float(min(ch, cw)))))
+  cand_segs = []
+  lines_p = cv2.HoughLinesP(tn_u8 * 255, 1.0, math.pi / 360.0, threshold=h_thr, minLineLength=min_seg, maxLineGap=26)
   if lines_p is not None and lines_p.size >= 4:
+    cand_segs.extend(lines_p.reshape(-1, 4).tolist())
+  if "lsd_lines" in locals() and lsd_lines is not None and len(lsd_lines) > 0:
+    for ln in lsd_lines.reshape(-1, 4):
+      lx1, ly1, lx2, ly2 = [float(v) for v in ln]
+      if math.hypot(lx2 - lx1, ly2 - ly1) >= float(min_seg):
+        cand_segs.append([lx1, ly1, lx2, ly2])
+
+  if cand_segs:
     segs_h, segs_v = [], []
-    for seg in lines_p.reshape(-1, 4):
-      x1, y1, x2, y2 = [int(v) for v in seg]
-      seg_l = math.hypot(float(x2 - x1), float(y2 - y1))
+    for seg in cand_segs:
+      x1, y1, x2, y2 = [float(v) for v in seg]
+      seg_l = math.hypot(x2 - x1, y2 - y1)
       if seg_l < float(min_seg):
         continue
-      ang_deg = math.degrees(math.atan2(float(y2 - y1), float(x2 - x1)))
+      ang_deg = math.degrees(math.atan2(y2 - y1, x2 - x1))
       if ang_deg > 90.0:
         ang_deg -= 180.0
       elif ang_deg < -90.0:
         ang_deg += 180.0
-      is_h = abs(ang_deg) <= 17.0
-      is_v = abs(ang_deg) >= 73.0
+      is_h = abs(ang_deg) <= 18.0
+      is_v = abs(ang_deg) >= 72.0
       if not (is_h or is_v):
         continue
-      ny_s, nx_s = -(float(x2 - x1) / seg_l), float(y2 - y1) / seg_l
-      ns = max(7, min(32, int(round(seg_l / 8.0))))
-      med_de = _sample_track_de(np.linspace(float(y1), float(y2), ns), np.linspace(float(x1), float(x2), ns), ny_s, nx_s)
-      if med_de >= 14.5:
+      ny_s, nx_s = -(x2 - x1) / seg_l, (y2 - y1) / seg_l
+      ns = max(9, min(36, int(round(seg_l / 6.0))))
+      ys_s = np.linspace(y1, y2, ns)
+      xs_s = np.linspace(x1, x2, ns)
+      #Verify segment actually sits on neutral/dark stroke pixels (not bright sea/highlight) & has uniform fill across >=35% of length
+      iy_s = np.clip(np.round(ys_s).astype(np.int32), 0, ch - 1)
+      ix_s = np.clip(np.round(xs_s).astype(np.int32), 0, cw - 1)
+      if float(np.mean(tn_u8[iy_s, ix_s] > 0)) < 0.25 and float(np.mean(st_dil3[iy_s, ix_s])) < 0.35:
+        continue
+      p35_de = _sample_track_de(ys_s, xs_s, ny_s, nx_s, arg4_pct=35)
+      if p35_de >= 12.5:
         continue
       if is_h:
         if x1 > x2:
           x1, y1, x2, y2 = x2, y2, x1, y1
-        ang_h = math.degrees(math.atan2(float(y2 - y1), float(x2 - x1)))
-        segs_h.append((float(x1), float(y1), float(x2), float(y2), ang_h, seg_l, med_de))
+        ym_h = 0.5 * (y1 + y2)
+        if ym_h < 12.0 or ym_h >= float(ch - 12):
+          continue
+        ang_h = math.degrees(math.atan2(y2 - y1, x2 - x1))
+        segs_h.append((x1, y1, x2, y2, ang_h, seg_l, p35_de))
       else:
         if y1 > y2:
           x1, y1, x2, y2 = x2, y2, x1, y1
-        ang_v = math.degrees(math.atan2(float(x2 - x1), float(y2 - y1)))
-        segs_v.append((float(x1), float(y1), float(x2), float(y2), ang_v, seg_l, med_de))
+        xm_v = 0.5 * (x1 + x2)
+        if xm_v < 14.0 or xm_v >= float(cw - 12):
+          continue
+        ang_v = math.degrees(math.atan2(x2 - x1, y2 - y1))
+        segs_v.append((x1, y1, x2, y2, ang_v, seg_l, p35_de))
 
     ribbon_u8 = np.zeros((ch, cw), dtype=np.uint8)
     for is_hor, seg_list in ((True, segs_h), (False, segs_v)):
@@ -604,7 +732,7 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
       if n_sg == 0:
         continue
       dim = float(cw if is_hor else ch)
-      max_gap = max(150.0, 0.24 * dim)
+      max_gap = max(160.0, 0.28 * dim)
       parent_s = list(range(n_sg))
 
       def _fnd(arg0_u):
@@ -619,12 +747,11 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
         adx, ady = (ax2 - ax1) / alen, (ay2 - ay1) / alen
         for ib in range(ia + 1, n_sg):
           bx1, by1, bx2, by2, bang, blen, _ = seg_list[ib]
-          if abs(aang - bang) > 6.5:
+          if abs(aang - bang) > 10.5:
             continue
           gap_l = max(0.0, bx1 - ax2, ax1 - bx2) if is_hor else max(0.0, by1 - ay2, ay1 - by2)
           if gap_l > max_gap:
             continue
-          #Check perpendicular distance of near endpoints to each other's line
           if (ax1 <= bx1) if is_hor else (ay1 <= by1):
             px_b, py_b = bx1, by1
             px_a, py_a = ax2, ay2
@@ -634,7 +761,7 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
           bdx, bdy = (bx2 - bx1) / blen, (by2 - by1) / blen
           perp_ab = abs((px_b - ax1) * ady - (py_b - ay1) * adx)
           perp_ba = abs((px_a - bx1) * bdy - (py_a - by1) * bdx)
-          tol_p = max(5.5, 0.045 * gap_l + 3.0)
+          tol_p = max(6.5, 0.06 * gap_l + 3.5)
           if max(perp_ab, perp_ba) <= tol_p:
             ra, rb = _fnd(ia), _fnd(ib)
             if ra != rb:
@@ -662,18 +789,17 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
         span_frac = max(0.0, c_max - c_min) / max(1.0, dim)
         ink_frac = float(np.count_nonzero(cov_1d)) / max(1.0, dim)
         mean_de = w_de / max(1.0, w_tot)
-        is_grat = (span_frac >= 0.36 and ink_frac >= 0.15 and mean_de < 11.8) or (span_frac >= 0.50 and ink_frac >= 0.22 and mean_de < 14.0)
+        is_grat = (span_frac >= 0.34 and ink_frac >= 0.14 and mean_de < 11.5) or (span_frac >= 0.45 and ink_frac >= 0.18 and mean_de < 13.0)
         if not is_grat:
           continue
-        #Sort chain endpoints along primary axis and fit smooth quadratic (for conic curves) or polyline ribbon
         pts_chain.sort(key=lambda p: p[0] if is_hor else p[1])
         u_arr = np.array([p[0] if is_hor else p[1] for p in pts_chain], dtype=np.float64)
         v_arr = np.array([p[1] if is_hor else p[0] for p in pts_chain], dtype=np.float64)
-        deg_fit = 2 if (len(grp) >= 2 and (u_arr[-1] - u_arr[0]) >= 0.45 * dim) else 1
+        deg_fit = 2 if (len(grp) >= 2 and (u_arr[-1] - u_arr[0]) >= 0.38 * dim) else 1
         try:
           coef = np.polyfit(u_arr, v_arr, deg_fit)
           pred = np.polyval(coef, u_arr)
-          if float(np.max(np.abs(pred - v_arr))) <= 8.0:
+          if float(np.max(np.abs(pred - v_arr))) <= 4.5:
             u0_e = max(0.0, u_arr[0] - 28.0)
             u1_e = min(dim - 1.0, u_arr[-1] + 28.0)
             us_s = np.linspace(u0_e, u1_e, max(16, int(round((u1_e - u0_e) / 8.0))))
@@ -689,7 +815,14 @@ def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=
         for gx1, gy1, gx2, gy2, _, _, _ in grp:
           cv2.line(ribbon_u8, (int(round(gx1)), int(round(gy1))), (int(round(gx2)), int(round(gy2))), 1, 5)
     if np.any(ribbon_u8 > 0):
-      grat_mask |= (ribbon_u8 > 0) & thin_neutral
+      grat_mask |= (ribbon_u8 > 0) & (thin_neutral | st_dil3) & stroke_wall
+
+  #Protect genuine crossing borders (`stroke_wall & ~grat_mask`) right at graticule intersections with tight 3x3 cross
+  if np.any(grat_mask):
+    non_grat = stroke_wall & (~grat_mask)
+    if np.any(non_grat):
+      cross_bridge = (cv2.morphologyEx(non_grat.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8)) > 0) & grat_mask
+      grat_mask &= (~cross_bridge)
 
   #Return statement
   return grat_mask
