@@ -1,5 +1,6 @@
 """Harbinger v2.1 zero-offset 4-panel diagnostics, symmetric contour renderer, catalog builder & numbered tile view."""
 
+import json
 import math
 import os
 import sys
@@ -12,6 +13,7 @@ import numpy as np
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
 from scipy import ndimage
+from scipy.spatial import cKDTree
 
 TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
 if TRACE_DIR not in sys.path:
@@ -539,3 +541,255 @@ def render_numbered_segments(arg0_hr_rgb, arg1_atomic_id, arg2_catalog, arg3_bbo
 
   #Return statement
   return ov_abs, tile_paths
+
+
+def compute_structural_qa_metrics(arg0_atomic_id, arg1_catalog, arg2_layer_masks, arg3_partial_closures, arg4_stage_telemetry=None):
+  """Computes non-gameable anti-shatter, anti-chord, ribbon-cluster & pathway-consistency metrics."""
+  #Convert from parameters
+  aid = arg0_atomic_id.astype(np.int32)
+  catalog = arg1_catalog or []
+  layers = arg2_layer_masks or {}
+  pc = arg3_partial_closures or {}
+  tel = arg4_stage_telemetry or {}
+
+  #Declare local instance variables.
+  ch, cw = aid.shape[:2]
+  fg = aid > 0
+  active_px = max(1, int(tel.get("active_alpha_px") or np.count_nonzero(fg)))
+  stroke_raw = (layers.get("stroke") > 0) if layers.get("stroke") is not None else np.zeros((ch, cw), dtype=bool)
+  bridge_m = (layers.get("closed_dotted") > 0) if layers.get("closed_dotted") is not None else np.zeros((ch, cw), dtype=bool)
+  txt_m = (layers.get("text") > 0) if layers.get("text") is not None else np.zeros((ch, cw), dtype=bool)
+  sym_m = (layers.get("symbol") > 0) if layers.get("symbol") is not None else np.zeros((ch, cw), dtype=bool)
+  riv_m = (layers.get("rivers") > 0) if layers.get("rivers") is not None else np.zeros((ch, cw), dtype=bool)
+
+  #Function body
+  _, int_e = _compute_segment_outline_mask(aid)
+  raw_dil = cv2.dilate(stroke_raw.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+  synth_only = bridge_m & (~raw_dil) & fg
+  synth_dil = cv2.dilate(synth_only.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+  n_int = max(1, int(np.count_nonzero(int_e)))
+  synthetic_seam_frac = float(np.count_nonzero(int_e & synth_dil & (~raw_dil))) / float(n_int)
+
+  occ_union = cv2.dilate((txt_m | sym_m | riv_m).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0
+  n_synth_px = int(np.count_nonzero(synth_only))
+  unsupported_bridge_frac = (
+    float(np.count_nonzero(synth_only & (~occ_union))) / float(n_synth_px)
+    if n_synth_px > 0 else 0.0
+  )
+
+  #Detect straight synthetic spiderweb chords in open un-occluded space
+  straight_chords = []
+  if np.any(synth_only):
+    nl_s, lbl_s, st_s, _ = cv2.connectedComponentsWithStats(synth_only.astype(np.uint8), connectivity=8)
+    for cid in range(1, nl_s):
+      area_c = int(st_s[cid, cv2.CC_STAT_AREA])
+      bw_c = int(st_s[cid, cv2.CC_STAT_WIDTH])
+      bh_c = int(st_s[cid, cv2.CC_STAT_HEIGHT])
+      span_c = math.hypot(float(bw_c), float(bh_c))
+      if area_c < 18 or span_c < 20.0:
+        continue
+      cm = lbl_s == cid
+      occ_frac = float(np.mean(occ_union[cm]))
+      if occ_frac <= 0.25 and (span_c / max(1.0, float(area_c))) >= 0.65:
+        straight_chords.append({"area": area_c, "cx": int(st_s[cid, 0] + bw_c // 2), "cy": int(st_s[cid, 1] + bh_c // 2), "span_px": round(span_c, 1)})
+
+  #Detect parallel-ribbon shatter clusters (e.g. diagonal stripe hatching shattered into ribbon IDs)
+  cat_by_id = {int(c["segment_id"]): c for c in catalog}
+  tiny_segment_count = sum(1 for c in catalog if int(c["area_px"]) < 150)
+  ribbon_angles = {}
+  for c in catalog:
+    sid = int(c["segment_id"])
+    area_s = int(c["area_px"])
+    r_ins = float(c.get("max_inscribed_radius_px", 99.0))
+    if not (12 <= area_s <= 4000 and r_ins <= 5.0):
+      continue
+    x0, y0, x1, y1 = [int(v) for v in c["bbox_px"]]
+    sub_m = (aid[y0:y1, x0:x1] == sid).astype(np.uint8)
+    cnts, _ = cv2.findContours(sub_m, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    if not cnts:
+      continue
+    peri = max(1.0, float(sum(cv2.arcLength(cn, True) for cn in cnts)))
+    compact = (4.0 * math.pi * float(area_s)) / (peri * peri)
+    if compact >= 0.28:
+      continue
+    ys_r, xs_r = np.where(sub_m > 0)
+    if len(ys_r) < 12:
+      continue
+    dy_r = ys_r.astype(np.float64) - float(np.mean(ys_r))
+    dx_r = xs_r.astype(np.float64) - float(np.mean(xs_r))
+    m20 = float(np.mean(dx_r * dx_r))
+    m02 = float(np.mean(dy_r * dy_r))
+    m11 = float(np.mean(dx_r * dy_r))
+    ang_r = (0.5 * math.atan2(2.0 * m11, m20 - m02)) % math.pi
+    ribbon_angles[sid] = ang_r
+
+  parallel_ribbon_clusters = []
+  vis_rib = set()
+  for sid0 in sorted(ribbon_angles):
+    if sid0 in vis_rib:
+      continue
+    comp = []
+    q = [sid0]
+    vis_rib.add(sid0)
+    while q:
+      cur = q.pop()
+      comp.append(cur)
+      for nb in (cat_by_id.get(cur, {}).get("neighbours") or []):
+        nb_i = int(nb)
+        if nb_i in ribbon_angles and nb_i not in vis_rib:
+          #Circular axial difference modulo pi <= 18 deg
+          da = abs(ribbon_angles[cur] - ribbon_angles[nb_i])
+          da = min(da, math.pi - da)
+          if da <= math.radians(18.0):
+            vis_rib.add(nb_i)
+            q.append(nb_i)
+    if len(comp) >= 5:
+      angs = [ribbon_angles[s] * 2.0 for s in comp]
+      r_bar = math.hypot(sum(math.cos(a) for a in angs), sum(math.sin(a) for a in angs)) / float(len(angs))
+      circ_std_deg = math.degrees(0.5 * math.sqrt(max(0.0, -2.0 * math.log(max(1e-6, r_bar)))))
+      if circ_std_deg <= 15.0:
+        cx_avg = int(round(np.mean([cat_by_id[s]["pole_px"][0] for s in comp])))
+        cy_avg = int(round(np.mean([cat_by_id[s]["pole_px"][1] for s in comp])))
+        parallel_ribbon_clusters.append({"count": len(comp), "cx": cx_avg, "cy": cy_avg, "std_deg": round(circ_std_deg, 1)})
+
+  #Open-endpoint spatial cluster density
+  eps = list(pc.get("endpoints") or [])
+  max_ep_cluster = 0
+  best_ep_center = None
+  if eps:
+    ep_xy = np.array([[float(e["y"]), float(e["x"])] for e in eps], dtype=np.float64)
+    rad_ep = max(35.0, 0.045 * float(max(ch, cw)))
+    tree_ep = cKDTree(ep_xy)
+    counts_ep = [len(nb) for nb in tree_ep.query_ball_point(ep_xy, r=rad_ep)]
+    idx_best = int(np.argmax(counts_ep))
+    max_ep_cluster = int(counts_ep[idx_best])
+    best_ep_center = (int(round(ep_xy[idx_best, 1])), int(round(ep_xy[idx_best, 0])))
+
+  stroke_px = int(tel.get("stroke_px_count") or np.count_nonzero(stroke_raw))
+  stroke_density_ratio = float(stroke_px) / float(active_px)
+  k_raw_shatter = int(tel.get("k_raw_shatter") or len(catalog))
+  shatter_expansion_ratio = float(k_raw_shatter) / float(max(1, len(catalog)))
+
+  #Return statement
+  return {
+    "best_ep_cluster_xy": list(best_ep_center) if best_ep_center else None,
+    "longest_synth_chords": sorted(straight_chords, key=lambda d: -d["span_px"])[:5],
+    "max_open_endpoint_cluster": int(max_ep_cluster),
+    "parallel_ribbon_cluster_count": int(len(parallel_ribbon_clusters)),
+    "parallel_ribbon_clusters": parallel_ribbon_clusters[:5],
+    "shatter_expansion_ratio": round(shatter_expansion_ratio, 3),
+    "straight_open_chord_count": int(len(straight_chords)),
+    "stroke_density_ratio": round(stroke_density_ratio, 5),
+    "synthetic_seam_frac": round(synthetic_seam_frac, 4),
+    "tiny_segment_count": int(tiny_segment_count),
+    "tiny_segment_pct": round(100.0 * float(tiny_segment_count) / float(max(1, len(catalog))), 2),
+    "unsupported_bridge_frac": round(unsupported_bridge_frac, 4),
+  }
+
+
+def render_anti_hallucination_strips(arg0_hr_rgb, arg1_atomic_id, arg2_layer_masks, arg3_partial_closures, arg4_qa_metrics, arg5_out_path, arg6_bbox_lonlat=None):
+  """Renders native-res 4-layer anti-hallucination strips: Raw | Opaque Seams | Neon-Magenta Synth Bridges | Layer Clutter."""
+  #Convert from parameters
+  aid = arg1_atomic_id.astype(np.int32)
+  bbox_lonlat = [float(v) for v in (arg6_bbox_lonlat or [0.0, -5.0, 10.0, 5.0])]
+  hr_rgb = arg0_hr_rgb
+  layers = arg2_layer_masks or {}
+  out_path = str(arg5_out_path)
+  pc = arg3_partial_closures or {}
+  qa = arg4_qa_metrics or {}
+
+  #Declare local instance variables.
+  ch, cw = hr_rgb.shape[:2]
+  mid_lat = 0.5 * (bbox_lonlat[1] + bbox_lonlat[3])
+  px_aspect = 1.0 / max(0.30, math.cos(math.radians(mid_lat)))
+  k2 = np.ones((2, 2), np.uint8)
+  k3 = np.ones((3, 3), np.uint8)
+
+  #Function body — Select up to 4 targeted anomaly ROIs (size ~260x260 px native)
+  roi_specs = []
+  def _add_roi(arg0_title, arg1_cx, arg2_cy, arg3_rad=135):
+    x0 = max(0, min(cw - 2 * arg3_rad, int(arg1_cx) - arg3_rad))
+    y0 = max(0, min(ch - 2 * arg3_rad, int(arg2_cy) - arg3_rad))
+    x1 = min(cw, x0 + 2 * arg3_rad)
+    y1 = min(ch, y0 + 2 * arg3_rad)
+    if (x1 - x0) >= 64 and (y1 - y0) >= 64:
+      roi_specs.append((arg0_title, x0, y0, x1, y1))
+
+  if qa.get("best_ep_cluster_xy"):
+    ex, ey = qa["best_ep_cluster_xy"]
+    _add_roi(f"Open-EP Cluster (n={qa.get('max_open_endpoint_cluster', 0)})", ex, ey)
+  if qa.get("longest_synth_chords"):
+    c0 = qa["longest_synth_chords"][0]
+    _add_roi(f"Longest Synth Chord (span={c0['span_px']}px)", c0["cx"], c0["cy"])
+  if qa.get("parallel_ribbon_clusters"):
+    r0 = qa["parallel_ribbon_clusters"][0]
+    _add_roi(f"Ribbon Shatter Cluster (n={r0['count']})", r0["cx"], r0["cy"])
+
+  sym_m = layers.get("symbol")
+  if sym_m is not None and np.any(sym_m) and len(roi_specs) < 4:
+    den_s = cv2.boxFilter((sym_m > 0).astype(np.float32), -1, (65, 65), normalize=True)
+    sy_m, sx_m = np.unravel_index(int(np.argmax(den_s)), den_s.shape)
+    _add_roi("Peak Symbology Density", int(sx_m), int(sy_m))
+
+  fallback_pts = [(cw // 3, ch // 3), ((2 * cw) // 3, ch // 3), (cw // 2, (2 * ch) // 3), (cw // 4, ch // 2)]
+  for fx, fy in fallback_pts:
+    if len(roi_specs) >= 4:
+      break
+    _add_roi(f"Plate Quadrant Sample ({fx},{fy})", fx, fy)
+
+  #Opaque colour map + opaque seam outlines (NO translucent raw-raster bleedthrough!)
+  rng = np.random.default_rng(107)
+  max_id = max(1, int(np.max(aid)))
+  pal = np.zeros((max_id + 1, 3), dtype=np.uint8)
+  pal[1:] = rng.integers(55, 235, size=(max_id, 3), dtype=np.uint8)
+  opaque_img = pal[aid]
+  ext_e, int_e = _compute_segment_outline_mask(aid)
+  opaque_img[ext_e] = (250, 250, 40)
+  opaque_img[int_e] = (15, 15, 25)
+
+  stroke_raw = (layers.get("stroke") > 0) if layers.get("stroke") is not None else np.zeros((ch, cw), dtype=bool)
+  bridge_m = (layers.get("closed_dotted") > 0) if layers.get("closed_dotted") is not None else np.zeros((ch, cw), dtype=bool)
+  ocr_box_m = (layers.get("ocr_crossing_boxes") > 0) if layers.get("ocr_crossing_boxes") is not None else np.zeros((ch, cw), dtype=bool)
+  synth_only = bridge_m & (~(cv2.dilate(stroke_raw.astype(np.uint8), k3) > 0))
+
+  fig, axes = plt.subplots(len(roi_specs), 4, figsize=(20.0, 4.4 * float(len(roi_specs))), dpi=140)
+  if len(roi_specs) == 1:
+    axes = np.expand_dims(axes, axis=0)
+
+  for r_idx, (r_title, x0, y0, x1, y1) in enumerate(roi_specs):
+    sl = (slice(y0, y1), slice(x0, x1))
+    sh_c, sw_c = y1 - y0, x1 - x0
+    p_a = hr_rgb[sl].copy()
+    p_b = opaque_img[sl].copy()
+    p_c = hr_rgb[sl].copy()
+    if np.any(ocr_box_m[sl]):
+      p_c[ocr_box_m[sl]] = (0, 235, 255)
+    if np.any(synth_only[sl]):
+      p_c[cv2.dilate(synth_only[sl].astype(np.uint8), k2) > 0] = (255, 0, 255)
+
+    p_d = (hr_rgb[sl].astype(np.float32) * 0.30).astype(np.uint8)
+    for k_name, c_rgb, dil in (("pattern_areas", (225, 50, 225), False), ("rivers", (45, 130, 255), False), ("text", (255, 225, 35), False), ("symbol", (0, 240, 255), True), ("stroke", (255, 55, 55), True), ("closed_dotted", (30, 245, 95), True)):
+      lm = layers.get(k_name)
+      if lm is not None and np.any(lm[sl]):
+        m_loc = lm[sl] > 0
+        p_d[(cv2.dilate(m_loc.astype(np.uint8), k2) > 0) if dil else m_loc] = c_rgb
+
+    titles = [f"{r_title}\nA: Raw [{x0}:{x1},{y0}:{y1}]", "B: Opaque Segs (Zero Illusion)", "C: Magenta=Synth Bridges", "D: Layers (Red=Ink Cy=Sym Mag=Pat)"]
+    for c_idx, (im_p, tit) in enumerate(zip((p_a, p_b, p_c, p_d), titles)):
+      ax = axes[r_idx, c_idx]
+      ax.imshow(im_p, interpolation="nearest")
+      ax.set_xlim(-0.5, sw_c - 0.5)
+      ax.set_ylim(sh_c - 0.5, -0.5)
+      ax.set_aspect(px_aspect, adjustable="box")
+      ax.set_title(tit, fontsize=8.0)
+      if c_idx in (2, 3):
+        _overlay_partial_closure_markers(ax, pc.get("endpoints"), [x0, y0, x1, y1], arg3_max_markers=25)
+      ax.axis("off")
+
+  plt.tight_layout(pad=0.30)
+  os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+  fig.savefig(out_path, bbox_inches="tight", pad_inches=0.05)
+  plt.close(fig)
+
+  #Return statement
+  return os.path.abspath(out_path)

@@ -38,8 +38,10 @@ import verify_georef_env as vge  # noqa: E402
 import viscount_plot_utils as vpu  # noqa: E402
 
 build_atomic_catalog = hdiag.build_atomic_catalog
+compute_structural_qa_metrics = hdiag.compute_structural_qa_metrics
 encode_id_png = hdiag.encode_id_png
 inspect_plate_palette = hc.inspect_plate_palette
+render_anti_hallucination_strips = hdiag.render_anti_hallucination_strips
 render_diagnostics_4panel = hdiag.render_diagnostics_4panel
 render_diagnostics_strip = hdiag.render_diagnostics_strip
 render_numbered_segments = hdiag.render_numbered_segments
@@ -368,6 +370,8 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
   base_res["stage_telemetry"]["unresolved_open_endpoints_in_adm"] = int(partial_closures["unresolved_open_endpoints_in_adm"])
 
   catalog = build_atomic_catalog(final_id, hr_rgb, ocr_boxes, bbox_lonlat)
+  qa_metrics = compute_structural_qa_metrics(final_id, catalog, layer_masks, partial_closures, base_res["stage_telemetry"])
+  base_res["stage_telemetry"].update(qa_metrics)
   cat_path = os.path.join(out_dir, "atomic_catalog.json")
   with open(cat_path, "w", encoding="utf-8") as fh:
     json.dump({"bbox_lonlat": bbox_lonlat, "content_bbox_px": content_bbox, "hr_scale": scale, "hr_shape": [ch, cw], "segment_count": len(catalog), "segments": catalog}, fh, indent=2)
@@ -394,12 +398,19 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
     arg6_content_bbox=content_bbox,
     arg7_partial_closures=partial_closures,
   )
+  strips_path = render_anti_hallucination_strips(
+    hr_rgb, final_id, layer_masks, partial_closures, qa_metrics,
+    os.path.join(out_dir, f"iter_{iter_idx}_anomaly_strips.png"),
+    arg6_bbox_lonlat=bbox_lonlat,
+  )
   dt_ren = time.perf_counter() - t_ren
   print(f"[harbinger] Partial={dt_pc:.2f}s (open={partial_closures['open_endpoint_count']}, adm={partial_closures['unresolved_open_endpoints_in_adm']}) | Render={dt_ren:.2f}s | Total={time.perf_counter() - t_start:.2f}s", flush=True)
 
   #Return statement
   return {
+    "anomaly_strips_png": strips_path,
     "atomic_catalog": os.path.abspath(cat_path),
+    **qa_metrics,
     "atomic_id_npy": os.path.abspath(npy_path),
     "atomic_id_png": os.path.abspath(png_path),
     "bridge_px_count": int(base_res["stage_telemetry"]["bridge_px"]),
