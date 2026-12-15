@@ -260,37 +260,42 @@ def _complete_open_tips_geodesic_se2(arg0_p_raw, arg1_p_bridge, arg2_pc_line, ar
     #Return statement
     return p_br, p_raw
 
-  #Retain candidate segments >= 34 px initially so dashed border chains fuse cleanly while scattered short mountain ticks (`<= 28 px`) stay rejected!
+  #Include >= 34 px backbones PLUS real short dashes (>= 11 px, p_raw >= 0.55) so 12-30 px dashed chains close cleanly!
   nl, lbl, st, _ = cv2.connectedComponentsWithStats(ev_bin.astype(np.uint8), connectivity=8)
   backbone = np.zeros((ch, cw), dtype=bool)
+  is_dash_cand = np.zeros((ch, cw), dtype=bool)
   for cid in range(1, nl):
     sp = math.hypot(float(st[cid, cv2.CC_STAT_WIDTH]), float(st[cid, cv2.CC_STAT_HEIGHT]))
-    if sp >= 34.0 or int(st[cid, cv2.CC_STAT_AREA]) >= 52:
-      backbone |= (lbl == cid)
-  if not np.any(backbone):
+    ar = int(st[cid, cv2.CC_STAT_AREA])
+    cm = lbl == cid
+    if sp >= 34.0 or ar >= 52:
+      backbone |= cm
+    elif (sp >= 10.5 or ar >= 14) and float(np.max(p_raw[cm])) >= 0.60:
+      is_dash_cand |= cm
+  comb_chain = backbone | is_dash_cand
+  if not np.any(comb_chain):
     #Return statement
-    return np.zeros((ch, cw), dtype=np.float32), (p_raw * 0.12).astype(np.float32)
+    return np.zeros((ch, cw), dtype=np.float32), np.zeros((ch, cw), dtype=np.float32)
 
   #Keep ONLY razor 1-px skeletonized bridges inside gaps (`~raw_dil3`) — NEVER paint fat 20px flanking ribbons!
   raw_dil3 = cv2.dilate((p_raw >= 0.35).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-  p_raw_clean = np.where(backbone | (p_raw >= 0.85), p_raw, p_raw * 0.12).astype(np.float32)
+  p_raw_clean = p_raw.copy()
   br_cand = backbone & (p_br >= 0.14) & (~raw_dil3)
   br_skel = skeletonize(br_cand) if np.any(br_cand) else br_cand
   p_br = np.where(br_skel, np.clip(np.maximum(p_br, 0.42), 0.0, 1.0), 0.0).astype(np.float32)
 
-  sk = skeletonize(backbone)
+  sk = skeletonize(comb_chain)
   k_nb = np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], dtype=np.uint8)
   nb = cv2.filter2D(sk.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT)
-  nl_b, lbl_b, st_b, _ = cv2.connectedComponentsWithStats(backbone.astype(np.uint8), connectivity=8)
+  nl_b, lbl_b, st_b, _ = cv2.connectedComponentsWithStats(comb_chain.astype(np.uint8), connectivity=8)
   b_spans = np.hypot(st_b[:, cv2.CC_STAT_WIDTH].astype(np.float32), st_b[:, cv2.CC_STAT_HEIGHT].astype(np.float32))
   ys_ep, xs_ep = np.where(sk & (nb == 1))
   if len(ys_ep) < 2:
     #Return statement
-    return p_br, p_raw_clean
+    return p_br, np.where(backbone | (p_raw >= 0.85), p_raw, 0.0).astype(np.float32)
 
   #Compute outward unit tangent at each open tip by tracing up to 10 skeleton pixels backward along chain
   tips = []
-  sk_set = set(zip(ys_ep.tolist(), xs_ep.tolist()))
   sk_mask_pts = sk.copy()
   for ey, ex in zip(ys_ep.tolist(), xs_ep.tolist()):
     if ey <= 3 or ey >= (ch - 4) or ex <= 3 or ex >= (cw - 4):
@@ -315,21 +320,21 @@ def _complete_open_tips_geodesic_se2(arg0_p_raw, arg1_p_bridge, arg2_pc_line, ar
       prev_y, prev_x = cur_y, cur_x
       cur_y, cur_x = nxt
       trail.append(nxt)
-    if len(trail) < 4:
+    if len(trail) < 3:
       continue
     vy = float(trail[0][0] - trail[-1][0])
     vx = float(trail[0][1] - trail[-1][1])
     vn = math.hypot(vy, vx)
-    if vn < 1.5:
+    if vn < 1.2:
       continue
     tips.append({"cid": int(lbl_b[ey, ex]), "ey": ey, "ex": ex, "tx": vx / vn, "ty": vy / vn})
 
   if not tips:
     #Return statement
-    return p_br, p_raw_clean
+    return p_br, np.where(backbone | (p_raw >= 0.85), p_raw, 0.0).astype(np.float32)
 
   #Traversal cost field: low along faint Kovesi lines + colour step transitions + OCR crossing zones + bridge crests
-  guide = np.clip(np.maximum.reduce([p_br, 0.78 * pc_l, 0.72 * step_m, 0.35 * txt_box.astype(np.float32)]), 0.0, 1.0)
+  guide = np.clip(np.maximum.reduce([p_br, 0.80 * pc_l, 0.72 * step_m, 0.35 * txt_box.astype(np.float32)]), 0.0, 1.0)
   cost_map = np.where(active_alpha, 1.05 - 0.84 * guide, 25.0).astype(np.float32)
 
   #Collect co-circular tip-to-tip & T-junction tip-to-backbone candidates within max_gap
@@ -348,42 +353,46 @@ def _complete_open_tips_geodesic_se2(arg0_p_raw, arg1_p_bridge, arg2_pc_line, ar
     s0 = ti["tx"] * uy - ti["ty"] * ux
     s1 = ux * (-tj["ty"]) - uy * (-tj["tx"])
     inflect = abs(s0 - s1)
-    if dot_i < 0.56 or dot_j < 0.56 or inflect > 0.65:
+    if dot_i < 0.56 or dot_j < 0.56 or inflect > 0.68:
       continue
-    #Ensure midpoint is not blocked by another backbone wall
+    #Ensure midpoint is not blocked by another chain wall
     n_chk = max(4, int(math.ceil(d / 2.0)))
     ym = np.clip(np.round(np.linspace(ti["ey"], tj["ey"], n_chk)).astype(np.int32), 0, ch - 1)
     xm = np.clip(np.round(np.linspace(ti["ex"], tj["ex"], n_chk)).astype(np.int32), 0, cw - 1)
     mid_lbl = lbl_b[ym[1:-1], xm[1:-1]]
     if np.any((mid_lbl > 0) & (mid_lbl != ti["cid"]) & (mid_lbl != tj["cid"])):
       continue
-    #Require substantial span on at least one side OR strong guide support when gap > 24 px (avoids random relief tick pairs)
     sp_max = max(float(b_spans[ti["cid"]]), float(b_spans[tj["cid"]]))
-    if sp_max < 65.0 and (min(dot_i, dot_j) < 0.76 or inflect > 0.36):
+    sp_min = min(float(b_spans[ti["cid"]]), float(b_spans[tj["cid"]]))
+    g_mid = float(np.mean(guide[ym, xm]))
+    #If BOTH ends are short dashes (< 34 px), require tight collinear alignment (`dot >= 0.84`, `d <= 36`) OR strong 3D/PC guide!
+    if sp_max < 34.0:
+      if not ((min(dot_i, dot_j) >= 0.84 and inflect <= 0.30 and d <= 36.0) or (g_mid >= 0.28 and min(dot_i, dot_j) >= 0.72 and d <= 48.0)):
+        continue
+    elif sp_max < 65.0 and (min(dot_i, dot_j) < 0.72 or inflect > 0.42) and g_mid < 0.25:
       continue
-    if d > 22.0 and sp_max < 42.0 and float(np.mean(guide[ym, xm])) < 0.22:
+    if d > 26.0 and sp_min < 16.0 and g_mid < 0.18 and min(dot_i, dot_j) < 0.80:
       continue
-    sc = d * (1.0 + 1.1 * (2.0 - dot_i - dot_j) + 1.2 * inflect) * (0.85 if float(np.mean(guide[ym, xm])) >= 0.20 else 1.0)
+    sc = d * (1.0 + 1.0 * (2.0 - dot_i - dot_j) + 1.1 * inflect) * (0.78 if g_mid >= 0.22 else 1.0)
     cands.append((sc, i, j, None))
 
-  #T-junction & Coast-rim ray hit against substantial backbone wall or ~active_alpha coast within max_gap forward (+-16 deg cone)
+  #T-junction & Coast-rim ray hit against substantial backbone wall or ~active_alpha coast within max_gap forward (+-20 deg cone)
   for idx_t, ti in enumerate(tips):
     sp_cur = float(b_spans[ti["cid"]])
-    if sp_cur < 22.0:
+    if sp_cur < 20.0:
       continue
     best_w = None
     best_sc = 1e9
-    for ang_off in (0.0, -0.22, 0.22):
+    for ang_off in (0.0, -0.22, 0.22, -0.38, 0.38):
       ca, sa = math.cos(ang_off), math.sin(ang_off)
       rtx = ti["tx"] * ca - ti["ty"] * sa
       rty = ti["tx"] * sa + ti["ty"] * ca
-      pen_a = 1.0 if ang_off == 0.0 else 1.28
-      for rad in range(3, max(28, min(38, max_gap))):
+      pen_a = 1.0 if abs(ang_off) < 0.01 else (1.22 if abs(ang_off) < 0.30 else 1.45)
+      for rad in range(3, max(32, min(52, max_gap))):
         ry = int(round(ti["ey"] + rty * float(rad)))
         rx = int(round(ti["ex"] + rtx * float(rad)))
         if ry < 0 or ry >= ch or rx < 0 or rx >= cw or (not active_alpha[ry, rx]):
-          #Anchor neatly onto sea/coastline/crop boundary when a collinear segment aims straight out within 28 px
-          if rad <= 28:
+          if rad <= 32 and sp_cur >= 28.0:
             sc_h = float(rad) * 1.10 * pen_a
             if sc_h < best_sc:
               best_sc = sc_h
@@ -391,7 +400,7 @@ def _complete_open_tips_geodesic_se2(arg0_p_raw, arg1_p_bridge, arg2_pc_line, ar
               x_in = max(0, min(cw - 1, int(round(ti["ex"] + rtx * float(max(1, rad - 1))))))
               best_w = (sc_h, idx_t, -1, (y_in, x_in))
           break
-        if sp_cur >= 38.0 and backbone[ry, rx] and int(lbl_b[ry, rx]) != ti["cid"]:
+        if sp_cur >= 28.0 and comb_chain[ry, rx] and int(lbl_b[ry, rx]) != ti["cid"] and float(b_spans[int(lbl_b[ry, rx])]) >= 28.0:
           sc_h = float(rad) * 1.12 * pen_a
           if sc_h < best_sc:
             best_sc = sc_h
@@ -403,6 +412,7 @@ def _complete_open_tips_geodesic_se2(arg0_p_raw, arg1_p_bridge, arg2_pc_line, ar
   cands.sort(key=lambda t: t[0])
   used_t = set()
   bridge_out = p_br.copy()
+  a_star_paths = np.zeros((ch, cw), dtype=np.float32)
   pad_roi = 8
 
   def _route_geodesic(arg0_y0, arg1_x0, arg2_y1, arg3_x1):
@@ -462,20 +472,23 @@ def _complete_open_tips_geodesic_se2(arg0_p_raw, arg1_p_bridge, arg2_pc_line, ar
           qy = max(0, min(ch - 1, py + oy))
           qx = max(0, min(cw - 1, px + ox))
           if active_alpha[qy, qx]:
-            bridge_out[qy, qx] = max(bridge_out[qy, qx], 0.88 if (oy == 0 and ox == 0) else 0.58)
+            val_b = 0.88 if (oy == 0 and ox == 0) else 0.58
+            bridge_out[qy, qx] = max(bridge_out[qy, qx], val_b)
+            a_star_paths[qy, qx] = max(a_star_paths[qy, qx], val_b)
 
-  #Post-A* chain verification: discard leftover unlinked short ticks (< 40 px span & < 62 px area) so relief specks never seed pockets!
-  fused_fin = ((p_raw_clean >= 0.32) | (bridge_out >= 0.18)) & active_alpha
+  #Post-A* chain verification: fuse A* bridges + raw strokes FIRST so linked dash sequences hit >= 40 px while leftover relief ticks drop cleanly to 0!
+  p_raw_fused = np.maximum(p_raw_clean, a_star_paths)
+  fused_fin = ((p_raw_fused >= 0.32) | (a_star_paths >= 0.45)) & active_alpha
   nl_f, lbl_f, st_f, _ = cv2.connectedComponentsWithStats(fused_fin.astype(np.uint8), connectivity=8)
   keep_fin = np.zeros((ch, cw), dtype=bool)
   for cf in range(1, nl_f):
     if math.hypot(float(st_f[cf, 2]), float(st_f[cf, 3])) >= 40.0 or int(st_f[cf, 4]) >= 62:
       keep_fin |= (lbl_f == cf)
   bridge_out = np.where(keep_fin, bridge_out, 0.0).astype(np.float32)
-  p_raw_clean = np.where(keep_fin | (p_raw_clean >= 0.85), p_raw_clean, p_raw_clean * 0.12).astype(np.float32)
+  p_raw_out = np.where(keep_fin, p_raw_fused, 0.0).astype(np.float32)
 
   #Return statement
-  return bridge_out, p_raw_clean
+  return bridge_out, p_raw_out
 
 
 def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, arg4_cfg, arg5_use_cuda=True):
@@ -520,22 +533,48 @@ def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, 
   raw_stroke_clean = raw_stroke & (~hatch_interior)
   raw_f = raw_stroke_clean.astype(np.float32)
   if torch is not None:
+    import harbinger_gpu_ops as hgo
     lab_t = torch.from_numpy(np.ascontiguousarray(lab_base.transpose(2, 0, 1))).unsqueeze(0).to(dev)
     fill_t = torch.from_numpy(np.ascontiguousarray(lab_fill.transpose(2, 0, 1))).unsqueeze(0).to(dev)
-    #1. Multi-scale Kovesi Phase Congruency (`pc_line` on denoised_base -> faint strokes, `pc_step` on fill_clean -> soft transitions!)
-    pc_line_base, _ = _compute_kovesi_phase_congruency_gpu(lab_t, use_cuda)
-    _, pc_step = _compute_kovesi_phase_congruency_gpu(fill_t, use_cuda)
+    #1. Multi-scale pure-GPU Kovesi Phase Congruency (`pc_line` on denoised_base, `pc_step` on fill_clean; sequential on huge >1.6M px plates to prevent VRAM paging!)
+    if (ch * cw) > 1_600_000:
+      pc_line_base = hgo.kovesi_phase_congruency_batch_gpu(lab_t)[0, 0].detach().cpu().numpy().astype(np.float32)
+      pc_step = hgo.kovesi_phase_congruency_batch_gpu(fill_t)[0, 1].detach().cpu().numpy().astype(np.float32)
+    else:
+      pc_b_t = hgo.kovesi_phase_congruency_batch_gpu(torch.cat([lab_t, fill_t], dim=0))
+      pc_line_base = pc_b_t[0, 0].detach().cpu().numpy().astype(np.float32)
+      pc_step = pc_b_t[1, 1].detach().cpu().numpy().astype(np.float32)
 
-    #2. 3D Cake Wavelet orientation lifting + Non-Meta 3D MONAI SegResNet volumetric evidence!
+    #2. Ontology-Routed 6-Expert MoE 3D-SE(2) + HRNet-W32 Optical Z-Stack Material & Affinity Decomposition (Non-Meta)
     p_3d = np.zeros((ch, cw), dtype=np.float32)
+    p_band_3d = np.zeros((ch, cw), dtype=np.float32)
+    p_hatch_3d = np.zeros((ch, cw), dtype=np.float32)
+    p_land_3d = None
     p_clut3d = np.zeros((ch, cw), dtype=np.float32)
+    amo_lab_3d = None
+    aff_6_3d = None
+    has_mat_3d = False
+    gaec_params = None
+    typ_id = -1
+    typ_key = "fallback"
+    typ_probs = []
     try:
       import harbinger_volumetric_3d as hv3
-      #Run SegResNet 3D cleanly on denoised `base_rgb` (avoids raw OCR letters like "DUCHY", hollow rings & rivers!)
-      v3_res = hv3.predict_volumetric_boundary_3d(base_rgb, arg2_use_cuda=use_cuda)
+      raw_work_rgb = s0.get("work_rgb", base_rgb)
+      v3_res = hv3.predict_volumetric_boundary_3d(raw_work_rgb, arg2_use_cuda=use_cuda)
       if isinstance(v3_res, dict):
         p_3d = v3_res.get("p_border_3d", p_3d)
+        p_band_3d = v3_res.get("p_seam_band_3d", p_band_3d)
+        p_hatch_3d = v3_res.get("p_hatch_mat_3d", p_hatch_3d)
+        p_land_3d = v3_res.get("p_land_3d")
         p_clut3d = v3_res.get("p_clutter_3d", p_clut3d)
+        amo_lab_3d = v3_res.get("amodal_lab_3d")
+        aff_6_3d = v3_res.get("aff_6_3d")
+        gaec_params = v3_res.get("gaec_params")
+        typ_id = int(v3_res.get("typology_id", -1))
+        typ_key = str(v3_res.get("typology_key", "fallback"))
+        typ_probs = list(v3_res.get("typology_probs") or [])
+        has_mat_3d = (amo_lab_3d is not None) and (aff_6_3d is not None)
     except Exception:
       pass
 
@@ -543,23 +582,37 @@ def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, 
     led_ex = (s0.get("leader_mask") > 0) if s0.get("leader_mask") is not None else np.zeros((ch, cw), dtype=bool)
     txt_ex = (cv2.dilate(s0.get("text_glyph_mask").astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) if s0.get("text_glyph_mask") is not None and np.any(s0.get("text_glyph_mask")) else np.zeros((ch, cw), dtype=bool)
     grat_ex = (p2.get("graticule_mask") > 0) if p2.get("graticule_mask") is not None else np.zeros((ch, cw), dtype=bool)
-    obj_excl = riv_ex | led_ex | hatch_interior | cv2.dilate(grat_ex.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool) | (txt_ex & (~raw_stroke_clean))
-    clutter_excl = ((((s0.get("symbol_mask", np.zeros((ch, cw), dtype=bool)) > 0) | (s0.get("hatch_stripe_ink", np.zeros((ch, cw), dtype=bool)) > 0) | (p_clut3d >= 0.58)) & (~raw_stroke_clean)) | obj_excl)
-    p_3d = np.where(~obj_excl, p_3d, 0.0).astype(np.float32)
-    near_stroke_halo = cv2.dilate(raw_stroke_clean.astype(np.uint8), np.ones((29, 29), np.uint8)) > 0 if np.any(raw_stroke_clean) else np.zeros((ch, cw), dtype=bool)
+    grat_dil = cv2.dilate(grat_ex.astype(np.uint8), np.ones((3, 3), np.uint8)).astype(bool)
+    if has_mat_3d and np.any(p_hatch_3d >= 0.58):
+      hatch_3d_int = cv2.erode((p_hatch_3d >= 0.58).astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+      hatch_interior = hatch_interior | (hatch_3d_int & active_alpha)
+    obj_excl = riv_ex | led_ex | hatch_interior | grat_dil
+    clutter_excl = ((((s0.get("symbol_mask", np.zeros((ch, cw), dtype=bool)) > 0) | (s0.get("hatch_stripe_ink", np.zeros((ch, cw), dtype=bool)) > 0) | (p_clut3d >= 0.52) | txt_ex) & (~raw_stroke_clean)) | obj_excl)
+    if has_mat_3d:
+      #Unconditionally suppress strictly verified thick (`w_est >= 4.5 px`) callout leader bars; guard thin lines with MaterialNet3D confidence
+      led_dil = cv2.dilate(led_ex.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0 if np.any(led_ex) else led_ex
+      thick_led = (s0.get("thick_leader_mask") > 0) if s0.get("thick_leader_mask") is not None else np.zeros((ch, cw), dtype=bool)
+      supp_m = thick_led | ((led_dil | grat_dil) & ((p_3d < 0.72) | (p_clut3d >= 0.25)))
+      p_3d = np.where(~supp_m, p_3d, 0.0).astype(np.float32)
+      p_band_3d = np.where(~supp_m, p_band_3d, 0.0).astype(np.float32)
+    else:
+      p_3d = np.where(~obj_excl, p_3d, 0.0).astype(np.float32)
+    near_stroke_halo = cv2.dilate(raw_stroke_clean.astype(np.uint8), np.ones((25, 25), np.uint8)) > 0 if np.any(raw_stroke_clean) else np.zeros((ch, cw), dtype=bool)
     pc_line_clean = np.where(~clutter_excl, pc_line_base, 0.0)
-    gx_pc = cv2.Sobel(pc_line_clean, cv2.CV_32F, 1, 0, ksize=3)
-    gy_pc = cv2.Sobel(pc_line_clean, cv2.CV_32F, 0, 1, ksize=3)
-    sxx_p = cv2.boxFilter(gx_pc * gx_pc, -1, (11, 11))
-    syy_p = cv2.boxFilter(gy_pc * gy_pc, -1, (11, 11))
-    sxy_p = cv2.boxFilter(gx_pc * gy_pc, -1, (11, 11))
-    coh_pc = np.hypot(sxx_p - syy_p, 2.0 * sxy_p) / np.maximum(1e-4, sxx_p + syy_p)
-    faint_tip_boost = np.where((~clutter_excl) & near_stroke_halo & (pc_line_clean >= 0.42), np.clip((pc_line_clean - 0.35) / 0.50, 0.0, 1.0) * 0.45, 0.0)
-    faint_long_curve = np.where((~clutter_excl) & (pc_line_clean >= 0.52) & (coh_pc >= 0.68), np.clip((pc_line_clean - 0.45) / 0.45, 0.0, 1.0) * 0.42, 0.0)
-    #Suppress background-texture/mountain-relief noise where 3D SegResNet strongly flags clutter while boosting coherent long borders (`p_3d >= 0.60`)!
-    raw_clean_w = np.where((p_clut3d >= 0.55) & (p_3d < 0.25), raw_f * 0.25, raw_f)
-    vol3d_boost = np.where((~clutter_excl) & (p_3d >= 0.58), np.clip((p_3d - 0.50) / 0.45, 0.0, 1.0) * 0.78, 0.0)
-    line_ev = np.clip(np.maximum(0.95 * raw_clean_w, np.maximum(vol3d_boost, np.maximum(faint_tip_boost, faint_long_curve))), 0.0, 1.0).astype(np.float32)
+    faint_tip_boost = np.where((~clutter_excl) & near_stroke_halo & (pc_line_clean >= 0.45), np.clip((pc_line_clean - 0.38) / 0.50, 0.0, 1.0) * 0.45, 0.0)
+    prot_st = (p2.get("protected_border") > 0) if p2.get("protected_border") is not None else np.zeros((ch, cw), dtype=bool)
+    if has_mat_3d:
+      #Corroborate Stage-2 heuristic strokes strictly with learned Z-2 border/band evidence so text/rivers/ghosts never leak in
+      mat_corrob = np.clip(np.maximum(p_3d, p_band_3d) * 1.45, 0.0, 1.0).astype(np.float32)
+      raw_clean_w = raw_f * mat_corrob
+      aff4_mean = 0.5 * (aff_6_3d[2] + aff_6_3d[3])
+      p_wall_learned = np.clip(np.maximum(p_3d, 0.72 * np.minimum(p_band_3d, aff4_mean)), 0.0, 1.0).astype(np.float32)
+      line_ev = np.clip(np.maximum.reduce([0.92 * raw_clean_w, p_wall_learned, 0.40 * faint_tip_boost * mat_corrob]), 0.0, 1.0).astype(np.float32)
+    else:
+      raw_clean_w = np.where(((p_clut3d >= 0.48) & (p_3d < (p_clut3d + 0.15)) & (~prot_st)), raw_f * 0.15, raw_f)
+      vol3d_boost = np.where((~clutter_excl) & near_stroke_halo & (p_3d >= 0.65) & (p_3d > (p_clut3d + 0.22)) & (pc_line_clean >= 0.35), np.clip((p_3d - 0.55) / 0.42, 0.0, 1.0) * 0.68, 0.0)
+      p_wall_learned = np.zeros((ch, cw), dtype=np.float32)
+      line_ev = np.clip(np.maximum(0.95 * raw_clean_w, np.maximum(vol3d_boost, faint_tip_boost)), 0.0, 1.0).astype(np.float32)
     ev_t = torch.from_numpy(np.ascontiguousarray(line_ev))[None, None, :, :].to(dev)
     cake_bank = _build_cake_wavelet_bank_fft(ch, cw, arg2_n_orient=16, arg3_device=dev)
     ev_spec = torch.fft.rfft2(ev_t.squeeze(0), dim=(-2, -1))
@@ -571,6 +624,19 @@ def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, 
     aniso_dir, aniso_bridge = _apply_se2_hourglass_rds_gpu(u_lifted, arg1_gap_px=gap_max)
     del lab_t, fill_t, ev_t, cake_bank, ev_spec, u_raw, u_peak, u_ratio, u_lifted
   else:
+    amo_lab_3d = None
+    aff_6_3d = None
+    gaec_params = None
+    has_mat_3d = False
+    typ_id = -1
+    typ_key = "cpu_fallback"
+    typ_probs = []
+    p_3d = np.zeros((ch, cw), dtype=np.float32)
+    p_band_3d = np.zeros((ch, cw), dtype=np.float32)
+    p_clut3d = np.zeros((ch, cw), dtype=np.float32)
+    p_hatch_3d = np.zeros((ch, cw), dtype=np.float32)
+    p_land_3d = None
+    p_wall_learned = np.zeros((ch, cw), dtype=np.float32)
     pc_line_base = np.zeros((ch, cw), dtype=np.float32)
     pc_step = np.zeros((ch, cw), dtype=np.float32)
     aniso_dir = raw_f
@@ -579,38 +645,52 @@ def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, 
   #3. Physical-scale calibrated `[0, 1]` probability maps (`p_raw_stroke`, `p_bridge`, `p_step`, `p_boundary`)
   p_bridge = np.clip((aniso_bridge - 0.14) / 0.42, 0.0, 1.0)
   p_bridge = np.where((p_bridge >= 0.12) & active_alpha, p_bridge, 0.0).astype(np.float32)
+  if has_mat_3d:
+    aff4_mean = 0.5 * (aff_6_3d[2] + aff_6_3d[3])
+    p_bridge = np.maximum(p_bridge, np.where(active_alpha & (~obj_excl), np.clip(np.minimum(p_band_3d, aff4_mean) * 0.90, 0.0, 1.0), 0.0)).astype(np.float32)
 
-  #Only allow high-confidence coherent >=36 px SegResNet chains into `p_raw` directly — prevents fuzzy clutter pockets!
+  #Only apply legacy SegResNet heuristic gate when full `HarbingerMaterialNet3D` is unavailable
   from skimage.morphology import skeletonize as _skel_3d
   strong_3d = np.zeros((ch, cw), dtype=bool)
-  if torch is not None and np.any(p_3d >= 0.68):
-    cand_3d = (p_3d >= 0.68) & (~clutter_excl) & active_alpha
+  if torch is not None and (not has_mat_3d) and np.any(p_3d >= 0.78):
+    cand_3d = (p_3d >= 0.78) & (p_clut3d <= 0.32) & near_stroke_halo & (pc_line_clean >= 0.40) & (~clutter_excl) & active_alpha
     sk_3d = _skel_3d(cand_3d) if np.any(cand_3d) else cand_3d
     n3, l3, s3, _ = cv2.connectedComponentsWithStats(sk_3d.astype(np.uint8), connectivity=8)
     for c3 in range(1, n3):
-      if math.hypot(float(s3[c3, 2]), float(s3[c3, 3])) >= 34.0 or int(s3[c3, 4]) >= 45:
+      if math.hypot(float(s3[c3, 2]), float(s3[c3, 3])) >= 36.0 or int(s3[c3, 4]) >= 52:
         strong_3d |= (l3 == c3)
   p_aniso = np.clip((aniso_dir - 0.08) / 0.45, 0.0, 1.0)
+  aniso_mask = (raw_clean_w >= 0.25) if has_mat_3d else raw_stroke_clean
   p_raw = np.clip(np.maximum.reduce([
     (raw_clean_w if torch is not None else raw_f) * 0.96,
-    0.72 * np.where(raw_stroke, p_aniso, 0.0),
-    0.85 * np.where(strong_3d, p_3d, 0.0),
+    0.72 * np.where(aniso_mask, p_aniso, 0.0),
+    0.96 * p_wall_learned if has_mat_3d else 0.78 * np.where(strong_3d, p_3d, 0.0),
   ]), 0.0, 1.0)
 
-  #Chroma+step contrast prevents smooth luminance mountain hillshading from creating false step walls!
-  ab_grad_fill = np.hypot(
-    cv2.morphologyEx(lab_fill[:, :, 1], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
-    cv2.morphologyEx(lab_fill[:, :, 2], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
-  )
-  l_grad_fill = cv2.morphologyEx(lab_fill[:, :, 0], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
-  col_step_str = np.maximum(ab_grad_fill, 0.24 * l_grad_fill)
-  step_mod = np.clip(pc_step * np.clip((col_step_str - 4.8) / 8.5, 0.0, 1.0), 0.0, 1.0)
+  #Chroma+step contrast from clean Amodal Z-1 CIELAB corroborated with Z-2 seam band (eliminates Telea/river ghost tint walls!)
+  if has_mat_3d and amo_lab_3d is not None:
+    ab_amo = np.hypot(
+      cv2.morphologyEx(amo_lab_3d[:, :, 1], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
+      cv2.morphologyEx(amo_lab_3d[:, :, 2], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
+    )
+    l_amo = cv2.morphologyEx(amo_lab_3d[:, :, 0], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    amo_raw_step = np.clip((np.maximum(ab_amo, 0.22 * l_amo) - 5.2) / 10.0, 0.0, 1.0)
+    seam_gate = np.clip(np.maximum(p_3d, p_band_3d) * 3.0, 0.0, 1.0)
+    step_mod = np.where(~riv_ex, amo_raw_step * seam_gate, 0.0).astype(np.float32)
+  else:
+    ab_grad_fill = np.hypot(
+      cv2.morphologyEx(lab_fill[:, :, 1], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
+      cv2.morphologyEx(lab_fill[:, :, 2], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)),
+    )
+    l_grad_fill = cv2.morphologyEx(lab_fill[:, :, 0], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8))
+    col_step_str = np.maximum(ab_grad_fill, 0.24 * l_grad_fill)
+    step_mod = np.clip(pc_step * np.clip((col_step_str - 4.8) / 8.5, 0.0, 1.0), 0.0, 1.0)
 
-  #Geodesic elastica open-tip completion guided jointly by Kovesi Phase Congruency AND 3D SegResNet ridge probability!
-  guide_pc = np.maximum(pc_line_clean if torch is not None else pc_line_base, 0.85 * np.clip((p_3d - 0.28) / 0.55, 0.0, 1.0))
+  #Geodesic elastica open-tip completion guided jointly by Kovesi Phase Congruency AND un-blocked Material Net (crosses occluded text cleanly!)
+  guide_pc = np.maximum(pc_line_clean if torch is not None else pc_line_base, 0.88 * np.clip((np.maximum(p_3d, 0.75 * p_band_3d) - 0.24) / 0.50, 0.0, 1.0))
   p_bridge, p_raw = _complete_open_tips_geodesic_se2(
     p_raw, p_bridge, guide_pc, step_mod, active_alpha,
-    arg5_max_gap=max(36, min(56, int(round(gap_max * 2.0)))),
+    arg5_max_gap=max(44, min(68, int(round(gap_max * 2.2)))),
     arg6_txt_box=s0.get("raw_txt_box"),
   )
 
@@ -630,10 +710,13 @@ def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, 
     near_st = cv2.dilate(raw_stroke.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
     pat_outer = pat_outer & (~near_st)
 
+  if has_mat_3d and np.any(pat_outer):
+    pat_outer = pat_outer & (np.maximum(p_3d, p_band_3d) >= 0.22)
+
+  amo_step_w = float((gaec_params or {}).get("amodal_step_weight", 0.72)) if has_mat_3d else 0.72
   p_boundary = np.maximum.reduce([
     p_raw,
-    0.84 * p_bridge,
-    0.72 * step_mod,
+    amo_step_w * step_mod,
     pat_outer.astype(np.float32) * 0.85,
   ])
   #Strict ocean/background rim clamping (`0` outside active_alpha, clean coast boundary preserved by watershed mask)
@@ -641,10 +724,21 @@ def compute_se2_lifted_fields(arg0_stage0, arg1_p1, arg2_p2, arg3_active_alpha, 
 
   #Return statement
   return {
+    "aff_6_3d": aff_6_3d,
+    "amodal_lab_3d": amo_lab_3d,
+    "gaec_params": gaec_params,
     "lab_fill": lab_fill,
+    "p_border_3d": p_3d.astype(np.float32),
     "p_boundary": p_boundary.astype(np.float32),
     "p_bridge": p_bridge.astype(np.float32),
+    "p_clutter_3d": p_clut3d.astype(np.float32),
+    "p_hatch_mat_3d": p_hatch_3d.astype(np.float32),
+    "p_land_3d": p_land_3d.astype(np.float32) if p_land_3d is not None else None,
     "p_raw_stroke": p_raw.astype(np.float32),
+    "p_seam_band_3d": p_band_3d.astype(np.float32),
     "p_step": step_mod.astype(np.float32),
     "pc_line": pc_line_base.astype(np.float32),
+    "typology_id": typ_id,
+    "typology_key": typ_key,
+    "typology_probs": typ_probs,
   }

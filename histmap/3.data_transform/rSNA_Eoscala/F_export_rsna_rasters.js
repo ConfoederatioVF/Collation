@@ -150,14 +150,14 @@ function buildTerritoryPixelLookup (arg0_cfg, arg1_registry) {
  */
 async function runStageF () {
   let cfg = loadRsnaConfigs()
-  let registry = JSON.parse(fs.readFileSync(path.join(cfg.geom_dir, 'territory_registry.json'), 'utf8'))
+  let registry = JSON.parse(fs.readFileSync(path.join(cfg.admin_dir, 'registry.json'), 'utf8'))
   let pixels_by_tid = buildTerritoryPixelLookup(cfg, registry)
   let slices_cache = {}
   let raster_count = 0
 
   for (let h_idx = 0; h_idx < HEADLINE_INDICATORS.length; h_idx++) {
     let spec = HEADLINE_INDICATORS[h_idx]
-    let slice_path = path.join(cfg.slices_dir, `${spec.bucket}.json`)
+    let slice_path = path.join(cfg.tables_dir, `${spec.bucket}.json`)
     if (!fs.existsSync(slice_path))
       continue
 

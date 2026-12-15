@@ -1360,11 +1360,11 @@ function runStageD () {
   }
 
   fs.writeFileSync(
-    path.join(cfg.geom_dir, 'rsna_territories_lod0.geojson.gz'),
+    path.join(cfg.admin_dir, 'lod0.geojson.gz'),
     zlib.gzipSync(Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: lod0_features })))
   )
   fs.writeFileSync(
-    path.join(cfg.geom_dir, 'rsna_territories_lod1.geojson.gz'),
+    path.join(cfg.admin_dir, 'lod1.geojson.gz'),
     zlib.gzipSync(Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: lod1_features })))
   )
 
@@ -1425,11 +1425,11 @@ function runStageD () {
   appendCities(path.join(cfg.gc_root, 'areal_masks', 'city_masks.json'), 'gc')
 
   fs.writeFileSync(
-    path.join(cfg.geom_dir, 'rsna_cities.geojson.gz'),
+    path.join(cfg.admin_dir, 'cities.geojson.gz'),
     zlib.gzipSync(Buffer.from(JSON.stringify({ type: 'FeatureCollection', features: city_features })))
   )
   fs.writeFileSync(
-    path.join(cfg.geom_dir, 'territory_registry.json'),
+    path.join(cfg.admin_dir, 'registry.json'),
     JSON.stringify({
       by_source_key: by_source_key,
       canonical_count: registry_clean.length,

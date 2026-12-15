@@ -84,7 +84,7 @@ function buildCountryFallbackChains (arg0_cfg) {
   let region_cfg = cfg.wid_regional_fallbacks?.regions || {}
   let region_codes = Object.keys(region_cfg).sort()
   let region_members_map = new Map()
-  let registry_path = path.join(cfg.geom_dir, 'territory_registry.json')
+  let registry_path = path.join(cfg.admin_dir, 'registry.json')
   let wid_countries_path = path.join(cfg.wid_root, 'WID_countries.csv')
   let wid_country_info = new Map()
 

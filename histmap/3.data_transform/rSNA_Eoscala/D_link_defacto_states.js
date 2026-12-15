@@ -70,7 +70,7 @@ function compareStateMaskCandidate (arg0_a, arg1_b) {
 
 /**
  * Stage D Link: Validates and persists bidirectional links between rSNA masks and Atlas de facto `.state_id`s
- * into `output/geometries/territory_registry.json`, `output/territories/*.json`, and `output/defacto_state_links.json`.
+ * into `admin_rSNA/registry.json` and `subadmin_tables/*.json`.
  *
  * @returns {{ linked_polity_masks: number, linked_state_ids: number, linked_subadmin_masks: number, total_polity_masks: number, unlinked_polity_masks: number }}
  */
@@ -82,16 +82,16 @@ function runStageDLink () {
   let linked_polity_masks = 0
   let linked_subadmin_masks = 0
   let raw_mask_map = cfg.defacto_state_links?.mask_to_state_ids || {}
-  let registry_path = path.join(cfg.geom_dir, 'territory_registry.json')
+  let registry_path = path.join(cfg.admin_dir, 'registry.json')
   let registry
-  let territory_dir = path.join(cfg.output_root, 'territories')
+  let territory_dir = cfg.subadmin_tables_dir
   let total_polity_masks = 0
   let unlinked_polity_masks = 0
   let valid_state_ids = null
 
   //Guard clauses
   if (!fs.existsSync(registry_path)) {
-    console.warn('[Stage D Link] Missing territory_registry.json; skipping de facto state linking.')
+    console.warn('[Stage D Link] Missing admin_rSNA/registry.json; skipping de facto state linking.')
     return {
       linked_polity_masks: 0,
       linked_state_ids: 0,
@@ -229,16 +229,6 @@ function runStageDLink () {
     total_polity_masks: total_polity_masks,
     unlinked_polity_masks: unlinked_polity_masks,
   }
-
-  fs.writeFileSync(
-    path.join(cfg.output_root, 'defacto_state_links.json'),
-    JSON.stringify({
-      by_mask_id: by_mask_id,
-      by_state_id: by_state_id,
-      generated_at: new Date().toISOString(),
-      stats: stats,
-    }, null, 2)
-  )
 
   console.log(
     `[Stage D Link] Linked ${linked_polity_masks}/${total_polity_masks} polity masks and ` +

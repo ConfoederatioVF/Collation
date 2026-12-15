@@ -33,46 +33,54 @@ function loadRsnaConfigs () {
     return path.resolve(base_dir, arg0_p)
   }
 
+  let admin_dir = path.join(base_dir, 'admin_rSNA')
   let admin_modern_root = resolveRel(sources.admin_modern_root)
   let br_mitchell_root = resolveRel(sources.br_mitchell_root)
   let gc_root = resolveRel(sources.gc_root)
-  let output_root = resolveRel(sources.output_root)
-  let staging_dir = path.join(output_root, 'staging')
-  let geom_dir = path.join(output_root, 'geometries')
-  let slices_dir = path.join(output_root, 'slices')
-  let tables_dir = path.join(output_root, 'tables')
-  let rasters_dir = path.join(output_root, 'rasters')
-  let wid_regions_dir = path.join(output_root, 'wid_regions')
   let qa_dir = resolveRel(sources.qa_output_root)
+  let rasters_dir = path.join(base_dir, 'rasters')
+  let staging_dir = path.join(base_dir, 'staging')
+  let subadmin_tables_dir = path.join(base_dir, 'subadmin_tables')
+  let tables_dir = path.join(base_dir, 'tables')
+  let wid_regions_dir = path.join(tables_dir, 'wid_regions')
 
-  let all_dirs = [output_root, staging_dir, geom_dir, slices_dir, tables_dir, rasters_dir, wid_regions_dir, qa_dir]
+  let resolveCountryRulesPath = function (arg0_root) {
+    let direct_path = path.join(arg0_root, 'areal_masks', 'country_rules.json5')
+    if (fs.existsSync(direct_path))
+      return direct_path
+    return path.resolve(arg0_root, '..', 'common', 'areal_masks', 'country_rules.json5')
+  }
+
+  let all_dirs = [admin_dir, tables_dir, wid_regions_dir, subadmin_tables_dir, staging_dir, rasters_dir, qa_dir]
   for (let i = 0; i < all_dirs.length; i++) {
     if (!fs.existsSync(all_dirs[i]))
       fs.mkdirSync(all_dirs[i], { recursive: true })
   }
 
   cached_configs = {
+    admin_dir: admin_dir,
     admin_modern_root: admin_modern_root,
     atlas_states_json: sources.atlas_states_json ? resolveRel(sources.atlas_states_json) : '',
     base_dir: base_dir,
     br_mitchell_root: br_mitchell_root,
-    brm_country_rules: readOptionalJson5(path.resolve(br_mitchell_root, '..', 'common', 'areal_masks', 'country_rules.json5')),
+    brm_country_rules: readOptionalJson5(resolveCountryRulesPath(br_mitchell_root)),
     brm_schema: readJson5('br_mitchell_schema.json5'),
     brm_volume_map: readJson5('br_mitchell_volume_map.json5'),
     defacto_state_links: readOptionalJson5(path.join(config_dir, 'defacto_state_links.json5')),
-    gc_country_rules: readOptionalJson5(path.resolve(gc_root, '..', 'common', 'areal_masks', 'country_rules.json5')),
+    gc_country_rules: readOptionalJson5(resolveCountryRulesPath(gc_root)),
     gc_crosswalk: readJson5('global_collaboratory_crosswalk.json5'),
     gc_root: gc_root,
-    geom_dir: geom_dir,
+    geom_dir: admin_dir,
     indicator_labels: readJson5('indicator_labels.json5'),
     iou_join_threshold: sources.iou_join_threshold || 0.95,
     ne_countries_geojson: sources.ne_countries_geojson ? resolveRel(sources.ne_countries_geojson) : '',
-    output_root: output_root,
+    output_root: base_dir,
     qa_dir: qa_dir,
     rasters_dir: rasters_dir,
     reconciliation_precedence: sources.reconciliation_precedence || ['wid', 'br_mitchell', 'global_collaboratory'],
-    slices_dir: slices_dir,
+    slices_dir: tables_dir,
     staging_dir: staging_dir,
+    subadmin_tables_dir: subadmin_tables_dir,
     tables_dir: tables_dir,
     temporal_envelopes: readJson5('temporal_envelopes.json5'),
     trade_partner_norm: readOptionalJson5(path.join(config_dir, 'trade_partner_normalisation.json5')),

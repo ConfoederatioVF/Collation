@@ -10,15 +10,13 @@ let { loadRsnaConfigs } = require('./rsna_config');
 function runStageF () {
   //Declare local instance variables.
   let cfg = loadRsnaConfigs();
-  let catalog_path = path.join(cfg.output_root, 'rsna_catalog.json');
-  let links_path = path.join(cfg.output_root, 'defacto_state_links.json');
-  let registry_path = path.join(cfg.geom_dir, 'territory_registry.json');
+  let catalog_path = path.join(cfg.tables_dir, 'catalog.json');
+  let registry_path = path.join(cfg.admin_dir, 'registry.json');
   let report_path = path.join(cfg.qa_dir, 'indicator_audit_report.json');
   let catalog_obj = JSON.parse(fs.readFileSync(catalog_path, 'utf8'));
-  let links_obj = JSON.parse(fs.readFileSync(links_path, 'utf8'));
   let registry_obj = JSON.parse(fs.readFileSync(registry_path, 'utf8'));
-  let slice_files = fs.readdirSync(cfg.slices_dir)
-    .filter((arg0_file) => arg0_file.endsWith('.json'))
+  let slice_files = fs.readdirSync(cfg.tables_dir)
+    .filter((arg0_file) => arg0_file.endsWith('.json') && arg0_file !== 'catalog.json')
     .sort();
   let entrepot_iso_set = new Set(['SG', 'HK', 'NL', 'BE']);
   let non_volatile_exempt_rx = /(stock|inventor|dispute|migration|unemploy|bop_|balance_of_payments|trade|price|wages|gov_|banknote|commercial|money|savings)/i;
@@ -53,7 +51,7 @@ function runStageF () {
     trade_partner_indicators: 0,
     trade_partner_failures: 0,
     spaced_slash_failures: 0,
-    state_link_stats: links_obj.stats || {},
+    state_link_stats: {},
     territory_count: Object.keys(registry_obj.territories || registry_obj || {}).length,
     failures: failures,
     warnings: warnings
@@ -65,12 +63,43 @@ function runStageF () {
     ? territories_raw
     : Object.entries(territories_raw).map((arg0_pair) => Object.assign({ id: arg0_pair[0] }, arg0_pair[1] || {}));
 
+  let linked_polity_masks = 0;
+  let linked_subadmin_masks = 0;
+  let total_polity_masks = 0;
+  let unlinked_polity_masks = 0;
+  let linked_state_id_set = new Set();
+
   for (let i = 0; i < territory_list.length; i++) {
     let t_meta = territory_list[i];
 
     if (t_meta && t_meta.id && t_meta.iso2)
       iso_by_tid[t_meta.id] = String(t_meta.iso2).toUpperCase();
+
+    if (t_meta && t_meta.id && !String(t_meta.id).includes('__clip_')) {
+      let linked_ids = Array.isArray(t_meta.linked_state_ids) ? t_meta.linked_state_ids : [];
+      let is_polity = t_meta.granularity === 'country' || Boolean(t_meta.is_polity_envelope);
+
+      if (is_polity) {
+        total_polity_masks += 1;
+        if (linked_ids.length > 0)
+          linked_polity_masks += 1;
+        else
+          unlinked_polity_masks += 1;
+      } else if (t_meta.granularity === 'subadmin' && linked_ids.length > 0) {
+        linked_subadmin_masks += 1;
+      }
+      for (let x = 0; x < linked_ids.length; x++)
+        linked_state_id_set.add(Number(linked_ids[x]));
+    }
   }
+
+  summary.state_link_stats = {
+    linked_polity_masks: linked_polity_masks,
+    linked_state_ids: linked_state_id_set.size,
+    linked_subadmin_masks: linked_subadmin_masks,
+    total_polity_masks: total_polity_masks,
+    unlinked_polity_masks: unlinked_polity_masks
+  };
 
   let iso_overrides = (cfg.trade_partner_norm && cfg.trade_partner_norm.territory_iso_overrides) || {};
 
@@ -80,7 +109,7 @@ function runStageF () {
 
   summary.territory_count = territory_list.length;
 
-  let na_slice_path = path.join(cfg.slices_dir, 'J_NATIONAL_ACCOUNTS.json');
+  let na_slice_path = path.join(cfg.tables_dir, 'J_NATIONAL_ACCOUNTS.json');
 
   if (fs.existsSync(na_slice_path)) {
     let na_obj = JSON.parse(fs.readFileSync(na_slice_path, 'utf8'));
@@ -293,7 +322,7 @@ function runStageF () {
   for (let i = 0; i < slice_files.length; i++) {
     let slice_file = slice_files[i];
     let bucket_key = slice_file.replace(/\.json$/i, '');
-    let slice_obj = JSON.parse(fs.readFileSync(path.join(cfg.slices_dir, slice_file), 'utf8'));
+    let slice_obj = JSON.parse(fs.readFileSync(path.join(cfg.tables_dir, slice_file), 'utf8'));
     let ind_keys = Object.keys(slice_obj);
 
     for (let x = 0; x < ind_keys.length; x++) {
@@ -418,8 +447,8 @@ function runStageF () {
   }
 
   //Check de facto state-link thresholds.
-  let linked_polity = Number((links_obj.stats && links_obj.stats.linked_polity_masks) || 0);
-  let linked_states = Number((links_obj.stats && links_obj.stats.linked_state_ids) || 0);
+  let linked_polity = Number(summary.state_link_stats.linked_polity_masks || 0);
+  let linked_states = Number(summary.state_link_stats.linked_state_ids || 0);
 
   if (linked_polity < 755 || linked_states < 1000) {
     failures.push({

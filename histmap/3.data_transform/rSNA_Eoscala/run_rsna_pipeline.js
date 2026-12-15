@@ -47,7 +47,7 @@ async function main () {
   if (run_qa) {
     let cfg = loadRsnaConfigs()
     let qa_script = path.join(cfg.qa_dir, 'qa_rsna_coverage.py')
-    let py = spawnSync('python', [qa_script, '--output-root', cfg.output_root, '--qa-dir', cfg.qa_dir], {
+    let py = spawnSync('python', [qa_script, '--output-root', cfg.base_dir, '--qa-dir', cfg.qa_dir], {
       encoding: 'utf8',
     })
     if (py.stdout) console.log(py.stdout.trim())

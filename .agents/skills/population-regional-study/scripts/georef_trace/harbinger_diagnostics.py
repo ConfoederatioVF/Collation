@@ -793,3 +793,92 @@ def render_anti_hallucination_strips(arg0_hr_rgb, arg1_atomic_id, arg2_layer_mas
 
   #Return statement
   return os.path.abspath(out_path)
+
+
+def render_raw_vs_pred_vlm_audit(arg0_hr_rgb, arg1_atomic_id, arg2_se2_fields, arg3_out_path, arg4_title="", arg5_gt_id=None):
+  """Renders high-res 2x2 VLM visual audit sheet (`Raw | Amodal Z-1 | Learned Z-2+Clutter | Atomic Overlay & Diff`)."""
+  #Convert from parameters
+  aid = np.asarray(arg1_atomic_id, dtype=np.int32)
+  gt_id = np.asarray(arg5_gt_id, dtype=np.int32) if arg5_gt_id is not None else None
+  hr_rgb = np.asarray(arg0_hr_rgb, dtype=np.uint8)
+  out_path = str(arg3_out_path)
+  se2 = arg2_se2_fields or {}
+  title = str(arg4_title or "Harbinger VLM Visual Audit")
+
+  #Function body
+  ch, cw = hr_rgb.shape[:2]
+  k_segs = int(np.count_nonzero(np.unique(aid) > 0))
+  typ_key = str(se2.get("typology_key") or "unknown")
+  typ_probs = se2.get("typology_probs") or []
+  top_p_str = f" ({max(typ_probs):.2f})" if typ_probs else ""
+
+  #Panel 1 (Top-Left): Raw map
+  p_raw = hr_rgb.copy()
+
+  #Panel 2 (Top-Right): Optical Z-1 Amodal Materials converted from CIELAB back to sRGB
+  amo_lab = se2.get("amodal_lab_3d")
+  if amo_lab is not None and amo_lab.shape[:2] == (ch, cw):
+    lab_u8 = np.empty((ch, cw, 3), dtype=np.uint8)
+    lab_u8[:, :, 0] = np.clip(np.round(amo_lab[:, :, 0] * 2.55), 0, 255).astype(np.uint8)
+    lab_u8[:, :, 1] = np.clip(np.round(amo_lab[:, :, 1] + 128.0), 0, 255).astype(np.uint8)
+    lab_u8[:, :, 2] = np.clip(np.round(amo_lab[:, :, 2] + 128.0), 0, 255).astype(np.uint8)
+    p_amo = cv2.cvtColor(lab_u8, cv2.COLOR_LAB2RGB)
+  else:
+    p_amo = hr_rgb.copy()
+
+  #Panel 3 (Bottom-Left): Raw dimmed + Learned Z-2 Borders (`red/cyan`) + Z-3 Clutter (`yellow`) + Hatch (`magenta`)
+  p_prob = (hr_rgb.astype(np.float32) * 0.42).astype(np.uint8)
+  p_b3 = se2.get("p_border_3d")
+  p_c3 = se2.get("p_clutter_3d")
+  p_h3 = se2.get("p_hatch_mat_3d")
+  if p_h3 is not None and p_h3.shape == (ch, cw):
+    hm = p_h3 >= 0.45
+    p_prob[hm] = np.clip(p_prob[hm].astype(np.float32) * 0.55 + np.array([185, 45, 200]) * 0.45, 0, 255).astype(np.uint8)
+  if p_c3 is not None and p_c3.shape == (ch, cw):
+    cm = p_c3 >= 0.45
+    p_prob[cm] = np.clip(p_prob[cm].astype(np.float32) * 0.45 + np.array([250, 220, 40]) * 0.55, 0, 255).astype(np.uint8)
+  if p_b3 is not None and p_b3.shape == (ch, cw):
+    bm_soft = (p_b3 >= 0.22) & (p_b3 < 0.50)
+    bm_hard = p_b3 >= 0.50
+    p_prob[bm_soft] = (40, 225, 255)
+    p_prob[bm_hard] = (255, 35, 35)
+
+  #Panel 4 (Bottom-Right): Semi-transparent atomic overlay + crisp dark outlines (+ red GT seam overlay if exact GT exists)
+  rng = np.random.default_rng(1509)
+  max_id = max(1, int(np.max(aid)))
+  pal = np.zeros((max_id + 1, 3), dtype=np.uint8)
+  pal[1:] = rng.integers(60, 235, size=(max_id, 3), dtype=np.uint8)
+  seg_col = pal[aid]
+  p_ov = np.where((aid > 0)[:, :, None], np.clip(hr_rgb.astype(np.float32) * 0.48 + seg_col.astype(np.float32) * 0.52, 0, 255).astype(np.uint8), hr_rgb)
+  ext_e, int_e = _compute_segment_outline_mask(aid)
+  p_ov[ext_e] = (20, 20, 30)
+  p_ov[int_e] = (15, 15, 25)
+  if gt_id is not None and gt_id.shape == (ch, cw):
+    gt_ext, gt_int = _compute_segment_outline_mask(gt_id)
+    gt_e = (gt_ext | gt_int) & (~(cv2.dilate((ext_e | int_e).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0))
+    if np.any(gt_e):
+      p_ov[cv2.dilate(gt_e.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (255, 20, 20)
+
+  #Resize panels uniformly to high-res `960 px` max side per panel -> `~1920 px` full 2x2 sheet
+  sc = min(1.0, 960.0 / float(max(ch, cw))) if max(ch, cw) > 960 else max(1.0, min(1.5, 860.0 / float(max(ch, cw))))
+  pw, ph = max(64, int(round(cw * sc))), max(64, int(round(ch * sc)))
+  hdr_h = 30
+  labels = [
+    f"1. RAW INPUT | {title}",
+    f"2. Z-1 AMODAL MATERIALS | MoE={typ_key}{top_p_str}",
+    "3. Z-2 BORDERS (Red>=0.5 Cyan>=0.22) + Z-3 CLUTTER (Yel) + HATCH (Mag)",
+    f"4. ATOMIC PREDICTION (K={k_segs})" + (" | Red=Missed GT Seams" if gt_id is not None else ""),
+  ]
+  tiles_out = []
+  for im_src, lbl in zip((p_raw, p_amo, p_prob, p_ov), labels):
+    rsz = cv2.resize(im_src, (pw, ph), interpolation=cv2.INTER_AREA if sc < 1.0 else cv2.INTER_NEAREST)
+    bar = np.full((hdr_h, pw, 3), 24, dtype=np.uint8)
+    cv2.putText(bar, lbl[:96], (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (245, 248, 252), 1, cv2.LINE_AA)
+    tiles_out.append(np.vstack([bar, rsz]))
+
+  grid = np.vstack([np.hstack([tiles_out[0], tiles_out[1]]), np.hstack([tiles_out[2], tiles_out[3]])])
+  os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+  Image.fromarray(grid).save(out_path, compress_level=1)
+
+  #Return statement
+  return os.path.abspath(out_path)

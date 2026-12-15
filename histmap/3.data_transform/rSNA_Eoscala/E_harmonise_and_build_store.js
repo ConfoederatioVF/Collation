@@ -1109,13 +1109,13 @@ function buildHarmonisedSeriesWithMasks (arg0_store, arg1_reg_by_id, arg2_fx_ctx
  */
 function runStageE () {
   let cfg = loadRsnaConfigs()
-  let registry = JSON.parse(fs.readFileSync(path.join(cfg.geom_dir, 'territory_registry.json'), 'utf8'))
+  let registry = JSON.parse(fs.readFileSync(path.join(cfg.admin_dir, 'registry.json'), 'utf8'))
   let brm_stage = JSON.parse(fs.readFileSync(path.join(cfg.staging_dir, 'br_mitchell_aligned.json'), 'utf8'))
   let wid_stage = JSON.parse(fs.readFileSync(path.join(cfg.staging_dir, 'wid_aligned.json'), 'utf8'))
   let gc_stage = JSON.parse(fs.readFileSync(path.join(cfg.staging_dir, 'gc_aligned.json'), 'utf8'))
 
   //Clear stale slices & territory bundles before regenerating
-  for (let dir of [cfg.slices_dir, path.join(cfg.output_root, 'territories')]) {
+  for (let dir of [cfg.tables_dir, cfg.subadmin_tables_dir]) {
     if (fs.existsSync(dir)) {
       for (let f of fs.readdirSync(dir)) {
         if (f.endsWith('.json'))
@@ -1395,7 +1395,7 @@ function runStageE () {
     }
 
     cat_indicators.sort((arg0_a, arg1_b) => arg0_a.name.localeCompare(arg1_b.name))
-    fs.writeFileSync(path.join(cfg.slices_dir, `${bk}.json`), JSON.stringify(slice_out))
+    fs.writeFileSync(path.join(cfg.tables_dir, `${bk}.json`), JSON.stringify(slice_out))
     slice_count++
 
     let b_obj = {
@@ -1440,7 +1440,7 @@ function runStageE () {
     .filter((arg0_s) => Boolean(sections_accum[arg0_s]))
     .map((arg0_s) => sections_accum[arg0_s])
 
-  let territory_dir = path.join(cfg.output_root, 'territories')
+  let territory_dir = cfg.subadmin_tables_dir
   if (!fs.existsSync(territory_dir))
     fs.mkdirSync(territory_dir, { recursive: true })
   let ledger_ids = Object.keys(territory_ledgers)
@@ -1523,10 +1523,10 @@ function runStageE () {
     tr.has_data = Boolean(cov)
     tr.own_year_domain = cov ? cov.own_year_domain : null
   }
-  fs.writeFileSync(path.join(cfg.geom_dir, 'territory_registry.json'), JSON.stringify(registry, null, 2))
+  fs.writeFileSync(path.join(cfg.admin_dir, 'registry.json'), JSON.stringify(registry, null, 2))
 
   fs.writeFileSync(
-    path.join(cfg.output_root, 'rsna_catalog.json'),
+    path.join(cfg.tables_dir, 'catalog.json'),
     JSON.stringify({
       bucket_meta: bucket_meta,
       generated_at: new Date().toISOString(),

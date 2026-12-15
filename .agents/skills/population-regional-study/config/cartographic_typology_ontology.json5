@@ -1,0 +1,121 @@
+{
+  // Harbinger v6.5 Generalised Cartographic Typology & Symbology Ontology
+  // Used jointly by HarbingerMoEMaterialNet3D (6-expert soft/sparse routing) and Stage 3/4 ontology-parameterised GAEC + VLM consolidation.
+  "version": "6.5",
+  "typologies": [
+    {
+      "id": 0,
+      "key": "T0_clean_vector_digital",
+      "name": "Clean Vector & Direct Digital Choropleths",
+      "examples": ["Hisatlas PDFs", "Wikimedia Historical SVGs", "Khedivate Egypt 1880 Delta & Upper"],
+      "symbology": {
+        "borders": ["crisp_solid_dark", "crisp_thin_grey", "clean_coloured_polylines"],
+        "fills": ["flat_solid_pastel", "distinct_chromatic_blocks"],
+        "occluders": ["sans_serif_and_serif_labels", "hollow_oversized_labels", "thick_callout_leader_bars"]
+      },
+      "gaec_params": {
+        "wall_thr": 0.25,
+        "aff_thr": 0.31,
+        "soft_fill_lab_tol": 7.5,
+        "amodal_step_weight": 0.70,
+        "hatch_merge_bias": 0.0,
+        "leader_suppression": 1.0
+      }
+    },
+    {
+      "id": 1,
+      "key": "T1_polychrome_engraved_atlas",
+      "name": "Engraved Polychrome Historical Atlases",
+      "examples": ["Westermann 1972 (France 1789)", "Grosser Historischer Weltatlas (Deutschland 1618)", "synth_02"],
+      "symbology": {
+        "borders": ["crimson_dashed_solid", "black_thin_polylines", "multicolour_boundary_hierarchies"],
+        "fills": ["polychrome_tint_wash", "halftone_paper_grain"],
+        "occluders": ["conic_latlon_graticules", "bold_rotated_fraktur_and_serif_text", "thin_rivers", "town_circles"]
+      },
+      "gaec_params": {
+        "wall_thr": 0.26,
+        "aff_thr": 0.32,
+        "soft_fill_lab_tol": 8.5,
+        "amodal_step_weight": 0.60,
+        "hatch_merge_bias": 0.10,
+        "leader_suppression": 0.35
+      }
+    },
+    {
+      "id": 2,
+      "key": "T2_heavy_relief_monochrome",
+      "name": "Heavy Topographic Relief & Monochrome Dashed Plates",
+      "examples": ["synth_01", "synth_06", "Historical Atlas of Africa Highlands"],
+      "symbology": {
+        "borders": ["pale_grey_low_contrast_dashes", "gapped_black_dashes", "wide_text_occluded_gaps"],
+        "fills": ["monochrome_sepia_parchment", "heavy_fractal_nw_hillshading"],
+        "occluders": ["slope_clustered_lehmann_hachures", "atlas_backpage_ghost_bleedthrough", "double_edged_ghost_ribbons", "bold_rotated_text"]
+      },
+      "gaec_params": {
+        "wall_thr": 0.24,
+        "aff_thr": 0.30,
+        "soft_fill_lab_tol": 13.5,
+        "amodal_step_weight": 0.35,
+        "hatch_merge_bias": 0.0,
+        "leader_suppression": 0.25
+      }
+    },
+    {
+      "id": 3,
+      "key": "T3_hatched_patterned_thematic",
+      "name": "Hatched, Cross-Hatched & Stippled Autonomous Territories",
+      "examples": ["Khedivate Sudan/Horn (Harrar, Kabkabiya)", "synth_03", "Vassal/Condominium Overlay Plates"],
+      "symbology": {
+        "borders": ["solid_enclosing_perimeters", "dashed_frontier_seams"],
+        "fills": ["diagonal_parallel_hatching", "cross_hatching", "periodic_stipple_dots"],
+        "occluders": ["periodic_interior_stripe_ink", "overlapping_typography", "fractal_terrain"]
+      },
+      "gaec_params": {
+        "wall_thr": 0.28,
+        "aff_thr": 0.34,
+        "soft_fill_lab_tol": 9.5,
+        "amodal_step_weight": 0.55,
+        "hatch_merge_bias": 1.0,
+        "leader_suppression": 0.20
+      }
+    },
+    {
+      "id": 4,
+      "key": "T4_dense_hydro_symbology",
+      "name": "Dense Archaeological Symbology & Hydrography Plates",
+      "examples": ["TAVO B VIII 13 (Mamluk Egypt)", "synth_04", "synth_07"],
+      "symbology": {
+        "borders": ["thin_crimson_and_dark_polylines", "multicolour_dashed_triple_junctions"],
+        "fills": ["soft_pastel_alluvial_fills"],
+        "occluders": ["dense_filled_and_hollow_settlement_dots", "winding_blue_rivers_and_canals", "thin_callout_index_pointers", "conic_graticules"]
+      },
+      "gaec_params": {
+        "wall_thr": 0.26,
+        "aff_thr": 0.32,
+        "soft_fill_lab_tol": 9.0,
+        "amodal_step_weight": 0.45,
+        "hatch_merge_bias": 0.15,
+        "leader_suppression": 0.90
+      }
+    },
+    {
+      "id": 5,
+      "key": "T5_borderless_chromatic_wash",
+      "name": "Borderless & Soft-Edge Chromatic Wash Plates",
+      "examples": ["Soft colour-wash historical atlases", "Eroded-stroke regional choropleths"],
+      "symbology": {
+        "borders": ["absent_or_partial_strokes", "chromatic_hue_transitions"],
+        "fills": ["distinct_pastel_hue_blocks", "subtle_paper_vignette"],
+        "occluders": ["typography", "rivers", "terrain_shade"]
+      },
+      "gaec_params": {
+        "wall_thr": 0.25,
+        "aff_thr": 0.30,
+        "soft_fill_lab_tol": 7.5,
+        "amodal_step_weight": 0.85,
+        "hatch_merge_bias": 0.0,
+        "leader_suppression": 0.20
+      }
+    }
+  ]
+}

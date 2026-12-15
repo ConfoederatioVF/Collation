@@ -901,11 +901,12 @@ def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_bo
   #Declare local instance variables.
   ch, cw = active_alpha.shape[:2]
   leader_mask = np.zeros((ch, cw), dtype=bool)
+  thick_leader_mask = np.zeros((ch, cw), dtype=bool)
 
   #Guard clauses
   if not np.any(active_alpha) or not (np.any(txt_box) or np.any(sym_m)):
     #Return statement
-    return leader_mask
+    return leader_mask, thick_leader_mask
 
   #Function body — Run OpenCV LSD on grayscale luminance to find laser-straight thin callout pointers (length >= 20 px)
   gray_u8 = caches["gray"]
@@ -914,7 +915,7 @@ def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_bo
   lines, widths, _, _ = lsd.detect(gray_u8)
   if lines is None or len(lines) == 0:
     #Return statement
-    return leader_mask
+    return leader_mask, thick_leader_mask
 
   nl_sym, lbl_sym, st_sym, _ = cv2.connectedComponentsWithStats(sym_m.astype(np.uint8), connectivity=8)
   real_sym_keep = st_sym[:, cv2.CC_STAT_AREA] >= 12
@@ -924,6 +925,7 @@ def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_bo
   sym_zone = cv2.dilate(real_sym_m.astype(np.uint8), np.ones((27, 27), np.uint8)) > 0
   prot_zone = cv2.dilate(prot_b.astype(np.uint8), np.ones((15, 15), np.uint8)) > 0
   cand_draw = np.zeros((ch, cw), dtype=np.uint8)
+  thick_draw = np.zeros((ch, cw), dtype=np.uint8)
   bh_ms = caches.get("blackhat_ms", caches["blackhat"])
 
   w_flat = widths.ravel() if widths is not None else None
@@ -933,7 +935,7 @@ def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_bo
     if seg_len < 15.0 or seg_len > 220.0:
       continue
     w_est = float(w_flat[idx_l]) if (w_flat is not None and idx_l < len(w_flat)) else 2.0
-    if w_est > 7.5:
+    if w_est > 11.0:
       continue
     p1y, p1x = max(0, min(ch - 1, int(round(y1)))), max(0, min(cw - 1, int(round(x1))))
     p2y, p2x = max(0, min(ch - 1, int(round(y2)))), max(0, min(cw - 1, int(round(x2))))
@@ -949,10 +951,11 @@ def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_bo
       continue
     if seg_len > 155.0:
       continue
-    #Sample Lab colours 4.5 px on both normal sides; require flat fill across the pointer (`p35 < 7.5`) AND ensure line is NOT tracing prot_b itself
+    #Sample Lab colours 4.5 px & 10.5 px on normal sides (handles both 1-px hairlines & 8-px thick callout bars!)
     ux, uy = (x2 - x1) / seg_len, (y2 - y1) / seg_len
     nx, ny = -uy, ux
-    pair_des = []
+    pair_des_a = []
+    pair_des_b = []
     on_prot = 0
     n_samp = max(6, min(16, int(round(seg_len / 4.0))))
     for si in range(n_samp):
@@ -963,21 +966,31 @@ def _detect_pointer_leader_lines(arg0_caches, arg1_active_alpha, arg2_raw_txt_bo
         on_prot += 1
       ya, xa = max(0, min(ch - 1, int(round(my + 4.5 * ny)))), max(0, min(cw - 1, int(round(mx + 4.5 * nx))))
       yb, xb = max(0, min(ch - 1, int(round(my - 4.5 * ny)))), max(0, min(cw - 1, int(round(mx - 4.5 * nx))))
-      pair_des.append(float(np.linalg.norm(lab_f[ya, xa] - lab_f[yb, xb])))
-    #Leader stubs & split pointers can traverse prot_b; only reject if tracing ALONG prot_b when not bridging text-to-interior (`fill_de < 6.8`)
-    if float(on_prot) / float(max(1, n_samp)) > 0.45 and (not is_split_ptr) and (not (t_end1 or t_end2)):
+      pair_des_a.append(float(np.linalg.norm(lab_f[ya, xa] - lab_f[yb, xb])))
+      yc, xc = max(0, min(ch - 1, int(round(my + 10.5 * ny)))), max(0, min(cw - 1, int(round(mx + 10.5 * nx))))
+      yd, xd = max(0, min(ch - 1, int(round(my - 10.5 * ny)))), max(0, min(cw - 1, int(round(mx - 10.5 * nx))))
+      pair_des_b.append(float(np.linalg.norm(lab_f[yc, xc] - lab_f[yd, xd])))
+    #Never mark a thin protected border segment running ALONG `prot_b` as a leader line!
+    on_prot_frac = float(on_prot) / float(max(1, n_samp))
+    if on_prot_frac > 0.35 and w_est < 4.5:
       continue
-    fill_de = float(np.percentile(pair_des, 35))
-    #Leader lines traverse flat fills (`fill_de < 7.5`) and NEVER trace borders separating contrasting provinces!
-    if fill_de < 7.5:
-      cv2.line(cand_draw, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))), 1, max(2, min(6, int(round(w_est)) + 1)))
+    fill_de = min(float(np.percentile(pair_des_a, 35)), float(np.percentile(pair_des_b, 35)))
+    #Leader lines traverse flat fills (`fill_de < 8.5`) and NEVER trace borders separating contrasting provinces!
+    if fill_de < 8.5:
+      draw_w = max(3, min(11, int(round(w_est)) + 3))
+      cv2.line(cand_draw, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))), 1, draw_w)
+      if w_est >= 4.5 and on_prot_frac <= 0.35:
+        cv2.line(thick_draw, (int(round(x1)), int(round(y1))), (int(round(x2)), int(round(y2))), 1, draw_w + 4)
 
   if np.any(cand_draw > 0):
     ink_gate = (bh_ms >= 6.0) | (caches["bg_lab_dist"] >= 8.0)
-    leader_mask = (cand_draw > 0) & ink_gate & active_alpha
+    closed_draw = cv2.morphologyEx(cand_draw, cv2.MORPH_CLOSE, np.ones((7, 7), np.uint8)) > 0
+    leader_mask = closed_draw & ink_gate & active_alpha
+  if np.any(thick_draw > 0):
+    thick_leader_mask = (cv2.dilate(thick_draw, np.ones((7, 7), np.uint8)) > 0) & active_alpha
 
   #Return statement
-  return leader_mask
+  return leader_mask, thick_leader_mask
 
 
 def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, arg4_scale=1, arg5_img_path="", arg6_protected_border=None, arg7_use_cuda=False, arg8_precomputed=None, arg9_crossing_wall=None):
@@ -1039,7 +1052,7 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
     arg5_legacy_shape_fn=_detect_shape_in_mask, arg6_color_rule_fn=tsc._eval_color_rule_mask,
     arg7_eval_thresh_fn=hc.eval_colour_threshold_mask, arg8_extra_exclude=hatch_mask,
   )
-  leader_mask = _detect_pointer_leader_lines(caches, active_alpha, ocr_res["raw_txt_box"], symbol_mask, prot_use)
+  leader_mask, thick_leader_mask = _detect_pointer_leader_lines(caches, active_alpha, ocr_res["raw_txt_box"], symbol_mask, prot_use)
   if np.any(leader_mask):
     symbol_mask = (symbol_mask | leader_mask) & active_alpha
     symbol_counts["v6_leader_lines"] = int(np.count_nonzero(leader_mask))
@@ -1052,7 +1065,7 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
 
   #Allow detached on-line symbols & verified blue rivers to be harmonic-inpainted (protecting ONLY non-blue border crossings!)
   prot_for_sym = prot_use & (~sym_detached)
-  sym_inpaint = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~prot_for_sym) if np.any(symbol_mask) else symbol_mask
+  sym_inpaint = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~prot_for_sym) if np.any(symbol_mask) else symbol_mask
   if np.any(river_mask):
     riv_dil = cv2.dilate(river_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
     non_blue_cross = cv2.morphologyEx((prot_use & (~riv_dil)).astype(np.uint8), cv2.MORPH_CLOSE, np.ones((5, 5), np.uint8)) > 0
@@ -1101,6 +1114,7 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
     "symbol_mask": symbol_mask,
     "text_glyph_mask": ocr_res["text_glyph_mask"],
     "text_inpaint_mask": ocr_res["text_inpaint_mask"],
+    "thick_leader_mask": thick_leader_mask,
     "ui_excl": ui_excl,
     "work_rgb": work_rgb,
   }

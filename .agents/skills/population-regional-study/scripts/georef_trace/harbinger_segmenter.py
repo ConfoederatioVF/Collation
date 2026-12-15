@@ -34,6 +34,7 @@ import harbinger_edges_and_merge as hem  # noqa: E402
 import harbinger_graph_partition as hgp  # noqa: E402
 import harbinger_line_ensemble as hle  # noqa: E402
 import harbinger_stroke_pathway as hsp  # noqa: E402
+import harbinger_vlm_consolidator as hvc  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 import verify_georef_env as vge  # noqa: E402
 import viscount_plot_utils as vpu  # noqa: E402
@@ -54,7 +55,7 @@ def _parse_vlm_segmentation_config(arg0_params):
   return cfg["stroke"], cfg["fill"], cfg["pattern"]
 
 
-def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_params, arg4_scale=1, arg5_img_path="", arg6_bbox_lonlat=None, arg7_border_frame=None):
+def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_params, arg4_scale=1, arg5_img_path="", arg6_bbox_lonlat=None, arg7_border_frame=None, arg8_out_dir=""):
   """Runs Harbinger v3.2 Dual-Pathway pipeline (Stage 0 -> Fill/Pattern + Stroke/Enclosure -> Planar Shattering)."""
   #Convert from parameters
   alpha_mask = arg1_alpha_mask > 0
@@ -160,9 +161,22 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     s3_stats = {"k_fill": 0, "k_final": p2["k_stroke"], "k_raw_shatter": p2["k_stroke"], "k_stroke": p2["k_stroke"], "slivers_absorbed": 0}
   elif not use_legacy_shatter:
     atomic_id, s3_stats = hgp.partition_via_se2_mutex_gaec(s0, p1, p2, active_alpha, cfg, arg5_use_cuda=use_cuda, arg6_border_frame=border_frame)
+    if "verified_ink_wall" in s3_stats and np.any(s3_stats["verified_ink_wall"]):
+      p2["stroke_wall_raw"] = s3_stats["verified_ink_wall"] & active_alpha
     if "winning_bridge_mask" in s3_stats:
       p2["bridge_mask"] = s3_stats["winning_bridge_mask"] & active_alpha
       p2["closed_strokes"] = (p2["stroke_wall_raw"] | p2["bridge_mask"]) & active_alpha
+    if s3_stats.get("se2_fields") is not None and not bool(params.get("skip_vlm_consolidation", False)):
+      atomic_id, vlm_stats = hvc.consolidate_segments_iterative(
+        atomic_id,
+        src_rgb,
+        s3_stats["se2_fields"],
+        active_alpha,
+        arg4_params=params,
+        arg6_out_dir=str(arg8_out_dir or ""),
+      )
+      s3_stats["k_final"] = int(np.max(atomic_id)) if np.any(atomic_id > 0) else 0
+      s3_stats.update(vlm_stats)
   else:
     atomic_id, s3_stats = hem.planar_overlay_shatter(
       p1["fill_seg_id"], p2["stroke_seg_id"], p2["closed_strokes"], active_alpha, p1["fill_clean_rgb"], planar_cfg,
@@ -214,7 +228,11 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     "symbol_px": int(np.count_nonzero(s0["symbol_mask"])),
     "text_glyph_pct_of_alpha": round(100.0 * float(txt_px) / float(active_px), 2),
     "text_glyph_px": txt_px,
+    "typology_key": str(((s3_stats.get("se2_fields") or {}).get("typology_key")) if isinstance(s3_stats, dict) else ""),
+    "typology_probs": list(((s3_stats.get("se2_fields") or {}).get("typology_probs")) if isinstance(s3_stats, dict) else []),
     "ui_excl_px": int(np.count_nonzero(s0["ui_excl"])),
+    "vlm_merged_count": int(s3_stats.get("vlm_merged_count", 0)),
+    "vlm_uncertain_count": int(s3_stats.get("vlm_uncertain_count", 0)),
   }
 
   #Return statement
@@ -235,6 +253,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     "pattern_mode": p1["pattern_mode"],
     "protected_border": p2["protected_border"],
     "restored_edges": restored_edges,
+    "se2_fields": s3_stats.get("se2_fields") if isinstance(s3_stats, dict) else None,
     "stage_telemetry": stage_telemetry,
     "stroke_mode": p2["stroke_mode"],
     "stroke_px_count": p2["stroke_px_count"],
@@ -291,7 +310,7 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
   alpha_mask = land_hr & active_plate
 
   os.makedirs(out_dir, exist_ok=True)
-  base_res = _run_harbinger_pass(hr_rgb, alpha_mask, None, params, arg4_scale=scale, arg5_img_path=img_used, arg6_bbox_lonlat=bbox_lonlat, arg7_border_frame=border_frame)
+  base_res = _run_harbinger_pass(hr_rgb, alpha_mask, None, params, arg4_scale=scale, arg5_img_path=img_used, arg6_bbox_lonlat=bbox_lonlat, arg7_border_frame=border_frame, arg8_out_dir=out_dir)
   base_res["stage_telemetry"]["edge_artefacts_stripped_px"] = int(edge_stripped_px)
   atomic_id = base_res["atomic_id"].copy()
   denoised_rgb = base_res["denoised_rgb"].copy()
@@ -345,6 +364,18 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
       if lk in sub_res["layer_masks"]:
         layer_masks[lk][ya:yb, xa:xb][roi_crop] = sub_res["layer_masks"][lk][roi_crop]
 
+  #Stage 4 re-runs only if ROI re-shattering altered atomic segments
+  if (params.get("roi_reshatter") or []) and base_res.get("se2_fields") is not None and not bool(params.get("skip_vlm_consolidation", False)):
+    atomic_id, vlm_stats = hvc.consolidate_segments_iterative(
+      atomic_id,
+      hr_rgb,
+      base_res["se2_fields"],
+      base_res["active_alpha"],
+      arg4_params=params,
+      arg6_out_dir=out_dir,
+    )
+    base_res["stage_telemetry"].update(vlm_stats)
+
   #Compact renumbering 1..K
   final_id = np.zeros_like(atomic_id)
   for new_i, old_i in enumerate([int(v) for v in np.unique(atomic_id) if v > 0], start=1):
@@ -388,6 +419,13 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
     json.dump(base_res["stage_telemetry"], fh, indent=2)
 
   t_ren = time.perf_counter()
+  if base_res.get("se2_fields") is not None:
+    from harbinger_diagnostics import render_raw_vs_pred_vlm_audit
+    render_raw_vs_pred_vlm_audit(
+      hr_rgb, final_id, base_res["se2_fields"],
+      os.path.join(out_dir, "raw_vs_pred_vlm_audit.png"),
+      arg4_title=os.path.basename(out_dir),
+    )
   diag_path = render_diagnostics_4panel(
     hr_rgb, layer_masks, denoised_rgb, final_id, bbox_lonlat,
     os.path.join(out_dir, f"iter_{iter_idx}_diagnostics.png"),
