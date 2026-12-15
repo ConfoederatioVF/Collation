@@ -73,16 +73,32 @@ async function extractBalkansPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
         await resolveAndAppend(out, excluded, "MAG_OTT_1566_RUMELIA", [iv], proxy, meta);
       }
     } else if (unm === "Eastern Kingdom of Hungary (Transylvania)") {
-      let iv = {
-        t_start: ts(1526),
-        t_end: ts(1683),
-        geom: ug,
-        name: "Principality of Transylvania",
-        endonym: "Erdélyi Fejedelemség",
+      //Superseded by 27 pure-vector Unio Trium Nationum divisions (transylvania_1810.geojson) wired below
+      continue;
+    }
+  }
+
+  //Principality of Transylvania (1526-1683): 27 authentic Unio Trium Nationum counties, Partium districts, Székely & Saxon seats
+  let tr_1810_path = findGeojson("transylvania_1810.geojson");
+  if (tr_1810_path) {
+    let tr_1810_feats = await loadGeojsonFeatures(tr_1810_path);
+    let tr_1810_src = sc.cleanSourceString(meta.sources.transylvania_1810 || meta.sources.ottoman_1566);
+    for (let i = 0; i < tr_1810_feats.length; i++) {
+      let ft = tr_1810_feats[i];
+      let pr = ft.properties || {};
+      let tr_nm = cleanName(pr.name || "");
+      let tr_endo = cleanName(pr.endonym || tr_nm);
+      let tr_g = await cleanSimpleGeom(ft.geometry);
+      if (!tr_nm || !tr_g || (await approxKm2(tr_g)) < 5.0) continue;
+      await resolveAndAppend(out, excluded, slugUid("MAG_TR1810_A1", tr_nm), [{
+        t_start: ts(1526, 8, 29),
+        t_end: ts(1683, 9, 12),
+        geom: tr_g,
+        name: tr_nm,
+        endonym: tr_endo,
         adm_level: 1,
-        source: ott1566_src
-      };
-      await resolveAndAppend(out, excluded, "MAG_OTT_1566_TRANSYLVANIA", [iv], proxy, meta);
+        source: tr_1810_src
+      }], proxy, meta);
     }
   }
 

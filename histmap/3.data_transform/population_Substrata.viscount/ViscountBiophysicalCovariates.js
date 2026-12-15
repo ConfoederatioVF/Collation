@@ -80,7 +80,7 @@
       let uopp_path = path.resolve(
         mask_data.project_root || ".",
         cov_paths.hyde_uopp_raster || ((typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
+          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp_2026AD.png")
       );
       let uopp_raw = this.readGlobalFloat32Raster(uopp_path, grid_w*grid_h);
       let uopp_valid = new Float32Array(n_valid);
@@ -414,7 +414,7 @@
       let uopp_path = path.resolve(
         mask_data.project_root || ".",
         cov_paths.hyde_uopp_raster || ((typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png")
+          landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : "histmap/1.data_raw/landuse_Hollinger/landuse/3.rasters/uopp_2026AD.png")
       );
       let uopp_grid = fs.existsSync(uopp_path) ? this.readGlobalFloat32Raster(uopp_path, total_pixels) : null;
       let valid_indices = mask_data.valid_indices;

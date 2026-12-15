@@ -48,6 +48,8 @@ scratch
 temp_jobs
 tests
 
+*.pt
+*.safetensors
 *.zip
 
 # Logs

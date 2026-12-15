@@ -122,13 +122,18 @@ def load_hr_ne_land_mask(arg0_svea_root, arg1_bbox_grid, arg2_scale, arg3_domain
           (ext_arr[:, 0] + sh - lon0) * sx - 0.5,
           (lat1 - ext_arr[:, 1]) * sy - 0.5,
         ])).astype(np.int32)
-        cv2.fillPoly(land_u8, [px_ext], 1)
-        for h_arr in holes:
-          px_h = np.round(np.column_stack([
-            (h_arr[:, 0] + sh - lon0) * sx - 0.5,
-            (lat1 - h_arr[:, 1]) * sy - 0.5,
-          ])).astype(np.int32)
-          cv2.fillPoly(land_u8, [px_h], 0)
+        if holes:
+          poly_u8 = np.zeros((hr_h, hr_w), dtype=np.uint8)
+          cv2.fillPoly(poly_u8, [px_ext], 1)
+          for h_arr in holes:
+            px_h = np.round(np.column_stack([
+              (h_arr[:, 0] + sh - lon0) * sx - 0.5,
+              (lat1 - h_arr[:, 1]) * sy - 0.5,
+            ])).astype(np.int32)
+            cv2.fillPoly(poly_u8, [px_h], 0)
+          land_u8 |= poly_u8
+        else:
+          cv2.fillPoly(land_u8, [px_ext], 1)
     hr_land = land_u8 > 0
   else:
     #Fallback to 1x binary land cache resized to HR

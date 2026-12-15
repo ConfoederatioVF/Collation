@@ -5,6 +5,9 @@ let hu = require(path.join(__dirname, "handbook", "handbook_utils.js"));
 let he = require(path.join(__dirname, "handbook", "handbook_endonyms.js"));
 let ham = require(path.join(__dirname, "handbook", "handbook_ancient_medieval.js"));
 let hemi = require(path.join(__dirname, "handbook", "handbook_early_modern_interwar.js"));
+let hes = require(path.join(__dirname, "handbook", "handbook_egypt_sudan.js"));
+let hmem = require(path.join(__dirname, "handbook", "handbook_mena_early_modern.js"));
+let hott = require(path.join(__dirname, "handbook", "handbook_ottoman.js"));
 let hm12 = require(path.join(__dirname, "handbook", "handbook_modern_adm12.js"));
 let hm3 = require(path.join(__dirname, "handbook", "handbook_modern_adm3.js"));
 let hpost = require(path.join(__dirname, "handbook", "handbook_postprocess.js"));
@@ -33,23 +36,77 @@ let sc = lib.sc;
     if (uid.startsWith("HB_PSE_A1")) return w.w_pse_a1;
     if (uid.startsWith("HB_BYZ1025")) return w.w_byz;
     if (uid.startsWith("HB_ISR")) return w.w_isr;
+    if (uid.startsWith("HB_CYP_VEN")) return w.w_cyp_ven;
+    if (uid.startsWith("HB_CYP_HIST_")) return w.w_cyp_hist;
+    if (uid.startsWith("HB_EGY_KHED_A2_") || uid.startsWith("HB_EGY_KHED_A3_")) return w.w_egy_all;
+    if (uid.startsWith("HB_SDN_CONDO_A2_")) return w.modern_wrappers.SDN;
+    if (uid.startsWith("HB_SDN_KHED_A2_")) return w.w_egy_khedive;
+    if (uid.startsWith("HB_OTT_EGY_A2_")) return w.w_ott_strict;
+    if (uid === "HB_SDN_DARF_98") return w.w_darf_only;
     if (
-      uid.startsWith("HB_OTT_ALG_")
-      || uid.startsWith("HB_OTT1900_HEJAZ")
-      || uid.startsWith("HB_OTT1900_LAHSA")
-      || uid.startsWith("HB_OTT1900_LBY_")
+      uid.startsWith("HB_EGY_KHED_")
+      || uid.startsWith("HB_SDN_KHED_")
+      || uid.startsWith("HB_EGY_MUD_")
+      || uid.startsWith("HB_EGY_MUD82_")
+      || uid.startsWith("HB_SDN_TE_")
     ) {
-      return w.w_ott_only;
+      return w.w_egy_khedive;
     }
-    if (uid.startsWith("HB_SAF_")) return w.w_saf_only;
+    if (uid.startsWith("HB_EGY_KNG_")) return w.w_egy_all;
+    if (uid.startsWith("HB_SDN_MH_")) return w.w_sdn_mahdist;
+    if (
+      uid.startsWith("HB_OTT_")
+      || uid.startsWith("HB_OTT1900_")
+    ) {
+      return w.w_ott_strict;
+    }
+    if (uid.startsWith("HB_OTT1609_")) {
+      if (
+        uid.includes("LEV")
+        || uid.includes("MECCA")
+        || uid.includes("JEDDAH")
+        || uid.includes("EGYPT")
+        || uid.includes("DAMASCUS")
+        || uid.includes("ALEPPO")
+        || uid.includes("TRIPOLI_SHAM")
+      ) {
+        return w.w_ott_lev_hej;
+      }
+      return w.w_ott_strict;
+    }
+    if (uid.startsWith("HB_OTT1795_") || uid.startsWith("HB_LEV1843_")) return w.w_ott_lev_hej;
+    if (uid.startsWith("HB_LEV1896_")) return w.w_ott_strict;
+    if (uid.startsWith("HB_SAF_") || uid.startsWith("HB_AFSH_")) return w.w_saf_only;
+    if (uid.startsWith("HB_QAJAR_")) return w.w_qajar_iran;
     if (uid === "HB_KWT_PRE_SHK") return w.w_kwt_pre;
-    if (uid === "HB_ARA_HASA") return w.w_no_ott;
+    if (
+      uid === "HB_ARA_HASA"
+      || uid.startsWith("HB_ARA_NAJD")
+      || uid.startsWith("HB_ARA_OMN")
+      || uid.startsWith("HB_ARA_TRU")
+      || uid.startsWith("HB_ARA_YEM_")
+      || uid.startsWith("HB_ARA_SAU_")
+      || uid.startsWith("HB_SAU_PRE_")
+      || uid.startsWith("HB_SAU_ASIR_")
+      || uid.startsWith("HB_YEM_PRE_")
+      || uid.startsWith("HB_OMN_PRE_")
+      || uid === "HB_QAT_PRE"
+      || uid === "HB_BHR_PRE"
+    ) {
+      return w.w_ara_indep;
+    }
     if (uid.startsWith("HB_SDN_FUNJ_")) return w.w_darf_funj;
     if (uid === "HB_SDN_DARF") return w.w_darf_only;
     if (uid.startsWith("HB_MAR_HIST_")) return w.w_mar_hist;
     if (uid.startsWith("HB_MRT_HIST_")) return w.w_mrt_hist;
-    if (uid === "HB_MAR_PROT_FR") return w.w_mar_prot_fr;
-    if (uid === "HB_MAR_PROT_ESP") return w.w_mar_prot_es;
+    if (uid.startsWith("HB_MRT_IW_")) return w.modern_wrappers.MRT;
+    if (uid.startsWith("HB_ESH_HIST_")) return w.w_esh_hist;
+    if (uid === "HB_MAR_PROT_FR" || uid.startsWith("HB_MAR_PROT_FR_")) return w.w_mar_prot_fr;
+    if (uid === "HB_MAR_PROT_ESP" || uid.startsWith("HB_MAR_PROT_ESP_")) return w.w_mar_prot_es;
+    if (uid.startsWith("HB_LBY_3P_")) return w.w_lby_1912;
+    if (uid.startsWith("HB_TC_1918_") || uid.startsWith("HB_IMP97_A2_")) return w.w_tc_1918;
+    if (uid.startsWith("HB_TC_HIST_") || uid.startsWith("HB_IMP")) return w.w_no_ott;
+    if (uid.startsWith("HB_MAND_SYRLBN_") || uid.startsWith("HB_LEV_1918_")) return w.w_lev_1920;
     if (uid.startsWith("HB_EGY_SEC_") || uid.startsWith("HB_EGY_A3_")) return w.modern_wrappers.EGY;
     if (
       uid.startsWith("HB_SDN_SOU_")
@@ -100,7 +157,9 @@ let sc = lib.sc;
       let p = polities[i];
       let sid = parseInt(p.state_id, 10);
       let has_occ = p.control_type === "Military Occupation"
-        || (p.names || []).some(function (nm) { return String(nm).toLowerCase().includes("occupation"); });
+        || (p.names || []).some(function (nm) {
+          return String(nm).toLowerCase().includes("(military occupation)");
+        });
       if (has_occ && Number.isFinite(sid)) {
         mil_occ_sids.add(sid);
         global_excl_sids.add(sid);
@@ -119,6 +178,9 @@ let sc = lib.sc;
     no_ott_excl.add(4090);
     no_ott_excl.add(2032);
 
+    let ara_indep_excl = new Set(global_excl_sids);
+    ara_indep_excl.add(4090);
+
     let modern_wrappers = {};
     for (let [iso, sids] of Object.entries(modern_allow_map)) {
       modern_wrappers[iso] = new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, sids, false);
@@ -127,20 +189,34 @@ let sc = lib.sc;
     //Return statement
     return {
       modern_wrappers: modern_wrappers,
+      w_ara_indep: new hpost.FilteredDefactoWrapper(defacto_idx, ara_indep_excl, null, false),
       w_byz: new hpost.FilteredDefactoWrapper(defacto_idx, byz_excl_sids, null, false),
+      w_cyp_hist: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [6637, 6959, 7166, 7437, 7543, 7614], false),
+      w_cyp_ven: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4014, 4180], false),
       w_darf_funj: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4293, 4239, 4917, 4086, 6866], false),
       w_darf_only: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4293, 4239, 4917, 4086], false),
       w_default: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, null, false),
+      w_egy_1922: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [7142], false),
+      w_egy_all: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [5844, 6114, 6575, 6656, 6964, 7142, 7381], false),
+      w_egy_khedive: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [5844, 6114, 6575, 6656, 6964], false),
+      w_esh_hist: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [5623], false),
       w_isr: new hpost.FilteredDefactoWrapper(defacto_idx, isr_excl_sids, [7347], false),
       w_kwt_pre: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [6862, 4090, 7148], false),
+      w_lby_1912: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [6930, 6935, 6936, 6965, 7057, 7374], false),
+      w_lev_1920: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [7093, 7103, 7117, 7145, 7163, 7171, 7187, 7318, 7319], false),
       w_mar_hist: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [2219, 2511, 2803, 3387, 4118, 4320, 4785], false),
       w_mar_prot_es: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [6939, 4785], false),
-      w_mar_prot_fr: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4785, 6914], false),
-      w_mrt_hist: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4607, 4320], false),
+      w_mar_prot_fr: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4785, 6914, 6931], false),
+      w_mrt_hist: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4607, 5297, 6748, 4653, 4846, 6149, 4320], false),
       w_no_ott: new hpost.FilteredDefactoWrapper(defacto_idx, no_ott_excl, null, false),
+      w_ott_lev_hej: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4090, 5844], false),
       w_ott_only: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4090], false),
+      w_ott_strict: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [4090, 4634, 4328, 4429, 5190], false),
       w_pse_a1: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, null, true),
-      w_saf_only: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [3720, 4281, 5179, 5286, 5329, 5387], false)
+      w_qajar_iran: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [5578, 5286, 5329, 7109], false),
+      w_saf_only: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [3720, 4186, 4281, 5179, 5286, 5329, 5336, 5342, 5387, 5833], false),
+      w_sdn_mahdist: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [6652], false),
+      w_tc_1918: new hpost.FilteredDefactoWrapper(defacto_idx, global_excl_sids, [7023, 7024, 7025, 7026, 7094, 7106, 7123, 7126, 7131], false)
     };
   };
 
@@ -179,6 +255,9 @@ let sc = lib.sc;
     await ham.extractAchaemenidAndSeleucid(entity_store, hb_union, meta, crk_map);
     await ham.extractRomanAndByzantine(entity_store, hb_union, meta, crk_map, gb1);
     await ham.extractIslamicAndMamluk(entity_store, hb_union, meta, gb1);
+    await hes.extractEgyptAndSudan(entity_store, meta, gb1, endo);
+    await hott.extractOttomanEmpire(entity_store, hb_union, meta, crk_map, gb1);
+    await hmem.extractMenaEarlyModern(entity_store, hb_union, meta, crk_map, gb1, endo);
     await hemi.extractEarlyModern(entity_store, hb_union, meta, crk_map, gb1);
     await hemi.extractInterwarAndSoviet(entity_store, hb_union, meta, gb1);
     await hm12.extractModernAdm1Lineage(entity_store, hb_union, esh_geom, meta, endo, gb1);
@@ -226,7 +305,14 @@ let sc = lib.sc;
       let t_res = (Date.now() - t_ent0)/1000.0;
       let t_clip = 0.0;
 
-      if (tl && tl.length > 0 && clip_defacto_prefixes.some(function (p) { return uid.startsWith(p); })) {
+      if (
+        tl
+        && tl.length > 0
+        && !uid.startsWith("HB_EGY_KHED_A2_")
+        && !uid.startsWith("HB_EGY_KHED_A3_")
+        && !uid.startsWith("HB_OTT_KAZA_")
+        && clip_defacto_prefixes.some(function (p) { return uid.startsWith(p); })
+      ) {
         let tc0 = Date.now();
         tl = await hpost.clipTlToDefacto(tl, rec.is_island, uid, post_ctx);
         t_clip = (Date.now() - tc0)/1000.0;

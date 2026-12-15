@@ -9,6 +9,7 @@ let CLIP_VALPARAISO_LON = -100.0;
 let GeosFramework = lib.GeosFramework;
 let META_PATH = path.join(ATLAS_DIR, "config", "regions", "quipu_metadata.json5");
 let PARSED_DIR = path.join(lib.SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "QUIPU", "_shared", "subadmin", "parsed");
+let PLATES_DIR = path.join(lib.SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "QUIPU", "_shared", "subadmin", "georef", "parsed_plates");
 let RAW_DIR = path.join(lib.SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "QUIPU", "_shared", "subadmin", "raw_sources");
 let sc = lib.sc;
 let TABLES = lib.loadRegionTables("quipu");
@@ -29,6 +30,7 @@ for (let [k, arr] of Object.entries(TABLES.COUNTRY_ALLOWED_SIDS || {})) {
     COUNTRY_ALLOWED_SIDS,
     META_PATH,
     PARSED_DIR,
+    PLATES_DIR,
     RAW_DIR,
     TABLES,
 
@@ -790,17 +792,49 @@ for (let [k, arr] of Object.entries(TABLES.COUNTRY_ALLOWED_SIDS || {})) {
     },
 
     /**
-     * Parses tab-delimited CSV with header row into array of objects.
+     * Parses tab-delimited CSV/TSV (with optional RFC-4180 double-quoted fields) into array of objects.
      * @alias quipu_helpers.parseTsvDicts
      */
     parseTsvDicts (arg0_text) {
-      let lines = String(arg0_text || "").replace(/^\uFEFF/, "").split(/\r?\n/);
+      let text = String(arg0_text || "").replace(/^\uFEFF/, "");
+      let parseLine = function (arg0_line) {
+        let cols = [];
+        let cur = "";
+        let in_q = false;
+        for (let x = 0; x < arg0_line.length; x++) {
+          let ch = arg0_line[x];
+          if (in_q) {
+            if (ch === "\"") {
+              if (x + 1 < arg0_line.length && arg0_line[x + 1] === "\"") {
+                cur += "\"";
+                x += 1;
+              } else {
+                in_q = false;
+              }
+            } else {
+              cur += ch;
+            }
+          } else {
+            if (ch === "\t") {
+              cols.push(cur);
+              cur = "";
+            } else if (ch === "\"" && cur.length === 0) {
+              in_q = true;
+            } else {
+              cur += ch;
+            }
+          }
+        }
+        cols.push(cur);
+        return cols;
+      };
+      let lines = text.split(/\r?\n/);
       if (lines.length < 2) return [];
-      let headers = lines[0].split("\t");
+      let headers = parseLine(lines[0]);
       let out = [];
       for (let i = 1; i < lines.length; i++) {
         if (!lines[i].trim()) continue;
-        let cols = lines[i].split("\t");
+        let cols = parseLine(lines[i]);
         let obj = {};
         for (let c = 0; c < headers.length; c++) obj[headers[c]] = (cols[c] !== undefined) ? cols[c] : "";
         out.push(obj);
@@ -811,19 +845,128 @@ for (let [k, arr] of Object.entries(TABLES.COUNTRY_ALLOWED_SIDS || {})) {
 
     /**
      * Streams/loads an OHM GeoJSON and returns `[props, geom]` matching `arg1_pred`.
+     * Uses byte-chunked streaming for files >= 256 MB to stay well below V8's string limit.
      * @alias quipu_helpers.readFilteredOhmFeats
      */
     async readFilteredOhmFeats (arg0_path, arg1_pred) {
-      if (!fs.existsSync(arg0_path)) return [];
-      let data = lib.loadJson(arg0_path);
+      //Convert from parameters
+      let file_path = arg0_path;
+      let pred_fn = arg1_pred;
+
+      //Declare local instance variables
+      let depth = 0;
+      let esc = false;
+      let feat_chunks = [];
+      let feat_start = -1;
+      let finished = false;
+      let in_features = false;
+      let in_str = false;
+      let key_bytes = [];
       let out = [];
-      let feats = data.features || [];
-      for (let i = 0; i < feats.length; i++) {
-        let feat = feats[i];
-        let props = feat.properties || {};
-        if (!arg1_pred(props)) continue;
-        let g = feat.geometry ? (await lib.repairGeom(feat.geometry)) : null;
-        if (g) out.push([props, g]);
+      let reading_key = false;
+      let saw_features_key = false;
+      let top_depth = 0;
+
+      if (!fs.existsSync(file_path)) return [];
+      let file_size = fs.statSync(file_path).size;
+      if (file_size < 256*1024*1024) {
+        let data = lib.loadJson(file_path);
+        let feats = data.features || [];
+        for (let i = 0; i < feats.length; i++) {
+          let feat = feats[i];
+          let props = feat.properties || {};
+          if (!pred_fn(props)) continue;
+          let g = feat.geometry ? (await lib.repairGeom(feat.geometry)) : null;
+          if (g) out.push([props, g]);
+        }
+        //Return statement
+        return out;
+      }
+
+      let stream = fs.createReadStream(file_path, { highWaterMark: 4*1024*1024 });
+      for await (let chunk of stream) {
+        let len = chunk.length;
+        for (let i = 0; i < len; i++) {
+          let b = chunk[i];
+          if (!in_features) {
+            if (in_str) {
+              if (esc) {
+                esc = false;
+              } else if (b === 0x5C) {
+                esc = true;
+              } else if (b === 0x22) {
+                in_str = false;
+                if (reading_key) {
+                  reading_key = false;
+                  if (Buffer.from(key_bytes).toString("utf8") === "features") saw_features_key = true;
+                  key_bytes = [];
+                }
+              } else if (reading_key && key_bytes.length < 32) {
+                key_bytes.push(b);
+              }
+            } else {
+              if (b === 0x22) {
+                in_str = true;
+                if (top_depth === 1 && !saw_features_key) {
+                  reading_key = true;
+                  key_bytes = [];
+                }
+              } else if (b === 0x7B) {
+                top_depth += 1;
+                saw_features_key = false;
+              } else if (b === 0x7D) {
+                top_depth -= 1;
+                saw_features_key = false;
+              } else if (b === 0x5B && top_depth === 1 && saw_features_key) {
+                in_features = true;
+                depth = 0;
+              } else if (saw_features_key && b !== 0x3A && b !== 0x20 && b !== 0x09 && b !== 0x0A && b !== 0x0D) {
+                saw_features_key = false;
+              }
+            }
+          } else {
+            if (in_str) {
+              if (esc) {
+                esc = false;
+              } else if (b === 0x5C) {
+                esc = true;
+              } else if (b === 0x22) {
+                in_str = false;
+              }
+            } else {
+              if (b === 0x22) {
+                in_str = true;
+              } else if (b === 0x7B) {
+                if (depth === 0) {
+                  feat_chunks = [];
+                  feat_start = i;
+                }
+                depth += 1;
+              } else if (b === 0x7D) {
+                depth -= 1;
+                if (depth === 0 && feat_start >= 0) {
+                  feat_chunks.push(chunk.subarray(feat_start, i + 1));
+                  let feat_obj = JSON.parse(Buffer.concat(feat_chunks).toString("utf8"));
+                  let props = feat_obj.properties || {};
+                  if (pred_fn(props)) {
+                    let g = feat_obj.geometry ? (await lib.repairGeom(feat_obj.geometry)) : null;
+                    if (g) out.push([props, g]);
+                  }
+                  feat_chunks = [];
+                  feat_start = -1;
+                }
+              } else if (b === 0x5D && depth === 0) {
+                finished = true;
+                break;
+              }
+            }
+          }
+        }
+        if (finished) break;
+        if (in_features && depth > 0 && feat_start >= 0) {
+          feat_chunks.push(Buffer.from(chunk.subarray(feat_start)));
+          feat_start = 0;
+        }
       }
       //Return statement
       return out;

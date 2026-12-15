@@ -29,9 +29,12 @@
     "anatolia_1300": "Anatolian & Aegean Late Byzantine Provincial Atlas (c. 1300 CE)",
     "safavid_plate": "Safavid Iran Administrative Divisions Atlas (1660 CE)",
     "qajar_hgis": "Qajar Iran Eyalat and Velayat Boundaries (1795-1937)",
+    "ottoman_1593": "Ottoman Empire Eyalets Atlas (1593 CE)",
     "ottoman_1609": "Ottoman Empire Eyalets Atlas (1609 CE)",
     "ottoman_1795": "Ottoman Empire Eyalets Atlas (1795 CE)",
+    "ottoman_1899": "Ottoman Empire Vilayets, Mutasarrifates & Arabian Sanjaks Atlas (1899 CE)",
     "ottoman_1900": "Ottoman Empire Vilayets & Mutasarrifates Atlas (1900 CE)",
+    "ottoman_1913_levant_iraq": "Hisatlas Ottoman Middle East Sanjaks & Kazas Vector Atlas (1913 CE)",
     "ottoman_algeria": "Regency of Algiers Beyliks Archive (Africa Research Files)",
     "ottoman_nubia": "Northeastern Africa Ottoman & Nubian Provincial Archive (Africa Research Files)",
     "levant_1843": "Harvard Dataverse Ottoman Levant & Palestine Districts (1843 CE)",
@@ -70,7 +73,8 @@
     "tunisia_beylik": "Husainid Beylik of Tunis & Regency Caidat Provincial Lineage (1705-1956)",
     "turkey_republic_hist": "Republic of Turkey Early Vilayet & Il Provincial Lineage (1923-1945)",
     "iraq_kingdom_hist": "Kingdom of Iraq Liwa & Mutasarrifate Provincial Lineage (1920-1945)",
-    "iran_pahlavi_hist": "Pahlavi Iran Ten Ostans Provincial Reform Lineage (1937-1945)"
+    "iran_pahlavi_hist": "Pahlavi Iran Ten Ostans Provincial Reform Lineage (1937-1945)",
+    "egypt_khedivate_1880": "Khedivate of Egypt & Sudan 1880 CE (1302 AH) Administrative Atlas & Zenodo/CAPMAS Census Markazes"
   },
 
   // Cross-region keys for historical divisions straddling HANDBOOK macro-region borders
@@ -79,7 +83,9 @@
     "rumelia eyalet (thrace & balkans)": "ottoman_rumelia_eyalet",
     "silistre (ozu) eyalet": "ottoman_silistre_eyalet",
     "edirne vilayet": "ottoman_edirne_vilayet",
+    "archipelago eyalet": "ottoman_archipelago_eyalet",
     "archipelago vilayet": "ottoman_archipelago_vilayet",
+    "jeddah and habesh eyalet": "ottoman_habesh_eyalet",
     "cezayir-i bahr-i sefid (archipelago & crete)": "ottoman_archipelago_1795",
     "theme of thrace": "byzantine_theme_thrace",
     "theme of macedonia": "byzantine_theme_macedonia",

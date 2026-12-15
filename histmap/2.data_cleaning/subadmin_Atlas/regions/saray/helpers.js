@@ -406,7 +406,7 @@ let TABLES = lib.loadRegionTables("saray");
         let city_m = ["city", "ashgabat", "dushanbe", "tashkent_city", "bishkek", "astana", "almaty_city", "shymkent", "ulytau"];
         return [city_m.some(function (c) { return uid.includes(c); }) ? 7 : 9, uid];
       }
-      let ssr_pfxs = ["SARAY_ACH_", "SARAY_CLS_", "SARAY_KAZ_SSR", "SARAY_UZB_SSR", "SARAY_TKM_SSR", "SARAY_TJK_SSR", "SARAY_KGZ_SSR", "SARAY_KAZ_ASSR", "SARAY_KIRG_ASSR", "SARAY_TURK_ASSR", "SARAY_ALASH"];
+      let ssr_pfxs = ["SARAY_ACH_", "SARAY_CLS_", "SARAY_KAZ_SSR", "SARAY_UZB_SSR", "SARAY_TKM_SSR", "SARAY_TJK_SSR", "SARAY_KGZ_SSR", "SARAY_KAZ_ASSR", "SARAY_KIRG_ASSR", "SARAY_TURK_ASSR", "SARAY_TURK23_", "SARAY_ALASH"];
       if (ssr_pfxs.some(function (p) { return uid.startsWith(p); })) return [10, uid];
       if (uid.startsWith("SARAY_KHI_") && !uid.startsWith("SARAY_KHI_EARLY_")) return [13, uid];
       if (uid.startsWith("SARAY_BUK_") && !uid.startsWith("SARAY_BUK_EARLY_")) return [14, uid];

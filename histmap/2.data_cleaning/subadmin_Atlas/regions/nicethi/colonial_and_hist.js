@@ -343,7 +343,7 @@ let TABLES = nc.NICETHI_TABLES;
       await emit1900("CAPE5582", 5582, [1879, 1, 1], [1910, 5, 31], cape_parts, { subtract_g: cape_excl });
 
       // 7. French Congo, Ubangi-Shari, Chad
-      await emit1900("AEF6289", 6289, [1891, 1, 1], [1910, 1, 15], [
+      await emit1900("AEF6289", 6289, [1891, 1, 1], [1903, 12, 29], [
         ["Moyen-Congo (Brazzaville)", "Territoire du Moyen-Congo", await admUnion(["COG", null], ["CMR", ["East", "South"]])],
         ["Haut-Oubangui (French Congo)", "Territoire du Haut-Oubangui", await admUnion(["CAF", null])]
       ]);
@@ -356,6 +356,73 @@ let TABLES = nc.NICETHI_TABLES;
         ["Chari-Baguirmi Protectorate", "Circonscription du Chari-Baguirmi", await admUnion(["TCD", ["Chari-Baguirmi", "Hadjer-Lamis", "N'Djamena Region", "Logone Occidental", "Logone Oriental", "Tandjilé", "Mayo-Kebbi Est", "Mayo-Kebbi Ouest", "Moyen-Chari", "Mandoul", "Salamat", "Guéra"]])],
         ["Kanem and Borkou Military Territory", "Circonscription du Kanem et du Borkou", await admUnion(["TCD", ["Kanem", "Lac", "Bahr el Gazel", "Borkou", "Tibesti", "Ennedi-Est", "Ennedi-Ouest", "Batha", "Ouaddaï", "Sila", "Wadi Fira"]])]
       ]);
+
+      // 7b. French Congo 1903-1910 Decree divisions (Gabon, Moyen-Congo, Oubangui-Chari) from Gate-II-approved 1905 Africa vector plate
+      // Clean handoff to GAB6768 / COG6289 / CAF6780 on 1910-01-15 (AEF federation decree)
+      let af05_path = path.join(lib.SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "NICETHI", "_shared", "subadmin", "parsed", "africa_1905_gapfill", "africa_1905_gapfill.geojson");
+      if (fs.existsSync(af05_path)) {
+        let af05_feats = (lib.loadJson(af05_path).features || []);
+        let src_af05 = meta.sources.africa_1905_preserves || src_1900;
+        let ubang_u = await admUnion(["CAF", null]);
+        let cmr_u = await admUnion(["CMR", null]);
+        let gnq_u = await admUnion(["GNQ", null]);
+        let af05_by_nm = {};
+        for (let i = 0; i < af05_feats.length; i++) {
+          let pr = af05_feats[i].properties || {};
+          let nm_a = String(pr.name || "").trim();
+          let ga = await lib.repairGeom(af05_feats[i].geometry);
+          if (nm_a && ga) af05_by_nm[nm_a] = { endonym: String(pr.endonym || nm_a).trim(), geom: ga };
+        }
+        let g_gab = null;
+        if (af05_by_nm["Colony of Gabon"]) {
+          g_gab = await nc.safeClip(af05_by_nm["Colony of Gabon"].geom, ni_union);
+          if (g_gab && gnq_u) g_gab = await nc.safeDiff(g_gab, gnq_u);
+          if (g_gab && (await lib.approxKm2(g_gab)) >= 50.0) {
+            nc.addInterval(store, "NI_AF1905_COLONY_OF_GABON", {
+              adm_level: 1,
+              endonym: af05_by_nm["Colony of Gabon"].endonym,
+              geom: g_gab,
+              name: "Colony of Gabon",
+              source: src_af05,
+              t_end: nc.ts(1910, 1, 15),
+              t_start: nc.ts(1906, 1, 1)
+            }, { allow_sids: [6289, 6768] });
+          }
+        }
+        let g_mc = null;
+        if (af05_by_nm["Colony of Moyen-Congo"]) {
+          let mc_excl = await nc.uUnion([ubang_u, cmr_u, gnq_u, g_gab].filter(Boolean));
+          g_mc = await nc.safeClip(af05_by_nm["Colony of Moyen-Congo"].geom, ni_union);
+          if (g_mc && mc_excl) g_mc = await nc.safeDiff(g_mc, mc_excl);
+          if (g_mc && (await lib.approxKm2(g_mc)) >= 50.0) {
+            nc.addInterval(store, "NI_AF1905_COLONY_OF_MOYEN_CONGO", {
+              adm_level: 1,
+              endonym: af05_by_nm["Colony of Moyen-Congo"].endonym,
+              geom: g_mc,
+              name: "Colony of Moyen-Congo",
+              source: src_af05,
+              t_end: nc.ts(1910, 1, 15),
+              t_start: nc.ts(1903, 12, 29)
+            }, { allow_sids: [6289] });
+          }
+        }
+        if (af05_by_nm["Colony of Oubangui-Chari"]) {
+          let oc_excl = await nc.uUnion([cmr_u, gnq_u, g_gab, g_mc].filter(Boolean));
+          let g_oc = await nc.safeClip(af05_by_nm["Colony of Oubangui-Chari"].geom, ni_union);
+          if (g_oc && oc_excl) g_oc = await nc.safeDiff(g_oc, oc_excl);
+          if (g_oc && (await lib.approxKm2(g_oc)) >= 50.0) {
+            nc.addInterval(store, "NI_AF1905_COLONY_OF_OUBANGUI_CHARI", {
+              adm_level: 1,
+              endonym: af05_by_nm["Colony of Oubangui-Chari"].endonym,
+              geom: g_oc,
+              name: "Colony of Oubangui-Chari",
+              source: src_af05,
+              t_end: nc.ts(1910, 1, 15),
+              t_start: nc.ts(1903, 12, 29)
+            }, { allow_sids: [6289] });
+          }
+        }
+      }
 
       // 8. Colony of Angola & interior kingdoms
       await emit1900("AGO4591", 4591, [1885, 2, 26], [1978, 1, 1], [

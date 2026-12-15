@@ -17,7 +17,8 @@ global.landuse_HYDE = class {
 		"tot_irri": "tot_irri",
 		"tot_rainfed": "tot_rainfed",
 		"tot_rice": "tot_rice",
-		"uopp_": "uopp"
+		"uopp": "uopp_",
+		"uopp_": "uopp_"
 	};
 	static hollinger_landuse_folder = `${h1}/landuse_Hollinger/landuse/3.rasters/`;
 	static hyde_dictionary = {
@@ -409,14 +410,14 @@ global.landuse_HYDE = class {
 			return landuse_Hollinger.getAvailableLandUseYears(key);
 
 		//Guard clauses
-		let folder_name = this.hollinger_indicator_map[key];
-		if (!folder_name) return [];
-		if (this._hollinger_available_years_cache[key])
-			return this._hollinger_available_years_cache[key];
+		let file_prefix = this.hollinger_indicator_map[key];
+		if (!file_prefix) return [];
+		if (this._hollinger_available_years_cache[file_prefix])
+			return this._hollinger_available_years_cache[file_prefix];
 
 		//Declare local instance variables
-		let folder_path = `${this.hollinger_landuse_folder}${folder_name}/`;
-		let prefix_escaped = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+		let folder_path = this.hollinger_landuse_folder;
+		let prefix_escaped = file_prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 		let regex = new RegExp(`^${prefix_escaped}(\\d+)(AD|BC)\\.png$`);
 		let years = [];
 
@@ -432,7 +433,7 @@ global.landuse_HYDE = class {
 		}
 
 		years.sort((a, b) => a - b);
-		this._hollinger_available_years_cache[key] = years;
+		this._hollinger_available_years_cache[file_prefix] = years;
 
 		//Return statement
 		return years;
@@ -455,15 +456,14 @@ global.landuse_HYDE = class {
 		let year = parseInt(arg1_year);
 
 		//Declare local instance variables
-		let folder_name = this.hollinger_indicator_map[key];
+		let file_prefix = this.hollinger_indicator_map[key];
 
 		//Function body
-		if (folder_name || key === "uopp") {
+		if (file_prefix) {
 			if (global.landuse_Hollinger && typeof landuse_Hollinger.getLandUseRasterPath === "function")
 				return landuse_Hollinger.getLandUseRasterPath(key, year);
-			if (!folder_name) folder_name = "uopp";
-			let folder_path = `${this.hollinger_landuse_folder}${folder_name}/`;
-			let exact_path = `${folder_path}${key}${this._getHYDEYearName(year)}.png`;
+			let folder_path = this.hollinger_landuse_folder;
+			let exact_path = `${folder_path}${file_prefix}${this._getHYDEYearName(year)}.png`;
 
 			try {
 				if (fs.existsSync(exact_path) && fs.statSync(exact_path).size > 0)
@@ -472,7 +472,7 @@ global.landuse_HYDE = class {
 
 			let available = this._getHollingerAvailableYears(key);
 			if (year > 2025) {
-				let resolved = this.resolveFallbackRasterPath(year, (yr) => `${folder_path}${key}${this._getHYDEYearName(yr)}.png`, {
+				let resolved = this.resolveFallbackRasterPath(year, (yr) => `${folder_path}${file_prefix}${this._getHYDEYearName(yr)}.png`, {
 					candidate_years: available,
 					fallback_year: 2025,
 					max_empirical_year: 2025,
@@ -492,7 +492,7 @@ global.landuse_HYDE = class {
 					}
 				}
 
-				return `${folder_path}${key}${this._getHYDEYearName(best_yr)}.png`;
+				return `${folder_path}${file_prefix}${this._getHYDEYearName(best_yr)}.png`;
 			}
 
 			return exact_path;
@@ -527,13 +527,13 @@ global.landuse_HYDE = class {
 		let options = (arg2_options) ? arg2_options : {};
 		
 		//Declare local instance variables
+		let file_prefix = this.hollinger_indicator_map[key];
 		let has_hollinger = (global.landuse_Hollinger && typeof landuse_Hollinger.getLandUseRasterPath === "function");
-		let is_hollinger = Boolean(this.hollinger_indicator_map[key] || key === "uopp");
-		let folder_name = this.hollinger_indicator_map[key] || ((key === "uopp") ? "uopp" : undefined);
+		let is_hollinger = Boolean(file_prefix);
 		let actual_years = (is_hollinger) ?
 			this._getHollingerAvailableYears(key) : this.hyde_original_years.slice().sort((a, b) => a - b);
 		let getFilePath = (y) => (is_hollinger) ?
-			((has_hollinger) ? landuse_Hollinger.getLandUseRasterPath(key, y) : `${this.hollinger_landuse_folder}${folder_name}/${key}${this._getHYDEYearName(y)}.png`) :
+			((has_hollinger) ? landuse_Hollinger.getLandUseRasterPath(key, y) : `${this.hollinger_landuse_folder}${file_prefix}${this._getHYDEYearName(y)}.png`) :
 			`${this.intermediate_rasters_equirectangular}${key}${this._getHYDEYearName(y)}.png`;
 		let exact_file = getFilePath(year);
 		

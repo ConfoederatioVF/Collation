@@ -510,8 +510,9 @@ def run_fill_pathway(arg0_work_rgb, arg1_active_alpha, arg2_stage0, arg3_cfg, ar
       "soft_fill_edges": empty,
     }
 
-  #Function body — Extract patterns BEFORE stripping local thin ink so hatch lines stay intact
-  strip_stage0 = (text_inp | symbol_mask | river_mask) & active_alpha
+  #Function body — Extract patterns BEFORE stripping local thin ink so hatch lines stay intact; dilate symbol_mask 1 px so zero dark symbol halo smears into fills!
+  sym_p1 = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & active_alpha if np.any(symbol_mask) else symbol_mask
+  strip_stage0 = (text_inp | sym_p1 | river_mask) & active_alpha
   pat_res = hpat.detect_pattern_areas_v2(work_rgb, active_alpha, strip_stage0, pat_cfg, arg4_scale=scale, arg5_use_cuda=use_cuda)
   hatch_mask = pat_res["hatch_mask"]
   pat_ids = pat_res["pattern_id_map"]

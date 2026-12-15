@@ -355,9 +355,9 @@
       }
 
       //3. Hollinger cropland, irrigation & grazing for epoch
-      let crp_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(path.join(lu_dir, "cropland"), "cropland", ".png", year);
-      let grz_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(path.join(lu_dir, "grazing"), "grazing", ".png", year);
-      let irr_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(path.join(lu_dir, "tot_irri"), "tot_irri", ".png", year);
+      let crp_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(lu_dir, "cropland", ".png", year);
+      let grz_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(lu_dir, "grazing", ".png", year);
+      let irr_file = ViscountEpochHabitabilityIO.resolveClosestYearFile(lu_dir, "tot_irri", ".png", year);
       let lu_key = `ehab_lu_${crp_file ? path.basename(crp_file) : year}`;
       let lu_obj = (cache && cache.has(lu_key)) ? cache.get(lu_key) : null;
 

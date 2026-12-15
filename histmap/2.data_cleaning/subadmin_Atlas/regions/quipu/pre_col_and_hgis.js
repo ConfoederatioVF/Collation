@@ -15,7 +15,7 @@ let GeosFramework = lib.GeosFramework;
      * @alias quipu_pre_col_hgis.extract1600Audiencias
      */
     async extract1600Audiencias (arg0_records, arg1_excluded, arg2_idx, arg3_meta, arg4_supp, arg5_col_l2_feats, arg6_pan_mask, arg7_tri_mask) {
-      let p_1600 = path.join(qh.PARSED_DIR, "plates", "plate_1600_audiencias_peru", "plate_1600_audiencias_peru.geojson");
+      let p_1600 = path.join(qh.PLATES_DIR, "plate_1600_audiencias_peru", "plate_1600_audiencias_peru.geojson");
       let src = arg3_meta.sources.plate_1600;
       let sa_domain = await lib.diffGeom(await lib.diffGeom(GeosFramework.makeBox(-85.0, -58.0, -45.0, 12.6), arg6_pan_mask), arg7_tri_mask);
       let def_1543 = await qh.loadDefactoSaMask(arg2_idx, lib.ts(1543, 7, 1), new Set([4191, 4400]));
@@ -115,7 +115,7 @@ let GeosFramework = lib.GeosFramework;
      * @alias quipu_pre_col_hgis.extract1820Plates
      */
     async extract1820Plates (arg0_records, arg1_excluded, arg2_idx, arg3_meta, arg4_supp, arg5_pan_mask) {
-      let p1821 = path.join(qh.PARSED_DIR, "plates", "plate_1821_argentina", "plate_1821_argentina.geojson");
+      let p1821 = path.join(qh.PLATES_DIR, "plate_1821_argentina", "plate_1821_argentina.geojson");
       let src_arg = arg3_meta.sources.plate_1821_arg;
       let all_sids = new Set((arg2_idx.polities || []).map(function (p) { return Math.trunc(p.state_id); }));
       let excl_arg = new Set(arg4_supp);
@@ -143,7 +143,7 @@ let GeosFramework = lib.GeosFramework;
         }
       }
 
-      let p1824 = path.join(qh.PARSED_DIR, "plates", "plate_1824_gran_colombia", "plate_1824_gran_colombia.geojson");
+      let p1824 = path.join(qh.PLATES_DIR, "plate_1824_gran_colombia", "plate_1824_gran_colombia.geojson");
       let src_gc = arg3_meta.sources.plate_1824_gc;
       let excl_gc = new Set(arg4_supp);
       for (let sid of all_sids) {
@@ -159,6 +159,42 @@ let GeosFramework = lib.GeosFramework;
         await qh.emitRecord(arg0_records, arg1_excluded, arg2_idx, `QUIPU::GC1824_${qh.slugify(nm)}`, [{
           adm_level: 1, allow_large_constituent: true, endonym: pair[1], geom: g, name: pair[0], source: src_gc, t_end: lib.ts(1830, 5, 19), t_start: lib.ts(1824, 6, 25)
         }], 1, false, false, excl_gc);
+      }
+
+      // Early Gran Colombia (1819-1824) & Republic of Chile (1818-1826) from Gate-II-approved 1827 vector plate
+      let p1827 = path.join(qh.PARSED_DIR, "quipu_1827_grancolombia_chile", "quipu_1827_grancolombia_chile.geojson");
+      if (fs.existsSync(p1827)) {
+        let src_27 = arg3_meta.sources.plate_1827_gc_chl || src_gc;
+        let excl_chl = new Set(arg4_supp);
+        for (let sid of all_sids) {
+          if (!qh.COUNTRY_ALLOWED_SIDS.CHL.has(sid)) excl_chl.add(sid);
+        }
+        let gc_south_depts = new Set(["Department of Ecuador", "Department of Guayaquil", "Department of Azuay"]);
+        let feats_27 = await qh.readGeojsonFeats(p1827);
+        for (let i = 0; i < feats_27.length; i++) {
+          let pr = feats_27[i][0] || {};
+          let nm = String(pr.name || "").trim();
+          let endo = String(pr.endonym || nm).trim();
+          let g_raw = feats_27[i][1];
+          if (!nm || !g_raw) continue;
+          if (nm.startsWith("Department of ")) {
+            let g_gc = await qh.safeUnion([await lib.diffGeom(g_raw, arg5_pan_mask)]);
+            if (!g_gc) continue;
+            let t0_gc = gc_south_depts.has(nm) ? lib.ts(1821, 8, 19) : lib.ts(1819, 12, 17);
+            await qh.emitRecord(arg0_records, arg1_excluded, arg2_idx, `QUIPU::GC1819_${qh.slugify(nm)}`, [{
+              adm_level: 1, allow_large_constituent: true, endonym: endo, geom: g_gc, name: nm, source: src_27, t_end: lib.ts(1824, 6, 25), t_start: t0_gc
+            }], 1, false, false, excl_gc);
+          } else if (nm.startsWith("Province of ")) {
+            let g_cl = await qh.safeUnion([g_raw]);
+            if (!g_cl) continue;
+            let is_chilo = nm.toLowerCase().includes("chilo");
+            let is_valdiv = nm.toLowerCase().includes("valdiv");
+            let t0_cl = is_chilo ? lib.ts(1826, 1, 19) : (is_valdiv ? lib.ts(1820, 2, 4) : lib.ts(1818, 2, 12));
+            await qh.emitRecord(arg0_records, arg1_excluded, arg2_idx, `QUIPU::CHL1818_${qh.slugify(nm)}`, [{
+              adm_level: 1, endonym: endo, geom: g_cl, name: nm, source: src_27, t_end: lib.ts(1826, 1, 31), t_start: t0_cl
+            }], 1, is_chilo, is_chilo, excl_chl);
+          }
+        }
       }
     },
 

@@ -1,11 +1,18 @@
 """Harbinger v3.2 curve-steered multi-dash tracker & infinite green-bridge enclosure engine."""
 
 import math
+import os
+import sys
 
 import cv2
 import numpy as np
 from scipy.spatial import cKDTree
-from skimage.morphology import skeletonize
+
+TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
+if TRACE_DIR not in sys.path:
+  sys.path.insert(0, TRACE_DIR)
+
+import georef_compute_opt as gco  # noqa: E402
 
 
 def _walk_skeleton_tail(arg0_sk, arg1_y, arg2_x, arg3_max_steps, arg4_nb_map=None):
@@ -165,7 +172,7 @@ def _extract_chain_open_tips(arg0_linked_u8, arg1_lbl_lk, arg2_confirmed_comp, a
   """Extracts smoothed open chain tips (skeleton tips + unmatched thick-dash end-caps) with tangent and curvature."""
   ch, cw = arg0_linked_u8.shape[:2]
   k_nb = np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], dtype=np.uint8)
-  sk_all = skeletonize(arg0_linked_u8 > 0)
+  sk_all = gco.fast_skeletonize(arg0_linked_u8 > 0)
   orig_br = sk_all & (cv2.filter2D(sk_all.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT) >= 3)
   if np.any(orig_br):
     near_br = cv2.dilate(orig_br.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
@@ -177,6 +184,10 @@ def _extract_chain_open_tips(arg0_linked_u8, arg1_lbl_lk, arg2_confirmed_comp, a
       sk_all[twigs] = False
   nb_all = cv2.filter2D(sk_all.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT)
   eps_all = np.argwhere(sk_all & (nb_all == 1))
+  #Cap extreme tip storms on ultra-dense maps so BFS stays O(1) seconds
+  if len(eps_all) > 1600:
+    step_e = max(1, len(eps_all) // 1600)
+    eps_all = eps_all[::step_e]
 
   def _near_stop(arg0_y, arg1_x):
     return (
@@ -269,9 +280,10 @@ def _run_steered_chain_gap_jumps(arg0_bridge_u8, arg1_valid_u8, arg2_active_alph
       for cid_b in np.unique(lbl_lk[arg0_bridge_u8 > 0]):
         if cid_b > 0:
           has_br[int(cid_b)] = True
+    #Restrict Stage S3 steered jumps & corner closures strictly to genuine linked dashed/dotted chains (has_br == True)!
     conf_s3 = np.zeros(n_lk, dtype=bool)
     for ci in range(1, n_lk):
-      if has_br[ci] or int(st_lk[ci, 4]) >= 18 or math.hypot(float(st_lk[ci, 2]), float(st_lk[ci, 3])) >= 14.0:
+      if has_br[ci]:
         conf_s3[ci] = True
     tips, _ = _extract_chain_open_tips(linked_raw.astype(np.uint8), lbl_lk, conf_s3, arg4_stop_frame, arg6_ep_nodes, arg7_ep_matched, arg8_lab_cie, arg9_bg_drop)
     if len(tips) < 2:
@@ -324,11 +336,15 @@ def _run_steered_chain_gap_jumps(arg0_bridge_u8, arg1_valid_u8, arg2_active_alph
       if not arg11_compat_fn(ti["lab"], ti["drop"], tj["lab"], tj["drop"], 1.25, True):
         continue
 
-      #Reject steered jump if it would cut directly across an existing green bridge or sea/frame
+      #Reject steered jump if it would cut directly across an existing stroke wall, green bridge, or sea/frame
       n_chk = max(4, int(math.ceil(d / 2.0)))
       ys_c = np.clip(np.round(np.linspace(ti["ey"], tj["ey"], n_chk)).astype(np.int32), 0, ch - 1)
       xs_c = np.clip(np.round(np.linspace(ti["ex"], tj["ex"], n_chk)).astype(np.int32), 0, cw - 1)
-      if np.any(arg4_stop_frame[ys_c[2:-2], xs_c[2:-2]]):
+      mid_sl = slice(2, max(3, n_chk - 2))
+      if np.any(arg4_stop_frame[ys_c[mid_sl], xs_c[mid_sl]]):
+        continue
+      mid_lbls = lbl_lk[ys_c[mid_sl], xs_c[mid_sl]]
+      if np.any((mid_lbls > 0) & (mid_lbls != ti["comp_id"]) & (mid_lbls != tj["comp_id"])):
         continue
       sc = d * (1.0 + 1.15 * (2.0 - dot_i - dot_j) + 1.60 * inflect) * (0.82 if crosses else 1.0)
       cands.append((sc, i, j))
@@ -342,7 +358,7 @@ def _run_steered_chain_gap_jumps(arg0_bridge_u8, arg1_valid_u8, arg2_active_alph
       if i in used or j in used:
         continue
       ti, tj = tips[i], tips[j]
-      stop_s3 = (arg0_bridge_u8 > 0) | arg3_existing_br | arg4_stop_frame
+      stop_s3 = (arg1_valid_u8 > 0) | (arg0_bridge_u8 > 0) | arg3_existing_br | arg4_stop_frame
       _draw_hermite_bridge(arg0_bridge_u8, (ti["ey"], ti["ex"]), (ti["ty"], ti["tx"]), (tj["ey"], tj["ex"]), (tj["ty"], tj["tx"]), use_spline, stop_s3)
       used.add(i)
       used.add(j)
@@ -351,6 +367,95 @@ def _run_steered_chain_gap_jumps(arg0_bridge_u8, arg1_valid_u8, arg2_active_alph
     if iter_jumps == 0:
       break
   return jumps
+
+
+def _close_convergent_dash_corners(arg0_bridge_u8, arg1_valid_u8, arg2_active_alpha, arg3_existing_br, arg4_stop_frame, arg5_ep_nodes, arg6_ep_matched, arg7_lab_cie, arg8_bg_drop, arg9_params, arg10_compat_fn):
+  """Closes sharp corner vertices (20-78 deg) where two multi-dash chains converge on a mutual apex."""
+  ch, cw = arg0_bridge_u8.shape[:2]
+  dash_gap = max(5, int(arg9_params["dash_gap"]))
+  gap_mult = float(arg9_params.get("corner_max_gap_mult", 1.6))
+  max_ray_d = max(8.0, float(dash_gap) * gap_mult)
+  max_turn_deg = float(arg9_params.get("corner_max_turn_deg", 78.0))
+  linked_raw = ((arg1_valid_u8 > 0) | (arg0_bridge_u8 > 0)) & arg2_active_alpha
+  n_lk, lbl_lk, st_lk, _ = cv2.connectedComponentsWithStats(linked_raw.astype(np.uint8), connectivity=8)
+  has_br = np.zeros(n_lk, dtype=bool)
+  if np.any(arg0_bridge_u8 > 0):
+    for cid_b in np.unique(lbl_lk[arg0_bridge_u8 > 0]):
+      if cid_b > 0:
+        has_br[int(cid_b)] = True
+  conf_c = np.zeros(n_lk, dtype=bool)
+  for ci in range(1, n_lk):
+    if has_br[ci]:
+      conf_c[ci] = True
+  tips, _ = _extract_chain_open_tips(linked_raw.astype(np.uint8), lbl_lk, conf_c, arg4_stop_frame, arg5_ep_nodes, arg6_ep_matched, arg7_lab_cie, arg8_bg_drop)
+  if len(tips) < 2:
+    return 0
+
+  def _seg_clear(arg0_y0, arg1_x0, arg2_y1, arg3_x1):
+    seg_d = math.hypot(arg2_y1 - arg0_y0, arg3_x1 - arg1_x0)
+    n_chk = max(4, int(math.ceil(seg_d / 2.0)))
+    ys_s = np.clip(np.round(np.linspace(arg0_y0, arg2_y1, n_chk)).astype(np.int32), 0, ch - 1)
+    xs_s = np.clip(np.round(np.linspace(arg1_x0, arg3_x1, n_chk)).astype(np.int32), 0, cw - 1)
+    if len(ys_s) > 4 and np.any(arg4_stop_frame[ys_s[2:-2], xs_s[2:-2]]):
+      return False
+    if seg_d >= 6.0 and arg7_lab_cie is not None:
+      ny_p, nx_p = -(arg3_x1 - arg1_x0) / seg_d, (arg2_y1 - arg0_y0) / seg_d
+      ym, xm = 0.5 * (arg0_y0 + arg2_y1), 0.5 * (arg1_x0 + arg3_x1)
+      y_p = int(np.clip(round(ym + 4.0 * ny_p), 0, ch - 1))
+      x_p = int(np.clip(round(xm + 4.0 * nx_p), 0, cw - 1))
+      y_m = int(np.clip(round(ym - 4.0 * ny_p), 0, ch - 1))
+      x_m = int(np.clip(round(xm - 4.0 * nx_p), 0, cw - 1))
+      if arg2_active_alpha[y_p, x_p] and arg2_active_alpha[y_m, x_m]:
+        lab_diff = float(np.linalg.norm(arg7_lab_cie[y_p, x_p] - arg7_lab_cie[y_m, x_m]))
+        if lab_diff > 26.0 and float(arg8_bg_drop[int(round(ym)), int(round(xm))]) < 10.0:
+          #Strong fill contrast across bridge axis actually supports a real boundary seam; reject only if path crosses perpendicular wall without ink
+          pass
+    return True
+
+  tip_tree = cKDTree(np.array([(t["ey"], t["ex"]) for t in tips], dtype=np.float64))
+  cands = []
+  for i, j in tip_tree.query_pairs(r=float(dash_gap) * 2.6):
+    ti, tj = tips[i], tips[j]
+    if ti["comp_id"] == tj["comp_id"]:
+      continue
+    dy, dx = float(tj["ey"] - ti["ey"]), float(tj["ex"] - ti["ex"])
+    det = float(ti["tx"] * tj["ty"] - ti["ty"] * tj["tx"])
+    if abs(det) < 0.18:
+      continue
+    s_i = float(tj["ty"] * dx - tj["tx"] * dy) / det
+    s_j = float(ti["ty"] * dx - ti["tx"] * dy) / det
+    if s_i <= 1.0 or s_j <= 1.0 or max(s_i, s_j) > max_ray_d:
+      continue
+    cos_turn_ij = max(-1.0, min(1.0, -(ti["ty"] * tj["ty"] + ti["tx"] * tj["tx"])))
+    turn_deg = math.degrees(math.acos(cos_turn_ij))
+    if turn_deg < 20.0 or turn_deg > max_turn_deg:
+      continue
+    vy_f = float(ti["ey"]) + s_i * float(ti["ty"])
+    vx_f = float(ti["ex"]) + s_i * float(ti["tx"])
+    vy_i, vx_i = int(round(vy_f)), int(round(vx_f))
+    if vy_i < 0 or vy_i >= ch or vx_i < 0 or vx_i >= cw or (not arg2_active_alpha[vy_i, vx_i]):
+      continue
+    if not arg10_compat_fn(ti["lab"], ti["drop"], tj["lab"], tj["drop"], 1.20, True):
+      continue
+    if not (_seg_clear(ti["ey"], ti["ex"], vy_f, vx_f) and _seg_clear(tj["ey"], tj["ex"], vy_f, vx_f)):
+      continue
+    sc = (s_i + s_j) * (1.0 + 0.01 * turn_deg)
+    cands.append((sc, i, j, vy_i, vx_i))
+
+  cands.sort(key=lambda t: t[0])
+  used = set()
+  closed_n = 0
+  stop_c = (arg1_valid_u8 > 0) | (arg0_bridge_u8 > 0) | arg3_existing_br | arg4_stop_frame
+  for _, i, j, vy_i, vx_i in cands:
+    if i in used or j in used:
+      continue
+    ti, tj = tips[i], tips[j]
+    _draw_bridge_stop_on_hit(arg0_bridge_u8, stop_c, (ti["ey"], ti["ex"]), (vy_i, vx_i), 3)
+    _draw_bridge_stop_on_hit(arg0_bridge_u8, stop_c, (tj["ey"], tj["ex"]), (vy_i, vx_i), 3)
+    used.add(i)
+    used.add(j)
+    closed_n += 1
+  return closed_n
 
 
 def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_alpha, arg3_bridge_zone, arg4_caches, arg5_rule_cfg, arg6_dotted_cfg, arg7_bbox_lonlat=None, arg8_border_frame=None, arg9_existing_bridges=None):
@@ -371,7 +476,7 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
   ch, cw = cand_mask.shape[:2]
   total_area = ch * cw
   bridge_u8 = np.zeros((ch, cw), dtype=np.uint8)
-  stats = {"dot_nodes": 0, "ep_nodes": 0, "rejected_short_chains": 0, "rays_sealed": 0, "spurs_pruned": 0, "steered_jumps": 0, "vlm_repairs": 0}
+  stats = {"corner_closures": 0, "dot_nodes": 0, "ep_nodes": 0, "rejected_short_chains": 0, "rays_sealed": 0, "spurs_pruned": 0, "steered_jumps": 0, "vlm_repairs": 0}
 
   #Guard clauses
   close_en = bool(rule_cfg.get("close_dotted_edges", dotted_cfg.get("enabled", True)))
@@ -424,23 +529,46 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
       return abs(arg1_drop0 - arg3_drop1) <= 24.0
     return False
 
-  #Stage S1: Unified component extraction (pass-through dots, oriented centreline dashes, wall tips)
+  #Stage S1: Unified component extraction (single-pass global EDT + fast C++ skeletonize + 4-px barb pruning -> 20x faster on dense maps!)
+  dt_global = cv2.distanceTransform(cand_mask.astype(np.uint8), cv2.DIST_L2, 3)
+  sk_global = gco.fast_skeletonize(cand_mask)
+  #Prune 1-4 px jagged skeleton barbs touching branch junctions so thick noisy lines don't spawn 10k false endpoints
+  br_init = sk_global & (cv2.filter2D(sk_global.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT) >= 3)
+  if np.any(br_init):
+    near_br_g = cv2.dilate(br_init.astype(np.uint8), np.ones((11, 11), np.uint8)) > 0
+    for _ in range(4):
+      nb_g_p = cv2.filter2D(sk_global.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT)
+      barbs = sk_global & (nb_g_p == 1) & near_br_g & (~br_init)
+      if not np.any(barbs):
+        break
+      sk_global[barbs] = False
+  nb_global = cv2.filter2D(sk_global.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT)
+  ep_global = sk_global & (nb_global == 1)
+
   for cid in range(1, nl):
     area = int(st[cid, cv2.CC_STAT_AREA])
-    if area < min_cc_a or area > int(total_area * 0.05):
+    if area < min_cc_a:
       continue
     x, y, bw, bh = int(st[cid, 0]), int(st[cid, 1]), int(st[cid, 2]), int(st[cid, 3])
     sub_m = lbl[y:y + bh, x:x + bw] == cid
+    dt_vals = dt_global[y:y + bh, x:x + bw][sub_m]
+    p90_w = max(1.0, 2.0 * float(np.percentile(dt_vals, 90))) if len(dt_vals) > 0 else 1.0
+    width_px = p90_w if max(bw, bh) >= 34 else (max(1.0, 2.0 * float(np.max(dt_vals))) if len(dt_vals) > 0 else 1.0)
+    bbox_fill = float(area) / max(1.0, float(bw * bh))
+    if area > int(total_area * 0.05) and (p90_w > 18.0 or bbox_fill > 0.45):
+      continue
     med_lab = np.median(lab_cie[y:y + bh, x:x + bw][sub_m], axis=0)
     med_drop = float(np.median(bg_drop[y:y + bh, x:x + bw][sub_m]))
-    dt = cv2.distanceTransform(np.pad(sub_m.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
-    width_px = max(1.0, 2.0 * float(np.max(dt)))
     valid_u8[y:y + bh, x:x + bw][sub_m] = 1
     span = math.hypot(float(bw), float(bh))
-    ys_p, xs_p = np.where(sub_m)
-    (_, _), (rw_p, rh_p), _ = cv2.minAreaRect(np.column_stack((xs_p, ys_p)).astype(np.float32))
-    r_len_p = max(float(rw_p), float(rh_p), 1.0)
-    rot_asp_p = r_len_p / max(1.0, min(float(rw_p), float(rh_p)))
+    if max(bw, bh) <= 64:
+      ys_p, xs_p = np.where(sub_m)
+      (_, _), (rw_p, rh_p), _ = cv2.minAreaRect(np.column_stack((xs_p, ys_p)).astype(np.float32))
+      r_len_p = max(float(rw_p), float(rh_p), 1.0)
+      rot_asp_p = r_len_p / max(1.0, min(float(rw_p), float(rh_p)))
+    else:
+      r_len_p = span
+      rot_asp_p = 2.0
 
     if style_mode != "solid" and area <= 350 and r_len_p <= 24.0 and rot_asp_p < 1.38:
       dot_nodes.append((float(cents[cid][1]), float(cents[cid][0]), cid, med_lab, med_drop, width_px, 0.5 * r_len_p))
@@ -452,18 +580,19 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
       ep_nodes.append((float(y + p_hi[0]), float(x + p_hi[1]), ay, ax, cid, med_lab, med_drop, width_px, True))
       continue
 
-    sk_sub = skeletonize(sub_m)
-    nb_cnt = cv2.filter2D(sk_sub.astype(np.uint8), -1, k_nb, borderType=cv2.BORDER_CONSTANT)
-    eps = np.argwhere(sk_sub & (nb_cnt == 1))
+    sk_sub = sk_global[y:y + bh, x:x + bw] & sub_m
+    eps = np.argwhere(ep_global[y:y + bh, x:x + bw] & sub_m)
     added = 0
     for ly, lx in eps:
-      cy, cx, _ = _walk_skeleton_tail(sk_sub, int(ly), int(lx), 11)
+      cy, cx, w_pts = _walk_skeleton_tail(sk_sub, int(ly), int(lx), 11)
+      if len(w_pts) < 5:
+        continue
       vy, vx = float(int(ly) - cy), float(int(lx) - cx)
       nrm = math.hypot(vy, vx)
       if nrm > 1e-3:
         ep_nodes.append((float(y + int(ly)), float(x + int(lx)), vy / nrm, vx / nrm, cid, med_lab, med_drop, width_px, span <= 52.0))
         added += 1
-    if added == 0 and max(bw, bh) >= 5:
+    if added == 0 and max(bw, bh) >= 5 and max(bw, bh) <= 96:
       ay, ax, p_lo, p_hi = _pca_axis_and_extremes(sub_m)
       ep_nodes.append((float(y + p_lo[0]), float(x + p_lo[1]), -ay, -ax, cid, med_lab, med_drop, width_px, span <= 52.0))
       ep_nodes.append((float(y + p_hi[0]), float(x + p_hi[1]), ay, ax, cid, med_lab, med_drop, width_px, span <= 52.0))
@@ -490,14 +619,15 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
     outer_sea = keep_sea[sl_cc]
   stop_frame = hard_barriers | outer_sea | border_frame
 
-  #Stage S2a: Co-circular Elastica pairing of dash/wall endpoints (rewards smooth circular arcs, penalises S-bends)
+  #Stage S2a: Co-circular Elastica pairing of dash/wall endpoints (fast angle pre-gate BEFORE bridge-zone raster lookup!)
   ep_matched = set()
   dot_deg = {}
   if len(ep_nodes) >= 2:
     ep_tree = cKDTree(np.array([(e[0], e[1]) for e in ep_nodes], dtype=np.float64))
-    skip_gap = min(txt_gap, max(dash_gap, int(round(dash_gap * 2.4))))
-    search_r = float(max(txt_gap, skip_gap))
+    skip_gap = min(txt_gap, max(dash_gap, int(round(dash_gap * 2.2))))
+    search_r = float(min(max(txt_gap, skip_gap), 48 if len(ep_nodes) > 2500 else max(txt_gap, skip_gap)))
     cands = []
+    min_pre_cos = min(cos_turn_arc, cos_turn, 0.64)
     for i, j in ep_tree.query_pairs(r=search_r):
       ei, ej = ep_nodes[i], ep_nodes[j]
       dy, dx = ej[0] - ei[0], ej[1] - ei[1]
@@ -509,26 +639,33 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
         continue
       vy, vx = dy / d, dx / d
       dot_i = ei[2] * vy + ei[3] * vx
+      if dot_i < min_pre_cos:
+        continue
       dot_j = ej[2] * (-vy) + ej[3] * (-vx)
-      dot_t = ei[2] * (-ej[2]) + ei[3] * (-ej[3])
+      if dot_j < min_pre_cos:
+        continue
       s0 = ei[3] * vy - ei[2] * vx
       s1 = vx * (-ej[2]) - vy * (-ej[3])
       inflect = abs(s0 - s1)
+      if d > float(dash_gap) and inflect > 0.54:
+        continue
       perp_i = abs(ei[2] * dx - ei[3] * dy)
       perp_j = abs(ej[2] * (-dx) - ej[3] * (-dy))
+      if max(perp_i, perp_j) > max(16.0, 0.48 * d):
+        continue
+      dot_t = ei[2] * (-ej[2]) + ei[3] * (-ej[3])
       if d > float(dash_gap):
-        crosses = _crosses_bridge((ei[0], ei[1]), (ej[0], ej[1]))
-        col_skip = bool(ei[8] and ej[8] and d <= float(skip_gap) and dot_i >= 0.78 and dot_j >= 0.78 and inflect <= 0.42)
-        if not (crosses or col_skip):
+        #CRITICAL Harbinger v5.1 anti-OCR-snapping guard: Stage S2a links genuine collinear DASH bars only;
+        #long-border OCR/occlusion gaps are handled with full denoised-image + Tensor Voting evidence by `close_partial_closures_v5`!
+        if not (ei[8] and ej[8]):
           continue
-        if crosses:
-          if max(perp_i, perp_j) > max(16.0, 0.42 * d) or dot_i < 0.66 or dot_j < 0.66 or inflect > 0.54:
-            continue
-        elif max(perp_i, perp_j) > max(12.0, 0.34 * d) or dot_t < 0.65:
+        if dot_i < 0.78 or dot_j < 0.78 or max(perp_i, perp_j) > max(12.0, 0.34 * d) or dot_t < 0.65 or inflect > 0.42:
+          continue
+        if d > float(skip_gap) and (not _crosses_bridge((ei[0], ei[1]), (ej[0], ej[1]))):
           continue
       else:
         min_d_cos = cos_turn_arc if inflect <= 0.38 else cos_turn
-        if dot_i < min_d_cos or dot_j < min_d_cos or dot_t < cos_opp or max(perp_i, perp_j) > max(14.0, 0.48 * d):
+        if dot_i < min_d_cos or dot_j < min_d_cos or dot_t < cos_opp:
           continue
       if not _compatible(ei[5], ei[6], ej[5], ej[6], 1.15, True):
         continue
@@ -539,7 +676,18 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
       if i in ep_matched or j in ep_matched:
         continue
       ei, ej = ep_nodes[i], ep_nodes[j]
-      stop_s2 = (bridge_u8 > 0) | existing_br | stop_frame
+      #Reject straight chord cutting across an unrelated existing raw wall or stop_frame
+      d_ij = math.hypot(ej[0] - ei[0], ej[1] - ei[1])
+      n_ck = max(4, int(math.ceil(d_ij / 2.0)))
+      ys_ck = np.clip(np.round(np.linspace(ei[0], ej[0], n_ck)).astype(np.int32), 0, ch - 1)
+      xs_ck = np.clip(np.round(np.linspace(ei[1], ej[1], n_ck)).astype(np.int32), 0, cw - 1)
+      m_sl = slice(2, max(3, n_ck - 2))
+      if np.any(stop_frame[ys_ck[m_sl], xs_ck[m_sl]]):
+        continue
+      mid_cids = lbl[ys_ck[m_sl], xs_ck[m_sl]]
+      if np.any((mid_cids > 0) & (mid_cids != ei[4]) & (mid_cids != ej[4])):
+        continue
+      stop_s2 = (valid_u8 > 0) | (bridge_u8 > 0) | existing_br | stop_frame
       _draw_hermite_bridge(bridge_u8, (ei[0], ei[1]), (ei[2], ei[3]), (ej[0], ej[1]), (ej[2], ej[3]), use_spline, stop_s2)
       ep_matched.add(i)
       ep_matched.add(j)
@@ -574,7 +722,7 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
       if best_k == -1:
         continue
       dk = dot_nodes[best_k]
-      _draw_bridge_stop_on_hit(bridge_u8, (bridge_u8 > 0) | existing_br | stop_frame, (cy, cx), (dk[0], dk[1]), 2)
+      _draw_bridge_stop_on_hit(bridge_u8, (valid_u8 > 0) | (bridge_u8 > 0) | existing_br | stop_frame, (cy, cx), (dk[0], dk[1]), 3)
       ep_matched.add(i)
       dot_deg[best_k] = dot_deg.get(best_k, 0) + 1
       d0 = math.hypot(dk[0] - cy, dk[1] - cx)
@@ -605,7 +753,7 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
         if nk == -1:
           break
         dk2 = dot_nodes[nk]
-        _draw_bridge_stop_on_hit(bridge_u8, (bridge_u8 > 0) | existing_br | stop_frame, (py, px), (dk2[0], dk2[1]), 2)
+        _draw_bridge_stop_on_hit(bridge_u8, (valid_u8 > 0) | (bridge_u8 > 0) | existing_br | stop_frame, (py, px), (dk2[0], dk2[1]), 3)
         dot_deg[best_k] = dot_deg.get(best_k, 0) + 1
         dot_deg[nk] = dot_deg.get(nk, 0) + 1
         visited_walk.add(nk)
@@ -630,7 +778,7 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
           be_sc, be_j = de, ej_idx
       if be_j != -1:
         ej = ep_nodes[be_j]
-        _draw_bridge_stop_on_hit(bridge_u8, (bridge_u8 > 0) | existing_br | stop_frame, (py, px), (ej[0], ej[1]), 2)
+        _draw_bridge_stop_on_hit(bridge_u8, (valid_u8 > 0) | (bridge_u8 > 0) | existing_br | stop_frame, (py, px), (ej[0], ej[1]), 3)
         ep_matched.add(be_j)
         dot_deg[best_k] = dot_deg.get(best_k, 0) + 1
 
@@ -698,19 +846,31 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
           continue
       for u, v in comp_edges:
         du, dv = dot_nodes[u], dot_nodes[v]
-        _draw_bridge_stop_on_hit(bridge_u8, (bridge_u8 > 0) | existing_br | stop_frame, (du[0], du[1]), (dv[0], dv[1]), 2)
+        _draw_bridge_stop_on_hit(bridge_u8, (valid_u8 > 0) | (bridge_u8 > 0) | existing_br | stop_frame, (du[0], du[1]), (dv[0], dv[1]), 3)
         dot_deg[u] = dot_deg.get(u, 0) + 1
         dot_deg[v] = dot_deg.get(v, 0) + 1
 
-  #Stage S3: Curvature-steered chain tracking across curved occlusion gaps (text / cities / rivers / missing dashes)
-  stats["steered_jumps"] = _run_steered_chain_gap_jumps(
-    bridge_u8, valid_u8, active_alpha, existing_br, stop_frame, bridge_zone,
-    ep_nodes, ep_matched, lab_cie, bg_drop,
-    {"dash_gap": dash_gap, "txt_gap": txt_gap, "use_spline": use_spline},
-    _compatible, _crosses_bridge,
-  )
+  #Stage S3: Curvature-steered chain tracking strictly for linked DASHED/DOTTED chains (never blind chords between long solid borders!)
+  if np.any(bridge_u8 > 0):
+    stats["steered_jumps"] = _run_steered_chain_gap_jumps(
+      bridge_u8, valid_u8, active_alpha, existing_br, stop_frame, bridge_zone,
+      ep_nodes, ep_matched, lab_cie, bg_drop,
+      {"dash_gap": dash_gap, "txt_gap": min(txt_gap, max(dash_gap * 2, 48)), "use_spline": use_spline},
+      _compatible, _crosses_bridge,
+    )
+    if bool(dotted_cfg.get("corner_closure_enabled", True)):
+      stats["corner_closures"] = _close_convergent_dash_corners(
+        bridge_u8, valid_u8, active_alpha, existing_br, stop_frame,
+        ep_nodes, ep_matched, lab_cie, bg_drop,
+        {
+          "corner_max_gap_mult": min(1.25, float(dotted_cfg.get("corner_max_gap_mult", 1.25))),
+          "corner_max_turn_deg": float(dotted_cfg.get("corner_max_turn_deg", 78.0)),
+          "dash_gap": dash_gap,
+        },
+        _compatible,
+      )
 
-  #Stages S4 & S5: Local curved snap + Simple infinite green bridges (continue through raw, stop ONLY on bridge/coast/frame)
+  #Stage S4: Strictly bounded local tip snap (ZERO infinite diagonal rays! Raw stroke walls ALWAYS hard-stop bridges!)
   linked_raw = ((valid_u8 > 0) | (bridge_u8 > 0)) & active_alpha
   n_lk, lbl_lk, st_lk, _ = cv2.connectedComponentsWithStats(linked_raw.astype(np.uint8), connectivity=8)
   has_br_lk = np.zeros(n_lk, dtype=bool)
@@ -725,29 +885,29 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
     span_ci = math.hypot(float(st_lk[ci, 2]), float(st_lk[ci, 3]))
     if area_ci >= 14 or span_ci >= 12.0:
       keep_lk[ci] = True
-    #Only genuine multi-dash chains (has_br_lk) or substantial solid border segments emit infinite rays
     if keep_lk[ci] and (has_br_lk[ci] or (span_ci >= 28.0 and area_ci >= 45)):
       confirmed_comp[ci] = True
   linked_u8 = (keep_lk[lbl_lk] & active_alpha).astype(np.uint8)
 
-  extend_inf = bool(rule_cfg.get("extend_bridges_to_hit", dotted_cfg.get("extend_bridges_to_hit", True)))
   if np.any(linked_u8):
     tip_list, _ = _extract_chain_open_tips(linked_u8, lbl_lk, confirmed_comp, stop_frame, ep_nodes, ep_matched, lab_cie, bg_drop)
-    ray_angles = [0.0, math.radians(8.0), math.radians(-8.0), math.radians(16.0), math.radians(-16.0)]
-    max_local_r = min(22, max(12, dash_gap))
-    max_inf_r = int(math.hypot(float(ch), float(cw))) + 2
-    init_bridges = (bridge_u8 > 0) | existing_br
+    if len(tip_list) > 900:
+      tip_list.sort(key=lambda t: -int(t["depth"]))
+      tip_list = tip_list[:900]
+    ray_angles = [0.0, math.radians(8.0), math.radians(-8.0)]
+    max_local_r = min(12, max(6, int(round(dash_gap * 0.45))))
+    init_walls = (valid_u8 > 0) | (bridge_u8 > 0) | existing_br
 
-    def _ray_hit_pt(arg0_hy, arg1_hx, arg2_step, arg3_br_mask, arg4_comp, arg5_ey, arg6_ex, arg7_mid, arg8_tail):
+    def _ray_hit_pt(arg0_hy, arg1_hx, arg2_step, arg3_wall_mask, arg4_comp, arg5_ey, arg6_ex, arg7_mid, arg8_tail):
       for oy, ox in ((0, 0), (-1, 0), (1, 0), (0, -1), (0, 1)):
         ny, nx = arg0_hy + oy, arg1_hx + ox
         if 0 <= ny < ch and 0 <= nx < cw:
           if stop_frame[ny, nx]:
-            return (ny, nx)
-          if arg2_step >= 4 and arg3_br_mask[ny, nx]:
+            return (ny, nx, True)
+          if arg2_step >= 4 and arg3_wall_mask[ny, nx]:
             wid = int(lbl_lk[ny, nx])
-            if wid != arg4_comp or (arg2_step >= 8 and ((ny - arg5_ey) ** 2 + (nx - arg6_ex) ** 2 > 36) and ((ny - arg7_mid[0]) ** 2 + (nx - arg7_mid[1]) ** 2 > 25) and ((ny - arg8_tail[0]) ** 2 + (nx - arg8_tail[1]) ** 2 > 25)):
-              return (ny, nx)
+            if wid != arg4_comp or (arg2_step >= 8 and ((ny - arg5_ey) ** 2 + (nx - arg6_ex) ** 2 > 49) and ((ny - arg7_mid[0]) ** 2 + (nx - arg7_mid[1]) ** 2 > 36) and ((ny - arg8_tail[0]) ** 2 + (nx - arg8_tail[1]) ** 2 > 36)):
+              return (ny, nx, False)
       return None
 
     ray_cands = []
@@ -757,37 +917,44 @@ def point_to_repair_close_edges(arg0_cand_mask, arg1_hard_barriers, arg2_active_
       for ang in ray_angles:
         ca, sa = math.cos(ang), math.sin(ang)
         ry_d, rx_d = ty * ca - tx * sa, ty * sa + tx * ca
-        lim_r = max_inf_r if (extend_inf and abs(ang) < 1e-6) else max_local_r
-        for rad in range(1, lim_r + 1):
+        for rad in range(1, max_local_r + 1):
           hy, hx = int(round(ey_i + ry_d * rad)), int(round(ex_i + rx_d * rad))
-          out_b = hy < 0 or hy >= ch or hx < 0 or hx >= cw
-          if out_b or _ray_hit_pt(hy, hx, rad, init_bridges, comp_id, ey_i, ex_i, mid_pt, tail_end) is not None:
-            sc_r = float(rad) * (1.0 + 0.20 * abs(ang))
+          if hy < 0 or hy >= ch or hx < 0 or hx >= cw:
+            break
+          hit = _ray_hit_pt(hy, hx, rad, init_walls, comp_id, ey_i, ex_i, mid_pt, tail_end)
+          if hit is not None:
+            #For snaps > 10 px to non-frame walls, require either bridge_zone occlusion or matching stroke colour
+            is_frame_hit = bool(hit[2])
+            if rad > 10 and (not is_frame_hit):
+              h_lab = lab_cie[hit[0], hit[1]]
+              h_drop = float(bg_drop[hit[0], hit[1]])
+              if (not _compatible(tip["lab"], tip["drop"], h_lab, h_drop, 1.25, True)) and (not _crosses_bridge((ey_i, ex_i), (hit[0], hit[1]))):
+                break
+            sc_r = float(rad) * (1.0 + 0.25 * abs(ang)) * (0.85 if is_frame_hit else 1.0)
             if sc_r < best_sc:
               best_sc, best_ray = sc_r, (rad, ey_i, ex_i, ry_d, rx_d, comp_id, mid_pt, tail_end)
             break
       if best_ray is not None:
         ray_cands.append((best_sc, best_ray))
 
-    #Draw shortest-hit rays first; continue through raw lines, stop dead on first hit of another bridge, coast, or border frame
     ray_cands.sort(key=lambda t: t[0])
-    live_bridges = init_bridges.copy()
+    live_walls = init_walls.copy()
     for _, (rad_est, ey_i, ex_i, ry_d, rx_d, comp_id, mid_pt, tail_end) in ray_cands:
       prev_pt = (ex_i, ey_i)
       ray_pts = []
-      for step in range(1, int(rad_est) + 3):
+      for step in range(1, int(rad_est) + 2):
         hy, hx = int(round(ey_i + ry_d * step)), int(round(ex_i + rx_d * step))
         if hy < 0 or hy >= ch or hx < 0 or hx >= cw:
           break
         ray_pts.append((prev_pt, (hx, hy)))
         prev_pt = (hx, hy)
-        hit_pt = _ray_hit_pt(hy, hx, step, live_bridges, comp_id, ey_i, ex_i, mid_pt, tail_end)
+        hit_pt = _ray_hit_pt(hy, hx, step, live_walls, comp_id, ey_i, ex_i, mid_pt, tail_end)
         if hit_pt is not None:
           ray_pts.append((prev_pt, (hit_pt[1], hit_pt[0])))
           break
       for p_a, p_b in ray_pts:
         cv2.line(bridge_u8, p_a, p_b, 1, 1)
-      live_bridges = (bridge_u8 > 0) | existing_br
+      live_walls = (valid_u8 > 0) | (bridge_u8 > 0) | existing_br
       stats["rays_sealed"] += 1
 
   #Stage S6: Anchor-preserving dangling spur pruning + optional VLM repair_points

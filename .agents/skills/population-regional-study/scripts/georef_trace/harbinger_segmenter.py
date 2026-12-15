@@ -25,6 +25,8 @@ for _d in (SHARED_LIB_DIR, SHARED_DIR, TRACE_DIR):
   if _d not in sys.path:
     sys.path.insert(0, _d)
 
+import georef_compute_opt as gco  # noqa: E402
+import harbinger_closure_skeleton as hcs  # noqa: E402
 import harbinger_config as hc  # noqa: E402
 import harbinger_denoising as hd  # noqa: E402
 import harbinger_diagnostics as hdiag  # noqa: E402
@@ -78,23 +80,29 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
   precomputed = None
   pre_stroke_res = None
   prot_in = None
+  cross_wall_in = None
   if pathway in ("both", "stroke") and stroke_cfg["mode"] != "off" and text_cfg["protect_border_corridor"]:
     work_pre, act_pre, ui_pre = hd.apply_ui_masks(src_rgb, alpha_mask, ui_cfg, arg3_scale=scale)
     caches_pre = hc.compute_channel_caches(work_pre, scale, text_cfg["blackhat_ksize"], arg3_use_cuda=use_cuda)
     pre_stroke_res = hle.detect_stroke_ensemble_step1(caches_pre, act_pre, stroke_cfg, arg3_scale=scale, arg4_border_frame=border_frame)
     prot_in = pre_stroke_res["protected_border_mask"]
+    #Use strictly long solid/collinear-dash protected borders for Stage 0 OCR crossing detection (never short text fragments!)
+    cross_wall_in = pre_stroke_res["protected_border_mask"]
     precomputed = {"active_alpha": act_pre, "caches": caches_pre, "ui_excl": ui_pre, "work_rgb": work_pre}
 
   #Stage 0B: Shared UI, protected glyph-only OCR, small symbol API, blue rivers & Telea base cleanup
+  t_s0 = time.perf_counter()
   s0 = hd.run_stage0_denoise(
     src_rgb, alpha_mask, ocr_boxes_in, cfg,
-    arg4_scale=scale, arg5_img_path=img_path, arg6_protected_border=prot_in, arg7_use_cuda=use_cuda, arg8_precomputed=precomputed,
+    arg4_scale=scale, arg5_img_path=img_path, arg6_protected_border=prot_in, arg7_use_cuda=use_cuda, arg8_precomputed=precomputed, arg9_crossing_wall=cross_wall_in,
   )
+  dt_s0 = time.perf_counter() - t_s0
   active_alpha = s0["active_alpha"]
   caches = s0["caches"]
   work_rgb = s0["work_rgb"]
 
   #Pathway 1: Fill & Pattern Segmentation (1..K_fill)
+  t_p1 = time.perf_counter()
   if pathway in ("both", "fill"):
     p1 = hem.run_fill_pathway(work_rgb, active_alpha, s0, cfg, arg4_scale=scale, arg5_use_cuda=use_cuda)
   else:
@@ -112,8 +120,10 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
       "pattern_mode": "off",
       "soft_fill_edges": empty_b,
     }
+  dt_p1 = time.perf_counter() - t_p1
 
   #Pathway 2: Stroke & Patterned Line Extraction, Edge Repair & Enclosure (1..K_stroke)
+  t_p2 = time.perf_counter()
   if pathway in ("both", "stroke"):
     fill_anc = p1["fill_boundaries"] if (pathway == "both" and planar_cfg["snap_to_fill_boundaries"]) else None
     p2 = hsp.run_stroke_pathway(
@@ -134,8 +144,10 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
       "stroke_seg_id": np.zeros((ch, cw), dtype=np.int32),
       "stroke_wall_raw": empty_b,
     }
+  dt_p2 = time.perf_counter() - t_p2
 
   #Stage 3: Planar-Overlay Shattering (or single-pathway passthrough when pathway != both)
+  t_s3 = time.perf_counter()
   if pathway == "fill":
     atomic_id = p1["fill_seg_id"]
     s3_stats = {"k_fill": p1["k_fill"], "k_final": p1["k_fill"], "k_raw_shatter": p1["k_fill"], "k_stroke": 0, "slivers_absorbed": 0}
@@ -146,12 +158,15 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     atomic_id, s3_stats = hem.planar_overlay_shatter(
       p1["fill_seg_id"], p2["stroke_seg_id"], p2["closed_strokes"], active_alpha, p1["fill_clean_rgb"], planar_cfg,
     )
+  dt_s3 = time.perf_counter() - t_s3
+  print(f"[harbinger] Stage0={dt_s0:.2f}s | P1={dt_p1:.2f}s | P2={dt_p2:.2f}s | S3={dt_s3:.2f}s (K={s3_stats['k_final']})", flush=True)
 
   active_px = max(1, int(np.count_nonzero(active_alpha)))
   txt_px = int(np.count_nonzero(s0["text_glyph_mask"]))
   restored_edges = (p2["closed_strokes"] | p1["explicit_fill_edges"] | (p1["pattern_id_map"] > 0)) & active_alpha
   layer_masks = {
     "closed_dotted": p2["bridge_mask"],
+    "ocr_crossing_boxes": s0.get("ocr_crossing_boxes") if s0.get("ocr_crossing_boxes") is not None else empty_b,
     "pattern_areas": p1["hatch_mask"],
     "rivers": s0["river_mask"],
     "stroke": p2["stroke_wall_raw"],
@@ -162,6 +177,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     "active_alpha_px": active_px,
     "bridge_px": int(np.count_nonzero(p2["bridge_mask"])),
     "buffer_closure_stats": p2.get("buffer_closure_stats") or {},
+    "corner_closures": int(p2.get("corner_closures", 0)),
     "dotted_stats": p2["dotted_stats"],
     "ensemble_dash_count": p2["ensemble_dash_count"],
     "explicit_fill_edges_px": int(np.count_nonzero(p1["explicit_fill_edges"])),
@@ -170,8 +186,12 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     "k_fill": s3_stats["k_fill"],
     "k_raw_shatter": s3_stats["k_raw_shatter"],
     "k_stroke": s3_stats["k_stroke"],
+    "local_livewire_bridges": int(p2.get("local_livewire_bridges", 0)),
     "merge_count": p1["merge_count"],
+    "ocr_border_intersections_detected": int(s0.get("ocr_border_intersections_detected", 0)),
     "ocr_box_count": len(s0["ocr_boxes"]),
+    "ocr_crossings_bridged": int(s0.get("ocr_crossings_bridged", 0)),
+    "ocr_engine": str(s0.get("ocr_engine") or ""),
     "pathway": pathway,
     "pattern_areas_matched": p1["pattern_areas_matched"],
     "pattern_mode": p1["pattern_mode"],
@@ -193,6 +213,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     "active_alpha": active_alpha,
     "atomic_id": atomic_id,
     "bridge_mask": p2["bridge_mask"],
+    "closed_strokes": p2["closed_strokes"],
     "denoised_base_rgb": s0["denoised_base_rgb"],
     "denoised_rgb": p1["fill_clean_rgb"],
     "fill_mode": p1["fill_mode"],
@@ -209,6 +230,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     "stroke_mode": p2["stroke_mode"],
     "stroke_px_count": p2["stroke_px_count"],
     "stroke_seg_id": p2["stroke_seg_id"],
+    "stroke_wall_raw": p2["stroke_wall_raw"],
     "ui_excl": s0["ui_excl"],
   }
 
@@ -281,7 +303,7 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
         "probability": b["prob"],
       }
       for b in ocr_boxes
-    ], fh, indent=2)
+    ], fh, indent=2, ensure_ascii=False)
 
   #Optional targeted local re-shattering inside specific under-segmented atomic IDs
   for roi in (params.get("roi_reshatter") or []):
@@ -328,6 +350,23 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
   np.save(stroke_npy_path, base_res["stroke_seg_id"])
   encode_id_png(final_id, png_path)
 
+  partial_cfg = hc.parse_vlm_segmentation_config(params)["dotted"]
+  t_pc = time.perf_counter()
+  partial_closures = hcs.detect_partial_closures(
+    base_res["stroke_wall_raw"],
+    base_res["closed_strokes"],
+    base_res["active_alpha"],
+    arg3_border_frame=border_frame,
+    arg4_atomic_id=final_id,
+    arg5_min_branch_px=int(partial_cfg.get("partial_closure_min_branch_px", 14)),
+  )
+  dt_pc = time.perf_counter() - t_pc
+  partial_path = os.path.join(out_dir, "partial_closure_report.json")
+  with open(partial_path, "w", encoding="utf-8") as fh:
+    json.dump(partial_closures, fh, indent=2)
+  base_res["stage_telemetry"]["open_endpoint_count"] = int(partial_closures["open_endpoint_count"])
+  base_res["stage_telemetry"]["unresolved_open_endpoints_in_adm"] = int(partial_closures["unresolved_open_endpoints_in_adm"])
+
   catalog = build_atomic_catalog(final_id, hr_rgb, ocr_boxes, bbox_lonlat)
   cat_path = os.path.join(out_dir, "atomic_catalog.json")
   with open(cat_path, "w", encoding="utf-8") as fh:
@@ -337,6 +376,7 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
   with open(os.path.join(out_dir, "stage_telemetry.json"), "w", encoding="utf-8") as fh:
     json.dump(base_res["stage_telemetry"], fh, indent=2)
 
+  t_ren = time.perf_counter()
   diag_path = render_diagnostics_4panel(
     hr_rgb, layer_masks, denoised_rgb, final_id, bbox_lonlat,
     os.path.join(out_dir, f"iter_{iter_idx}_diagnostics.png"),
@@ -345,13 +385,17 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
     arg8_fill_seg_id=base_res["fill_seg_id"],
     arg9_stroke_seg_id=base_res["stroke_seg_id"],
     arg10_denoised_base_rgb=base_res["denoised_base_rgb"],
+    arg11_partial_closures=partial_closures,
   )
   ov_path, tile_paths = render_numbered_segments(
     hr_rgb, final_id, catalog, bbox_lonlat,
     os.path.join(out_dir, f"iter_{iter_idx}_numbered_overview.png"),
     os.path.join(out_dir, f"iter_{iter_idx}_numbered_tiles"),
     arg6_content_bbox=content_bbox,
+    arg7_partial_closures=partial_closures,
   )
+  dt_ren = time.perf_counter() - t_ren
+  print(f"[harbinger] Partial={dt_pc:.2f}s (open={partial_closures['open_endpoint_count']}, adm={partial_closures['unresolved_open_endpoints_in_adm']}) | Render={dt_ren:.2f}s | Total={time.perf_counter() - t_start:.2f}s", flush=True)
 
   #Return statement
   return {
@@ -360,6 +404,7 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
     "atomic_id_png": os.path.abspath(png_path),
     "bridge_px_count": int(base_res["stage_telemetry"]["bridge_px"]),
     "content_bbox_px": content_bbox,
+    "corner_closures": int(base_res["stage_telemetry"]["corner_closures"]),
     "device": "cuda" if use_cuda else "cpu",
     "diagnostics_png": diag_path,
     "edge_artefacts_stripped_px": int(edge_stripped_px),
@@ -371,10 +416,15 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
     "hr_shape": [ch, cw],
     "k_fill": int(base_res["stage_telemetry"]["k_fill"]),
     "k_stroke": int(base_res["stage_telemetry"]["k_stroke"]),
+    "local_livewire_bridges": int(base_res["stage_telemetry"]["local_livewire_bridges"]),
     "numbered_overview_png": ov_path,
     "numbered_tiles": tile_paths,
+    "ocr_border_intersections_detected": int(base_res["stage_telemetry"]["ocr_border_intersections_detected"]),
+    "ocr_crossings_bridged": int(base_res["stage_telemetry"]["ocr_crossings_bridged"]),
     "ok": len(catalog) > 0,
+    "open_endpoint_count": int(partial_closures["open_endpoint_count"]),
     "palette_swatches": os.path.abspath(os.path.join(out_dir, "palette_swatches.json")),
+    "partial_closure_report_json": os.path.abspath(partial_path),
     "pathway": base_res["pathway"],
     "pattern_areas_matched": base_res["pattern_areas_matched"],
     "pattern_mode": base_res["pattern_mode"],
@@ -385,12 +435,14 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
     "stroke_px_count": int(base_res["stroke_px_count"]),
     "stroke_seg_id_npy": os.path.abspath(stroke_npy_path),
     "text_glyph_pct_of_alpha": base_res["stage_telemetry"]["text_glyph_pct_of_alpha"],
+    "unresolved_open_endpoints_in_adm": int(partial_closures["unresolved_open_endpoints_in_adm"]),
   }
 
 
 def main():
   """CLI entrypoint running Harbinger v2.1 for iterative VLM parameter tuning."""
   vge.assert_standardised_runtime()
+  gco.apply_workstation_compute_profile(12)
   parser = argparse.ArgumentParser(description="Run Harbinger v2.1 5-step VLM-steerable segmentation on a deprojected plate.")
   parser.add_argument("--warped-plate", required=True)
   parser.add_argument("--warped-meta", required=True)

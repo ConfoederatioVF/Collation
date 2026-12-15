@@ -952,6 +952,7 @@
 
           if (!fn.startsWith(prefix) || !fn.endsWith(suffix)) continue;
           let mid = fn.slice(prefix.length, fn.length - suffix.length);
+          if (!/^-?\d+(?:BC|AD)?$/.test(mid)) continue;
           let y = NaN;
 
           if (mid.endsWith("BC")) y = -parseInt(mid.slice(0, -2), 10);
@@ -1025,6 +1026,7 @@
 
           if (!fn.startsWith(prefix) || !fn.endsWith(suffix)) continue;
           let mid = fn.slice(prefix.length, fn.length - suffix.length);
+          if (!/^-?\d+(?:BC|AD)?$/.test(mid)) continue;
           let y = NaN;
 
           if (mid.endsWith("BC")) y = -parseInt(mid.slice(0, -2), 10);

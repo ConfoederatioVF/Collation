@@ -158,8 +158,18 @@ let TS_OSLO_1994 = uf_time.dateToTs(1994, 5, 4);
     let out_tl = [];
     let last_raw_g = null;
     let last_out_gj = null;
-    let is_maghreb_clip = ["HB_MAR_HIST_", "HB_MRT_HIST_", "HB_OTT_ALG_"].some(function (p) { return uid.startsWith(p); });
+    let is_maghreb_clip = ["HB_MAR_HIST_", "HB_MRT_HIST_", "HB_OTT_ALG_", "HB_ESH_HIST_"].some(function (p) { return uid.startsWith(p); });
+    let is_khedive_horn_seam = uid.startsWith("HB_SDN_KHED_") || uid.startsWith("HB_SDN_MH_");
     let is_nic_seam = uid.startsWith("HB_MAR_HIST_") || uid.startsWith("HB_MRT_HIST_");
+    let is_strict_em_clip = is_maghreb_clip || [
+      "HB_EGY_KHED_", "HB_SDN_KHED_", "HB_SDN_MH_", "HB_OTT_EOTT_", "HB_OTT1609_",
+      "HB_OTT1795_", "HB_OTT1900_", "HB_OTT_YEM_", "HB_OTT_BITLIS", "HB_OTT_IZMIT",
+      "HB_OTT_MLEB", "HB_DZA_FR_", "HB_DZA_TRANS_", "HB_LBY_3P_", "HB_LBY_KAR_",
+      "HB_TC_1918_", "HB_TC_HIST_", "HB_IMP", "HB_MAND_SYRLBN_", "HB_LEV_1918_",
+      "HB_QAJAR_", "HB_SAF_", "HB_AFSH_", "HB_SAU_PRE_", "HB_SAU_ASIR_",
+      "HB_YEM_PRE_", "HB_OMN_PRE_", "HB_QAT_PRE", "HB_BHR_PRE", "HB_MRT_IW_"
+    ].some(function (p) { return uid.startsWith(p); });
+    let min_keep_km2 = uid.startsWith("HB_EGY_KHED_") ? 1.0 : 20.0;
     let organic_prefixes = [
       "HB_CAL_", "HB_TIMAQ_", "HB_SAF_", "HB_MAM_", "HB_AFNE_", "HB_SDN_FUNJ_",
       "HB_LBY_MED_", "HB_MAR_HIST_", "HB_MRT_HIST_", "HB_ARA_", "HB_SAU_PRE_", "HB_OMN_PRE_"
@@ -222,9 +232,9 @@ let TS_OSLO_1994 = uf_time.dateToTs(1994, 5, 4);
       let clipped = cur_g;
       if (pol_parts.length > 0) {
         let pol_u = await hu.uUnion(pol_parts);
-        clipped = pol_u ? await lib.clipGeom(cur_g, pol_u) : cur_g;
+        clipped = pol_u ? await lib.clipGeom(cur_g, pol_u) : null;
       }
-      if (clipped && afg_geom_org && (await GeosFramework.intersects(clipped, afg_geom_org))) {
+      if (clipped && afg_geom_org && !is_khedive_horn_seam && (await GeosFramework.intersects(clipped, afg_geom_org))) {
         clipped = await hu.safeDiff(clipped, afg_geom_org);
       }
       if (clipped && is_maghreb_clip && hb_union_org) {
@@ -245,8 +255,8 @@ let TS_OSLO_1994 = uf_time.dateToTs(1994, 5, 4);
       }
       if (clipped && need_organic) clipped = (await hu.smoothOrganicGeom(clipped, 0.20, 0.05)) || clipped;
 
-      if (!clipped || (await lib.approxKm2(clipped)) < 20.0) {
-        if (is_maghreb_clip) {
+      if (!clipped || (await lib.approxKm2(clipped)) < min_keep_km2) {
+        if (is_strict_em_clip) {
           if (out_tl.length > 0 && out_tl[out_tl.length - 1].geom !== undefined && out_tl[out_tl.length - 1].geom !== null) {
             out_tl.push({ geom: null, ts: ts0 });
           }
@@ -289,23 +299,25 @@ let TS_OSLO_1994 = uf_time.dateToTs(1994, 5, 4);
     ])) return 95;
     if (sw(["HB_IRQ_A1_", "HB_IRQ19_"])) return 94;
     if (u.startsWith("HB_EGY_SEC_")) return 92;
-    if (sw(["HB_LEV1896", "HB_LEV1843", "HB_MAND_", "HB_IMP", "HB_SOV_TC_", "HB_DZA_FR", "HB_DZA_TRANS", "HB_MAR_PROT_", "HB_OTT1900_24"])) return 90;
-    if (u === "HB_SDN_DARF") return 89;
+    if (sw(["HB_EGY_KNG_"])) return 91;
+    if (sw(["HB_LEV1896", "HB_LEV1843", "HB_MAND_", "HB_IMP", "HB_SOV_TC_", "HB_DZA_FR", "HB_DZA_TRANS", "HB_MAR_PROT_", "HB_OTT1900_24", "HB_TC_1918_", "HB_OTT_BITLIS", "HB_OTT_IZMIT", "HB_OTT_MLEB"])) return 90;
+    if (u.startsWith("HB_SDN_DARF")) return 89;
     if (sw(["HB_SDN_A1_", "HB_SDN_SOU_", "HB_SDN_SS1_"])) return 88;
     if (u === "HB_SDN_NWF") return 86;
-    if (sw(["HB_OTT1900_", "HB_TUN_BEY_"])) return 85;
+    if (sw(["HB_OTT1900_", "HB_OTT_YEM_", "HB_TUN_BEY_", "HB_ESH_HIST_"])) return 85;
     if (u.startsWith("HB_OTT_ALG_")) return 84;
-    if (sw(["HB_OTT1795_", "HB_OTT1609_"])) return 82;
+    if (sw(["HB_EGY_KHED_", "HB_SDN_KHED_"])) return 83;
+    if (sw(["HB_OTT1795_", "HB_OTT1609_", "HB_OTT_CYP_"])) return 82;
     if (u.startsWith("HB_EGY_MUD82_")) return 81;
     if (sw(["HB_EGY_MUD_", "HB_SDN_TE_", "HB_SDN_MH_", "HB_EGY_NOME_"])) return 80;
-    if (sw(["HB_MAM_", "HB_BYZ1025_", "HB_BYZ780_", "HB_JUND_", "HB_SAF_"])) return 79;
+    if (sw(["HB_MAM_", "HB_BYZ1025_", "HB_BYZ780_", "HB_JUND_", "HB_SAF_", "HB_AFSH_"])) return 79;
     if (u.startsWith("HB_ANAT1300_") && u !== "HB_ANAT1300_18") return 79;
-    if (sw(["HB_TIMAQ_", "HB_SARB_KHOR"])) return 78;
-    if (u.startsWith("HB_EOTT_ANAT_")) return 77;
+    if (sw(["HB_TIMAQ_", "HB_SARB_KHOR", "HB_TC_HIST_"])) return 78;
+    if (u.startsWith("HB_EOTT_ANAT_") || u.startsWith("HB_OTT_EOTT_")) return 77;
     if (sw(["HB_ILK_", "HB_ROM_DIOC_"])) return 76;
     if (sw(["HB_ILKBR_", "HB_OTT_NUB_02"])) return 75;
     if (sw(["HB_QAJAR_", "HB_BYZ_D500_", "HB_ROM_D303_", "HB_ROM_BAR_", "HB_ROM_ND_"])) return 74;
-    if (sw(["HB_ANAT1300_18", "HB_CAL_", "HB_GIL_MAZ", "HB_GEO_POSTILK", "HB_SHAM_MED_", "HB_ANAT_PRE_"])) return 73;
+    if (sw(["HB_ANAT1300_18", "HB_CAL_", "HB_GIL_MAZ", "HB_GEO_POSTILK", "HB_SHAM_MED_", "HB_ANAT_PRE_", "HB_CYP_VEN"])) return 73;
     if (sw(["HB_OTT_NUB_01", "HB_AFNE_", "HB_LBY_MED_TRP", "HB_LBY_MED_CYR"])) return 72;
     if (sw(["HB_SDN_FUNJ_", "HB_LBY_KAR_", "HB_LBY_MED_", "HB_TUN_HAF_", "HB_DZA_HAF_", "HB_DZA_ZAY_", "HB_MAR_HIST_"])) return 70;
     if (u.startsWith("HB_MRT_HIST_")) return 69;
@@ -707,9 +719,13 @@ let TS_OSLO_1994 = uf_time.dateToTs(1994, 5, 4);
       return [out_c, changed];
     };
 
+    let skip_deaxis_prefixes = [
+      "HB_EGY_KHED_", "HB_SDN_KHED_"
+    ];
     for (let r_i = 0; r_i < arg0_records.length; r_i++) {
       let rec = arg0_records[r_i];
       if (parseInt(rec.adm_level !== undefined ? rec.adm_level : 1, 10) !== 1) continue;
+      if (skip_deaxis_prefixes.some(function (p) { return String(rec.entity_uid || "").startsWith(p); })) continue;
       let tl = rec.timeline || [];
       for (let ei = 0; ei < tl.length; ei++) {
         let ev = tl[ei];

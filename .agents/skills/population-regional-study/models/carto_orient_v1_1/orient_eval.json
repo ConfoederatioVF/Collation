@@ -1,0 +1,581 @@
+{
+  "best_acc_pct": 97.445,
+  "best_eval": {
+    "direct_val": {
+      "confusion_matrix": [
+        [
+          222,
+          1,
+          7,
+          0
+        ],
+        [
+          0,
+          223,
+          0,
+          7
+        ],
+        [
+          3,
+          1,
+          226,
+          0
+        ],
+        [
+          0,
+          6,
+          1,
+          223
+        ]
+      ],
+      "len4plus_acc_pct": 97.8,
+      "len4plus_samples": 864,
+      "overall_acc_pct": 97.17,
+      "per_class_acc_pct": {
+        "0_deg": 96.52,
+        "90_cw": 96.96,
+        "180_deg": 98.26,
+        "270_cw": 96.96
+      },
+      "total_samples": 920,
+      "val_loss": 0.0904
+    },
+    "epoch": 6,
+    "elapsed_sec": 39.52,
+    "score_acc_pct": 97.44,
+    "train_loss": 0.1211,
+    "confusion_matrix": [
+      [
+        2577,
+        3,
+        45,
+        6
+      ],
+      [
+        5,
+        2579,
+        4,
+        43
+      ],
+      [
+        55,
+        5,
+        2568,
+        3
+      ],
+      [
+        4,
+        61,
+        6,
+        2560
+      ]
+    ],
+    "len4plus_acc_pct": 97.74,
+    "len4plus_samples": 9916,
+    "overall_acc_pct": 97.72,
+    "per_class_acc_pct": {
+      "0_deg": 97.95,
+      "90_cw": 98.02,
+      "180_deg": 97.61,
+      "270_cw": 97.3
+    },
+    "total_samples": 10524,
+    "val_loss": 0.075
+  },
+  "elapsed_total_sec": 328.92,
+  "history": [
+    {
+      "direct_val": {
+        "confusion_matrix": [
+          [
+            219,
+            0,
+            11,
+            0
+          ],
+          [
+            1,
+            228,
+            0,
+            1
+          ],
+          [
+            9,
+            0,
+            221,
+            0
+          ],
+          [
+            1,
+            29,
+            1,
+            199
+          ]
+        ],
+        "len4plus_acc_pct": 94.68,
+        "len4plus_samples": 864,
+        "overall_acc_pct": 94.24,
+        "per_class_acc_pct": {
+          "0_deg": 95.22,
+          "90_cw": 99.13,
+          "180_deg": 96.09,
+          "270_cw": 86.52
+        },
+        "total_samples": 920,
+        "val_loss": 0.1758
+      },
+      "epoch": 1,
+      "elapsed_sec": 99.27,
+      "score_acc_pct": 94.52,
+      "train_loss": 0.1807,
+      "confusion_matrix": [
+        [
+          2522,
+          3,
+          100,
+          6
+        ],
+        [
+          6,
+          2573,
+          15,
+          37
+        ],
+        [
+          75,
+          1,
+          2543,
+          12
+        ],
+        [
+          4,
+          277,
+          11,
+          2339
+        ]
+      ],
+      "len4plus_acc_pct": 95.02,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 94.8,
+      "per_class_acc_pct": {
+        "0_deg": 95.86,
+        "90_cw": 97.8,
+        "180_deg": 96.66,
+        "270_cw": 88.9
+      },
+      "total_samples": 10524,
+      "val_loss": 0.1412
+    },
+    {
+      "direct_val": {
+        "confusion_matrix": [
+          [
+            222,
+            2,
+            6,
+            0
+          ],
+          [
+            0,
+            213,
+            0,
+            17
+          ],
+          [
+            9,
+            2,
+            219,
+            0
+          ],
+          [
+            0,
+            2,
+            2,
+            226
+          ]
+        ],
+        "len4plus_acc_pct": 96.18,
+        "len4plus_samples": 864,
+        "overall_acc_pct": 95.65,
+        "per_class_acc_pct": {
+          "0_deg": 96.52,
+          "90_cw": 92.61,
+          "180_deg": 95.22,
+          "270_cw": 98.26
+        },
+        "total_samples": 920,
+        "val_loss": 0.1229
+      },
+      "epoch": 2,
+      "elapsed_sec": 41.24,
+      "score_acc_pct": 95.97,
+      "train_loss": 0.1561,
+      "confusion_matrix": [
+        [
+          2583,
+          10,
+          37,
+          1
+        ],
+        [
+          13,
+          2504,
+          6,
+          108
+        ],
+        [
+          131,
+          3,
+          2494,
+          3
+        ],
+        [
+          13,
+          52,
+          13,
+          2553
+        ]
+      ],
+      "len4plus_acc_pct": 96.52,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 96.29,
+      "per_class_acc_pct": {
+        "0_deg": 98.18,
+        "90_cw": 95.17,
+        "180_deg": 94.79,
+        "270_cw": 97.04
+      },
+      "total_samples": 10524,
+      "val_loss": 0.107
+    },
+    {
+      "direct_val": {
+        "confusion_matrix": [
+          [
+            223,
+            1,
+            5,
+            1
+          ],
+          [
+            0,
+            226,
+            0,
+            4
+          ],
+          [
+            3,
+            1,
+            225,
+            1
+          ],
+          [
+            0,
+            13,
+            0,
+            217
+          ]
+        ],
+        "len4plus_acc_pct": 97.45,
+        "len4plus_samples": 864,
+        "overall_acc_pct": 96.85,
+        "per_class_acc_pct": {
+          "0_deg": 96.96,
+          "90_cw": 98.26,
+          "180_deg": 97.83,
+          "270_cw": 94.35
+        },
+        "total_samples": 920,
+        "val_loss": 0.1056
+      },
+      "epoch": 3,
+      "elapsed_sec": 39.38,
+      "score_acc_pct": 96.89,
+      "train_loss": 0.1441,
+      "confusion_matrix": [
+        [
+          2562,
+          5,
+          53,
+          11
+        ],
+        [
+          9,
+          2577,
+          1,
+          44
+        ],
+        [
+          73,
+          6,
+          2546,
+          6
+        ],
+        [
+          6,
+          102,
+          6,
+          2517
+        ]
+      ],
+      "len4plus_acc_pct": 97.08,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 96.94,
+      "per_class_acc_pct": {
+        "0_deg": 97.38,
+        "90_cw": 97.95,
+        "180_deg": 96.77,
+        "270_cw": 95.67
+      },
+      "total_samples": 10524,
+      "val_loss": 0.091
+    },
+    {
+      "direct_val": {
+        "confusion_matrix": [
+          [
+            222,
+            1,
+            7,
+            0
+          ],
+          [
+            0,
+            222,
+            0,
+            8
+          ],
+          [
+            4,
+            1,
+            225,
+            0
+          ],
+          [
+            0,
+            4,
+            1,
+            225
+          ]
+        ],
+        "len4plus_acc_pct": 97.8,
+        "len4plus_samples": 864,
+        "overall_acc_pct": 97.17,
+        "per_class_acc_pct": {
+          "0_deg": 96.52,
+          "90_cw": 96.52,
+          "180_deg": 97.83,
+          "270_cw": 97.83
+        },
+        "total_samples": 920,
+        "val_loss": 0.0941
+      },
+      "epoch": 4,
+      "elapsed_sec": 39.72,
+      "score_acc_pct": 97.3,
+      "train_loss": 0.1322,
+      "confusion_matrix": [
+        [
+          2577,
+          2,
+          48,
+          4
+        ],
+        [
+          5,
+          2565,
+          9,
+          52
+        ],
+        [
+          72,
+          3,
+          2554,
+          2
+        ],
+        [
+          4,
+          61,
+          10,
+          2556
+        ]
+      ],
+      "len4plus_acc_pct": 97.43,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 97.42,
+      "per_class_acc_pct": {
+        "0_deg": 97.95,
+        "90_cw": 97.49,
+        "180_deg": 97.07,
+        "270_cw": 97.15
+      },
+      "total_samples": 10524,
+      "val_loss": 0.0819
+    },
+    {
+      "direct_val": {
+        "confusion_matrix": [
+          [
+            221,
+            1,
+            8,
+            0
+          ],
+          [
+            0,
+            220,
+            0,
+            10
+          ],
+          [
+            3,
+            0,
+            226,
+            1
+          ],
+          [
+            0,
+            3,
+            1,
+            226
+          ]
+        ],
+        "len4plus_acc_pct": 97.69,
+        "len4plus_samples": 864,
+        "overall_acc_pct": 97.07,
+        "per_class_acc_pct": {
+          "0_deg": 96.09,
+          "90_cw": 95.65,
+          "180_deg": 98.26,
+          "270_cw": 98.26
+        },
+        "total_samples": 920,
+        "val_loss": 0.0927
+      },
+      "epoch": 5,
+      "elapsed_sec": 39.93,
+      "score_acc_pct": 97.41,
+      "train_loss": 0.1231,
+      "confusion_matrix": [
+        [
+          2580,
+          2,
+          43,
+          6
+        ],
+        [
+          3,
+          2561,
+          4,
+          63
+        ],
+        [
+          57,
+          3,
+          2568,
+          3
+        ],
+        [
+          2,
+          42,
+          10,
+          2577
+        ]
+      ],
+      "len4plus_acc_pct": 97.74,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 97.74,
+      "per_class_acc_pct": {
+        "0_deg": 98.06,
+        "90_cw": 97.34,
+        "180_deg": 97.61,
+        "270_cw": 97.95
+      },
+      "total_samples": 10524,
+      "val_loss": 0.0769
+    },
+    {
+      "direct_val": {
+        "confusion_matrix": [
+          [
+            222,
+            1,
+            7,
+            0
+          ],
+          [
+            0,
+            223,
+            0,
+            7
+          ],
+          [
+            3,
+            1,
+            226,
+            0
+          ],
+          [
+            0,
+            6,
+            1,
+            223
+          ]
+        ],
+        "len4plus_acc_pct": 97.8,
+        "len4plus_samples": 864,
+        "overall_acc_pct": 97.17,
+        "per_class_acc_pct": {
+          "0_deg": 96.52,
+          "90_cw": 96.96,
+          "180_deg": 98.26,
+          "270_cw": 96.96
+        },
+        "total_samples": 920,
+        "val_loss": 0.0904
+      },
+      "epoch": 6,
+      "elapsed_sec": 39.52,
+      "score_acc_pct": 97.44,
+      "train_loss": 0.1211,
+      "confusion_matrix": [
+        [
+          2577,
+          3,
+          45,
+          6
+        ],
+        [
+          5,
+          2579,
+          4,
+          43
+        ],
+        [
+          55,
+          5,
+          2568,
+          3
+        ],
+        [
+          4,
+          61,
+          6,
+          2560
+        ]
+      ],
+      "len4plus_acc_pct": 97.74,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 97.72,
+      "per_class_acc_pct": {
+        "0_deg": 97.95,
+        "90_cw": 98.02,
+        "180_deg": 97.61,
+        "270_cw": 97.3
+      },
+      "total_samples": 10524,
+      "val_loss": 0.075
+    }
+  ],
+  "out_model_path": ".agents/skills/population-regional-study/models/carto_orient_v1_1\\orient_net.pt"
+}

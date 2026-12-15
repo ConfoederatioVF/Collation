@@ -15,6 +15,7 @@ if TRACE_DIR not in sys.path:
   sys.path.insert(0, TRACE_DIR)
 
 import harbinger_config as hc  # noqa: E402
+import georef_compute_opt as gco  # noqa: E402
 import harbinger_curve_steering as hcs  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 
@@ -25,34 +26,127 @@ _walk_skeleton_tail = hcs._walk_skeleton_tail
 point_to_repair_close_edges = hcs.point_to_repair_close_edges
 
 
-def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg, arg3_max_total_area, arg4_rule_cfg=None):
-  """Classifies candidate strokes into `solid_line`, `dash_bar`, `dot_bead` honouring rule style & width bounds."""
+def _strip_thick_blob_cores(arg0_cand_mask, arg1_max_w):
+  """Strips interior cores of blobs thicker than `arg1_max_w` without breaking thin line networks."""
   #Convert from parameters
   cand_mask = arg0_cand_mask > 0
+  max_w = max(4.0, float(arg1_max_w))
+
+  #Guard clauses
+  if not np.any(cand_mask):
+    #Return statement
+    return cand_mask
+
+  #Function body
+  dt = cv2.distanceTransform(cand_mask.astype(np.uint8), cv2.DIST_L2, 3)
+  rad_core = 0.58 * max_w
+  thick_seed = dt > rad_core
+  if not np.any(thick_seed):
+    #Return statement
+    return cand_mask
+  k_rad = max(2, int(round(0.68 * max_w)))
+  k_el = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * k_rad + 1, 2 * k_rad + 1))
+  thick_body = (cv2.dilate(thick_seed.astype(np.uint8), k_el) > 0) & cand_mask
+
+  #Return statement
+  return cand_mask & (~thick_body)
+
+
+def _suppress_hachure_clutter(arg0_cand_mask, arg1_solid_mask, arg2_dash_bars, arg3_dot_mask, arg4_caches):
+  """Suppresses 2D packed terrain/relief hachure & JPEG speckle clusters while keeping 1D border lines/chains."""
+  #Convert from parameters
+  caches = arg4_caches
+  cand_mask = arg0_cand_mask > 0
+  dash_bars = arg2_dash_bars or []
+  dot_mask = arg3_dot_mask > 0
+  solid_mask = arg1_solid_mask > 0
+
+  #Declare local instance variables.
+  frag_mask = cand_mask & (~solid_mask)
+
+  #Guard clauses
+  if not np.any(frag_mask):
+    #Return statement
+    return cand_mask
+
+  #Function body — Measure 2D local fragment density in a 23x23 window (hachures pack densely in 2D; 1D lines do not)
+  nl, lbl, st, _ = cv2.connectedComponentsWithStats(frag_mask.astype(np.uint8), connectivity=8)
+  if nl <= 2:
+    #Return statement
+    return cand_mask
+  short_ids = np.zeros(nl, dtype=bool)
+  for cid in range(1, nl):
+    area = int(st[cid, cv2.CC_STAT_AREA])
+    bw, bh = int(st[cid, cv2.CC_STAT_WIDTH]), int(st[cid, cv2.CC_STAT_HEIGHT])
+    span = math.hypot(float(bw), float(bh))
+    if area <= 65 and span <= 18.0:
+      short_ids[cid] = True
+  short_mask = short_ids[lbl]
+  if not np.any(short_mask):
+    #Return statement
+    return cand_mask
+
+  #Count short fragments' pixel fill ratio inside 23x23 window; 1D dashed line fills ~6-15%, 2D hachures fill >=26%
+  dens = cv2.boxFilter(short_mask.astype(np.float32), -1, (23, 23), normalize=True)
+  bi_de = caches.get("ridge_bilateral", caches["bg_lab_dist"])
+  bg_lab = caches["bg_lab_dist"]
+  drop_ids = np.zeros(nl, dtype=bool)
+  for cid in range(1, nl):
+    if not short_ids[cid]:
+      continue
+    x, y, bw, bh = int(st[cid, 0]), int(st[cid, 1]), int(st[cid, 2]), int(st[cid, 3])
+    sub = lbl[y:y + bh, x:x + bw] == cid
+    m_dens = float(np.mean(dens[y:y + bh, x:x + bw][sub]))
+    m_bi = float(np.percentile(bi_de[y:y + bh, x:x + bw][sub], 75))
+    m_bg = float(np.percentile(bg_lab[y:y + bh, x:x + bw][sub], 75))
+    #Reject densely packed 2D low-to-medium contrast hachure ticks/relief grain (never touch crisp high-contrast ink)
+    if m_dens >= 0.24 and m_bi < 24.0 and m_bg < 30.0:
+      drop_ids[cid] = True
+
+  if not np.any(drop_ids):
+    #Return statement
+    return cand_mask
+
+  #Return statement
+  return cand_mask & (~drop_ids[lbl])
+
+
+def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg, arg3_max_total_area, arg4_rule_cfg=None):
+  """Classifies thin stroke networks, dashes & dots using CIELAB gradient and local thickness (immune to large-network area caps)."""
+  #Convert from parameters
+  cand_mask_in = arg0_cand_mask > 0
   caches = arg1_caches
   ens_cfg = arg2_ens_cfg or {}
   max_area = max(50, int(arg3_max_total_area))
   rule_cfg = arg4_rule_cfg or {}
 
   #Declare local instance variables.
-  ch, cw = cand_mask.shape[:2]
+  ch, cw = cand_mask_in.shape[:2]
   dash_bars = []
   keep_mask = np.zeros((ch, cw), dtype=bool)
   w_rng = rule_cfg.get("width_px_range")
   has_w_rng = isinstance(w_rng, (list, tuple)) and len(w_rng) >= 2
   min_w = float(w_rng[0]) if has_w_rng else 1.0
-  max_w = float(w_rng[1]) if has_w_rng else float(ens_cfg.get("max_width_px", 15.0))
+  max_w = float(w_rng[1]) if has_w_rng else float(ens_cfg.get("max_width_px", 14.0))
   min_sol = float(ens_cfg.get("min_dash_solidity", 0.52))
+  min_lab_grad = float(ens_cfg.get("min_lab_grad", 14.0))
   solid_mask = np.zeros((ch, cw), dtype=bool)
 
   #Guard clauses
+  if not np.any(cand_mask_in):
+    #Return statement
+    return {"dash_bars": dash_bars, "dot_mask": np.zeros((ch, cw), dtype=bool), "keep_mask": keep_mask, "solid_mask": solid_mask}
+
+  #Function body — Strip thick solid fill/relief blob cores FIRST so thin connected border graphs never get dropped by area caps!
+  cand_mask = _strip_thick_blob_cores(cand_mask_in, max_w)
   if not np.any(cand_mask):
     #Return statement
     return {"dash_bars": dash_bars, "dot_mask": np.zeros((ch, cw), dtype=bool), "keep_mask": keep_mask, "solid_mask": solid_mask}
 
-  #Function body
-  gray = caches["gray"]
-  grad_g = cv2.morphologyEx(gray, cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).astype(np.float32)
+  lab_grad = caches.get("lab_grad")
+  if lab_grad is None:
+    lab_grad = cv2.morphologyEx(caches["gray"], cv2.MORPH_GRADIENT, np.ones((3, 3), np.uint8)).astype(np.float32)
+  bi_de = caches.get("ridge_bi_sym", caches.get("ridge_bilateral", caches["bg_lab_dist"]))
   nl, lbl, st, cents = cv2.connectedComponentsWithStats(cand_mask.astype(np.uint8), connectivity=8)
   dot_ids = np.zeros(nl, dtype=bool)
   keep_ids = np.zeros(nl, dtype=bool)
@@ -60,34 +154,43 @@ def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg
 
   for cid in range(1, nl):
     area = int(st[cid, cv2.CC_STAT_AREA])
-    if area < 2 or area > max_area:
+    if area < 2:
       continue
     x, y, bw, bh = int(st[cid, 0]), int(st[cid, 1]), int(st[cid, 2]), int(st[cid, 3])
     span = math.hypot(float(bw), float(bh))
     sub_m = lbl[y:y + bh, x:x + bw] == cid
     dt = cv2.distanceTransform(np.pad(sub_m.astype(np.uint8), 1), cv2.DIST_L2, 3)[1:-1, 1:-1]
-    width_px = 2.0 * float(np.max(dt)) if np.any(sub_m) else 1.0
-    m_grad = float(np.percentile(grad_g[y:y + bh, x:x + bw][sub_m], 80))
+    dt_vals = dt[sub_m]
+    max_width_px = 2.0 * float(np.max(dt_vals)) if len(dt_vals) > 0 else 1.0
+    p90_width_px = 2.0 * float(np.percentile(dt_vals, 90)) if len(dt_vals) > 0 else 1.0
+    width_px = p90_width_px if span >= 34.0 else max_width_px
+    m_grad = float(np.percentile(lab_grad[y:y + bh, x:x + bw][sub_m], 80))
+    m_bi = float(np.percentile(bi_de[y:y + bh, x:x + bw][sub_m], 75))
 
+    #Reject broad solid fill blocks (dense area + thick cross-section), NEVER thin whole-map border graphs!
+    bbox_fill = float(area) / max(1.0, float(bw * bh))
+    if area > max_area and (p90_width_px > max_w or bbox_fill > 0.45):
+      continue
     if min_w > 1.2 and width_px < (0.85 * min_w):
       continue
     if has_w_rng and width_px > max_w:
       continue
-    if width_px > max_w and (m_grad < 28.0 or span < (width_px * 2.5)):
+    if width_px > max_w and (m_grad < 24.0 or span < (width_px * 2.5)):
       continue
     if width_px > (max_w * 1.40):
       continue
 
+    #Long thin border segments & planar border networks (T-junctions allowed!)
     if span >= 34.0 and width_px <= max_w:
-      if m_grad < 18.0:
+      if m_grad < max(11.0, min_lab_grad * 0.80) and m_bi < 7.5:
         continue
       keep_ids[cid] = True
-      sk_s = skeletonize(sub_m)
+      sk_s = gco.fast_skeletonize(sub_m)
       sk_len = int(np.count_nonzero(sk_s))
       nb_s = cv2.filter2D(sk_s.astype(np.uint8), -1, np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], dtype=np.uint8), borderType=cv2.BORDER_CONSTANT)
       n_ep_s = int(np.count_nonzero(sk_s & (nb_s == 1)))
-      n_br_s = int(np.count_nonzero(sk_s & (nb_s >= 3)))
-      if span >= 64.0 and sk_len >= 56 and n_ep_s <= max(4, sk_len // 28) and n_br_s <= max(3, sk_len // 25):
+      len_per_ep = float(sk_len) / float(max(1, n_ep_s))
+      if span >= 44.0 and sk_len >= 38 and (len_per_ep >= 12.0 or (sk_len >= 120 and len_per_ep >= 8.5)):
         solid_ids[cid] = True
       continue
 
@@ -100,7 +203,7 @@ def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg
     rect_fill = float(area) / max(1.0, float(rw_r * rh_r))
 
     if area <= 60 and r_len <= 11.0 and rot_aspect < 1.38:
-      if (span >= 4.0 and m_grad >= 22.0) or float(np.max(caches["chroma_dev"][y:y + bh, x:x + bw][sub_m])) >= 20.0:
+      if (span >= 3.5 and (m_grad >= max(16.0, min_lab_grad) or m_bi >= 13.0)) or float(np.max(caches["ab_thin_dev"][y:y + bh, x:x + bw][sub_m])) >= 16.0:
         keep_ids[cid] = True
         dot_ids[cid] = True
       continue
@@ -115,7 +218,7 @@ def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg
     filled_a = int(np.count_nonzero(ndimage.binary_fill_holes(sub_m)))
     has_big_hole = (filled_a - area) > max(4, int(0.15 * area)) and bw >= 5 and bh >= 5
     has_glyph_hole = (filled_a - area) > max(2, int(0.05 * area)) and bw >= 4 and bh >= 4
-    if (not has_big_hole) and r_len >= 5.5 and width_px <= max_w and (rot_aspect >= 1.38 or r_len >= 12.0) and sol >= max(0.58, min_sol) and rect_fill >= 0.44 and m_grad >= 16.0:
+    if (not has_big_hole) and r_len >= 5.0 and width_px <= max_w and (rot_aspect >= 1.35 or r_len >= 12.0) and sol >= max(0.56, min_sol) and rect_fill >= 0.42 and (m_grad >= min_lab_grad or m_bi >= 8.0):
       keep_ids[cid] = True
       is_circ_dot = False
       if rot_aspect < 1.38:
@@ -123,7 +226,7 @@ def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg
         per_c = float(cv2.arcLength(cnts_c[0], True)) if cnts_c else 0.0
         circ_c = (4.0 * math.pi * float(area)) / max(1e-3, per_c * per_c)
         is_circ_dot = circ_c >= 0.78
-      is_dash_bar = (not has_glyph_hole) and (not is_circ_dot) and sol >= 0.76 and rect_fill >= 0.56 and (rot_aspect >= 1.38 or (r_len >= 14.0 and rot_aspect >= 1.22 and sol >= 0.80 and rect_fill >= 0.64))
+      is_dash_bar = (not has_glyph_hole) and (not is_circ_dot) and sol >= 0.74 and rect_fill >= 0.54 and (rot_aspect >= 1.35 or (r_len >= 14.0 and rot_aspect >= 1.22 and sol >= 0.80 and rect_fill >= 0.64))
       if is_dash_bar and area >= 22:
         k_nb_d = np.array([[1, 1, 1], [1, 0, 1], [1, 1, 1]], dtype=np.uint8)
         sm_c = cv2.morphologyEx(np.pad(sub_m.astype(np.uint8), 1), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))[1:-1, 1:-1] > 0
@@ -145,18 +248,20 @@ def _classify_line_and_dash_components(arg0_cand_mask, arg1_caches, arg2_ens_cfg
           "ty": ty,
           "width": width_px,
         })
-    elif area >= 6 and m_grad >= 20.0 and width_px <= max_w:
+    elif area >= 6 and (m_grad >= max(18.0, min_lab_grad + 4.0) or m_bi >= 10.5) and width_px <= max_w:
       keep_ids[cid] = True
 
   keep_mask = keep_ids[lbl]
   solid_mask = solid_ids[lbl]
+  dot_mask = dot_ids[lbl]
+  keep_mask = _suppress_hachure_clutter(keep_mask, solid_mask, dash_bars, dot_mask, caches)
 
   #Return statement
-  return {"dash_bars": dash_bars, "dot_mask": dot_ids[lbl], "keep_mask": keep_mask, "lbl": lbl, "solid_mask": solid_mask}
+  return {"dash_bars": dash_bars, "dot_mask": dot_mask & keep_mask, "keep_mask": keep_mask, "lbl": lbl, "solid_mask": solid_mask & keep_mask}
 
 
 def _extract_ensemble_candidates(arg0_caches, arg1_active_alpha, arg2_gate_mask, arg3_stroke_cfg, arg4_ens_cfg):
-  """Combines multi-scale blackhat, Hessian dark-ridge, relative lum drop, and Lab chroma deviation."""
+  """Combines zero-DC CIELAB Steger tubularity, symmetric bilateral prominence, multi-scale blackhat & chromatic lines."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   caches = arg0_caches
@@ -168,42 +273,96 @@ def _extract_ensemble_candidates(arg0_caches, arg1_active_alpha, arg2_gate_mask,
   ca = stroke_cfg.get("catch_all") or {}
   bh_min = float(ca.get("blackhat_min", stroke_cfg.get("dash_blackhat_min", 11.0)))
   chr_min = float(ca.get("chroma_dev_min", stroke_cfg.get("dash_chroma_min", 14.0)))
-  drop_min = float(ens_cfg.get("min_bg_lum_drop", 13.0))
-  lab_d_min = float(ens_cfg.get("min_bg_lab_dist", 12.0))
-  min_bg_ab = float(ens_cfg.get("min_bg_ab_dist", 12.0))
-  min_rel_drop = float(ens_cfg.get("min_rel_lum_drop", 0.14))
-  ridge_min = float(ens_cfg.get("min_ridge_norm", 0.12))
+  drop_min = float(ens_cfg.get("min_bg_lum_drop", 10.0))
+  min_bi = float(ens_cfg.get("min_bilateral_de", 8.5))
+  min_rel_drop = float(ens_cfg.get("min_rel_lum_drop", 0.11))
+  ridge_min = float(ens_cfg.get("min_ridge_norm", 0.22))
 
   #Guard clauses
   if not np.any(gate_mask):
     #Return statement
     return np.zeros(caches["gray"].shape[:2], dtype=bool)
 
-  #Function body
-  bh_ms = caches["blackhat_ms"]
-  bg_ab = caches.get("bg_ab_dist", caches["chroma_dev"])
+  #Function body — Steger (1998) centreline-preserving multi-colour ensemble (NO lab_grad gate on centrelines!)
+  ab_thin = caches.get("ab_thin_dev", caches["chroma_dev"])
   bg_drop = caches["bg_lum_drop"]
   bg_lab = caches["bg_lab_dist"]
-  cdev = caches["chroma_dev"]
+  bh_ms = caches["blackhat_ms"]
+  bi_sym = caches.get("ridge_bi_sym", caches.get("ridge_bilateral", caches["bg_lab_dist"]))
+  bi_sym_ab = caches.get("ridge_bi_sym_ab", bi_sym)
+  chroma_ridge = caches.get("chroma_ridge_resp", caches["ridge_resp"])
+  colour_ridge = caches.get("colour_ridge_resp", caches["ridge_resp"])
+  dark_ridge = caches["ridge_resp"]
   rel_drop = caches.get("rel_lum_drop", np.zeros_like(bg_drop))
-  ridge = caches["ridge_resp"]
 
-  not_bg_halo = caches["lab_cie"][:, :, 0] <= (caches.get("bg_l_cie", caches["lab_cie"][:, :, 0]) + 5.0)
-  cue_bh = (bh_ms >= bh_min) & ((bg_drop >= max(7.0, drop_min * 0.55)) | (rel_drop >= min_rel_drop)) & (caches["gray"] < 222)
-  cue_ridge = (ridge >= ridge_min) & ((bg_drop >= max(6.0, drop_min * 0.45)) | (rel_drop >= (min_rel_drop * 0.85))) & (caches["gray"] < 224)
-  cue_col = not_bg_halo & ((cdev >= chr_min) | ((bg_lab >= lab_d_min) & (bg_drop >= max(5.0, drop_min * 0.40))) | ((bg_ab >= min_bg_ab) & (bg_lab >= 9.0)))
+  #Measure plate paper/halftone noise floor inside active_alpha (subsampled 2x for <1 ms speed)
+  aa_ds = active_alpha[::2, ::2]
+  if np.any(aa_ds):
+    p60_bs = float(np.percentile(bi_sym[::2, ::2][aa_ds], 60))
+    p60_bh = float(np.percentile(bh_ms[::2, ::2][aa_ds], 60))
+  else:
+    p60_bs, p60_bh = 0.0, 0.0
+
+  is_clean_plate = bool(p60_bs < 3.0 and p60_bh <= 6.0)
+  eff_bi = min(22.0, max(min_bi if is_clean_plate else max(10.5, min_bi + 1.5), 2.15 * p60_bs))
+  eff_bh = min(26.0, max(bh_min, 2.05 * p60_bh))
+  eff_ridge = min(0.36, max(ridge_min if is_clean_plate else max(0.28, ridge_min + 0.06), ridge_min + (0.06 if p60_bs >= 4.0 else 0.0)))
+
+  #Suppress JPEG chroma-overshoot halos (low dark ridge & low bi_sym_ab) while preserving true T-junction centres (bi_sym >= 14.5)!
+  not_jpeg_halo = (dark_ridge >= 0.10) | (bg_drop >= 4.5) | (bi_sym >= 14.5) | ((bi_sym_ab >= max(11.5, eff_bi + 1.0)) & (ab_thin >= max(12.0, chr_min * 0.85)))
+
+  #1. Multi-colour Steger curvilinear ridge cue (handles black, grey, brown, red, blue, purple borders identically!)
+  cue_ridge = (colour_ridge >= eff_ridge) & (bi_sym >= eff_bi) & not_jpeg_halo
+
+  #2. Multi-scale dark/grey ink cue (catches thick T-junctions & corners where Frangi R_b blobness dips!)
+  cue_bh = (
+    (bh_ms >= eff_bh)
+    & ((bg_drop >= max(6.0, drop_min * 0.60)) | (rel_drop >= max(0.08, min_rel_drop * 0.72)))
+    & (bi_sym >= max(6.5, eff_bi * 0.74))
+    & (caches["gray"] < 218)
+  )
+
+  #3. Isoluminant chromatic line cue (catches coloured borders whose luminance matches the background fill!)
+  cue_col = (
+    (ab_thin >= chr_min)
+    & (bi_sym_ab >= max(10.0, eff_bi))
+    & ((chroma_ridge >= max(0.20, eff_ridge * 0.80)) | (bg_lab >= max(14.0, eff_bi + 4.0)))
+    & not_jpeg_halo
+  )
+
   votes = cue_bh.astype(np.uint8) + cue_ridge.astype(np.uint8) + cue_col.astype(np.uint8)
 
   strong_single = (
-    ((bh_ms >= (bh_min + 10.0)) & (bg_drop >= drop_min) & (caches["gray"] < 214))
-    | ((rel_drop >= (min_rel_drop + 0.08)) & (bh_ms >= bh_min) & (caches["gray"] < 208))
-    | (not_bg_halo & (cdev >= (chr_min + 7.0)) & (bg_lab >= (lab_d_min * 0.78)))
-    | (not_bg_halo & (bg_ab >= (min_bg_ab + 7.0)) & (cdev >= chr_min))
-    | ((ridge >= max(0.28, ridge_min + 0.12)) & ((bg_drop >= drop_min) | (rel_drop >= (min_rel_drop + 0.04))))
+    ((colour_ridge >= min(0.55, eff_ridge + 0.14)) & (bi_sym >= (eff_bi + 1.5)) & not_jpeg_halo)
+    | ((bh_ms >= (eff_bh + 10.0)) & (bg_drop >= max(7.5, drop_min * 0.75)) & (bi_sym >= eff_bi) & (caches["gray"] < 208))
+    | ((ab_thin >= (chr_min + 6.0)) & (chroma_ridge >= 0.26) & (bi_sym_ab >= max(12.0, eff_bi + 2.0)) & not_jpeg_halo)
   )
 
+  strong_seeds = ((votes >= 2) | strong_single) & gate_mask
+  if not np.any(strong_seeds):
+    #Return statement
+    return strong_seeds
+
+  #Steger/Canny dual-threshold hysteresis: bridges faint/faded stretches of real borders while blocking halftone percolation
+  if is_clean_plate:
+    weak_ridge = (
+      (
+        ((colour_ridge >= max(0.14, eff_ridge * 0.56)) & (bi_sym >= max(5.2, eff_bi * 0.58)) & not_jpeg_halo)
+        | ((bh_ms >= max(9.0, eff_bh * 0.75)) & (bi_sym >= max(5.5, eff_bi * 0.62)) & (bg_drop >= 4.5) & (caches["gray"] < 218))
+      )
+      & gate_mask
+    )
+  else:
+    weak_ridge = (
+      (colour_ridge >= max(0.24, eff_ridge * 0.78))
+      & (bi_sym >= max(9.0, 1.85 * p60_bs))
+      & not_jpeg_halo
+      & gate_mask
+    )
+  out_cand = ndimage.binary_propagation(strong_seeds, structure=np.ones((3, 3), dtype=bool), mask=(strong_seeds | weak_ridge))
+
   #Return statement
-  return ((votes >= 2) | strong_single) & gate_mask
+  return out_cand & gate_mask
 
 
 def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg, arg3_scale=1, arg4_border_frame=None):
@@ -279,7 +438,8 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
         if r_style == "dotted":
           m_i = (cls_r["dot_mask"] | cls_r["solid_mask"]) & use_alp
         elif r_style == "dashed":
-          m_i = (cls_r["solid_mask"] | cls_r["keep_mask"]) & use_alp
+          #Exclude tiny circular settlement dots from dashed border rules
+          m_i = (cls_r["solid_mask"] | (cls_r["keep_mask"] & (~cls_r["dot_mask"]))) & use_alp
         elif r_style == "solid" and use_ens:
           m_i = cls_r["solid_mask"] & use_alp
         else:
@@ -299,6 +459,17 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
       cls_ca = _classify_line_and_dash_components(raw_ens, caches, ens_cfg, int(total_area * 0.04))
       col_ca = _filter_collinear_dashes(cls_ca, raw_ens, dash_gap)
       catchall_mask = (cls_ca["solid_mask"] | cls_ca["keep_mask"]) & (~excl_mask) & (~stroke_wall_raw)
+      #CRITICAL Harbinger v5.0 coastline-safe rim bridge: let real interior borders cross the 2-px coastal band to seal onto outer_rim
+      #without pulling in disconnected sea-bleed fringes along empty coastlines!
+      coast_band = active_alpha & (~interior_alpha) & (~excl_mask)
+      if np.any(catchall_mask) and np.any(coast_band):
+        gate_full = hc.eval_colour_threshold_mask(caches, ca.get("colour_threshold"), active_alpha, scale) & (~excl_mask)
+        near_int = (cv2.dilate(catchall_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) & coast_band & gate_full
+        if np.any(near_int):
+          coast_ev = _extract_ensemble_candidates(caches, active_alpha, near_int, stroke_cfg, ens_cfg)
+          if np.any(coast_ev):
+            coast_conn = ndimage.binary_propagation(catchall_mask, structure=np.ones((3, 3), dtype=bool), mask=(catchall_mask | coast_ev)) & coast_band
+            catchall_mask |= coast_conn
       ensemble_dash_count += len(cls_ca["dash_bars"])
       protected_border |= cls_ca["solid_mask"] | col_ca | _shield_thick_opened_dashes(raw_ens, caches, ens_cfg, int(total_area * 0.04), dash_gap)
     else:
@@ -308,6 +479,15 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
       chr_cand = caches["chroma_dev"] >= chr_min
       catchall_mask = (dark_cand | chr_cand) & gate_mask
     stroke_wall_raw |= catchall_mask
+
+  if bool(stroke_cfg.get("suppress_graticule_lines", False)) and np.any(stroke_wall_raw):
+    grat_mask = _suppress_graticule_tracks(stroke_wall_raw, caches, arg2_border_frame=border_frame_in)
+    if np.any(grat_mask):
+      stroke_wall_raw &= ~grat_mask
+      catchall_mask &= ~grat_mask
+      protected_border &= ~grat_mask
+      for idx_n in range(len(named_items)):
+        named_items[idx_n] = (named_items[idx_n][0], named_items[idx_n][1] & (~grat_mask))
 
   if np.any(protected_border):
     protected_border = (cv2.dilate(protected_border.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & active_alpha
@@ -321,6 +501,198 @@ def detect_stroke_ensemble_step1(arg0_caches, arg1_active_alpha, arg2_stroke_cfg
     "protected_border_mask": protected_border,
     "stroke_wall_raw": stroke_wall_raw,
   }
+
+
+def _suppress_graticule_tracks(arg0_stroke_wall, arg1_caches, arg2_border_frame=None):
+  """Detects straight & gently curved conic map-spanning graticule tracks without harming coloured or short borders."""
+  #Convert from parameters
+  border_frame = arg2_border_frame
+  caches = arg1_caches
+  stroke_wall = arg0_stroke_wall > 0
+
+  #Declare local instance variables.
+  ch, cw = stroke_wall.shape[:2]
+  grat_mask = np.zeros((ch, cw), dtype=bool)
+
+  #Guard clauses
+  if not np.any(stroke_wall) or min(ch, cw) < 120:
+    #Return statement
+    return grat_mask
+
+  #Function body — Paper-invariant thin neutral candidate mask (desaturated relative to local fill, never magenta/crimson borders!)
+  dt_gr = cv2.distanceTransform(stroke_wall.astype(np.uint8), cv2.DIST_L2, 3)
+  lab_cie = caches["lab_cie"]
+  pix_chroma = np.hypot(lab_cie[:, :, 1], lab_cie[:, :, 2])
+  bg_chroma = caches.get("bg_chroma")
+  if bg_chroma is None:
+    bg_chroma = np.zeros((ch, cw), dtype=np.float32)
+  thin_neutral = (
+    stroke_wall
+    & (dt_gr <= 2.4)
+    & (pix_chroma <= (bg_chroma + 7.5))
+    & ((caches["gray"] < 210.0) | (caches["bg_lum_drop"] >= 5.0))
+  )
+  if border_frame is not None and np.any(border_frame):
+    thin_neutral &= ~(cv2.dilate((border_frame > 0).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0)
+  if not np.any(thin_neutral):
+    #Return statement
+    return grat_mask
+
+  #Pass 1: Exact H/V projection band detector for ruler-straight 1-2 px meridians & parallels across scanned plates
+  def _sample_track_de(arg0_ys, arg1_xs, arg2_ny, arg3_nx):
+    yp = np.clip(np.round(arg0_ys + 5.0 * arg2_ny).astype(np.int32), 0, ch - 1)
+    xp = np.clip(np.round(arg1_xs + 5.0 * arg3_nx).astype(np.int32), 0, cw - 1)
+    ym = np.clip(np.round(arg0_ys - 5.0 * arg2_ny).astype(np.int32), 0, ch - 1)
+    xm = np.clip(np.round(arg1_xs - 5.0 * arg3_nx).astype(np.int32), 0, cw - 1)
+    return float(np.median(np.sqrt(np.sum((lab_cie[yp, xp] - lab_cie[ym, xm]) ** 2, axis=1))))
+
+  tn_u8 = thin_neutral.astype(np.uint8)
+  row_cov = np.mean(cv2.dilate(tn_u8, np.ones((3, 1), np.uint8)) > 0, axis=1)
+  col_cov = np.mean(cv2.dilate(tn_u8, np.ones((1, 3), np.uint8)) > 0, axis=0)
+  for ry_g in np.where(row_cov >= 0.42)[0]:
+    if ry_g < 8 or ry_g >= (ch - 8):
+      continue
+    xs_r = np.where(np.any(thin_neutral[max(0, ry_g - 1):min(ch, ry_g + 2), :], axis=0))[0]
+    if len(xs_r) >= max(40, int(0.35 * cw)) and _sample_track_de(np.full(len(xs_r), float(ry_g)), xs_r.astype(np.float64), 1.0, 0.0) < 12.5:
+      grat_mask[max(0, ry_g - 2):min(ch, ry_g + 3), :] |= thin_neutral[max(0, ry_g - 2):min(ch, ry_g + 3), :]
+  for cx_g in np.where(col_cov >= 0.42)[0]:
+    if cx_g < 8 or cx_g >= (cw - 8):
+      continue
+    ys_c = np.where(np.any(thin_neutral[:, max(0, cx_g - 1):min(cw, cx_g + 2)], axis=1))[0]
+    if len(ys_c) >= max(40, int(0.35 * ch)) and _sample_track_de(ys_c.astype(np.float64), np.full(len(ys_c), float(cx_g)), 0.0, 1.0) < 12.5:
+      grat_mask[:, max(0, cx_g - 2):min(cw, cx_g + 3)] |= thin_neutral[:, max(0, cx_g - 2):min(cw, cx_g + 3)]
+
+  #Pass 2: Smooth-chain global Hough tracker for tilted (+/-17 deg) & gently curved conic parallels/meridians
+  min_seg = max(26, int(round(0.032 * float(min(ch, cw)))))
+  h_thr = max(20, int(round(0.024 * float(min(ch, cw)))))
+  lines_p = cv2.HoughLinesP(tn_u8 * 255, 1.0, math.pi / 360.0, threshold=h_thr, minLineLength=min_seg, maxLineGap=22)
+  if lines_p is not None and lines_p.size >= 4:
+    segs_h, segs_v = [], []
+    for seg in lines_p.reshape(-1, 4):
+      x1, y1, x2, y2 = [int(v) for v in seg]
+      seg_l = math.hypot(float(x2 - x1), float(y2 - y1))
+      if seg_l < float(min_seg):
+        continue
+      ang_deg = math.degrees(math.atan2(float(y2 - y1), float(x2 - x1)))
+      if ang_deg > 90.0:
+        ang_deg -= 180.0
+      elif ang_deg < -90.0:
+        ang_deg += 180.0
+      is_h = abs(ang_deg) <= 17.0
+      is_v = abs(ang_deg) >= 73.0
+      if not (is_h or is_v):
+        continue
+      ny_s, nx_s = -(float(x2 - x1) / seg_l), float(y2 - y1) / seg_l
+      ns = max(7, min(32, int(round(seg_l / 8.0))))
+      med_de = _sample_track_de(np.linspace(float(y1), float(y2), ns), np.linspace(float(x1), float(x2), ns), ny_s, nx_s)
+      if med_de >= 14.5:
+        continue
+      if is_h:
+        if x1 > x2:
+          x1, y1, x2, y2 = x2, y2, x1, y1
+        ang_h = math.degrees(math.atan2(float(y2 - y1), float(x2 - x1)))
+        segs_h.append((float(x1), float(y1), float(x2), float(y2), ang_h, seg_l, med_de))
+      else:
+        if y1 > y2:
+          x1, y1, x2, y2 = x2, y2, x1, y1
+        ang_v = math.degrees(math.atan2(float(x2 - x1), float(y2 - y1)))
+        segs_v.append((float(x1), float(y1), float(x2), float(y2), ang_v, seg_l, med_de))
+
+    ribbon_u8 = np.zeros((ch, cw), dtype=np.uint8)
+    for is_hor, seg_list in ((True, segs_h), (False, segs_v)):
+      n_sg = len(seg_list)
+      if n_sg == 0:
+        continue
+      dim = float(cw if is_hor else ch)
+      max_gap = max(150.0, 0.24 * dim)
+      parent_s = list(range(n_sg))
+
+      def _fnd(arg0_u):
+        r_u = arg0_u
+        while parent_s[r_u] != r_u:
+          parent_s[r_u] = parent_s[parent_s[r_u]]
+          r_u = parent_s[r_u]
+        return r_u
+
+      for ia in range(n_sg):
+        ax1, ay1, ax2, ay2, aang, alen, _ = seg_list[ia]
+        adx, ady = (ax2 - ax1) / alen, (ay2 - ay1) / alen
+        for ib in range(ia + 1, n_sg):
+          bx1, by1, bx2, by2, bang, blen, _ = seg_list[ib]
+          if abs(aang - bang) > 6.5:
+            continue
+          gap_l = max(0.0, bx1 - ax2, ax1 - bx2) if is_hor else max(0.0, by1 - ay2, ay1 - by2)
+          if gap_l > max_gap:
+            continue
+          #Check perpendicular distance of near endpoints to each other's line
+          if (ax1 <= bx1) if is_hor else (ay1 <= by1):
+            px_b, py_b = bx1, by1
+            px_a, py_a = ax2, ay2
+          else:
+            px_b, py_b = bx2, by2
+            px_a, py_a = ax1, ay1
+          bdx, bdy = (bx2 - bx1) / blen, (by2 - by1) / blen
+          perp_ab = abs((px_b - ax1) * ady - (py_b - ay1) * adx)
+          perp_ba = abs((px_a - bx1) * bdy - (py_a - by1) * bdx)
+          tol_p = max(5.5, 0.045 * gap_l + 3.0)
+          if max(perp_ab, perp_ba) <= tol_p:
+            ra, rb = _fnd(ia), _fnd(ib)
+            if ra != rb:
+              parent_s[rb] = ra
+
+      groups = {}
+      for idx_s in range(n_sg):
+        groups.setdefault(_fnd(idx_s), []).append(seg_list[idx_s])
+
+      for grp in groups.values():
+        cov_1d = np.zeros(int(dim), dtype=bool)
+        w_de, w_tot = 0.0, 0.0
+        c_min, c_max = 1e9, -1e9
+        pts_chain = []
+        for gx1, gy1, gx2, gy2, _, glen, gde in grp:
+          lo_c = max(0, int(math.floor(gx1 if is_hor else gy1)))
+          hi_c = min(int(dim), int(math.ceil(gx2 if is_hor else gy2)) + 1)
+          cov_1d[lo_c:hi_c] = True
+          c_min = min(c_min, float(lo_c))
+          c_max = max(c_max, float(hi_c))
+          w_de += gde * glen
+          w_tot += glen
+          pts_chain.append((gx1, gy1))
+          pts_chain.append((gx2, gy2))
+        span_frac = max(0.0, c_max - c_min) / max(1.0, dim)
+        ink_frac = float(np.count_nonzero(cov_1d)) / max(1.0, dim)
+        mean_de = w_de / max(1.0, w_tot)
+        is_grat = (span_frac >= 0.36 and ink_frac >= 0.15 and mean_de < 11.8) or (span_frac >= 0.50 and ink_frac >= 0.22 and mean_de < 14.0)
+        if not is_grat:
+          continue
+        #Sort chain endpoints along primary axis and fit smooth quadratic (for conic curves) or polyline ribbon
+        pts_chain.sort(key=lambda p: p[0] if is_hor else p[1])
+        u_arr = np.array([p[0] if is_hor else p[1] for p in pts_chain], dtype=np.float64)
+        v_arr = np.array([p[1] if is_hor else p[0] for p in pts_chain], dtype=np.float64)
+        deg_fit = 2 if (len(grp) >= 2 and (u_arr[-1] - u_arr[0]) >= 0.45 * dim) else 1
+        try:
+          coef = np.polyfit(u_arr, v_arr, deg_fit)
+          pred = np.polyval(coef, u_arr)
+          if float(np.max(np.abs(pred - v_arr))) <= 8.0:
+            u0_e = max(0.0, u_arr[0] - 28.0)
+            u1_e = min(dim - 1.0, u_arr[-1] + 28.0)
+            us_s = np.linspace(u0_e, u1_e, max(16, int(round((u1_e - u0_e) / 8.0))))
+            vs_s = np.polyval(coef, us_s)
+            if is_hor:
+              poly_r = np.stack([np.clip(np.round(us_s), 0, cw - 1), np.clip(np.round(vs_s), 0, ch - 1)], axis=1).astype(np.int32)
+            else:
+              poly_r = np.stack([np.clip(np.round(vs_s), 0, cw - 1), np.clip(np.round(us_s), 0, ch - 1)], axis=1).astype(np.int32)
+            cv2.polylines(ribbon_u8, [poly_r], False, 1, 5)
+            continue
+        except Exception:
+          pass
+        for gx1, gy1, gx2, gy2, _, _, _ in grp:
+          cv2.line(ribbon_u8, (int(round(gx1)), int(round(gy1))), (int(round(gx2)), int(round(gy2))), 1, 5)
+    if np.any(ribbon_u8 > 0):
+      grat_mask |= (ribbon_u8 > 0) & thin_neutral
+
+  #Return statement
+  return grat_mask
 
 
 def _filter_collinear_dashes(arg0_cls, arg1_mask, arg2_dash_gap):

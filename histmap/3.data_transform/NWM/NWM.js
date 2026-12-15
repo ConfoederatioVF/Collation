@@ -913,7 +913,7 @@
       for (let i = 0; i < hollinger_lu_indicators.length; i++) {
         let ind = hollinger_lu_indicators[i];
         let prefix = (ind === "uopp") ? "uopp_" : ind;
-        let p_2026 = local_path.join(hollinger_root, "landuse", "3.rasters", ind, `${prefix}2026AD.png`);
+        let p_2026 = local_path.join(hollinger_root, "landuse", "3.rasters", `${prefix}2026AD.png`);
         if (!local_fs.existsSync(p_2026)) missing_hollinger.push(p_2026);
       }
       if (missing_hollinger.length > 0)

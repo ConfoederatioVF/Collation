@@ -348,6 +348,16 @@ let uf_time = lib.uf_time;
     // 4. British EIC & British India
     let p_1857 = await iu.loadTracedPlate("schwartzberg_097a_admin_1857");
     let p_1920 = await iu.loadTracedPlate("british_india_1920_divisions");
+    let p_1858_vec = {};
+    let p_1858_path = path.join(lib.SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "INDUS", "_shared", "subadmin", "parsed", "india_1858_provinces", "india_1858_provinces.geojson");
+    if (fs.existsSync(p_1858_path)) {
+      let feats_58 = (lib.loadJson(p_1858_path).features || []);
+      for (let i = 0; i < feats_58.length; i++) {
+        let nm58 = String((feats_58[i].properties || {}).name || "").trim();
+        let g58 = feats_58[i].geometry ? (await lib.repairGeom(feats_58[i].geometry)) : null;
+        if (nm58 && g58) p_1858_vec[nm58] = [g58, String((feats_58[i].properties || {}).endonym || nm58).trim()];
+      }
+    }
     let bp = geoms.british_provinces;
 
     addEntity("INDUS::adm1::raj_bengal_presidency", 1, [
@@ -430,12 +440,37 @@ let uf_time = lib.uf_time;
       await ohmIv(ctx, 2961602, "Madras Presidency", "Madras Presidency", 1, "ohm"),
       await ohmIv(ctx, 2961605, "Madras Province", "Madras Province", 1, "ohm", 6477)
     );
+    if (p_1858_vec["Pudukkottai State"]) {
+      let g_pud = p_1858_vec["Pudukkottai State"][0];
+      let ts_pud0 = uf_time.dateToTs(1801, 7, 31);
+      for (let i = 0; i < madras_ivs.length; i++) {
+        if (madras_ivs[i] && madras_ivs[i].geom && (madras_ivs[i].t_end === null || madras_ivs[i].t_end > ts_pud0)) {
+          let m_sub = await ip.safeDiff(madras_ivs[i].geom, g_pud);
+          if (m_sub && (await GeosFramework.area(m_sub)) >= 0.01) madras_ivs[i].geom = m_sub;
+        }
+      }
+      addEntity("INDUS::adm1::pr1858_pudukkottai", 1, [{
+        adm_level: 1, allow_large_constituent: true, endonym: p_1858_vec["Pudukkottai State"][1],
+        geom: g_pud, name: "Pudukkottai State", source: src_tbl.india_1858_preserves || src_tbl.schwartzberg_097a,
+        t_end: uf_time.dateToTs(1948, 3, 3), t_start: ts_pud0
+      }]);
+    }
     addEntity("INDUS::adm1::raj_madras_presidency", 1, iu.splitByRegimes(madras_ivs, iu.RAJ_REGIMES));
     addEntity("INDUS::adm1::raj_thanjavur_maratha", 1, [
       await ohmIv(ctx, 2961603, "Thanjavur Maratha Kingdom", adm1_endo["Thanjavur Maratha Kingdom"], 1, "ohm", 4717)
     ]);
     addEntity("INDUS::adm1::raj_baluchistan", 1, [await ohmIv(ctx, 2922443, "British Baluchistan", "Baluchistan Province", 1, "ohm", 6477, "1947-08-14")]);
-    addEntity("INDUS::adm1::raj_ajmer_merwara", 1, [await ohmIv(ctx, 2923118, "Ajmer-Merwara", "Ajmer-Merwara", 1, "ohm", 6477, "1947-08-15")]);
+    let ajmer_ivs = [];
+    if (p_1858_vec["Ajmer-Merwara Province"]) {
+      let g_ajm = p_1858_vec["Ajmer-Merwara Province"][0];
+      let src_58 = src_tbl.india_1858_preserves || src_tbl.schwartzberg_097a;
+      ajmer_ivs.push(
+        { adm_level: 1, endonym: p_1858_vec["Ajmer-Merwara Province"][1], geom: g_ajm, name: "Ajmer-Merwara", source: src_58, state_id_override: 4717, t_end: uf_time.dateToTs(1858, 8, 2), t_start: uf_time.dateToTs(1818, 6, 25) },
+        { adm_level: 1, endonym: p_1858_vec["Ajmer-Merwara Province"][1], geom: g_ajm, name: "Ajmer-Merwara", source: src_58, state_id_override: 6477, t_end: uf_time.dateToTs(1871, 4, 1), t_start: uf_time.dateToTs(1858, 8, 2) }
+      );
+    }
+    ajmer_ivs.push(await ohmIv(ctx, 2923118, "Ajmer-Merwara", "Ajmer-Merwara", 1, "ohm", 6477, "1947-08-15"));
+    addEntity("INDUS::adm1::raj_ajmer_merwara", 1, ajmer_ivs);
     addEntity("INDUS::adm1::raj_coorg", 1, iu.splitByRegimes([await ohmIv(ctx, 2921972, "Coorg Province", "Coorg Province", 1, "ohm", null, "1947-08-15")], iu.RAJ_REGIMES));
     addEntity("INDUS::adm1::raj_andaman_nicobar", 1, [await ohmIv(ctx, 2848178, "Andaman and Nicobar Islands", "Andaman and Nicobar Islands", 1, "ohm", 6477, null, "1858-08-02", true)], true);
     addEntity("INDUS::adm1::raj_khasi_jaintia", 1, [
@@ -468,8 +503,13 @@ let uf_time = lib.uf_time;
     let ts_1947_p = uf_time.dateToTs(1947, 8, 15);
     let ts_1853_b = uf_time.dateToTs(1853, 5, 21);
     let hyd_1857 = await lib.uGeoms([p_1857["Hyderabad State (Nizam Dominions)"], p_1857["Berar (Hyderabad Assigned Districts)"]].filter(Boolean));
+    let rajputana_1857_g = p_1857["Rajputana Agency"];
+    if (rajputana_1857_g && p_1858_vec["Ajmer-Merwara Province"]) {
+      let r_sub = await ip.safeDiff(rajputana_1857_g, p_1858_vec["Ajmer-Merwara Province"][0]);
+      if (r_sub && (await GeosFramework.area(r_sub)) >= 0.1) rajputana_1857_g = r_sub;
+    }
     let princely_1857_specs = [
-      ["pr1857_rajputana", "Rajputana Agency", p_1857["Rajputana Agency"], 1818, 1872],
+      ["pr1857_rajputana", "Rajputana Agency", rajputana_1857_g, 1818, 1872],
       ["pr1857_central_india", "Central India Agency", p_1857["Central India Agency (Gwalior, Indore, Rewah)"], 1818, 1872],
       ["pr1857_bhopal", "Bhopal State", p_1857["Bhopal State"], 1818, 1872],
       ["pr1857_kathiawar_guj", "Kathiawar, Baroda and Gujarat States", p_1857["Kathiawar, Baroda and Gujarat States"], 1818, 1872],
@@ -480,11 +520,32 @@ let uf_time = lib.uf_time;
       ["pr1857_jammu_kashmir", "Jammu and Kashmir", p_1857["Jammu and Kashmir"], 1846, 1872],
       ["pr1857_mysore", "Mysore State", p_1857["Mysore State"], 1799, 1872],
       ["pr1857_travancore_cochin", "Travancore and Cochin States", p_1857["Travancore and Cochin States"], 1795, 1872],
-      ["pr1857_bastar_jeypore", "Bastar and Jeypore States", p_1857["Bastar and Jeypore States"], 1818, 1872],
       ["pr1857_chota_orissa_trib", "Chota Nagpur and Orissa Tributary States", p_1857["Chota Nagpur and Orissa Tributary States"], 1818, 1872],
       ["pr1857_hill_tipperah", "Hill Tipperah (Tripura)", p_1857["Hill Tipperah (Tripura)"], 1818, 1872],
       ["pr1857_manipur", "Manipur State", p_1857["Manipur State"], 1826, 1872]
     ];
+    if (p_1858_vec["Bastar State"] && p_1858_vec["Jeypore Estate"]) {
+      let src_58_bj = src_tbl.india_1858_preserves || src_tbl.schwartzberg_097a;
+      let bj_clip = p_1857["Bastar and Jeypore States"];
+      let g_bas = bj_clip ? (await lib.clipGeom(p_1858_vec["Bastar State"][0], bj_clip)) || p_1858_vec["Bastar State"][0] : p_1858_vec["Bastar State"][0];
+      let g_jey = bj_clip ? (await lib.clipGeom(p_1858_vec["Jeypore Estate"][0], bj_clip)) || p_1858_vec["Jeypore Estate"][0] : p_1858_vec["Jeypore Estate"][0];
+      if (g_bas) {
+        addEntity("INDUS::adm1::pr1858_bastar", 1, [{
+          adm_level: 1, allow_large_constituent: true, endonym: p_1858_vec["Bastar State"][1],
+          geom: g_bas, name: "Bastar State", source: src_58_bj,
+          t_end: uf_time.dateToTs(1872, 1, 1), t_start: uf_time.dateToTs(1818, 1, 1)
+        }]);
+      }
+      if (g_jey) {
+        addEntity("INDUS::adm1::pr1858_jeypore", 1, [{
+          adm_level: 1, allow_large_constituent: true, endonym: p_1858_vec["Jeypore Estate"][1],
+          geom: g_jey, name: "Jeypore Estate", source: src_58_bj,
+          t_end: uf_time.dateToTs(1872, 1, 1), t_start: uf_time.dateToTs(1818, 1, 1)
+        }]);
+      }
+    } else if (p_1857["Bastar and Jeypore States"]) {
+      princely_1857_specs.push(["pr1857_bastar_jeypore", "Bastar and Jeypore States", p_1857["Bastar and Jeypore States"], 1818, 1872]);
+    }
     for (let i = 0; i < princely_1857_specs.length; i++) {
       let [slug_p, nm_p, gp_p, y0_p, y1_p] = princely_1857_specs[i];
       if (gp_p) {
@@ -557,9 +618,12 @@ let uf_time = lib.uf_time;
     for (let i = 0; i < raj_shp_records.length; i++) {
       let [nm, tp, po, g] = raj_shp_records[i];
       if (nm === "Berar") {
+        let g_had_58 = p_1858_vec["Berar (Hyderabad Assigned Districts)"] ? p_1858_vec["Berar (Hyderabad Assigned Districts)"][0] : g;
+        let src_had_58 = p_1858_vec["Berar (Hyderabad Assigned Districts)"] ? (src_tbl.india_1858_preserves || src_tbl.british_india_hgis) : src_tbl.british_india_hgis;
         addEntity("INDUS::adm1::raj_berar_assigned", 1, [
-          { adm_level: 1, endonym: adm1_endo["Berar (Hyderabad Assigned Districts)"], geom: g, name: "Berar (Hyderabad Assigned Districts)", source: src_tbl.british_india_hgis, state_id_override: 4717, t_end: uf_time.dateToTs(1858, 8, 2), t_start: uf_time.dateToTs(1853, 5, 21) },
-          { adm_level: 1, endonym: adm1_endo["Berar (Hyderabad Assigned Districts)"], geom: g, name: "Berar (Hyderabad Assigned Districts)", source: src_tbl.british_india_hgis, state_id_override: 6477, t_end: uf_time.dateToTs(1903, 10, 1), t_start: uf_time.dateToTs(1858, 8, 2) }
+          { adm_level: 1, endonym: adm1_endo["Berar (Hyderabad Assigned Districts)"], geom: g_had_58, name: "Berar (Hyderabad Assigned Districts)", source: src_had_58, state_id_override: 4717, t_end: uf_time.dateToTs(1858, 8, 2), t_start: uf_time.dateToTs(1853, 5, 21) },
+          { adm_level: 1, endonym: adm1_endo["Berar (Hyderabad Assigned Districts)"], geom: g_had_58, name: "Berar (Hyderabad Assigned Districts)", source: src_had_58, state_id_override: 6477, t_end: uf_time.dateToTs(1860, 12, 1), t_start: uf_time.dateToTs(1858, 8, 2) },
+          { adm_level: 1, endonym: adm1_endo["Berar (Hyderabad Assigned Districts)"], geom: g, name: "Berar (Hyderabad Assigned Districts)", source: src_tbl.british_india_hgis, state_id_override: 6477, t_end: uf_time.dateToTs(1903, 10, 1), t_start: uf_time.dateToTs(1860, 12, 1) }
         ]);
       } else if (frontier_map[nm] && po !== "Jammu and Kashmir") {
         let [ag_nm, y0] = frontier_map[nm];

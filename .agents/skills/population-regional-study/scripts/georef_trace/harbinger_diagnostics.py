@@ -2,6 +2,7 @@
 
 import math
 import os
+import sys
 
 import cv2
 import matplotlib
@@ -11,6 +12,12 @@ import numpy as np
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
 from scipy import ndimage
+
+TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
+if TRACE_DIR not in sys.path:
+  sys.path.insert(0, TRACE_DIR)
+
+import georef_compute_opt as gco  # noqa: E402
 
 
 def encode_id_png(arg0_id_map, arg1_out_path):
@@ -163,7 +170,7 @@ def build_atomic_catalog(arg0_atomic_id, arg1_hr_rgb, arg2_ocr_boxes, arg3_bbox_
     r_a, r_b = int(ys.min()) + r_off, int(ys.max()) + r_off + 1
     c_a, c_b = int(xs.min()) + c_off, int(xs.max()) + c_off + 1
     pad_m = np.pad(sub_m, 1, mode="constant", constant_values=False)
-    dt = ndimage.distance_transform_edt(pad_m)
+    dt = gco.fast_edt_2d(pad_m)
     pr_l, pc_l = np.unravel_index(int(np.argmax(dt)), dt.shape)
     py = int(np.clip(r_off + pr_l - 1, 0, ch - 1))
     px = int(np.clip(c_off + pc_l - 1, 0, cw - 1))
@@ -206,7 +213,58 @@ def _render_seg_overlay(arg0_hr_rgb, arg1_seg_id, arg2_seed=42):
   return np.clip(ov, 0.0, 1.0)
 
 
-def render_diagnostics_4panel(arg0_hr_rgb, arg1_layer_masks, arg2_clean_rgb, arg3_atomic_id, arg4_bbox_lonlat, arg5_out_path, arg6_ui_excl=None, arg7_content_bbox=None, arg8_fill_seg_id=None, arg9_stroke_seg_id=None, arg10_denoised_base_rgb=None):
+def _overlay_partial_closure_markers(arg0_ax, arg1_endpoints, arg2_crop_bbox, arg3_max_markers=60):
+  """Overlays numbered red circles and directional exit arrows for unresolved open border endpoints."""
+  #Convert from parameters
+  ax = arg0_ax
+  endpoints = list(arg1_endpoints or [])
+  max_markers = max(1, int(arg3_max_markers))
+  x0, y0, x1, y1 = [int(v) for v in arg2_crop_bbox]
+
+  #Guard clauses
+  if not endpoints:
+    #Return statement
+    return
+
+  #Function body
+  sw = max(1, x1 - x0)
+  sh = max(1, y1 - y0)
+  rad_px = max(5.0, min(14.0, 0.011 * float(max(sw, sh))))
+  arr_len = max(12.0, min(28.0, 0.024 * float(max(sw, sh))))
+  shown = 0
+  for ep in endpoints:
+    ex, ey = float(ep.get("x", -1)), float(ep.get("y", -1))
+    if not (x0 <= ex < x1 and y0 <= ey < y1):
+      continue
+    lx, ly = ex - float(x0), ey - float(y0)
+    tx, ty = ep.get("exit_tangent") or [0.0, 0.0]
+    circ = plt.Circle((lx, ly), rad_px, facecolor="none", edgecolor="#ef4444", linewidth=1.35, zorder=8)
+    ax.add_patch(circ)
+    if (float(tx) * float(tx) + float(ty) * float(ty)) > 0.25:
+      ax.annotate(
+        "",
+        xy=(lx + float(tx) * arr_len, ly + float(ty) * arr_len),
+        xytext=(lx, ly),
+        arrowprops={"arrowstyle": "->", "color": "#ef4444", "lw": 1.25},
+        zorder=8,
+      )
+    ax.text(
+      lx + rad_px * 0.85,
+      ly - rad_px * 0.85,
+      f"E{int(ep.get('id', shown + 1))}",
+      fontsize=5.8,
+      fontweight="bold",
+      color="#fef2f2",
+      bbox={"boxstyle": "round,pad=0.10", "fc": "#b91c1c", "ec": "#fee2e2", "alpha": 0.90, "lw": 0.4},
+      zorder=9,
+      clip_on=True,
+    )
+    shown += 1
+    if shown >= max_markers:
+      break
+
+
+def render_diagnostics_4panel(arg0_hr_rgb, arg1_layer_masks, arg2_clean_rgb, arg3_atomic_id, arg4_bbox_lonlat, arg5_out_path, arg6_ui_excl=None, arg7_content_bbox=None, arg8_fill_seg_id=None, arg9_stroke_seg_id=None, arg10_denoised_base_rgb=None, arg11_partial_closures=None):
   """Renders tight-cropped, zero-offset 2x3 dual-pathway VLM diagnostics (with legacy 1x4 fallback)."""
   #Convert from parameters
   atomic_id = arg3_atomic_id.astype(np.int32)
@@ -244,6 +302,7 @@ def render_diagnostics_4panel(arg0_hr_rgb, arg1_layer_masks, arg2_clean_rgb, arg
     ("symbol", [0, 240, 255], True),
     ("stroke", [255, 55, 55], True),
     ("closed_dotted", [30, 245, 95], True),
+    ("ocr_crossing_boxes", [255, 0, 255], True),
   ]
   for key, col_rgb, do_dil in layer_palette:
     m = layers.get(key)
@@ -291,12 +350,14 @@ def render_diagnostics_4panel(arg0_hr_rgb, arg1_layer_masks, arg2_clean_rgb, arg
     fig, axes = plt.subplots(1, 4, figsize=(22.0, 5.8), dpi=150)
     flat_axes = list(axes)
 
-  for ax, (img_p, tit) in zip(flat_axes, panels):
+  for idx_ax, (ax, (img_p, tit)) in enumerate(zip(flat_axes, panels)):
     ax.imshow(img_p, interpolation="nearest")
     ax.set_xlim(-0.5, sw_c - 0.5)
     ax.set_ylim(sh_c - 0.5, -0.5)
     ax.set_aspect(px_aspect, adjustable="box")
     ax.set_title(tit, fontsize=8.4)
+    if (arg11_partial_closures is not None) and ((len(panels) == 6 and idx_ax == 3) or (len(panels) == 4 and idx_ax == 1)):
+      _overlay_partial_closure_markers(ax, arg11_partial_closures.get("endpoints"), [cx0, cy0, cx1, cy1])
     ax.axis("off")
 
   plt.tight_layout(pad=0.25)
@@ -317,8 +378,8 @@ def render_diagnostics_strip(arg0_hr_rgb, arg1_denoised_rgb, arg2_restored_edges
   return render_diagnostics_4panel(arg0_hr_rgb, layers, arg1_denoised_rgb, arg3_atomic_id, arg4_bbox_lonlat, arg5_out_path)
 
 
-def _draw_numbered_panel(arg0_blended, arg1_catalog, arg2_px_aspect, arg3_out_path, arg4_crop=None, arg5_title=""):
-  """Renders one exact-registration numbered segment panel with locked extent and clipped labels."""
+def _draw_numbered_panel(arg0_blended, arg1_catalog, arg2_px_aspect, arg3_out_path, arg4_crop=None, arg5_title="", arg6_endpoints=None):
+  """Renders one exact-registration numbered segment panel directly via fast OpenCV + PIL."""
   #Convert from parameters
   blended = arg0_blended
   catalog = arg1_catalog
@@ -335,55 +396,89 @@ def _draw_numbered_panel(arg0_blended, arg1_catalog, arg2_px_aspect, arg3_out_pa
     x0, y0, x1, y1 = 0, 0, cw, ch
   sub = blended[y0:y1, x0:x1]
   sh, sw = sub.shape[:2]
+
+  sub_u8 = np.clip(sub * 255.0, 0.0, 255.0).astype(np.uint8)
+  sy_aspect = px_aspect if abs(px_aspect - 1.0) > 0.02 else 1.0
   disp_w = max(1.0, float(sw))
-  disp_h = max(1.0, float(sh) * px_aspect)
-  fig_w = max(8.5, min(14.0, 12.0 * (disp_w / max(disp_w, disp_h)) + 1.5))
-  fig_h = max(5.0, fig_w * (disp_h / disp_w))
+  disp_h = max(1.0, float(sh) * sy_aspect)
+  up_sc = max(1.0, min(2.4, 1450.0 / max(disp_w, disp_h)))
+  out_w = max(32, int(round(disp_w * up_sc)))
+  out_h = max(32, int(round(disp_h * up_sc)))
+  if (out_w, out_h) != (sw, sh):
+    body = cv2.resize(sub_u8, (out_w, out_h), interpolation=cv2.INTER_NEAREST)
+  else:
+    body = sub_u8.copy()
 
-  fig, ax = plt.subplots(1, 1, figsize=(fig_w, fig_h), dpi=165)
-  ax.imshow(np.clip(sub, 0.0, 1.0), interpolation="nearest")
-  ax.set_xlim(-0.5, sw - 0.5)
-  ax.set_ylim(sh - 0.5, -0.5)
-  ax.set_aspect(px_aspect, adjustable="box")
-
+  sx_tot = float(out_w) / float(max(1, sw))
+  sy_tot = float(out_h) / float(max(1, sh))
   placed = []
-  min_dx = max(14.0, sw * 0.032)
-  min_dy = max(10.0, sh * 0.025)
-  pad_x = min(14.0, sw * 0.02)
-  pad_y = min(10.0, sh * 0.02)
+  min_dx = max(24.0, float(out_w) * 0.026)
+  min_dy = max(16.0, float(out_h) * 0.022)
+  font = cv2.FONT_HERSHEY_SIMPLEX
+  f_scale = 0.42 if crop is not None else 0.36
+  f_thick = 1
+
   for item in sorted(catalog, key=lambda d: -int(d["area_px"])):
     px, py = item["pole_px"]
     if not (x0 <= px < x1 and y0 <= py < y1):
       continue
-    lx, ly = float(px - x0), float(py - y0)
-    if crop is None and any(abs(lx - bx) < min_dx and abs(ly - by) < min_dy for bx, by in placed):
+    lx = float(px - x0) * sx_tot
+    ly = float(py - y0) * sy_tot
+    if any(abs(lx - bx) < min_dx and abs(ly - by) < min_dy for bx, by in placed):
       continue
+    txt = str(item["segment_id"])
+    (tw, th), _ = cv2.getTextSize(txt, font, f_scale, f_thick)
+    tx = int(np.clip(round(lx - 0.5 * tw), 4, max(4, out_w - tw - 5)))
+    ty = int(np.clip(round(ly + 0.5 * th), th + 4, max(th + 4, out_h - 5)))
+    rx0, ry0 = max(0, tx - 3), max(0, ty - th - 3)
+    rx1, ry1 = min(out_w - 1, tx + tw + 3), min(out_h - 1, ty + 3)
+    cv2.rectangle(body, (rx0, ry0), (rx1, ry1), (255, 255, 255), -1)
+    cv2.rectangle(body, (rx0, ry0), (rx1, ry1), (51, 65, 85), 1)
+    cv2.putText(body, txt, (tx, ty), font, f_scale, (15, 23, 42), f_thick, cv2.LINE_AA)
     placed.append((lx, ly))
-    tx = float(np.clip(lx, pad_x, max(pad_x, sw - 1.0 - pad_x)))
-    ty = float(np.clip(ly, pad_y, max(pad_y, sh - 1.0 - pad_y)))
-    ax.text(
-      tx, ty, str(item["segment_id"]),
-      fontsize=6.4 if crop is None else 7.2,
-      fontweight="bold",
-      color="#0f172a",
-      ha="center",
-      va="center",
-      clip_on=True,
-      bbox={"boxstyle": "round,pad=0.12", "fc": "white", "ec": "#334155", "alpha": 0.88, "lw": 0.45},
-    )
+
+  if arg6_endpoints:
+    rad_px = max(7, min(18, int(round(0.011 * float(max(out_w, out_h))))))
+    arr_len = max(14.0, min(36.0, 0.024 * float(max(out_w, out_h))))
+    shown = 0
+    for ep in arg6_endpoints:
+      ex_v, ey_v = float(ep.get("x", -1)), float(ep.get("y", -1))
+      if not (x0 <= ex_v < x1 and y0 <= ey_v < y1):
+        continue
+      cx_p = int(np.clip(round((ex_v - float(x0)) * sx_tot), 0, out_w - 1))
+      cy_p = int(np.clip(round((ey_v - float(y0)) * sy_tot), 0, out_h - 1))
+      cv2.circle(body, (cx_p, cy_p), rad_px, (239, 68, 68), 2, cv2.LINE_AA)
+      tx_d, ty_d = ep.get("exit_tangent") or [0.0, 0.0]
+      if (float(tx_d) * float(tx_d) + float(ty_d) * float(ty_d)) > 0.25:
+        ax_p = int(np.clip(round(float(cx_p) + float(tx_d) * arr_len), 0, out_w - 1))
+        ay_p = int(np.clip(round(float(cy_p) + float(ty_d) * arr_len), 0, out_h - 1))
+        cv2.arrowedLine(body, (cx_p, cy_p), (ax_p, ay_p), (239, 68, 68), 2, cv2.LINE_AA, tipLength=0.35)
+      etag = f"E{int(ep.get('id', shown + 1))}"
+      (etw, eth), _ = cv2.getTextSize(etag, font, 0.36, 1)
+      ex_t = int(np.clip(cx_p + rad_px, 2, max(2, out_w - etw - 4)))
+      ey_t = int(np.clip(cy_p - rad_px, eth + 4, out_h - 4))
+      cv2.rectangle(body, (ex_t - 2, ey_t - eth - 2), (ex_t + etw + 2, ey_t + 2), (185, 28, 28), -1)
+      cv2.putText(body, etag, (ex_t, ey_t), font, 0.36, (254, 242, 242), 1, cv2.LINE_AA)
+      shown += 1
+      if shown >= 60:
+        break
+
   if title:
-    ax.set_title(title, fontsize=9.5)
-  ax.axis("off")
-  plt.tight_layout(pad=0.15)
+    hdr_h = 28
+    canvas = np.full((hdr_h + out_h, out_w, 3), 255, dtype=np.uint8)
+    canvas[hdr_h:, :] = body
+    cv2.putText(canvas, title, (10, 20), font, 0.52, (15, 23, 42), 1, cv2.LINE_AA)
+  else:
+    canvas = body
+
   os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
-  fig.savefig(out_path, bbox_inches="tight", pad_inches=0.04)
-  plt.close(fig)
+  Image.fromarray(canvas).save(out_path, compress_level=1)
 
   #Return statement
   return os.path.abspath(out_path)
 
 
-def render_numbered_segments(arg0_hr_rgb, arg1_atomic_id, arg2_catalog, arg3_bbox_lonlat, arg4_out_overview, arg5_tiles_dir="", arg6_content_bbox=None):
+def render_numbered_segments(arg0_hr_rgb, arg1_atomic_id, arg2_catalog, arg3_bbox_lonlat, arg4_out_overview, arg5_tiles_dir="", arg6_content_bbox=None, arg7_partial_closures=None):
   """Renders tight-cropped, zero-offset numbered segment overview plus full-content overlapping zoom tiles."""
   #Convert from parameters
   atomic_id = arg1_atomic_id.astype(np.int32)
@@ -414,7 +509,8 @@ def render_numbered_segments(arg0_hr_rgb, arg1_atomic_id, arg2_catalog, arg3_bbo
   blended[ext_e] = 0.25 * blended[ext_e] + 0.75 * np.array([0.05, 0.05, 0.08], dtype=np.float32)
   blended[int_e] = 0.20 * blended[int_e] + 0.80 * np.array([0.05, 0.05, 0.08], dtype=np.float32)
 
-  ov_abs = _draw_numbered_panel(blended, catalog, px_aspect, out_overview, [cx0, cy0, cx1, cy1], f"Atomic Segments (K={n_segs})")
+  ep_list = (arg7_partial_closures or {}).get("endpoints") if isinstance(arg7_partial_closures, dict) else None
+  ov_abs = _draw_numbered_panel(blended, catalog, px_aspect, out_overview, [cx0, cy0, cx1, cy1], f"Atomic Segments (K={n_segs})", arg6_endpoints=ep_list)
 
   tile_paths = []
   med_width = float(np.median([float(c.get("max_inscribed_radius_px", 15.0)) * 2.0 for c in catalog])) if catalog else 40.0

@@ -30,6 +30,17 @@ let sc = lib.sc;
     }
 
     /**
+     * Alias for Array-compatible pushing of non-L1 records.
+     * @alias L1StagingCollector.push
+     *
+     * @param {Object} arg0_rec
+     * @returns {void}
+     */
+    push (arg0_rec) {
+      this.l2_records.push(arg0_rec);
+    }
+
+    /**
      * Subtracts overlapping higher-priority L1 intervals across exact temporal breakpoints.
      * @alias L1StagingCollector.flushDisjointL1
      *

@@ -434,7 +434,8 @@ def combine_atomic_polygons(
   unit_grid = _absorb_enclosed_speckles(atomic_id, unit_grid, absorb_px)
   if unassigned_sids:
     unit_grid[np.isin(atomic_id, unassigned_sids)] = 0
-  unit_grid = _heal_enclosed_unit_pinholes(unit_grid, land_hr, arg2_max_hole_px=2)
+  max_pinhole_px = max(2, int(mmap.get("max_enclosed_pinhole_px", 2)))
+  unit_grid = _heal_enclosed_unit_pinholes(unit_grid, land_hr, arg2_max_hole_px=max_pinhole_px)
 
   survey_lines = mmap.get("canonical_survey_lines") or []
   if survey_lines:

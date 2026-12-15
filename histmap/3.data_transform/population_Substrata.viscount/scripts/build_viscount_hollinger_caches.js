@@ -273,10 +273,10 @@ async function main (arg0_options) {
   for (let yr of target_epochs) {
     let la_t = VIA.readF32Geopng(resolveYearFile(la_rasters, "land_area_", yr));
     let kg_t = VIA.readU32Geopng(resolveYearFile(clim_rasters, "koeppen_geiger_", yr));
-    let crp_p = resolveYearFile(path.join(lu_rasters, "cropland"), "cropland", yr);
-    let irr_p = resolveYearFile(path.join(lu_rasters, "tot_irri"), "tot_irri", yr);
-    let rice_p = resolveYearFile(path.join(lu_rasters, "tot_rice"), "tot_rice", yr);
-    let grz_p = resolveYearFile(path.join(lu_rasters, "grazing"), "grazing", yr);
+    let crp_p = resolveYearFile(lu_rasters, "cropland", yr);
+    let irr_p = resolveYearFile(lu_rasters, "tot_irri", yr);
+    let rice_p = resolveYearFile(lu_rasters, "tot_rice", yr);
+    let grz_p = resolveYearFile(lu_rasters, "grazing", yr);
     let crp_t = crp_p ? VIA.readF32Geopng(crp_p) : new Float32Array(sz);
     let irr_t = irr_p ? VIA.readF32Geopng(irr_p) : new Float32Array(sz);
     let rice_t = rice_p ? VIA.readF32Geopng(rice_p) : new Float32Array(sz);

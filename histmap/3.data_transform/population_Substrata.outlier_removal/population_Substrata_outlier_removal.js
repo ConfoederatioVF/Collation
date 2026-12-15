@@ -2,7 +2,7 @@ global.population_Substrata_outlier_removal = class {
 	static bf = `${h3}/population_Substrata.outlier_removal/`;
 	static input_GHSL_rasters = `${h2}/population_GHSL/cleaned_rasters/`;
 	static input_hyde_uopp_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-		landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
+		landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp_2026AD.png`;
 	static input_land_area_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
 		landuse_Hollinger.getLandAreaRasterPath(2026) : `${h1}/landuse_Hollinger/landarea/3.rasters/land_area_2026.png`;
 	static input_outlier_rasters = `${this.bf}rasters_outliers/`;

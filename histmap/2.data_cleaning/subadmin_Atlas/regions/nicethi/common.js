@@ -180,7 +180,7 @@ let uf_time = lib.uf_time;
       s = s.replace(/\s*\/\s*/g, "-");
       s = s.replace(/(\S)\(/g, "$1 (");
       s = s.replace(/(?<!\b[eiu])([a-zà-öø-ÿ])([A-ZÀ-ÖØ-Þ])/g, "$1 $2");
-      s = s.replace(/\s+/g, " ").replace(/^[ /-|,;]+|[ /-|,;]+$/g, "");
+      s = s.replace(/\s+/g, " ").replace(/^[ /|,;-]+|[ /|,;-]+$/g, "");
       if (s && s === s.toUpperCase() && s.length >= 3 && /[A-Z]/.test(s)) {
         s = s.toLowerCase().replace(/\b\w/g, function (c) { return c.toUpperCase(); });
       }

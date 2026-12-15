@@ -231,11 +231,13 @@ def parse_vlm_segmentation_config(arg0_params):
       "max_width_px": float(ens.get("max_width_px", 20.0)),
       "min_bg_ab_dist": float(ens.get("min_bg_ab_dist", 12.0)),
       "min_bg_lab_dist": float(ens.get("min_bg_lab_dist", 12.0)),
-      "min_bg_lum_drop": float(ens.get("min_bg_lum_drop", 13.0)),
+      "min_bg_lum_drop": float(ens.get("min_bg_lum_drop", 11.0)),
+      "min_bilateral_de": float(ens.get("min_bilateral_de", 9.0)),
       "min_dash_solidity": float(ens.get("min_dash_solidity", 0.50)),
-      "min_rel_lum_drop": float(ens.get("min_rel_lum_drop", 0.14)),
-      "min_ridge_norm": float(ens.get("min_ridge_norm", 0.12)),
-      "ridge_sigmas": [float(v) for v in (ens.get("ridge_sigmas") or [1.0, 2.0, 3.5, 5.0])],
+      "min_lab_grad": float(ens.get("min_lab_grad", 14.0)),
+      "min_rel_lum_drop": float(ens.get("min_rel_lum_drop", 0.13)),
+      "min_ridge_norm": float(ens.get("min_ridge_norm", 0.15)),
+      "ridge_sigmas": [float(v) for v in (ens.get("ridge_sigmas") or [0.75, 1.20, 1.85, 2.75])],
       "scales_px": [int(v) | 1 for v in (ens.get("scales_px") or [7, 15, 25, 35])],
     },
     "exclude_colour_ranges": s_excl,
@@ -243,25 +245,36 @@ def parse_vlm_segmentation_config(arg0_params):
     "mode": s_mode,
     "preserve_internal_borders": bool(s_sec.get("preserve_internal_borders", params.get("preserve_internal_borders", True))),
     "rules": s_rules,
+    "suppress_graticule_lines": bool(s_sec.get("suppress_graticule_lines", params.get("suppress_graticule_lines", False))),
     "text_bridge_max_px": int(s_sec.get("text_bridge_max_px", dot_sec.get("text_bridge_max_px", params.get("text_bridge_max_px", 64)))),
   }
 
   #Text denoising (Step 2A — verbatim Harbinger.Segmentation adaptive glyph masking)
+  raw_max_sat = t_sec.get("text_colour_max_sat", t_sec.get("text_color_max_sat"))
   text_cfg = {
     "adaptive_block_size": max(7, int(t_sec.get("adaptive_block_size", 11)) | 1),
     "adaptive_c": float(t_sec.get("adaptive_c", 2.0)),
     "angles_deg": [float(a) for a in (t_sec.get("angles_deg") or params.get("text_angles_deg") or [0, -45, 45, 90])],
     "blackhat_ksize": max(5, int(params.get("blackhat_ksize", 9)) | 1),
+    "clahe_rescue": bool(t_sec.get("clahe_rescue", False)),
+    "crossing_max_angle_deg": float(t_sec.get("crossing_max_angle_deg", 32.0)),
+    "crossing_ring_px": max(2, min(16, int(t_sec.get("crossing_ring_px", 8)))),
+    "crossing_shield_enabled": bool(t_sec.get("crossing_shield_enabled", True)),
     "enabled": bool(t_sec.get("enabled", params.get("use_ocr", True))),
-    "glyph_dilate_px": max(0, min(3, int(t_sec.get("glyph_dilate_px", 0)))),
+    "glyph_dilate_px": max(0, min(3, int(t_sec.get("glyph_dilate_px", 1)))),
     "glyph_only": bool(t_sec.get("glyph_only", True)),
     "locales": list(t_sec.get("locales") or params.get("locales") or ["en"]),
     "min_ink_contrast": float(t_sec.get("min_ink_contrast", 18.0)),
     "min_prob_0": float(t_sec.get("min_prob_0", 0.05)),
     "min_prob_rot": float(t_sec.get("min_prob_rot", 0.14)),
+    "ocr_engine": str(t_sec.get("ocr_engine") or params.get("ocr_engine") or "auto").strip().lower(),
+    "ocr_max_dim": max(600, int(t_sec.get("ocr_max_dim", params.get("ocr_max_dim", 2600)))),
+    "ocr_model_dir": str(t_sec.get("ocr_model_dir") or params.get("ocr_model_dir") or "").strip(),
     "protect_border_corridor": bool(t_sec.get("protect_border_corridor", True)),
     "text_buffer": max(1, min(50, int(t_sec.get("text_buffer", params.get("text_buffer", 7))))),
-    "width_ths": float(t_sec.get("width_ths", 0.50)),
+    "text_colour_max_sat": (float(raw_max_sat) / 255.0 if float(raw_max_sat) > 1.0 else float(raw_max_sat)) if raw_max_sat is not None else None,
+    "trocr_batch_size": max(4, min(128, int(t_sec.get("trocr_batch_size", 64)))),
+    "width_ths": float(t_sec.get("width_ths", 0.55)),
   }
 
   #River denoising (Step 2C)
@@ -389,32 +402,46 @@ def parse_vlm_segmentation_config(arg0_params):
   dotted_cfg = {
     "allow_bridges": [str(x).strip().lower() for x in (dot_sec.get("allow_bridges") or ["symbol", "text", "river"])],
     "allow_contrast_match": bool(dot_sec.get("allow_contrast_match", True)),
-    "buffer_closure_enabled": bool(dot_sec.get("buffer_closure_enabled", True)),
-    "buffer_closure_include_symbols": bool(dot_sec.get("buffer_closure_include_symbols", True)),
-    "buffer_closure_include_yellow": bool(dot_sec.get("buffer_closure_include_yellow", True)),
+    "buffer_closure_enabled": bool(dot_sec.get("buffer_closure_enabled", False)),
+    "buffer_closure_include_symbols": bool(dot_sec.get("buffer_closure_include_symbols", False)),
+    "buffer_closure_include_yellow": bool(dot_sec.get("buffer_closure_include_yellow", False)),
     "buffer_closure_max_symbol_area_px": max(32, int(dot_sec.get("buffer_closure_max_symbol_area_px", 650))),
     "buffer_closure_max_yellow_area_px": max(250, int(dot_sec.get("buffer_closure_max_yellow_area_px", 12000))),
     "buffer_closure_min_face_area_px": max(12, int(dot_sec.get("buffer_closure_min_face_area_px", max(60, fill_cfg["min_segment_area_px"])))),
     "buffer_closure_min_hole_px": max(16, int(dot_sec.get("buffer_closure_min_hole_px", min_hole_def))),
     "buffer_closure_prune_spurs": bool(dot_sec.get("buffer_closure_prune_spurs", True)),
     "buffer_closure_radii_px": [max(1, min(28, int(v))) for v in raw_b_radii] if isinstance(raw_b_radii, (list, tuple)) and len(raw_b_radii) > 0 else None,
-    "buffer_closure_radius_px": max(0, min(28, int(dot_sec.get("buffer_closure_radius_px", 10)))),
-    "buffer_closure_replace_raw": bool(dot_sec.get("buffer_closure_replace_raw", True)),
+    "buffer_closure_radius_px": max(0, min(28, int(dot_sec.get("buffer_closure_radius_px", 6)))),
+    "buffer_closure_replace_raw": bool(dot_sec.get("buffer_closure_replace_raw", False)),
     "buffer_closure_yellow_contact_px": max(1, min(16, int(dot_sec.get("buffer_closure_yellow_contact_px", 4)))),
+    "corner_closure_enabled": bool(dot_sec.get("corner_closure_enabled", True)),
+    "corner_max_gap_mult": float(dot_sec.get("corner_max_gap_mult", 1.5)),
+    "corner_max_turn_deg": float(dot_sec.get("corner_max_turn_deg", 78.0)),
     "dash_gap_max_px": max(5, int(dot_sec.get("dash_gap_max_px", stroke_cfg["dash_gap_max_px"]))),
     "dot_gap_max_px": max(5, int(dot_sec.get("dot_gap_max_px", dot_sec.get("max_gap_px", stroke_cfg["dot_gap_max_px"])))),
     "enabled": bool(dot_sec.get("enabled", stroke_cfg["close_dotted_edges"])),
-    "extend_bridges_to_hit": bool(dot_sec.get("extend_bridges_to_hit", True)),
+    "extend_bridges_to_hit": bool(dot_sec.get("extend_bridges_to_hit", False)),
+    "geodesic_closure_enabled": bool(dot_sec.get("geodesic_closure_enabled", True)),
+    "geodesic_max_gap_px": max(6, min(64, int(dot_sec.get("geodesic_max_gap_px", dot_sec.get("local_livewire_max_gap_px", 26))))),
+    "geodesic_max_mean_cost": float(dot_sec.get("geodesic_max_mean_cost", 1.95)),
+    "geodesic_min_branch_px": max(3, min(32, int(dot_sec.get("geodesic_min_branch_px", dot_sec.get("local_livewire_min_branch_px", 8))))),
+    "geodesic_ocr_max_gap_px": max(16, min(96, int(dot_sec.get("geodesic_ocr_max_gap_px", min(60, stroke_cfg["text_bridge_max_px"]))))),
     "lab_tol": float(dot_sec.get("lab_tol", 28.0)),
+    "local_livewire_closure_enabled": bool(dot_sec.get("local_livewire_closure_enabled", True)),
+    "local_livewire_lab_barrier": float(dot_sec.get("local_livewire_lab_barrier", 22.0)),
+    "local_livewire_max_gap_px": max(4, min(64, int(dot_sec.get("local_livewire_max_gap_px", 22)))),
+    "local_livewire_min_branch_px": max(2, min(32, int(dot_sec.get("local_livewire_min_branch_px", 8)))),
     "max_gap_px": max(5, int(dot_sec.get("max_gap_px", stroke_cfg["dash_gap_max_px"]))),
-    "max_spacing_cv": float(dot_sec.get("max_spacing_cv", 0.48)),
+    "max_spacing_cv": float(dot_sec.get("max_spacing_cv", 0.44)),
     "max_turn_deg": float(dot_sec.get("max_turn_deg", stroke_cfg["dash_max_turn_deg"])),
     "min_chain_dots": max(2, int(dot_sec.get("min_chain_dots", 3))),
+    "partial_closure_min_branch_px": max(6, int(dot_sec.get("partial_closure_min_branch_px", 14))),
     "prune_dangling_spurs": bool(dot_sec.get("prune_dangling_spurs", True)),
     "repair_points": list(dot_sec.get("repair_points") or params.get("repair_points") or []),
     "repair_points_coord_space": str(dot_sec.get("repair_points_coord_space") or params.get("repair_points_coord_space") or "hr").strip().lower(),
+    "seam_evidence_merge_enabled": bool(dot_sec.get("seam_evidence_merge_enabled", True)),
     "spline_bridges": bool(dot_sec.get("spline_bridges", True)),
-    "t_junction_max_px": max(6, int(dot_sec.get("t_junction_max_px", 36))),
+    "t_junction_max_px": max(6, int(dot_sec.get("t_junction_max_px", 28))),
     "text_bridge_max_px": max(12, int(dot_sec.get("text_bridge_max_px", stroke_cfg["text_bridge_max_px"]))),
   }
 
@@ -433,73 +460,293 @@ def parse_vlm_segmentation_config(arg0_params):
   }
 
 
-def _compute_multiscale_hessian_ridge(arg0_l_cie, arg1_use_cuda=False):
-  """Computes normalised `[0, 1]` dark-ridge Hessian tubularness across sigmas `(1.0, 2.0, 3.5, 5.0)`."""
+def _compute_multiscale_colour_frangi(arg0_lab_cie, arg1_use_cuda=False, arg2_sigmas=(0.75, 1.20, 1.85, 2.75)):
+  """Computes zero-DC 3-channel CIELAB Steger/Frangi tubularity, symmetric bilateral prominence & ridge tangents."""
   #Convert from parameters
-  l_cie = np.asarray(arg0_l_cie, dtype=np.float32)
+  lab_cie = np.asarray(arg0_lab_cie, dtype=np.float32)
+  sigmas = tuple(float(s) for s in (arg2_sigmas or (0.75, 1.20, 1.85, 2.75)))
   use_cuda = bool(arg1_use_cuda)
 
   #Declare local instance variables.
-  sigmas = (1.0, 2.0, 3.5, 5.0)
-  ch, cw = l_cie.shape[:2]
+  ch, cw = lab_cie.shape[:2]
+  de_ridge_ref = 10.0
+  inv_2beta2 = 1.0 / (2.0 * (0.55 ** 2))
 
-  #Function body
+  def _bilateral_prominence_np(arg0_lab, arg1_ny, arg2_nx, arg3_off):
+    """Evaluates two-sided CIELAB geometric & symmetric bilateral prominence (kills ramps & JPEG ringing halos)."""
+    yy, xx = np.mgrid[0:ch, 0:cw].astype(np.float32)
+    off = float(arg3_off)
+    yp = np.clip(np.round(yy + arg1_ny * off).astype(np.int32), 0, ch - 1)
+    xp = np.clip(np.round(xx + arg2_nx * off).astype(np.int32), 0, cw - 1)
+    ym = np.clip(np.round(yy - arg1_ny * off).astype(np.int32), 0, ch - 1)
+    xm = np.clip(np.round(xx - arg2_nx * off).astype(np.int32), 0, cw - 1)
+    up = arg0_lab - arg0_lab[yp, xp]
+    um = arg0_lab - arg0_lab[ym, xm]
+    dot_pm = np.sum(up * um, axis=2)
+    n_up = np.sqrt(np.maximum(1e-6, np.sum(up * up, axis=2)))
+    n_um = np.sqrt(np.maximum(1e-6, np.sum(um * um, axis=2)))
+    cos_pm = np.clip(dot_pm / (n_up * n_um), 0.0, 1.0)
+    bi_sym = (np.minimum(n_up, n_um) * cos_pm).astype(np.float32)
+    bi_geo = np.sqrt(np.maximum(0.0, dot_pm)).astype(np.float32)
+    #Chromatic-only (a*, b*) symmetric bilateral prominence (distinguishes real coloured lines from JPEG halos!)
+    up_ab = up[:, :, 1:]
+    um_ab = um[:, :, 1:]
+    dot_ab = np.sum(up_ab * um_ab, axis=2)
+    n_up_ab = np.sqrt(np.maximum(1e-6, np.sum(up_ab * up_ab, axis=2)))
+    n_um_ab = np.sqrt(np.maximum(1e-6, np.sum(um_ab * um_ab, axis=2)))
+    cos_ab = np.clip(dot_ab / (n_up_ab * n_um_ab), 0.0, 1.0)
+    bi_sym_ab = (np.minimum(n_up_ab, n_um_ab) * cos_ab).astype(np.float32)
+    return bi_geo, bi_sym, bi_sym_ab
+
+  #Function body — Fast GPU batched zero-DC 3-channel separable Steger/Frangi Hessian
   if use_cuda:
     try:
       import torch
       import torch.nn.functional as F
       if torch.cuda.is_available():
         dev = torch.device("cuda")
-        img_t = torch.from_numpy(np.ascontiguousarray(l_cie))[None, None, :, :].to(dev, dtype=torch.float32)
-        best_t = torch.zeros_like(img_t)
+        lab_t = torch.from_numpy(np.ascontiguousarray(lab_cie.transpose(2, 0, 1)))[None].to(dev, dtype=torch.float32)
+        best_dark = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        best_chroma = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        best_tot = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        best_ny = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        best_nx = torch.ones((ch, cw), device=dev, dtype=torch.float32)
+        best_bi = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        best_bi_sym = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        best_bi_sym_ab = torch.zeros((ch, cw), device=dev, dtype=torch.float32)
+        yy_t = torch.arange(ch, device=dev, dtype=torch.float32)[:, None].expand(ch, cw)
+        xx_t = torch.arange(cw, device=dev, dtype=torch.float32)[None, :].expand(ch, cw)
+        lab_hwc = lab_t[0].permute(1, 2, 0)
+
         for sig in sigmas:
-          rad = max(2, int(math.ceil(2.5 * sig)))
+          rad = max(3, int(math.ceil(3.5 * sig)))
           xs = torch.arange(-rad, rad + 1, device=dev, dtype=torch.float32)
           g = torch.exp(-(xs * xs) / (2.0 * sig * sig))
           g = g / torch.sum(g)
+          #Exact zero-DC, unit-derivative calibrated Steger Gaussian derivative kernels (eliminates DC bias on L*!)
           d1 = (-xs / (sig * sig)) * g
+          d1 = d1 / torch.clamp(torch.sum((-xs) * d1), min=1e-6)
           d2 = ((xs * xs - sig * sig) / (sig ** 4)) * g
-          def _sep(arg0_inp, arg1_kx, arg2_ky):
-            p = F.pad(arg0_inp, (rad, rad, rad, rad), mode="replicate")
-            h = F.conv2d(p, arg1_kx.view(1, 1, 1, -1))
-            return F.conv2d(h, arg2_ky.view(1, 1, -1, 1))
-          lxx = _sep(img_t, d2, g)
-          lyy = _sep(img_t, g, d2)
-          lxy = _sep(img_t, d1, d1)
-          tr = lxx + lyy
-          disc = torch.sqrt(torch.clamp((lxx - lyy) ** 2 + 4.0 * lxy * lxy, min=0.0))
-          lam1 = 0.5 * (tr + disc)
-          #Dark ridge on lighter terrain has positive principal curvature `lam1 > 0`
-          #Also weight against isotropic blobs (`abs(lam2) >= 0.75 * lam1` when lam2 < 0 or large)
-          resp = (sig * sig) * torch.clamp(lam1, min=0.0)
-          best_t = torch.maximum(best_t, resp)
-        p99 = torch.quantile(best_t.reshape(-1)[::max(1, (ch * cw) // 65536)], 0.995)
-        scale_r = max(12.0, float(p99.item()))
-        norm_t = torch.clamp(best_t / scale_r, 0.0, 1.0)
+          d2 = d2 - torch.sum(d2) * g
+          d2 = d2 / torch.clamp(0.5 * torch.sum(xs * xs * d2), min=1e-6)
+
+          def _sep3(arg0_kx, arg1_ky):
+            p = F.pad(lab_t, (rad, rad, rad, rad), mode="replicate")
+            kx = arg0_kx.view(1, 1, 1, -1).expand(3, 1, 1, -1)
+            ky = arg1_ky.view(1, 1, -1, 1).expand(3, 1, -1, 1)
+            h = F.conv2d(p, kx, groups=3)
+            return F.conv2d(h, ky, groups=3)[0]
+
+          hxx = _sep3(d2, g)
+          hyy = _sep3(g, d2)
+          hxy = _sep3(d1, d1)
+          tr = hxx + hyy
+          diff = hxx - hyy
+          disc = torch.sqrt(torch.clamp(diff * diff + 4.0 * hxy * hxy, min=0.0))
+          ea = 0.5 * (tr + disc)
+          eb = 0.5 * (tr - disc)
+
+          #L* dark ridges (ea > 0) with true Frangi blobness suppression R_b = |lam2| / |lam1|
+          l_ea, l_eb = ea[0], eb[0]
+          l_dom_dark = torch.clamp(l_ea, min=0.0)
+          rb_l = torch.abs(l_eb) / (l_dom_dark + 1e-4)
+          tub_l = torch.exp(-inv_2beta2 * (rb_l * rb_l))
+          resp_l = (sig * sig) * l_dom_dark * tub_l
+
+          #Chromatic a*, b* ridges (both polarities) — catches isoluminant red/magenta/purple/blue/orange borders!
+          resp_ab_list = []
+          ny_ab_list = []
+          nx_ab_list = []
+          for ci in (1, 2):
+            c_ea, c_eb = ea[ci], eb[ci]
+            use_a = torch.abs(c_ea) >= torch.abs(c_eb)
+            lam1_c = torch.where(use_a, c_ea, c_eb)
+            lam2_c = torch.where(use_a, c_eb, c_ea)
+            abs1 = torch.abs(lam1_c)
+            rb_c = torch.abs(lam2_c) / (abs1 + 1e-4)
+            tub_c = torch.exp(-inv_2beta2 * (rb_c * rb_c))
+            resp_ab_list.append((sig * sig) * abs1 * tub_c)
+            ang_c = 0.5 * torch.atan2(2.0 * hxy[ci], hxx[ci] - hyy[ci])
+            ang_c = torch.where(use_a, ang_c, ang_c + (0.5 * math.pi))
+            nx_ab_list.append(torch.cos(ang_c))
+            ny_ab_list.append(torch.sin(ang_c))
+
+          resp_c = torch.maximum(resp_ab_list[0], resp_ab_list[1])
+          pick_b = resp_ab_list[1] > resp_ab_list[0]
+          ny_c = torch.where(pick_b, ny_ab_list[1], ny_ab_list[0])
+          nx_c = torch.where(pick_b, nx_ab_list[1], nx_ab_list[0])
+
+          ang_l = 0.5 * torch.atan2(2.0 * hxy[0], hxx[0] - hyy[0])
+          nx_l = torch.cos(ang_l)
+          ny_l = torch.sin(ang_l)
+
+          #Dominant channel normal at this scale for symmetric two-sided bilateral prominence
+          use_ch = resp_c > (resp_l * 1.15)
+          cur_ny = torch.where(use_ch, ny_c, ny_l)
+          cur_nx = torch.where(use_ch, nx_c, nx_l)
+          off = max(2.0, round(2.35 * sig))
+          yp = torch.clamp(torch.round(yy_t + cur_ny * off).long(), 0, ch - 1)
+          xp = torch.clamp(torch.round(xx_t + cur_nx * off).long(), 0, cw - 1)
+          ym = torch.clamp(torch.round(yy_t - cur_ny * off).long(), 0, ch - 1)
+          xm = torch.clamp(torch.round(xx_t - cur_nx * off).long(), 0, cw - 1)
+          up = lab_hwc - lab_hwc[yp, xp]
+          um = lab_hwc - lab_hwc[ym, xm]
+          dot_pm = torch.sum(up * um, dim=2)
+          n_up = torch.sqrt(torch.clamp(torch.sum(up * up, dim=2), min=1e-6))
+          n_um = torch.sqrt(torch.clamp(torch.sum(um * um, dim=2), min=1e-6))
+          cos_pm = torch.clamp(dot_pm / (n_up * n_um), min=0.0, max=1.0)
+          bi_sym = torch.minimum(n_up, n_um) * cos_pm
+          bi_s = torch.sqrt(torch.clamp(dot_pm, min=0.0))
+
+          up_ab = up[:, :, 1:]
+          um_ab = um[:, :, 1:]
+          dot_ab = torch.sum(up_ab * um_ab, dim=2)
+          n_up_ab = torch.sqrt(torch.clamp(torch.sum(up_ab * up_ab, dim=2), min=1e-6))
+          n_um_ab = torch.sqrt(torch.clamp(torch.sum(um_ab * um_ab, dim=2), min=1e-6))
+          cos_ab = torch.clamp(dot_ab / (n_up_ab * n_um_ab), min=0.0, max=1.0)
+          bi_sym_ab = torch.minimum(n_up_ab, n_um_ab) * cos_ab
+
+          #Symmetric bilateral gate kills monotonic hillshade ramps, step-edges & asymmetric JPEG ringing halos!
+          bi_gate = torch.clamp((bi_sym - 2.5) / 5.5, 0.0, 1.0)
+          #Chromatic-only JPEG ringing guard: require true two-sided chromatic prominence >= 8.5 when L* dark ridge is absent!
+          ab_gate = torch.where(resp_l >= 1.4, bi_gate, bi_gate * torch.clamp((bi_sym_ab - 6.5) / 5.0, 0.0, 1.0))
+          resp_l_g = resp_l * bi_gate
+          resp_c_g = resp_c * ab_gate
+          cur_tot = torch.sqrt(resp_l_g * resp_l_g + resp_c_g * resp_c_g)
+
+          better = cur_tot > best_tot
+          best_tot = torch.where(better, cur_tot, best_tot)
+          best_ny = torch.where(better, cur_ny, best_ny)
+          best_nx = torch.where(better, cur_nx, best_nx)
+          best_bi = torch.maximum(best_bi, bi_s)
+          best_bi_sym = torch.maximum(best_bi_sym, bi_sym)
+          best_bi_sym_ab = torch.maximum(best_bi_sym_ab, bi_sym_ab)
+          best_dark = torch.maximum(best_dark, resp_l_g)
+          best_chroma = torch.maximum(best_chroma, resp_c_g)
+
+        #Absolute perceptual CIELAB scaling (NO global p99.5 crushing — faint grey & coloured lines survive alongside thick black lines!)
+        ridge_dark = torch.clamp(best_dark / de_ridge_ref, 0.0, 1.0).detach().cpu().numpy().astype(np.float32)
+        ridge_chroma = torch.clamp(best_chroma / de_ridge_ref, 0.0, 1.0).detach().cpu().numpy().astype(np.float32)
+        ridge_col = torch.clamp(best_tot / de_ridge_ref, 0.0, 1.0).detach().cpu().numpy().astype(np.float32)
+        bi_np = best_bi.detach().cpu().numpy().astype(np.float32)
+        bi_sym_np = best_bi_sym.detach().cpu().numpy().astype(np.float32)
+        bi_sym_ab_np = best_bi_sym_ab.detach().cpu().numpy().astype(np.float32)
+        ty_np = (-best_nx).detach().cpu().numpy().astype(np.float32)
+        tx_np = best_ny.detach().cpu().numpy().astype(np.float32)
         #Return statement
-        return norm_t.squeeze(0).squeeze(0).detach().cpu().numpy()
+        return {
+          "chroma_ridge_resp": ridge_chroma,
+          "colour_ridge_resp": ridge_col,
+          "ridge_bi_sym": bi_sym_np,
+          "ridge_bi_sym_ab": bi_sym_ab_np,
+          "ridge_bilateral": bi_np,
+          "ridge_resp": ridge_dark,
+          "ridge_tx": tx_np,
+          "ridge_ty": ty_np,
+        }
     except Exception:
       pass
 
-  best_np = np.zeros((ch, cw), dtype=np.float32)
+  #CPU fallback (exact same zero-DC 3-channel CIELAB Steger/Frangi + symmetric bilateral gate)
+  best_dark = np.zeros((ch, cw), dtype=np.float32)
+  best_chroma = np.zeros((ch, cw), dtype=np.float32)
+  best_tot = np.zeros((ch, cw), dtype=np.float32)
+  best_ny = np.zeros((ch, cw), dtype=np.float32)
+  best_nx = np.ones((ch, cw), dtype=np.float32)
+  best_bi = np.zeros((ch, cw), dtype=np.float32)
+  best_bi_sym = np.zeros((ch, cw), dtype=np.float32)
+  best_bi_sym_ab = np.zeros((ch, cw), dtype=np.float32)
+
   for sig in sigmas:
-    ks = max(3, (int(math.ceil(2.5 * sig)) * 2 + 1) | 1)
-    sm = cv2.GaussianBlur(l_cie, (ks, ks), sig)
-    lxx = cv2.Sobel(sm, cv2.CV_32F, 2, 0, ksize=3) * 0.25
-    lyy = cv2.Sobel(sm, cv2.CV_32F, 0, 2, ksize=3) * 0.25
-    lxy = cv2.Sobel(sm, cv2.CV_32F, 1, 1, ksize=3) * 0.25
-    disc = np.sqrt(np.maximum(0.0, (lxx - lyy) ** 2 + 4.0 * lxy * lxy))
-    lam1 = 0.5 * (lxx + lyy + disc)
-    resp = (sig * sig) * np.maximum(0.0, lam1)
-    best_np = np.maximum(best_np, resp)
-  scale_r = max(12.0, float(np.percentile(best_np[::4, ::4], 99.5)))
+    rad = max(3, int(math.ceil(3.5 * sig)))
+    xs = np.arange(-rad, rad + 1, dtype=np.float32)
+    g = np.exp(-(xs * xs) / (2.0 * sig * sig))
+    g = g / float(np.sum(g))
+    d1 = (-xs / (sig * sig)) * g
+    d1 = d1 / max(1e-6, float(np.sum((-xs) * d1)))
+    d2 = ((xs * xs - sig * sig) / (sig ** 4)) * g
+    d2 = d2 - float(np.sum(d2)) * g
+    d2 = d2 / max(1e-6, 0.5 * float(np.sum(xs * xs * d2)))
+
+    resp_ch, ny_ch, nx_ch = [], [], []
+    for ci in range(3):
+      ch_s = lab_cie[:, :, ci]
+      hxx = cv2.sepFilter2D(ch_s, cv2.CV_32F, d2, g, borderType=cv2.BORDER_REPLICATE)
+      hyy = cv2.sepFilter2D(ch_s, cv2.CV_32F, g, d2, borderType=cv2.BORDER_REPLICATE)
+      hxy = cv2.sepFilter2D(ch_s, cv2.CV_32F, d1, d1, borderType=cv2.BORDER_REPLICATE)
+      disc = np.sqrt(np.maximum(0.0, (hxx - hyy) ** 2 + 4.0 * hxy * hxy))
+      ea = 0.5 * (hxx + hyy + disc)
+      eb = 0.5 * (hxx + hyy - disc)
+      ang = 0.5 * np.arctan2(2.0 * hxy, hxx - hyy)
+      if ci == 0:
+        dom = np.maximum(0.0, ea)
+        rb = np.abs(eb) / (dom + 1e-4)
+        resp_ch.append((sig * sig) * dom * np.exp(-inv_2beta2 * rb * rb))
+        nx_ch.append(np.cos(ang))
+        ny_ch.append(np.sin(ang))
+      else:
+        use_a = np.abs(ea) >= np.abs(eb)
+        lam1 = np.where(use_a, ea, eb)
+        lam2 = np.where(use_a, eb, ea)
+        abs1 = np.abs(lam1)
+        rb = np.abs(lam2) / (abs1 + 1e-4)
+        resp_ch.append((sig * sig) * abs1 * np.exp(-inv_2beta2 * rb * rb))
+        ang_c = np.where(use_a, ang, ang + 0.5 * math.pi)
+        nx_ch.append(np.cos(ang_c))
+        ny_ch.append(np.sin(ang_c))
+
+    resp_l = resp_ch[0]
+    pick_b = resp_ch[2] > resp_ch[1]
+    resp_c = np.maximum(resp_ch[1], resp_ch[2])
+    ny_c = np.where(pick_b, ny_ch[2], ny_ch[1])
+    nx_c = np.where(pick_b, nx_ch[2], nx_ch[1])
+    use_ch = resp_c > (resp_l * 1.15)
+    cur_ny = np.where(use_ch, ny_c, ny_ch[0])
+    cur_nx = np.where(use_ch, nx_c, nx_ch[0])
+    bi_s, bi_sym, bi_sym_ab = _bilateral_prominence_np(lab_cie, cur_ny, cur_nx, max(2.0, round(2.35 * sig)))
+    bi_gate = np.clip((bi_sym - 2.5) / 5.5, 0.0, 1.0)
+    ab_gate = np.where(resp_l >= 1.4, bi_gate, bi_gate * np.clip((bi_sym_ab - 6.5) / 5.0, 0.0, 1.0))
+    resp_l_g = resp_l * bi_gate
+    resp_c_g = resp_c * ab_gate
+    cur_tot = np.sqrt(resp_l_g * resp_l_g + resp_c_g * resp_c_g)
+
+    better = cur_tot > best_tot
+    best_tot = np.where(better, cur_tot, best_tot)
+    best_ny = np.where(better, cur_ny, best_ny)
+    best_nx = np.where(better, cur_nx, best_nx)
+    best_bi = np.maximum(best_bi, bi_s)
+    best_bi_sym = np.maximum(best_bi_sym, bi_sym)
+    best_bi_sym_ab = np.maximum(best_bi_sym_ab, bi_sym_ab)
+    best_dark = np.maximum(best_dark, resp_l_g)
+    best_chroma = np.maximum(best_chroma, resp_c_g)
+
+  ridge_dark = np.clip(best_dark / de_ridge_ref, 0.0, 1.0).astype(np.float32)
+  ridge_chroma = np.clip(best_chroma / de_ridge_ref, 0.0, 1.0).astype(np.float32)
+  ridge_col = np.clip(best_tot / de_ridge_ref, 0.0, 1.0).astype(np.float32)
 
   #Return statement
-  return np.clip(best_np / scale_r, 0.0, 1.0).astype(np.float32)
+  return {
+    "chroma_ridge_resp": ridge_chroma,
+    "colour_ridge_resp": ridge_col,
+    "ridge_bi_sym": best_bi_sym.astype(np.float32),
+    "ridge_bi_sym_ab": best_bi_sym_ab.astype(np.float32),
+    "ridge_bilateral": best_bi.astype(np.float32),
+    "ridge_resp": ridge_dark,
+    "ridge_tx": best_ny.astype(np.float32),
+    "ridge_ty": (-best_nx).astype(np.float32),
+  }
+
+
+def _compute_multiscale_hessian_ridge(arg0_l_cie, arg1_use_cuda=False):
+  """Legacy wrapper returning normalised dark-ridge Frangi tubularity for single-channel callers."""
+  lab_pad = np.zeros((arg0_l_cie.shape[0], arg0_l_cie.shape[1], 3), dtype=np.float32)
+  lab_pad[:, :, 0] = np.asarray(arg0_l_cie, dtype=np.float32)
+  #Return statement
+  return _compute_multiscale_colour_frangi(lab_pad, arg1_use_cuda)["ridge_resp"]
 
 
 def compute_channel_caches(arg0_rgb, arg1_scale=1, arg2_blackhat_ksize=0, arg3_use_cuda=False):
-  """Computes shared RGB, Gray, HSV, Lab, multi-scale blackhat, bg contrast drop, and Hessian ridge caches."""
+  """Computes shared RGB, Gray, HSV, Lab, multi-scale blackhat, CIELAB gradient, and 3-ch Frangi ridge caches."""
   #Convert from parameters
   rgb = np.asarray(arg0_rgb, dtype=np.uint8)
   scale = max(1, int(arg1_scale))
@@ -526,13 +773,29 @@ def compute_channel_caches(arg0_rgb, arg1_scale=1, arg2_blackhat_ksize=0, arg3_u
     bh_k = cv2.morphologyEx(gray, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (k_ms, k_ms))).astype(np.float32) - gray_f
     blackhat_ms = np.maximum(blackhat_ms, bh_k)
 
+  #3-channel CIELAB morphological gradient (catches isoluminant multicoloured lines identically to black lines!)
+  k3_sq = np.ones((3, 3), np.uint8)
+  grad_sq = np.zeros((ch, cw), dtype=np.float32)
+  for ci in range(3):
+    ch_i = lab_cie[:, :, ci]
+    d_i = cv2.dilate(ch_i, k3_sq) - cv2.erode(ch_i, k3_sq)
+    grad_sq += d_i * d_i
+  lab_grad = np.sqrt(grad_sq).astype(np.float32)
+
   l_u8 = np.clip(np.round(lab_cie[:, :, 0] * 2.55), 0, 255).astype(np.uint8)
   bg_l = cv2.morphologyEx(l_u8, cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (19, 19))).astype(np.float32) / 2.55
   bg_lum_drop = bg_l - lab_cie[:, :, 0]
 
-  k_med = max(5, min(11, k_bh | 1))
+  k_med = max(5, min(9, k_bh | 1))
   ab_med = cv2.medianBlur(lab_u8, k_med)[:, :, 1:].astype(np.float32)
-  chroma_dev = np.sqrt(np.sum((lab_f32[:, :, 1:] - ab_med) ** 2, axis=2))
+  chroma_dev = np.sqrt(np.sum((lab_f32[:, :, 1:] - ab_med) ** 2, axis=2)).astype(np.float32)
+  #Multi-scale chromatic thin-stroke residual (7x7 + 15x15 so 3-6 px wide coloured/grey lines never collapse!)
+  ab_med7 = cv2.medianBlur(lab_u8, 7)[:, :, 1:].astype(np.float32)
+  ab_med15 = cv2.medianBlur(lab_u8, 15)[:, :, 1:].astype(np.float32)
+  ab_thin_dev = np.maximum(
+    np.sqrt(np.sum((lab_f32[:, :, 1:] - ab_med7) ** 2, axis=2)),
+    np.sqrt(np.sum((lab_f32[:, :, 1:] - ab_med15) ** 2, axis=2)),
+  ).astype(np.float32)
 
   #Wide background Lab reference on 2x downsampled grid for crisp edge contrast vs local terrain fill
   if ch >= 64 and cw >= 64:
@@ -546,17 +809,21 @@ def compute_channel_caches(arg0_rgb, arg1_scale=1, arg2_blackhat_ksize=0, arg3_u
     ((lab_f32[:, :, 0] - bg_lab[:, :, 0]) * (100.0 / 255.0)) ** 2
     + (lab_f32[:, :, 1] - bg_lab[:, :, 1]) ** 2
     + (lab_f32[:, :, 2] - bg_lab[:, :, 2]) ** 2
-  )
-  bg_l_cie = bg_lab[:, :, 0] * (100.0 / 255.0)
+  ).astype(np.float32)
+  bg_l_cie = (bg_lab[:, :, 0] * (100.0 / 255.0)).astype(np.float32)
   bg_lum_drop_med = np.maximum(0.0, bg_l_cie - lab_cie[:, :, 0]).astype(np.float32)
   rel_lum_drop = (bg_lum_drop_med / np.maximum(15.0, bg_l_cie)).astype(np.float32)
   bg_ab_dist = np.sqrt((lab_f32[:, :, 1] - bg_lab[:, :, 1]) ** 2 + (lab_f32[:, :, 2] - bg_lab[:, :, 2]) ** 2).astype(np.float32)
+  bg_chroma = np.hypot(bg_lab[:, :, 1] - 128.0, bg_lab[:, :, 2] - 128.0).astype(np.float32)
   bg_lum_drop = np.maximum(bg_lum_drop, bg_lum_drop_med)
-  ridge_resp = _compute_multiscale_hessian_ridge(lab_cie[:, :, 0], use_cuda)
+
+  frangi_res = _compute_multiscale_colour_frangi(lab_cie, use_cuda)
 
   #Return statement
   return {
+    "ab_thin_dev": ab_thin_dev,
     "bg_ab_dist": bg_ab_dist,
+    "bg_chroma": bg_chroma,
     "bg_l_cie": bg_l_cie,
     "bg_lab_dist": bg_lab_cie_d,
     "bg_lum_drop": bg_lum_drop,
@@ -564,15 +831,23 @@ def compute_channel_caches(arg0_rgb, arg1_scale=1, arg2_blackhat_ksize=0, arg3_u
     "blackhat": blackhat,
     "blackhat_ms": blackhat_ms,
     "chroma_dev": chroma_dev,
+    "chroma_ridge_resp": frangi_res["chroma_ridge_resp"],
+    "colour_ridge_resp": frangi_res["colour_ridge_resp"],
     "gray": gray,
     "hsv": hsv,
     "k_bh": k_bh,
     "lab_cie": lab_cie,
     "lab_f32": lab_f32,
+    "lab_grad": lab_grad,
     "lab_u8": lab_u8,
     "rel_lum_drop": rel_lum_drop,
     "rgb": rgb,
-    "ridge_resp": ridge_resp,
+    "ridge_bi_sym": frangi_res["ridge_bi_sym"],
+    "ridge_bi_sym_ab": frangi_res["ridge_bi_sym_ab"],
+    "ridge_bilateral": frangi_res["ridge_bilateral"],
+    "ridge_resp": frangi_res["ridge_resp"],
+    "ridge_tx": frangi_res["ridge_tx"],
+    "ridge_ty": frangi_res["ridge_ty"],
   }
 
 

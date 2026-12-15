@@ -1,0 +1,373 @@
+{
+  "best_acc_pct": 97.24,
+  "best_eval": {
+    "confusion_matrix": [
+      [
+        2565,
+        6,
+        58,
+        2
+      ],
+      [
+        9,
+        2571,
+        2,
+        49
+      ],
+      [
+        71,
+        7,
+        2550,
+        3
+      ],
+      [
+        3,
+        71,
+        9,
+        2548
+      ]
+    ],
+    "len4plus_acc_pct": 97.3,
+    "len4plus_samples": 9916,
+    "overall_acc_pct": 97.24,
+    "per_class_acc_pct": {
+      "0_deg": 97.49,
+      "90_cw": 97.72,
+      "180_deg": 96.92,
+      "270_cw": 96.85
+    },
+    "total_samples": 10524
+  },
+  "elapsed_total_sec": 331.2,
+  "history": [
+    {
+      "epoch": 1,
+      "elapsed_sec": 100.79,
+      "train_loss": 0.4651,
+      "confusion_matrix": [
+        [
+          2414,
+          3,
+          199,
+          15
+        ],
+        [
+          17,
+          2407,
+          45,
+          162
+        ],
+        [
+          322,
+          3,
+          2286,
+          20
+        ],
+        [
+          25,
+          561,
+          28,
+          2017
+        ]
+      ],
+      "len4plus_acc_pct": 88.38,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 86.7,
+      "per_class_acc_pct": {
+        "0_deg": 91.75,
+        "90_cw": 91.49,
+        "180_deg": 86.89,
+        "270_cw": 76.66
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 2,
+      "elapsed_sec": 32.08,
+      "train_loss": 0.2846,
+      "confusion_matrix": [
+        [
+          2420,
+          8,
+          200,
+          3
+        ],
+        [
+          20,
+          2454,
+          12,
+          145
+        ],
+        [
+          176,
+          4,
+          2441,
+          10
+        ],
+        [
+          23,
+          157,
+          11,
+          2440
+        ]
+      ],
+      "len4plus_acc_pct": 93.15,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 92.69,
+      "per_class_acc_pct": {
+        "0_deg": 91.98,
+        "90_cw": 93.27,
+        "180_deg": 92.78,
+        "270_cw": 92.74
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 3,
+      "elapsed_sec": 31.05,
+      "train_loss": 0.2313,
+      "confusion_matrix": [
+        [
+          2576,
+          8,
+          39,
+          8
+        ],
+        [
+          7,
+          2562,
+          7,
+          55
+        ],
+        [
+          286,
+          4,
+          2322,
+          19
+        ],
+        [
+          8,
+          390,
+          8,
+          2225
+        ]
+      ],
+      "len4plus_acc_pct": 92.2,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 92.03,
+      "per_class_acc_pct": {
+        "0_deg": 97.91,
+        "90_cw": 97.38,
+        "180_deg": 88.26,
+        "270_cw": 84.57
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 4,
+      "elapsed_sec": 32.29,
+      "train_loss": 0.2044,
+      "confusion_matrix": [
+        [
+          2569,
+          1,
+          53,
+          8
+        ],
+        [
+          10,
+          2441,
+          10,
+          170
+        ],
+        [
+          152,
+          0,
+          2470,
+          9
+        ],
+        [
+          8,
+          50,
+          10,
+          2563
+        ]
+      ],
+      "len4plus_acc_pct": 95.54,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 95.43,
+      "per_class_acc_pct": {
+        "0_deg": 97.64,
+        "90_cw": 92.78,
+        "180_deg": 93.88,
+        "270_cw": 97.42
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 5,
+      "elapsed_sec": 31.46,
+      "train_loss": 0.1831,
+      "confusion_matrix": [
+        [
+          2558,
+          8,
+          64,
+          1
+        ],
+        [
+          13,
+          2498,
+          4,
+          116
+        ],
+        [
+          137,
+          3,
+          2487,
+          4
+        ],
+        [
+          11,
+          46,
+          7,
+          2567
+        ]
+      ],
+      "len4plus_acc_pct": 96.21,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 96.07,
+      "per_class_acc_pct": {
+        "0_deg": 97.23,
+        "90_cw": 94.94,
+        "180_deg": 94.53,
+        "270_cw": 97.57
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 6,
+      "elapsed_sec": 33.66,
+      "train_loss": 0.1642,
+      "confusion_matrix": [
+        [
+          2533,
+          13,
+          82,
+          3
+        ],
+        [
+          4,
+          2573,
+          4,
+          50
+        ],
+        [
+          61,
+          8,
+          2556,
+          6
+        ],
+        [
+          3,
+          90,
+          5,
+          2533
+        ]
+      ],
+      "len4plus_acc_pct": 96.93,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 96.87,
+      "per_class_acc_pct": {
+        "0_deg": 96.28,
+        "90_cw": 97.8,
+        "180_deg": 97.15,
+        "270_cw": 96.28
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 7,
+      "elapsed_sec": 33.35,
+      "train_loss": 0.1539,
+      "confusion_matrix": [
+        [
+          2545,
+          5,
+          79,
+          2
+        ],
+        [
+          7,
+          2559,
+          3,
+          62
+        ],
+        [
+          54,
+          9,
+          2563,
+          5
+        ],
+        [
+          3,
+          61,
+          10,
+          2557
+        ]
+      ],
+      "len4plus_acc_pct": 97.17,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 97.15,
+      "per_class_acc_pct": {
+        "0_deg": 96.73,
+        "90_cw": 97.26,
+        "180_deg": 97.42,
+        "270_cw": 97.19
+      },
+      "total_samples": 10524
+    },
+    {
+      "epoch": 8,
+      "elapsed_sec": 32.43,
+      "train_loss": 0.1497,
+      "confusion_matrix": [
+        [
+          2565,
+          6,
+          58,
+          2
+        ],
+        [
+          9,
+          2571,
+          2,
+          49
+        ],
+        [
+          71,
+          7,
+          2550,
+          3
+        ],
+        [
+          3,
+          71,
+          9,
+          2548
+        ]
+      ],
+      "len4plus_acc_pct": 97.3,
+      "len4plus_samples": 9916,
+      "overall_acc_pct": 97.24,
+      "per_class_acc_pct": {
+        "0_deg": 97.49,
+        "90_cw": 97.72,
+        "180_deg": 96.92,
+        "270_cw": 96.85
+      },
+      "total_samples": 10524
+    }
+  ],
+  "out_model_path": ".agents/skills/population-regional-study/models/carto_orient_v1\\orient_net.pt"
+}

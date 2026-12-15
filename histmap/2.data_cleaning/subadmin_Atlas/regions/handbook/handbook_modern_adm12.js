@@ -398,9 +398,7 @@ let uf_time = lib.uf_time;
     for (let i = 0; i < lby3_feats.length; i++) {
       let [pr, g] = lby3_feats[i];
       let nm = hu.cleanLatinDisplay(pr.name || "");
-      let gb = await GeosFramework.buffer(g, 2.5, 16);
-      let g_kar = gb ? await lib.repairGeom(gb) : g;
-      hu.addInterval(store, `HB_LBY_KAR_${pad2(i)}`, { adm_level: 1, endonym: lby3_ar[nm] || nm, geom: g_kar, name: nm, source: meta.sources.libya_hist, t_end: uf_time.dateToTs(1835, 5, 26), t_start: uf_time.dateToTs(1711, 7, 29) });
+      hu.addInterval(store, `HB_LBY_KAR_${pad2(i)}`, { adm_level: 1, endonym: lby3_ar[nm] || nm, geom: g, name: nm, source: meta.sources.libya_hist, t_end: uf_time.dateToTs(1835, 5, 26), t_start: uf_time.dateToTs(1711, 7, 29) });
       hu.addInterval(store, `HB_LBY_3P_${pad2(i)}`, { adm_level: 1, endonym: lby3_ar[nm] || nm, geom: g, name: nm, source: meta.sources.libya_hist, t_end: uf_time.dateToTs(1963, 4, 27), t_start: uf_time.dateToTs(1912, 10, 18) });
     }
     await emitLineageCountry("LBY", 1963, 2026, "hdx_codab");

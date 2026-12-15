@@ -270,6 +270,35 @@ let {
     let ukr29_u = await uParts(ukr29_nonmold);
     if (ukr29_u) ohm_cw_masks.push([lib.ts(1925, 6, 3), t_cw1, ukr29_u]);
 
+    //5b. Early-Soviet RSFSR Autonomous Republics, Autonomous Oblasts & Okrugs (1918-1929, non-overlapping with OHM)
+    let assr28_path = path.join(lib.SVEA_ROOT, "histmap", "1.data_raw", "population_regional", "POLARIS", "_shared", "subadmin", "parsed", "ussr_1928_assr", "ussr_1928_assr.geojson");
+    let assr28_specs = {
+      "Volga German ASSR": [lib.ts(1918, 10, 19), t_cw1, "VOLGA_GERMAN"],
+      "Mari Autonomous Oblast": [lib.ts(1920, 11, 4), t_cw1, "MARI"],
+      "Votiak (Udmurt) Autonomous Oblast": [lib.ts(1920, 11, 4), t_cw1, "VOTIAK"],
+      "Kalmyk Autonomous Oblast": [lib.ts(1920, 11, 4), t_cw1, "KALMYK"],
+      "Komi-Permyak National Okrug": [lib.ts(1925, 2, 26), t_cw1, "KOMI_PERMYAK"],
+      "Mordovian Okrug": [lib.ts(1928, 7, 16), t_cw1, "MORDOVIAN"]
+    };
+    let assr28_feats = loadGeojson(assr28_path);
+    let src_assr28 = meta.sources.ussr_1928_assr || meta.sources.ussr_1930;
+    for (let i = 0; i < assr28_feats.length; i++) {
+      let ft = assr28_feats[i];
+      let pr = ft.properties || {};
+      let nm_a = cleanText(pr.name || "");
+      let spec = assr28_specs[nm_a];
+      if (!spec) continue;
+      let g_a = await repairAntimeridian(ft.geometry);
+      if (!g_a) continue;
+      let [ta0, ta1, slug_a] = spec;
+      ohm_cw_masks.push([Math.max(t_cw0, ta0), Math.min(t_cw1, ta1), g_a]);
+      await resolveAndEmit(
+        records, excl, `POL_ASSR28_${slug_a}`,
+        [{ t_start: ta0, t_end: ta1, geom: g_a, name: nm_a, endonym: cleanText(pr.endonym || nm_a), adm_level: 1, source: src_assr28 }],
+        df, meta, tables, { exclude_state_ids: [7651, 7652, 7653, 7657, 7668] }
+      );
+    }
+
     let skip_cw_keys = new Set([
       ...fin_keys,
       "estland", "livland", "courland", "kovno", "bessarabia", "sakhalin",

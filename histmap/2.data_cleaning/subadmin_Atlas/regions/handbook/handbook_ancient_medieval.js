@@ -393,19 +393,22 @@ let uf_time = lib.uf_time;
     }
 
     let early_ott_anat = [
-      ["Anadolu Eyalet (Early Ottoman)", "Anadolu Beylerbeyliği", ["bursa", "bilecik", "balikesir", "canakkale", "izmir", "manisa", "aydin", "kutahya", "eskisehir", "afyon", "ankara", "bolu", "duzce", "sakarya", "kocaeli", "yalova", "antalya", "isparta", "burdur", "denizli", "mugla", "usak", "kastamonu", "bartin", "karabuk", "cankiri", "zonguldak", "sinop", "edirne", "tekirdag", "kirklareli", "istanbul"], 1362, 1517],
-      ["Rum (Sivas and Amasya) Eyalet", "Rum Beylerbeyliği", ["sivas", "tokat", "amasya", "corum", "samsun", "ordu", "giresun", "yozgat", "kirikkale", "erzincan"], 1398, 1517],
+      ["Rumelia Eyalet (East Thrace)", "Rumeli Beylerbeyliği", ["edirne", "tekirdag", "kirklareli"], 1362, 1517],
+      ["Anadolu Eyalet (Early Ottoman)", "Anadolu Beylerbeyliği", ["bursa", "bilecik", "balikesir", "canakkale", "izmir", "manisa", "aydin", "kutahya", "eskisehir", "afyon", "ankara", "bolu", "duzce", "sakarya", "kocaeli", "yalova", "antalya", "isparta", "burdur", "denizli", "mugla", "usak", "kastamonu", "bartin", "karabuk", "cankiri", "zonguldak", "sinop", "istanbul"], 1393, 1517],
+      ["Rum (Sivas and Amasya) Eyalet", "Rum Beylerbeyliği", ["sivas", "tokat", "amasya", "corum", "samsun", "ordu", "yozgat", "kirikkale", "erzincan"], 1398, 1517],
+      ["Trabzon Sanjak (Pontus)", "Trabzon Sancağı", ["trabzon", "rize", "giresun", "gumushane", "bayburt", "artvin"], 1461, 1517],
       ["Karaman Eyalet (Early Ottoman)", "Karaman Eyaleti", ["konya", "karaman", "aksaray", "nigde", "nevsehir", "kirsehir", "kayseri", "mersin"], 1468, 1517],
-      ["Dulkadir and Eastern Anatolia", "Dulkadir ve Diyarbakır", ["kahramanmaras", "adana", "osmaniye", "hatay", "gaziantep", "kilis", "malatya", "elazig", "diyarbakir", "mardin", "batman", "sanliurfa", "adiyaman", "siirt", "bingol", "tunceli", "erzurum", "bayburt", "gumushane", "trabzon", "rize", "artvin", "kars", "ardahan", "igdir", "agri", "van", "bitlis", "mus", "hakkari", "sirnak"], 1381, 1517]
+      ["Dulkadir Eyalet (Elbistan and Marash)", "Dulkadir Eyaleti", ["kahramanmaras", "adana", "osmaniye", "hatay", "gaziantep", "kilis", "adiyaman", "malatya"], 1515, 1517],
+      ["Diyarbekir Eyalet (Early Ottoman)", "Diyarbekir Beylerbeyliği", ["diyarbakir", "mardin", "batman", "sanliurfa", "elazig", "siirt", "bingol", "tunceli", "erzurum", "kars", "ardahan", "igdir", "agri", "van", "bitlis", "mus", "hakkari", "sirnak"], 1515, 1517]
     ];
     for (let i = 0; i < early_ott_anat.length; i++) {
       let [nm, endo, kws, y0_e, y1_e] = early_ott_anat[i];
       let g = await ugTur(kws);
       if (g) {
-        hu.addInterval(store, `HB_EOTT_ANAT_${pad2(i)}`, {
+        hu.addInterval(store, `HB_OTT_EOTT_${pad2(i)}`, {
           adm_level: 1, endonym: endo, geom: g, name: nm,
           source: meta.sources.ottoman_1609, t_end: uf_time.dateToTs(y1_e, 1, 1), t_start: uf_time.dateToTs(y0_e, 1, 1)
-        });
+        }, { cross_region_key: crk_map[nm.toLowerCase()] || null });
       }
     }
 
@@ -614,7 +617,7 @@ let uf_time = lib.uf_time;
       let gc = gm ? await lib.clipGeom(gm, hb_union) : null;
       if (gc) {
         gc = (await hu.smoothOrganicGeom(gc, 0.20, 0.05)) || gc;
-        hu.addInterval(store, uid_m, { adm_level: 1, endonym: endo_m, geom: gc, name: nm_m, source: meta.sources.morocco_hist, t_end: uf_time.dateToTs(1920, 12, 4), t_start: uf_time.dateToTs(1600, 1, 1) });
+        hu.addInterval(store, uid_m, { adm_level: 1, endonym: endo_m, geom: gc, name: nm_m, source: meta.sources.morocco_hist, t_end: uf_time.dateToTs(1904, 10, 18), t_start: uf_time.dateToTs(1600, 1, 1) });
       }
     }
 
@@ -668,7 +671,7 @@ let uf_time = lib.uf_time;
       ["HB_SDN_FUNJ_S", "Gezira and Sennar (Funj Sultanate)", "سلطنة سنار والجزيرة", await hu.smoothOrganicGeom(await bufIf(await ugKw("SDN", ["khartoum", "gezira", "blue nile", "sennar", "white nile"]), 1.4), 0.20, 0.05), 1504, 1821, 1, 1],
       ["HB_SDN_FUNJ_E", "Taka and Butana (Eastern Sudan)", "التاكا والبطانة", await hu.smoothOrganicGeom(await bufIf(await ugKw("SDN", ["kassala", "gedaref", "red sea", "river nile"]), 1.2), 0.20, 0.05), 1504, 1821, 1, 1],
       ["HB_SDN_FUNJ_K", "Kordofan (Sennar)", "كردفان", await hu.smoothOrganicGeom(await bufIf(await ugKw("SDN", ["north kordofan", "south kordofan", "west kordofan", "abyei"]), 1.4), 0.20, 0.05), 1504, 1821, 1, 1],
-      ["HB_SDN_DARF", "Darfur Sultanate", "سلطنة دارفور", await hu.smoothOrganicGeom(await bufIf(await ugKw("SDN", ["darfur"]), 0.7), 0.20, 0.05), 1603, 1916, 11, 7]
+      ["HB_SDN_DARF", "Darfur Sultanate", "سلطنة دارفور", await hu.smoothOrganicGeom(await bufIf(await ugKw("SDN", ["darfur"]), 0.7), 0.20, 0.05), 1603, 1874, 10, 24]
     ];
     for (let i = 0; i < sdn_med_specs.length; i++) {
       let [uid, nm, endo, g, y0_s, y1_s, m1_s, d1_s] = sdn_med_specs[i];

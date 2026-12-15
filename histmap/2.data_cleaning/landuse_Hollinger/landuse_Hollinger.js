@@ -12,6 +12,7 @@
     static _available_years_cache = {};
     static _cell_area_by_row_cache = null;
     static _land_area_lru = new Map();
+    static _landuse_files_cache = null;
     static _max_lru_entries = 6;
 
     static indicator_map = {
@@ -28,8 +29,8 @@
       "tot_irri": "tot_irri",
       "tot_rainfed": "tot_rainfed",
       "tot_rice": "tot_rice",
-      "uopp": "uopp",
-      "uopp_": "uopp"
+      "uopp": "uopp_",
+      "uopp_": "uopp_"
     };
 
     /**
@@ -90,7 +91,7 @@
 
 
     /**
-     * Scans and caches sorted available years for a Hollinger land-use indicator folder.
+     * Scans and caches sorted available years for a Hollinger land-use indicator in `landuse/3.rasters/`.
      * @alias landuse_Hollinger.getAvailableLandUseYears
      *
      * @param {string} arg0_indicator
@@ -102,24 +103,26 @@
       let indicator = String(arg0_indicator || "");
 
       //Declare local instance variables
-      let folder_name = this.indicator_map[indicator];
+      let file_prefix = this.indicator_map[indicator];
       let local_fs = global.fs || require("fs");
       let local_path = global.path || require("path");
 
       //Guard clauses
-      if (!folder_name) return [];
-      if (this._available_years_cache[folder_name])
-        return this._available_years_cache[folder_name];
+      if (!file_prefix) return [];
+      if (this._available_years_cache[file_prefix])
+        return this._available_years_cache[file_prefix];
 
-      let folder_path = local_path.join(this.getRawRoot(), "landuse", "3.rasters", folder_name);
-      let file_prefix = (folder_name === "uopp") ? "uopp_" : folder_name;
+      let folder_path = local_path.join(this.getRawRoot(), "landuse", "3.rasters");
       let prefix_escaped = file_prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       let regex = new RegExp(`^${prefix_escaped}(\\d+)(AD|BC)\\.png$`);
       let years = [];
 
       //Function body
-      if (local_fs.existsSync(folder_path)) {
-        let files = local_fs.readdirSync(folder_path);
+      if (this._landuse_files_cache === null && local_fs.existsSync(folder_path))
+        this._landuse_files_cache = local_fs.readdirSync(folder_path);
+
+      if (Array.isArray(this._landuse_files_cache)) {
+        let files = this._landuse_files_cache;
         for (let i = 0; i < files.length; i++) {
           let match = files[i].match(regex);
           if (match) {
@@ -130,7 +133,7 @@
       }
 
       years.sort((a, b) => a - b);
-      this._available_years_cache[folder_name] = years;
+      this._available_years_cache[file_prefix] = years;
 
       //Return statement
       return years;
@@ -192,24 +195,39 @@
 
 
     /**
-     * Resolves the Hollinger Climate raster path (`holdridge_lifezones`, `koeppen_geiger`, `trewartha`) for a given year.
+     * Resolves the Hollinger Climate raster path (`holdridge_lifezones`, `koeppen_geiger`, `trewartha`,
+     * `precipitation`, `temperature`, `evapotranspiration`, `aet`, `pet`) for a given year.
      * @alias landuse_Hollinger.getClimateRasterPath
      *
      * @param {string} arg0_variable
      * @param {number|string} arg1_year
+     * @param {Object} [arg2_options]
+     *  @param {string} [arg2_options.metric="aet"]
+     *  @param {string} [arg2_options.month="annual"]
      *
      * @returns {string}
      */
-    static getClimateRasterPath (arg0_variable, arg1_year) {
+    static getClimateRasterPath (arg0_variable, arg1_year, arg2_options) {
       //Convert from parameters
       let variable = String(arg0_variable || "koeppen_geiger");
       let yr = parseInt(arg1_year, 10);
+      let options = (arg2_options) ? arg2_options : {};
 
       //Declare local instance variables
+      let climate_dir = (global.path || require("path")).join(this.getRawRoot(), "climate", "3.rasters");
       let local_path = global.path || require("path");
 
       //Return statement
-      return local_path.join(this.getRawRoot(), "climate", "3.rasters", `${variable}_${yr}.png`);
+      if (variable === "precipitation" || variable === "temperature") {
+        let month = (options.month !== undefined) ? String(options.month) : "annual";
+        return local_path.join(climate_dir, variable, `${variable}_${month}_${yr}.png`);
+      } else if (variable === "evapotranspiration" || variable === "aet" || variable === "pet") {
+        let metric = (variable === "aet" || variable === "pet") ? variable : String(options.metric || "aet");
+        let month = (options.month !== undefined) ? String(options.month) : "annual";
+        return local_path.join(climate_dir, "evapotranspiration", `evapotranspiration_${metric}_${month}_${yr}.png`);
+      } else {
+        return local_path.join(climate_dir, `${variable}_${yr}.png`);
+      }
     }
 
 
@@ -253,7 +271,8 @@
 
 
     /**
-     * Resolves any of the 14 Hollinger land-use raster paths, explicitly handling the `uopp_` underscore convention.
+     * Resolves any of the 14 Hollinger land-use raster paths in the flattened `landuse/3.rasters/` directory,
+     * explicitly handling the `uopp_` underscore convention.
      * @alias landuse_Hollinger.getLandUseRasterPath
      *
      * @param {string} arg0_indicator
@@ -267,11 +286,10 @@
       let yr = parseInt(arg1_year, 10);
 
       //Declare local instance variables
-      let folder_name = this.indicator_map[indicator] || indicator.replace(/_+$/, "");
-      let file_prefix = (folder_name === "uopp") ? "uopp_" : folder_name;
+      let file_prefix = this.indicator_map[indicator] || indicator;
       let local_fs = global.fs || require("fs");
       let local_path = global.path || require("path");
-      let folder_path = local_path.join(this.getRawRoot(), "landuse", "3.rasters", folder_name);
+      let folder_path = local_path.join(this.getRawRoot(), "landuse", "3.rasters");
       let exact_path = local_path.join(folder_path, `${file_prefix}${this.formatYearName(yr)}.png`);
 
       //Function body
@@ -280,7 +298,7 @@
           return exact_path;
       } catch (e) {}
 
-      let available = this.getAvailableLandUseYears(folder_name);
+      let available = this.getAvailableLandUseYears(file_prefix);
       if (available.length > 0) {
         let best_yr = available[0];
         let best_dist = Math.abs(yr - best_yr);

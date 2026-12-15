@@ -243,7 +243,7 @@ let _hb_tables_cache = null;
     s = s.replace(/(?<!\s)-\s+/g, "-");
     s = s.replace(/\s+-([A-Za-zƏĞİÖÜŞÇ])/g, " - $1");
     s = s.replace(/^(.+?),\s*al-?$/i, "El-$1");
-    s = s.replace(/\s+/g, " ").replace(/^[ /-|,;]+|[ /-|,;]+$/g, "");
+    s = s.replace(/\s+/g, " ").replace(/^[ \/|\-,;]+|[ \/|\-,;]+$/g, "");
     if (s && s[0] >= "a" && s[0] <= "z" && !["el-", "en-", "er-", "esh-"].some(function (p) { return s.startsWith(p); })) {
       s = s[0].toUpperCase() + s.slice(1);
     }

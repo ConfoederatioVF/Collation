@@ -658,6 +658,18 @@
 			local_fallback_mutex = run_promise.catch(() => {});
 			return run_promise;
 		};
+		let executeLocalFallback = async (arg0_item, arg1_index, arg2_task_payload) => {
+			if (typeof handler === "function")
+				return await handler(arg0_item, arg1_index, context);
+
+			let payload = arg2_task_payload ? arg2_task_payload : (task_generator ? task_generator(arg0_item, arg1_index) : null);
+			let ttype = payload ? (payload.type || payload.task_type) : null;
+			let task_fn = (ttype && GeoPNG.tasks && typeof GeoPNG.tasks[ttype] === "function") ? GeoPNG.tasks[ttype] : null;
+			if (task_fn)
+				return await task_fn(payload);
+
+			throw new Error(`No local handler or GeoPNG.tasks entry available for fallback (${ttype || "unknown"}).`);
+		};
 		
 		if (total_items === 0) return [];
 		
@@ -716,25 +728,21 @@
 									console.warn(`- [${task_name}] Multiple worker tasks failed. Disabling worker thread execution for remaining items in this batch; falling back to serialised local execution.`);
 									can_use_worker_threads = false;
 								}
-								//Fallback to serialised local handler on serialization or worker failure
-								if (typeof handler === "function") {
-									if (consecutive_worker_failures <= 3)
-										console.warn(`- [${task_name}] Falling back to serialised local execution for item ${item} ..`);
-									results[index_to_run] = await runLocalSerialised(() => handler(item, index_to_run, context));
-								} else {
-									throw worker_err;
-								}
+								//Fallback to serialised local handler / task-registry on serialization or worker failure
+								if (consecutive_worker_failures <= 3)
+									console.warn(`- [${task_name}] Falling back to serialised local execution for item ${item} ..`);
+								results[index_to_run] = await runLocalSerialised(() => executeLocalFallback(item, index_to_run, task_payload));
 							}
-						} else if (typeof handler === "function") {
+						} else {
 							results[index_to_run] = serialise_local_fallback ?
-								await runLocalSerialised(() => handler(item, index_to_run, context)) :
-								await handler(item, index_to_run, context);
+								await runLocalSerialised(() => executeLocalFallback(item, index_to_run, null)) :
+								await executeLocalFallback(item, index_to_run, null);
 						}
 					} else {
 						//Local async execution (serialised when triggered by worker circuit breaker)
 						results[index_to_run] = serialise_local_fallback ?
-							await runLocalSerialised(() => handler(item, index_to_run, context)) :
-							await handler(item, index_to_run, context);
+							await runLocalSerialised(() => executeLocalFallback(item, index_to_run, null)) :
+							await executeLocalFallback(item, index_to_run, null);
 					}
 				} catch (e) {
 					console.error(`- [${task_name}] Error processing item ${item} at index ${index_to_run}:`, e);

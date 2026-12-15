@@ -480,6 +480,13 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
   let carp_1777_mask = pol_3867_1777;
   let hu_cty_src = sc.cleanSourceString(meta.sources.ah_hungary_1910);
 
+  let transylv_codes = new Set(["M49", "M50", "M51", "M52", "M53", "M54", "M55", "M56", "M57", "M58", "M59", "M60", "M61", "M62", "M63"]);
+  let banat_codes = new Set(["M46", "M47", "M48"]);
+  let hu_proper_u = await mc.unionGeoms(Object.keys(hu_63).filter((arg0_m) => !transylv_codes.has(arg0_m) && !banat_codes.has(arg0_m)).map((arg0_m) => hu_63[arg0_m][1]));
+  let banat_u = await mc.unionGeoms(Array.from(banat_codes).filter((arg0_m) => Boolean(hu_63[arg0_m])).map((arg0_m) => hu_63[arg0_m][1]));
+  let hu_with_banat_u = await mc.unionGeoms([hu_proper_u, banat_u]);
+  let transylv_u = await mc.unionGeoms(Array.from(transylv_codes).filter((arg0_m) => Boolean(hu_63[arg0_m])).map((arg0_m) => hu_63[arg0_m][1]));
+
   let carp_eras = [
     [ts(1038), ts(1150), pol_2404_1100],
     [ts(1150), ts(1490), pol_2404_1300],
@@ -492,9 +499,11 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
     let [mnm, gm] = hu_63[mid];
     let en_c = `${mnm.replace(" és ", " and ")} County`;
     let end_c = `${mnm} vármegye`;
+    let is_tr_cty = transylv_codes.has(mid);
     let ivs_c = [];
     for (let i = 0; i < carp_eras.length; i++) {
       let [t0_c, t1_c, cmask] = carp_eras[i];
+      if (is_tr_cty && t0_c >= ts(1526, 8, 29)) continue;
       if (cmask) {
         let gc = await mc.clipGeom(gm, cmask);
         if (gc && (await approxKm2(gc)) >= 80.0) {
@@ -504,6 +513,32 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
     }
     ivs_c.push({ t_start: ts(1867, 5, 29), t_end: ts(1920, 6, 4), geom: gm, name: en_c, endonym: end_c, adm_level: 2, source: hu_cty_src });
     await mc.resolveAndAppend(out, excluded, `MAG_HU_CTY_${mid}`, ivs_c, proxy, meta);
+  }
+
+  //Transylvania Habsburg-era ADM2 (1683-1867): 27 authentic Unio Trium Nationum seats & counties
+  let tr_1810_a2_path = mc.findGeojson("transylvania_1810.geojson");
+  if (tr_1810_a2_path) {
+    let tr_1810_a2_feats = await mc.loadGeojsonFeatures(tr_1810_a2_path);
+    let tr_1810_a2_src = sc.cleanSourceString(meta.sources.transylvania_1810 || hu_cty_src);
+    for (let i = 0; i < tr_1810_a2_feats.length; i++) {
+      let ft = tr_1810_a2_feats[i];
+      let pr = ft.properties || {};
+      let tr_nm = mc.cleanName(pr.name || "");
+      let tr_endo = mc.cleanName(pr.endonym || tr_nm);
+      let tr_g = await mc.cleanSimpleGeom(ft.geometry);
+      if (!tr_nm || !tr_g) continue;
+      let tr_clipped = hu_with_banat_u ? await mc.diffGeom(tr_g, hu_with_banat_u) : tr_g;
+      if (!tr_clipped || (await approxKm2(tr_clipped)) < 5.0) continue;
+      await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_TR1810_A2", tr_nm), [{
+        t_start: ts(1683, 9, 12),
+        t_end: ts(1867, 5, 29),
+        geom: tr_clipped,
+        name: tr_nm,
+        endonym: tr_endo,
+        adm_level: 2,
+        source: tr_1810_a2_src
+      }], proxy, meta);
+    }
   }
   for (let i = 0; i < hr_8.length; i++) {
     let [hr_nm, hu_nm, ghr] = hr_8[i];
@@ -523,13 +558,6 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
     ivs_hr.push({ t_start: ts(1868, 11, 17), t_end: ts(1918, 10, 29), geom: ghr, name: en_hr, endonym: end_hr, adm_level: 2, source: hu_cty_src });
     await mc.resolveAndAppend(out, excluded, mc.slugUid("MAG_HR_CTY", hr_nm), ivs_hr, proxy, meta);
   }
-
-  let transylv_codes = new Set(["M49", "M50", "M51", "M52", "M53", "M54", "M55", "M56", "M57", "M58", "M59", "M60", "M61", "M62", "M63"]);
-  let banat_codes = new Set(["M46", "M47", "M48"]);
-  let hu_proper_u = await mc.unionGeoms(Object.keys(hu_63).filter((arg0_m) => !transylv_codes.has(arg0_m) && !banat_codes.has(arg0_m)).map((arg0_m) => hu_63[arg0_m][1]));
-  let banat_u = await mc.unionGeoms(Array.from(banat_codes).filter((arg0_m) => Boolean(hu_63[arg0_m])).map((arg0_m) => hu_63[arg0_m][1]));
-  let hu_with_banat_u = await mc.unionGeoms([hu_proper_u, banat_u]);
-  let transylv_u = await mc.unionGeoms(Array.from(transylv_codes).filter((arg0_m) => Boolean(hu_63[arg0_m])).map((arg0_m) => hu_63[arg0_m][1]));
   let clipU = async (arg0_geom, arg1_pol) => {
     let out_g = await mc.clipGeom(arg0_geom, arg1_pol);
     return (out_g && (await approxKm2(out_g)) >= 150.0) ? out_g : null;
@@ -891,51 +919,67 @@ async function extractCentralPartA (arg0_out, arg1_excluded, arg2_proxy, arg3_me
     if (ott_carp_1700) ott_carp_1700 = await mc.diffGeom(ott_carp_1700, ott_balk_1650_u);
   }
   let ott_hu_src = sc.cleanSourceString(meta.sources.ottoman_hungary);
-  if (ott_carp_1600) {
-    let temes_1600 = await clipU(ott_carp_1600, banat_u);
-    let rem_1600 = temes_1600 ? await mc.diffGeom(ott_carp_1600, temes_1600) : ott_carp_1600;
-    let kanije_poly = {
-      type: "Polygon",
-      coordinates: [[[14.0, 44.0], [18.1, 44.0], [18.45, 44.55], [18.8, 45.15], [18.6, 45.75], [18.2, 46.3], [17.7, 46.75], [17.0, 47.05], [16.1, 47.2], [14.0, 47.2], [14.0, 44.0]]]
-    };
-    let egri_poly = {
-      type: "Polygon",
-      coordinates: [[[19.55, 48.6], [19.65, 47.95], [19.85, 47.4], [20.25, 46.95], [20.9, 46.75], [21.65, 46.65], [22.45, 46.85], [23.3, 47.05], [24.5, 47.2], [24.5, 49.5], [19.55, 49.5], [19.55, 48.6]]]
-    };
-    let kanije_g = await clipU(rem_1600, kanije_poly);
-    let rem2_1600 = kanije_g ? await mc.diffGeom(rem_1600, kanije_g) : rem_1600;
-    let egri_g = await clipU(rem2_1600, egri_poly);
-    let budin_g = egri_g ? await mc.diffGeom(rem2_1600, egri_g) : rem2_1600;
+  let hu_1683_path = mc.findGeojson("hungary_ottoman_1683.geojson");
+  let hu_1683_by_nm = {};
+  if (hu_1683_path) {
+    let hu_1683_feats = await mc.loadGeojsonFeatures(hu_1683_path);
+    for (let i = 0; i < hu_1683_feats.length; i++) {
+      let ft = hu_1683_feats[i];
+      let unm = mc.cleanName((ft.properties && ft.properties.name) || "");
+      let ug = await mc.cleanSimpleGeom(ft.geometry);
+      if (unm && ug) {
+        let ug_clean = ott_balk_1650_u ? await mc.diffGeom(ug, ott_balk_1650_u) : ug;
+        if (ug_clean && (await approxKm2(ug_clean)) >= 100.0) hu_1683_by_nm[unm] = ug_clean;
+      }
+    }
+  }
+  let budin_g = hu_1683_by_nm["Budin Eyalet"] || null;
+  let egri_g = hu_1683_by_nm["Eğri Eyalet"] || null;
+  let kanije_g = hu_1683_by_nm["Kanije Eyalet"] || null;
+  let temes_1600 = hu_1683_by_nm["Temeşvar Eyalet"] || (ott_carp_1600 ? await clipU(ott_carp_1600, banat_u) : null);
+  let uyvar_g = hu_1683_by_nm["Uyvar Eyalet"] || null;
+  let varat_g = hu_1683_by_nm["Varat Eyalet"] || null;
 
-    let budin_pre = await mc.unionGeoms([budin_g, egri_g, kanije_g]);
+  if (budin_g || egri_g || kanije_g || temes_1600) {
+    let budin_pre = await mc.unionGeoms([budin_g, egri_g, kanije_g].filter(Boolean));
     let ivs_bud = [];
     if (budin_pre && (await approxKm2(budin_pre)) >= 150.0) {
-      ivs_bud.push({ t_start: ts(1541, 8, 29), t_end: ts(1596, 10, 13), geom: budin_pre, name: "Budin Eyalet", endonym: "Budin Eyâleti", adm_level: 1, source: ott_hu_src });
+      ivs_bud.push({ t_start: ts(1541, 8, 29), t_end: ts(1596, 10, 13), geom: budin_pre, name: "Budin Eyalet", endonym: "Budin Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 });
     }
-    let budin_mid = await mc.unionGeoms([budin_g, kanije_g]);
+    let budin_mid = await mc.unionGeoms([budin_g, kanije_g].filter(Boolean));
     if (budin_mid && (await approxKm2(budin_mid)) >= 150.0) {
-      ivs_bud.push({ t_start: ts(1596, 10, 13), t_end: ts(1600, 1, 1), geom: budin_mid, name: "Budin Eyalet", endonym: "Budin Eyâleti", adm_level: 1, source: ott_hu_src });
+      ivs_bud.push({ t_start: ts(1596, 10, 13), t_end: ts(1600, 10, 20), geom: budin_mid, name: "Budin Eyalet", endonym: "Budin Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 });
     }
     if (budin_g && (await approxKm2(budin_g)) >= 150.0) {
-      ivs_bud.push({ t_start: ts(1600, 1, 1), t_end: ts(1699, 1, 26), geom: budin_g, name: "Budin Eyalet", endonym: "Budin Eyâleti", adm_level: 1, source: ott_hu_src });
+      ivs_bud.push({ t_start: ts(1600, 10, 20), t_end: ts(1699, 1, 26), geom: budin_g, name: "Budin Eyalet", endonym: "Budin Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 });
     }
     if (ivs_bud.length > 0) await mc.resolveAndAppend(out, excluded, "MAG_OTT_HU_BUDIN", ivs_bud, proxy, meta);
     if (egri_g && (await approxKm2(egri_g)) >= 150.0) {
       await mc.resolveAndAppend(out, excluded, "MAG_OTT_HU_EGRI", [
-        { t_start: ts(1596, 10, 13), t_end: ts(1699, 1, 26), geom: egri_g, name: "Eğri Eyalet", endonym: "Eğri Eyâleti", adm_level: 1, source: ott_hu_src }
+        { t_start: ts(1596, 10, 13), t_end: ts(1699, 1, 26), geom: egri_g, name: "Eğri Eyalet", endonym: "Eğri Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 }
       ], proxy, meta);
     }
     if (kanije_g && (await approxKm2(kanije_g)) >= 150.0) {
       await mc.resolveAndAppend(out, excluded, "MAG_OTT_HU_KANIJE", [
-        { t_start: ts(1600, 1, 1), t_end: ts(1699, 1, 26), geom: kanije_g, name: "Kanije Eyalet", endonym: "Kanije Eyâleti", adm_level: 1, source: ott_hu_src }
+        { t_start: ts(1600, 10, 20), t_end: ts(1699, 1, 26), geom: kanije_g, name: "Kanije Eyalet", endonym: "Kanije Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 }
+      ], proxy, meta);
+    }
+    if (varat_g && (await approxKm2(varat_g)) >= 150.0) {
+      await mc.resolveAndAppend(out, excluded, "MAG_OTT_HU_VARAT", [
+        { t_start: ts(1660, 8, 27), t_end: ts(1692, 6, 5), geom: varat_g, name: "Varat Eyalet", endonym: "Varat Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 }
+      ], proxy, meta);
+    }
+    if (uyvar_g && (await approxKm2(uyvar_g)) >= 150.0) {
+      await mc.resolveAndAppend(out, excluded, "MAG_OTT_HU_UYVAR", [
+        { t_start: ts(1663, 9, 25), t_end: ts(1685, 8, 19), geom: uyvar_g, name: "Uyvar Eyalet", endonym: "Uyvar Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 }
       ], proxy, meta);
     }
     let ivs_tem = [];
     if (temes_1600 && (await approxKm2(temes_1600)) >= 150.0) {
-      ivs_tem.push({ t_start: ts(1552, 7, 27), t_end: ts(1699, 1, 26), geom: temes_1600, name: "Temeşvar Eyalet", endonym: "Temeşvar Eyâleti", adm_level: 1, source: ott_hu_src });
+      ivs_tem.push({ t_start: ts(1552, 7, 27), t_end: ts(1699, 1, 26), geom: temes_1600, name: "Temeşvar Eyalet", endonym: "Temeşvar Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 });
     }
     if (ott_carp_1700 && (await approxKm2(ott_carp_1700)) >= 150.0) {
-      ivs_tem.push({ t_start: ts(1699, 1, 26), t_end: ts(1718, 7, 21), geom: ott_carp_1700, name: "Temeşvar Eyalet", endonym: "Temeşvar Eyâleti", adm_level: 1, source: ott_hu_src });
+      ivs_tem.push({ t_start: ts(1699, 1, 26), t_end: ts(1718, 7, 21), geom: ott_carp_1700, name: "Temeşvar Eyalet", endonym: "Temeşvar Eyâleti", adm_level: 1, source: ott_hu_src, state_id_override: 4090 });
     }
     if (ivs_tem.length > 0) await mc.resolveAndAppend(out, excluded, "MAG_OTT_HU_TEMESVAR", ivs_tem, proxy, meta);
   }

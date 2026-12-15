@@ -42,7 +42,7 @@
     static input_hyde_landuse_folder = `${h1}/landuse_Hollinger/landuse/3.rasters/`;
     static input_hyde_popc_folder = `${h2}/landuse_HYDE/rasters_scaled_to_global/`;
     static input_hyde_uopp_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-      landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp/uopp_2026AD.png`;
+      landuse_Hollinger.getLandUseRasterPath("uopp_", 2026) : `${h1}/landuse_Hollinger/landuse/3.rasters/uopp_2026AD.png`;
     static input_intcal_json = `${this.config_folder}intcal20.json`;
     static input_kk10luh2_global_folder = `${h2}/population_KK10LUH2/rasters_KK10LUH2_2._global_scaling/`;
     static input_land_area_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandAreaRasterPath === "function") ?
@@ -317,11 +317,11 @@
         }
 
         let cr_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-          landuse_Hollinger.getLandUseRasterPath("cropland", yr) : path.join(this.input_hyde_landuse_folder, `cropland/cropland${yr_name}.png`);
+          landuse_Hollinger.getLandUseRasterPath("cropland", yr) : path.join(this.input_hyde_landuse_folder, `cropland${yr_name}.png`);
         let cv_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-          landuse_Hollinger.getLandUseRasterPath("conv_rangeland", yr) : path.join(this.input_hyde_landuse_folder, `conv_rangeland/conv_rangeland${yr_name}.png`);
+          landuse_Hollinger.getLandUseRasterPath("conv_rangeland", yr) : path.join(this.input_hyde_landuse_folder, `conv_rangeland${yr_name}.png`);
         let gr_path = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.getLandUseRasterPath === "function") ?
-          landuse_Hollinger.getLandUseRasterPath("grazing", yr) : path.join(this.input_hyde_landuse_folder, `grazing/grazing${yr_name}.png`);
+          landuse_Hollinger.getLandUseRasterPath("grazing", yr) : path.join(this.input_hyde_landuse_folder, `grazing${yr_name}.png`);
         let kk_path = path.join(this.input_kk10luh2_global_folder, `popc_${yr}.png`);
         let pop_path = path.join(this.input_stadester_population_folder, `stadester_population_${yr}.png`);
         let urb_path = path.join(this.input_stadester_urban_folder, `stadester_urban_${yr}.png`);

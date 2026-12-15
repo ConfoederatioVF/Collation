@@ -31,8 +31,8 @@
     static get intermediate_gdp_local_scaled_to_national () { return this.intermediate_gdp_scaled_to_national; }
     
     //Hollinger; Velkscala formatters
-    static hf = () => landuse_HYDE.hollinger_landuse_folder;
-    static hf1 = (y) => landuse_HYDE._getHYDEYearName(y);
+    static hf = () => landuse_Hollinger.getRawRoot();
+    static hf1 = (y) => landuse_Hollinger.formatYearName(y);
     static sf = () => population_Velkscala;
     
     //Model calibration bindings

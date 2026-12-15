@@ -24,8 +24,12 @@ TRACE_DIR = os.path.dirname(os.path.abspath(__file__))
 if TRACE_DIR not in sys.path:
   sys.path.insert(0, TRACE_DIR)
 
+import georef_compute_opt as gco  # noqa: E402
+import harbinger_closure_skeleton as hcs  # noqa: E402
 import harbinger_config as hc  # noqa: E402
 import harbinger_pattern_areas as hpat  # noqa: E402
+import harbinger_symbology as hsym  # noqa: E402
+import harbinger_trocr as htr  # noqa: E402
 import trace_segmentation_core as tsc  # noqa: E402
 
 detect_pattern_areas_v2 = hpat.detect_pattern_areas_v2
@@ -267,8 +271,8 @@ def _bbox_iou_aabb(arg0_b1, arg1_b2):
   return inter / union
 
 
-def detect_multi_angle_ocr(arg0_caches, arg1_active_alpha, arg2_img_path, arg3_text_cfg, arg4_stroke_wall=None):
-  """Runs cached GPU multi-angle EasyOCR (`v3` tight word grouping) and extracts border-protected glyph-only masks."""
+def detect_multi_angle_ocr(arg0_caches, arg1_active_alpha, arg2_img_path, arg3_text_cfg, arg4_stroke_wall=None, arg5_crossing_wall=None):
+  """Runs cached GPU multi-angle CRAFT + CartoTrOCR (or EasyOCR fallback) and extracts border-protected glyph masks."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   caches = arg0_caches
@@ -278,25 +282,33 @@ def detect_multi_angle_ocr(arg0_caches, arg1_active_alpha, arg2_img_path, arg3_t
 
   #Declare local instance variables.
   ch, cw = caches["gray"].shape[:2]
+  model_dir = str(text_cfg.get("ocr_model_dir") or "").strip()
   raw_txt_box = np.zeros((ch, cw), dtype=bool)
+  req_engine = str(text_cfg.get("ocr_engine") or "auto").strip().lower()
   rgb = caches["rgb"]
   text_glyph_mask = np.zeros((ch, cw), dtype=bool)
   text_inpaint_mask = np.zeros((ch, cw), dtype=bool)
+  trocr_ready = htr.is_carto_trocr_available(model_dir)
+  active_engine = "trocr_hybrid" if (req_engine == "trocr_hybrid" or (req_engine == "auto" and trocr_ready)) else "easyocr"
   width_ths = float(text_cfg.get("width_ths", 0.50))
 
   #Guard clauses
   if not bool(text_cfg.get("enabled", True)) or tsc.easyocr is None or not np.any(active_alpha):
     #Return statement
-    return {"boxes": [], "raw_txt_box": raw_txt_box, "text_glyph_mask": text_glyph_mask, "text_inpaint_mask": text_inpaint_mask}
+    return {"boxes": [], "ocr_engine": "disabled", "raw_txt_box": raw_txt_box, "text_glyph_mask": text_glyph_mask, "text_inpaint_mask": text_inpaint_mask}
 
   #Function body
   angles = [float(a) for a in (text_cfg.get("angles_deg") or [0, -45, 45, 90])]
+  clahe_rescue = bool(text_cfg.get("clahe_rescue", False))
   locales = list(text_cfg.get("locales") or ["en"])
   min_p0 = float(text_cfg.get("min_prob_0", 0.05))
   min_prot = float(text_cfg.get("min_prob_rot", 0.14))
+  ocr_max_dim = max(600, int(text_cfg.get("ocr_max_dim", 2600)))
   digest = hashlib.md5(rgb.tobytes()).hexdigest()[:12]
-  sig = f"v5:{ch}x{cw}:{digest}:wt={width_ths:.2f}:p0={min_p0:.2f}:pr={min_prot:.2f}:" + ",".join(sorted(str(x) for x in locales)) + ":" + ",".join(f"{a:g}" for a in angles)
-  cache_path = (img_path + ".harbinger_ocr_v5_cache.json") if img_path else ""
+  clahe_sfx = ":clahe=1" if clahe_rescue else ""
+  md_sfx = f":md={ocr_max_dim}" if max(ch, cw) > ocr_max_dim else ""
+  sig = f"v8:{ch}x{cw}:{digest}:eng={active_engine}:wt={width_ths:.2f}:p0={min_p0:.2f}:pr={min_prot:.2f}:" + ",".join(sorted(str(x) for x in locales)) + ":" + ",".join(f"{a:g}" for a in angles) + clahe_sfx + md_sfx
+  cache_path = (img_path + ".harbinger_ocr_v8_cache.json") if img_path else ""
 
   boxes = None
   if cache_path and os.path.exists(cache_path):
@@ -308,29 +320,48 @@ def detect_multi_angle_ocr(arg0_caches, arg1_active_alpha, arg2_img_path, arg3_t
     except Exception:
       boxes = None
 
+  if boxes is None and active_engine == "trocr_hybrid":
+    try:
+      boxes = htr.run_hybrid_ocr(rgb, text_cfg)
+      boxes.sort(key=lambda d: -float(d.get("prob", 0.0)))
+      if cache_path:
+        try:
+          with open(cache_path, "w", encoding="utf-8") as fh:
+            json.dump({"boxes": boxes, "signature": sig}, fh, ensure_ascii=False)
+        except Exception:
+          pass
+    except Exception as exc:
+      print(f"[harbinger_denoising] CartoTrOCR fallback to EasyOCR ({exc})", file=sys.stderr)
+      active_engine = "easyocr"
+      boxes = None
+
   if boxes is None:
     raw_hits = []
     try:
       reader = tsc._get_ocr_reader(locales)
       if reader is not None:
+        ds_orth = min(1.0, float(ocr_max_dim) / float(max(ch, cw))) if max(ch, cw) > ocr_max_dim else 1.0
         for ang in angles:
           ang_n = ((ang + 180.0) % 360.0) - 180.0
           if abs(ang_n) < 1e-3:
-            for bbox, txt, prob in reader.readtext(rgb, width_ths=width_ths, paragraph=False):
+            in_0 = cv2.resize(rgb, (max(16, int(round(cw * ds_orth))), max(16, int(round(ch * ds_orth)))), interpolation=cv2.INTER_AREA) if ds_orth < 1.0 else rgb
+            for bbox, txt, prob in reader.readtext(in_0, width_ths=width_ths, paragraph=False):
               if float(prob) >= min_p0 and str(txt).strip():
-                pts = [[int(np.clip(round(pt[0]), 0, cw - 1)), int(np.clip(round(pt[1]), 0, ch - 1))] for pt in bbox]
+                pts = [[int(np.clip(round(pt[0] / ds_orth), 0, cw - 1)), int(np.clip(round(pt[1] / ds_orth), 0, ch - 1))] for pt in bbox]
                 raw_hits.append({"angle_deg": 0.0, "bbox": pts, "prob": float(prob), "text": str(txt).strip()})
           elif abs(ang_n - 90.0) < 1e-3:
             rot = cv2.rotate(rgb, cv2.ROTATE_90_CLOCKWISE)
-            for bbox, txt, prob in reader.readtext(rot, width_ths=width_ths, paragraph=False):
+            in_90 = cv2.resize(rot, (max(16, int(round(rot.shape[1] * ds_orth))), max(16, int(round(rot.shape[0] * ds_orth)))), interpolation=cv2.INTER_AREA) if ds_orth < 1.0 else rot
+            for bbox, txt, prob in reader.readtext(in_90, width_ths=width_ths, paragraph=False):
               if float(prob) >= min_prot and str(txt).strip():
-                pts = [[int(np.clip(round(pt[1]), 0, cw - 1)), int(np.clip(round(ch - 1 - pt[0]), 0, ch - 1))] for pt in bbox]
+                pts = [[int(np.clip(round(pt[1] / ds_orth), 0, cw - 1)), int(np.clip(round(ch - 1 - (pt[0] / ds_orth)), 0, ch - 1))] for pt in bbox]
                 raw_hits.append({"angle_deg": 90.0, "bbox": pts, "prob": float(prob), "text": str(txt).strip()})
           elif abs(ang_n + 90.0) < 1e-3:
             rot = cv2.rotate(rgb, cv2.ROTATE_90_COUNTERCLOCKWISE)
-            for bbox, txt, prob in reader.readtext(rot, width_ths=width_ths, paragraph=False):
+            in_m90 = cv2.resize(rot, (max(16, int(round(rot.shape[1] * ds_orth))), max(16, int(round(rot.shape[0] * ds_orth)))), interpolation=cv2.INTER_AREA) if ds_orth < 1.0 else rot
+            for bbox, txt, prob in reader.readtext(in_m90, width_ths=width_ths, paragraph=False):
               if float(prob) >= min_prot and str(txt).strip():
-                pts = [[int(np.clip(round(cw - 1 - pt[1]), 0, cw - 1)), int(np.clip(round(pt[0]), 0, ch - 1))] for pt in bbox]
+                pts = [[int(np.clip(round(cw - 1 - (pt[1] / ds_orth)), 0, cw - 1)), int(np.clip(round(pt[0] / ds_orth), 0, ch - 1))] for pt in bbox]
                 raw_hits.append({"angle_deg": -90.0, "bbox": pts, "prob": float(prob), "text": str(txt).strip()})
           else:
             rad = math.radians(ang_n)
@@ -351,13 +382,23 @@ def detect_multi_angle_ocr(arg0_caches, arg1_active_alpha, arg2_img_path, arg3_t
                 mapped = np.hstack([arr, ones]) @ inv_mat.T
                 pts = [[int(np.clip(round(p[0]), 0, cw - 1)), int(np.clip(round(p[1]), 0, ch - 1))] for p in mapped]
                 raw_hits.append({"angle_deg": ang_n, "bbox": pts, "prob": float(prob), "text": str(txt).strip()})
+        if clahe_rescue:
+          lab_cl = cv2.cvtColor(rgb, cv2.COLOR_RGB2LAB)
+          clahe_obj = cv2.createCLAHE(clipLimit=2.2, tileGridSize=(8, 8))
+          lab_cl[:, :, 0] = clahe_obj.apply(lab_cl[:, :, 0])
+          rgb_cl = cv2.cvtColor(lab_cl, cv2.COLOR_LAB2RGB)
+          for bbox, txt, prob in reader.readtext(rgb_cl, width_ths=width_ths, paragraph=False):
+            if float(prob) >= min_p0 and str(txt).strip():
+              pts = [[int(np.clip(round(pt[0]), 0, cw - 1)), int(np.clip(round(pt[1]), 0, ch - 1))] for pt in bbox]
+              raw_hits.append({"angle_deg": 0.0, "bbox": pts, "prob": float(prob) * 0.96, "text": str(txt).strip()})
     except Exception as exc:
       print(f"[harbinger_denoising] Multi-angle OCR fallback ({exc})", file=sys.stderr)
 
     raw_hits.sort(key=lambda d: -float(d["prob"]))
+    iou_cap = 0.55 if clahe_rescue else 0.65
     boxes = []
     for item in raw_hits:
-      if any(_bbox_iou_aabb(item["bbox"], prev["bbox"]) > 0.65 for prev in boxes):
+      if any(_bbox_iou_aabb(item["bbox"], prev["bbox"]) > iou_cap for prev in boxes):
         continue
       boxes.append(item)
     if cache_path:
@@ -367,27 +408,50 @@ def detect_multi_angle_ocr(arg0_caches, arg1_active_alpha, arg2_img_path, arg3_t
       except Exception:
         pass
 
+  ocr_border_intersections_detected = 0
+  ocr_crossings_bridged = 0
+  ocr_crossing_boxes = np.zeros((ch, cw), dtype=bool)
+  ocr_crossing_bridges = np.zeros((ch, cw), dtype=bool)
+  tight_text_inpaint_mask = np.zeros((ch, cw), dtype=bool)
   if boxes:
-    res_m = _rasterise_ocr_boxes_masks(caches, active_alpha, boxes, text_cfg, stroke_wall)
+    res_m = _rasterise_ocr_boxes_masks(caches, active_alpha, boxes, text_cfg, stroke_wall, arg5_crossing_wall=arg5_crossing_wall)
+    ocr_border_intersections_detected = int(res_m.get("ocr_border_intersections_detected", 0))
+    ocr_crossing_boxes = res_m.get("ocr_crossing_boxes", ocr_crossing_boxes)
+    ocr_crossing_bridges = res_m.get("ocr_crossing_bridges", ocr_crossing_bridges)
+    ocr_crossings_bridged = int(res_m.get("ocr_crossings_bridged", 0))
     raw_txt_box = res_m["raw_txt_box"]
     text_glyph_mask = res_m["text_glyph_mask"]
     text_inpaint_mask = res_m["text_inpaint_mask"]
+    tight_text_inpaint_mask = res_m.get("tight_text_inpaint_mask", text_glyph_mask)
 
   #Return statement
   return {
     "boxes": boxes or [],
+    "ocr_border_intersections_detected": ocr_border_intersections_detected,
+    "ocr_crossing_boxes": ocr_crossing_boxes,
+    "ocr_crossing_bridges": ocr_crossing_bridges,
+    "ocr_crossings_bridged": ocr_crossings_bridged,
+    "ocr_engine": active_engine,
     "raw_txt_box": raw_txt_box,
     "text_glyph_mask": text_glyph_mask,
     "text_inpaint_mask": text_inpaint_mask,
+    "tight_text_inpaint_mask": tight_text_inpaint_mask,
   }
 
 
-def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_text_cfg, arg4_stroke_wall=None):
-  """Extracts glyph masks verbatim via Harbinger.Segmentation (`adaptiveThreshold(11, 2)` & OCR polygons + `text_buffer`)."""
+def _shield_border_crossings_in_ocr(arg0_caches, arg1_active_alpha, arg2_valid_polys, arg3_protected_border, arg4_text_cfg):
+  """Delegates OCR box & stacked-label border crossing restoration to Harbinger v4 geodesic crossing shield."""
+  #Return statement
+  return hcs.shield_ocr_border_crossings(arg0_caches, arg1_active_alpha, arg2_valid_polys, arg3_protected_border, arg4_text_cfg)
+
+
+def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_text_cfg, arg4_stroke_wall=None, arg5_crossing_wall=None):
+  """Extracts box-local CIELAB text glyphs & geodesic OCR crossing corridors (erasing faint/coloured text cleanly)."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   boxes = arg2_boxes or []
   caches = arg0_caches
+  cross_wall = (arg5_crossing_wall > 0) if arg5_crossing_wall is not None else ((arg4_stroke_wall > 0) if arg4_stroke_wall is not None else np.zeros(caches["gray"].shape[:2], dtype=bool))
   protected_border = (arg4_stroke_wall > 0) if arg4_stroke_wall is not None else np.zeros(caches["gray"].shape[:2], dtype=bool)
   text_cfg = arg3_text_cfg or {}
 
@@ -395,6 +459,7 @@ def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_
   blk = max(7, int(text_cfg.get("adaptive_block_size", 11)) | 1)
   c_val = float(text_cfg.get("adaptive_c", 2.0))
   ch, cw = caches["gray"].shape[:2]
+  empty_b = np.zeros((ch, cw), dtype=bool)
   glyph_core = np.zeros((ch, cw), dtype=bool)
   min_ink = float(text_cfg.get("min_ink_contrast", 18.0))
   protect_en = bool(text_cfg.get("protect_border_corridor", True))
@@ -402,21 +467,35 @@ def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_
   text_glyph_mask = np.zeros((ch, cw), dtype=bool)
   text_inpaint_mask = np.zeros((ch, cw), dtype=bool)
   total_area = ch * cw
+  valid_polys = []
 
   #Guard clauses
   if not boxes or not bool(text_cfg.get("enabled", True)) or not np.any(active_alpha):
     #Return statement
-    return {"raw_txt_box": raw_txt_box, "text_glyph_mask": text_glyph_mask, "text_inpaint_mask": text_inpaint_mask}
+    return {
+      "ocr_border_intersections_detected": 0,
+      "ocr_crossing_boxes": empty_b,
+      "ocr_crossing_bridges": empty_b,
+      "ocr_crossings_bridged": 0,
+      "raw_txt_box": raw_txt_box,
+      "text_glyph_mask": text_glyph_mask,
+      "text_inpaint_mask": text_inpaint_mask,
+    }
 
-  #Function body — Upstream Harbinger.Segmentation adaptive Gaussian threshold (11, 2) + thin-ink blackhat/colour cues
+  #Function body — Global adaptive + thin-ink cues supplemented per-box by exact local CIELAB background contrast
   gray = caches["gray"]
-  prot_use = protected_border if protect_en else np.zeros((ch, cw), dtype=bool)
-  ink_gate = caches["blackhat_ms"] >= 7.0
+  lab_cie = caches["lab_cie"]
+  ink_gate = caches["blackhat_ms"] >= 6.0
   adapt_fg = (cv2.adaptiveThreshold(gray, 255, cv2.ADAPTIVE_THRESH_GAUSSIAN_C, cv2.THRESH_BINARY_INV, blk, c_val) > 0) & ink_gate
-  ink_fg = (caches["bg_lum_drop_med"] >= 12.0) & (caches["blackhat_ms"] >= 12.0)
-  colour_fg = (caches["bg_lab_dist"] >= min_ink) & (caches["chroma_dev"] >= 16.0) & ((caches["bg_lum_drop"] >= 8.0) | (caches["blackhat_ms"] >= 8.0))
+  ink_fg = (caches["bg_lum_drop_med"] >= 10.0) & (caches["blackhat_ms"] >= 9.0)
+  colour_fg = (caches["bg_lab_dist"] >= min_ink) & (caches["chroma_dev"] >= 14.0) & ((caches["bg_lum_drop"] >= 6.0) | (caches["blackhat_ms"] >= 6.0))
   glyph_cue = (adapt_fg | ink_fg | colour_fg) & active_alpha
+  max_sat = text_cfg.get("text_colour_max_sat")
+  sat_ok = ((caches["hsv"][:, :, 1].astype(np.float32) / 255.0) <= float(max_sat)) if max_sat is not None else np.ones((ch, cw), dtype=bool)
+  glyph_cue &= sat_ok
   k3_cross = cv2.getStructuringElement(cv2.MORPH_CROSS, (3, 3))
+  k7_ring = np.ones((7, 7), np.uint8)
+  local_de_min = max(8.5, min(14.0, min_ink * 0.58))
 
   for item in boxes:
     pts = np.asarray(item["bbox"], dtype=np.int32)
@@ -432,15 +511,21 @@ def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_
     n_alnum = sum(ch_t.isalnum() for ch_t in txt_str)
     if n_alnum == 0:
       continue
-    if ang_abs > 1.0:
+    #Keep valid short horizontal/near-horizontal words like "of" while rejecting huge rotated false positives
+    if ang_abs > 15.0:
       if n_alpha == 0:
         continue
-      if n_alpha <= 2 and (r_long >= 48.0 or r_short >= 32.0 or prob_b < 0.75):
+      if n_alpha <= 2 and (r_long >= 52.0 or r_short >= 36.0 or prob_b < 0.65):
         continue
       if (r_short >= 62.0 and n_alnum <= 4) or r_short >= 95.0:
         continue
-    elif n_alnum <= 2 and r_short >= 65.0:
-      continue
+    elif n_alnum <= 1 and r_short >= 58.0:
+      #Allow clipped edge letters (e.g. partial 'h' touching canvas border) when OCR confidence is strong
+      b_x0, b_y0 = int(pts[:, 0].min()), int(pts[:, 1].min())
+      b_x1, b_y1 = int(pts[:, 0].max()), int(pts[:, 1].max())
+      at_edge = (b_x0 <= 6) or (b_y0 <= 6) or (b_x1 >= (cw - 7)) or (b_y1 >= (ch - 7))
+      if not (at_edge and n_alpha >= 1 and prob_b >= 0.70):
+        continue
     bx0 = max(0, int(pts[:, 0].min()))
     by0 = max(0, int(pts[:, 1].min()))
     bx1 = min(cw, int(pts[:, 0].max()) + 1)
@@ -457,26 +542,93 @@ def _rasterise_ocr_boxes_masks(arg0_caches, arg1_active_alpha, arg2_boxes, arg3_
     in_box = (sub_poly > 0) & active_alpha[by0:by1, bx0:bx1]
     if not np.any(in_box):
       continue
+    valid_polys.append(pts)
     raw_txt_box[by0:by1, bx0:bx1] |= in_box
-    stroke_mask = in_box & glyph_cue[by0:by1, bx0:bx1]
+
+    #Box-local CIELAB background reference catches faint grey/coloured letters (e.g. "Governorate of Suez", "of")!
+    rx0, ry0 = max(0, bx0 - 4), max(0, by0 - 4)
+    rx1, ry1 = min(cw, bx1 + 4), min(ch, by1 + 4)
+    ext_poly = np.zeros((ry1 - ry0, rx1 - rx0), dtype=np.uint8)
+    cv2.fillPoly(ext_poly, [pts - np.array([[rx0, ry0]], dtype=np.int32)], 1)
+    ring_m = (cv2.dilate(ext_poly, k7_ring) > 0) & (ext_poly == 0) & active_alpha[ry0:ry1, rx0:rx1] & (~cross_wall[ry0:ry1, rx0:rx1])
+    local_fg = np.zeros_like(in_box)
+    if int(np.count_nonzero(ring_m)) >= 12:
+      bg_med = np.median(lab_cie[ry0:ry1, rx0:rx1][ring_m], axis=0)
+      box_lab = lab_cie[by0:by1, bx0:bx1]
+      de_loc = np.sqrt(np.sum((box_lab - bg_med[None, None, :]) ** 2, axis=2))
+      #Require stroke contrast vs local background (darker or clearly chroma-shifted) + local gradient/blackhat cue
+      lum_d = bg_med[0] - box_lab[:, :, 0]
+      local_fg = (
+        in_box
+        & sat_ok[by0:by1, bx0:bx1]
+        & (de_loc >= local_de_min)
+        & ((lum_d >= 5.5) | (caches["blackhat_ms"][by0:by1, bx0:bx1] >= 6.0) | (de_loc >= (local_de_min + 4.0)))
+      )
+      #Safety cap: never mark >65% of an OCR box as glyph ink (guards against text boxes spanning a fill colour step)
+      if float(np.count_nonzero(local_fg)) > (0.65 * float(np.count_nonzero(in_box))):
+        local_fg = np.zeros_like(in_box)
+
+    stroke_mask = (in_box & glyph_cue[by0:by1, bx0:bx1]) | local_fg
     if np.any(stroke_mask):
       glyph_core[by0:by1, bx0:bx1] |= stroke_mask
 
-  g_dil = max(0, min(3, int(text_cfg.get("glyph_dilate_px", 0))))
+  if bool(text_cfg.get("crossing_shield_enabled", True)) and valid_polys and np.any(cross_wall):
+    sh_res = _shield_border_crossings_in_ocr(caches, active_alpha, valid_polys, cross_wall, text_cfg)
+  else:
+    sh_res = {
+      "ocr_border_intersections_detected": 0,
+      "ocr_crossing_boxes": empty_b,
+      "ocr_crossing_bridges": empty_b,
+      "ocr_crossings_bridged": 0,
+    }
+
+  #CRITICAL Harbinger v4 fix: outside OCR boxes shield protected_border; INSIDE OCR boxes shield ONLY verified crossing bridges!
+  #This ensures letters touching a border inside an OCR box are 100% cleanly erased while borders passing through stay intact!
+  br_shield = (cv2.dilate(sh_res["ocr_crossing_bridges"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & active_alpha if np.any(sh_res["ocr_crossing_bridges"]) else empty_b
+  if protect_en:
+    prot_use = ((protected_border & (~raw_txt_box)) | br_shield) & active_alpha
+  else:
+    prot_use = br_shield
+
+  g_dil = max(0, min(3, int(text_cfg.get("glyph_dilate_px", 1))))
   if g_dil >= 1 and np.any(glyph_core):
     text_glyph_mask = (cv2.dilate(glyph_core.astype(np.uint8), k3_cross, iterations=g_dil) > 0) & (~prot_use) & active_alpha
   else:
     text_glyph_mask = glyph_core & (~prot_use) & active_alpha
 
+  #Clean anti-aliasing text halo INSIDE raw_txt_box (5x5 ellipse) while keeping strict 1-px cross OUTSIDE raw_txt_box so parallel borders 2-3 px outside labels are NEVER erased!
+  if np.any(text_glyph_mask):
+    k5_ell = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (5, 5))
+    in_box_halo = (cv2.dilate(text_glyph_mask.astype(np.uint8), k5_ell) > 0) & raw_txt_box
+    out_box_halo = cv2.dilate(text_glyph_mask.astype(np.uint8), k3_cross) > 0
+    tight_text_inpaint = (in_box_halo | out_box_halo) & (~prot_use) & active_alpha
+  else:
+    tight_text_inpaint = text_glyph_mask.copy()
+
   t_buf = max(1, min(50, int(text_cfg.get("text_buffer", 7))))
   if t_buf >= 2 and np.any(text_glyph_mask):
     text_kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (t_buf, t_buf))
-    text_inpaint_mask = (cv2.dilate(text_glyph_mask.astype(np.uint8), text_kernel) > 0) & (~prot_use) & active_alpha
+    full_inp = (cv2.dilate(text_glyph_mask.astype(np.uint8), text_kernel) > 0) & (~prot_use) & active_alpha
+    if np.any(sh_res["ocr_crossing_bridges"]):
+      near_cross = cv2.dilate(sh_res["ocr_crossing_bridges"].astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+      tight_inp = (cv2.dilate(text_glyph_mask.astype(np.uint8), k3_cross) > 0) & (~prot_use) & active_alpha
+      text_inpaint_mask = np.where(near_cross, tight_inp, full_inp)
+    else:
+      text_inpaint_mask = full_inp
   else:
     text_inpaint_mask = text_glyph_mask.copy()
 
   #Return statement
-  return {"raw_txt_box": raw_txt_box, "text_glyph_mask": text_glyph_mask, "text_inpaint_mask": text_inpaint_mask}
+  return {
+    "ocr_border_intersections_detected": int(sh_res["ocr_border_intersections_detected"]),
+    "ocr_crossing_boxes": sh_res["ocr_crossing_boxes"],
+    "ocr_crossing_bridges": sh_res["ocr_crossing_bridges"],
+    "ocr_crossings_bridged": int(sh_res["ocr_crossings_bridged"]),
+    "raw_txt_box": raw_txt_box,
+    "text_glyph_mask": text_glyph_mask,
+    "text_inpaint_mask": text_inpaint_mask,
+    "tight_text_inpaint_mask": tight_text_inpaint,
+  }
 
 
 def _count_star_radial_peaks(arg0_cnt, arg1_sub_mask):
@@ -632,86 +784,32 @@ def _detect_shape_in_mask(arg0_cand_u8, arg1_shape_name, arg2_radius_px=None):
   return out_u8 > 0
 
 
-def detect_symbols_api(arg0_caches, arg1_active_alpha, arg2_symbol_cfg, arg3_scale=1):
-  """Detects map symbols using declarative geometric rules plus composable catch-all shapes/colour thresholds."""
-  #Convert from parameters
-  active_alpha = arg1_active_alpha > 0
-  caches = arg0_caches
-  scale = max(1, int(arg3_scale))
-  sym_cfg = arg2_symbol_cfg or {}
-
-  #Declare local instance variables.
-  ch, cw = caches["gray"].shape[:2]
-  counts = {}
-  excl_rules = sym_cfg.get("exclude_colour_ranges") or []
-  mode = str(sym_cfg.get("mode", "all")).strip().lower()
-  sym_mask = np.zeros((ch, cw), dtype=bool)
-
-  #Guard clauses
-  if mode == "off" or not np.any(active_alpha):
-    #Return statement
-    return sym_mask, counts
-
-  #Function body
-  if excl_rules:
-    excl_m = tsc._eval_color_rule_mask(
-      caches["rgb"], caches["hsv"], caches["lab_f32"], caches["gray"], caches["blackhat"],
-      excl_rules, scale, arg7_chroma_dev=caches["chroma_dev"], arg8_extra_maps=caches,
-    ) & active_alpha
-  else:
-    excl_m = np.zeros((ch, cw), dtype=bool)
-
-  bg_dist = caches.get("bg_lab_dist", caches["chroma_dev"])
-  default_ink = (
-    ((caches["blackhat"] >= 16.0) & (caches["gray"] < 185))
-    | ((caches["hsv"][:, :, 1] >= 85) & ((caches["hsv"][:, :, 0] <= 12) | (caches["hsv"][:, :, 0] >= 168)) & (caches["hsv"][:, :, 2] < 225) & (bg_dist >= 16.0))
-  ) & active_alpha & (~excl_m)
-
-  if mode in ("colour_ranges", "hybrid"):
-    for rule in (sym_cfg.get("rules") or []):
-      if not isinstance(rule, dict):
-        continue
-      sh_name = str(rule.get("shape") or "circle_hollow").strip().lower()
-      rad_px = rule.get("radius_px") or [3, 15]
-      has_col_keys = any(k in rule for k in ("rgb", "hex", "hsv_min", "rgb_min", "lab_min", "max_gray", "min_gray", "min_sat", "max_sat", "blackhat_min", "chroma_dev_min", "min_r_minus_gb", "min_bg_lum_drop", "min_bg_lab_dist"))
-      cand = (
-        tsc._eval_color_rule_mask(caches["rgb"], caches["hsv"], caches["lab_f32"], caches["gray"], caches["blackhat"], [rule], scale, arg7_chroma_dev=caches["chroma_dev"], arg8_extra_maps=caches)
-        if has_col_keys else default_ink
-      ) & active_alpha & (~excl_m)
-      hit = _detect_shape_in_mask(cand.astype(np.uint8), sh_name, rad_px)
-      sym_mask |= hit
-      counts[str(rule.get("label") or rule.get("name") or sh_name)] = int(np.count_nonzero(hit))
-
-  if mode in ("hybrid", "all"):
-    ca = sym_cfg.get("catch_all") or {}
-    rad_px = ca.get("radius_px") or [3, 15]
-    ct_spec = ca.get("colour_threshold")
-    if ct_spec is not None:
-      ca_cand = hc.eval_colour_threshold_mask(caches, ct_spec, active_alpha, scale) & (~excl_m) & (~sym_mask)
-    else:
-      ca_cand = default_ink & (~sym_mask)
-    for sh_name in (ca.get("shapes") or ["circle_hollow", "circle_solid", "square"]):
-      hit = _detect_shape_in_mask(ca_cand.astype(np.uint8), sh_name, rad_px)
-      sym_mask |= hit
-      counts[f"catch_all_{sh_name}"] = int(np.count_nonzero(hit))
-
-  if np.any(sym_mask):
-    sym_mask = (cv2.dilate(sym_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & active_alpha
+def detect_symbols_api(arg0_caches, arg1_active_alpha, arg2_symbol_cfg, arg3_scale=1, arg4_text_exclude=None):
+  """Detects map symbols via Harbinger v4.3 generalised multi-colour symbology denoiser (micro-dots, rings, clusters, on-line markers)."""
+  sym_mask, counts, _ = hsym.detect_symbols_v4(
+    arg0_caches, arg1_active_alpha, arg2_symbol_cfg,
+    arg3_scale=arg3_scale, arg4_text_exclude=arg4_text_exclude,
+    arg5_legacy_shape_fn=_detect_shape_in_mask,
+    arg6_color_rule_fn=tsc._eval_color_rule_mask,
+    arg7_eval_thresh_fn=hc.eval_colour_threshold_mask,
+  )
 
   #Return statement
   return sym_mask, counts
 
 
-def detect_rivers_mask(arg0_caches, arg1_active_alpha, arg2_river_cfg, arg3_scale=1):
-  """Extracts non-administrative hydrography rivers from named rules + catch-all blue hydrography."""
+def detect_rivers_mask(arg0_caches, arg1_active_alpha, arg2_river_cfg, arg3_scale=1, arg4_hole_fill_mask=None):
+  """Extracts thin linear blue hydrography rivers while strictly preserving broad (even symbol-occluded) blue provinces."""
   #Convert from parameters
   active_alpha = arg1_active_alpha > 0
   caches = arg0_caches
+  hole_fill = (arg4_hole_fill_mask > 0) & active_alpha if arg4_hole_fill_mask is not None else None
   river_cfg = arg2_river_cfg or {}
   scale = max(1, int(arg3_scale))
 
   #Declare local instance variables.
   ch, cw = caches["gray"].shape[:2]
+  max_riv_w = max(6.0, float(river_cfg.get("max_river_width_px", 12.0)))
   mode = str(river_cfg.get("mode", "all")).strip().lower()
   riv_mask = np.zeros((ch, cw), dtype=bool)
 
@@ -740,11 +838,32 @@ def detect_rivers_mask(arg0_caches, arg1_active_alpha, arg2_river_cfg, arg3_scal
     if ca.get("enabled", True):
       riv_mask |= hc.eval_colour_threshold_mask(caches, ca.get("colour_threshold"), active_alpha, scale) & (~excl_m)
 
+  #CRITICAL Harbinger v4.3 guard: close symbol/text Swiss-cheese holes inside blue regions BEFORE checking width so symbol-occluded blue provinces (e.g. ad-Daqahliya) are NEVER eaten as "blue rivers"!
+  if np.any(riv_mask):
+    solid_blue_probe = riv_mask.copy()
+    if hole_fill is not None and np.any(hole_fill):
+      #Fill only symbol/text holes immediately surrounded by blue pixels
+      blue_nb = cv2.dilate(riv_mask.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0
+      solid_blue_probe |= (hole_fill & blue_nb)
+    solid_blue_probe = cv2.morphologyEx(solid_blue_probe.astype(np.uint8), cv2.MORPH_CLOSE, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))) > 0
+    dt_r = cv2.distanceTransform(solid_blue_probe.astype(np.uint8), cv2.DIST_L2, 3)
+    thick_blue = dt_r > (0.55 * max_riv_w)
+    if np.any(thick_blue):
+      k_exp = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (int(round(max_riv_w * 2.2)) | 1, int(round(max_riv_w * 2.2)) | 1))
+      blue_fill_body = (cv2.dilate(thick_blue.astype(np.uint8), k_exp) > 0) & solid_blue_probe
+      nl_r, lbl_r, _, _ = cv2.connectedComponentsWithStats(solid_blue_probe.astype(np.uint8), connectivity=8)
+      drop_blue = np.zeros(nl_r, dtype=bool)
+      for cid_r in range(1, nl_r):
+        cm_r = lbl_r == cid_r
+        if float(np.mean(thick_blue[cm_r])) >= 0.14:
+          drop_blue[cid_r] = True
+      riv_mask &= (~blue_fill_body) & (~drop_blue[lbl_r])
+
   #Return statement
   return riv_mask & active_alpha
 
 
-def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, arg4_scale=1, arg5_img_path="", arg6_protected_border=None, arg7_use_cuda=False, arg8_precomputed=None):
+def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, arg4_scale=1, arg5_img_path="", arg6_protected_border=None, arg7_use_cuda=False, arg8_precomputed=None, arg9_crossing_wall=None):
   """Shared Stage 0: UI masking, border-protected glyph OCR, symbols, rivers, and coastal-safe Telea base cleanup."""
   #Convert from parameters
   alpha_mask = arg1_alpha_mask > 0
@@ -773,18 +892,35 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
     work_rgb, active_alpha, ui_excl = apply_ui_masks(src_rgb, alpha_mask, ui_cfg, arg3_scale=scale)
     caches = hc.compute_channel_caches(work_rgb, scale, text_cfg["blackhat_ksize"], arg3_use_cuda=use_cuda)
   prot_use = (prot_in > 0) & active_alpha if prot_in is not None else np.zeros(active_alpha.shape[:2], dtype=bool)
+  cross_use = ((arg9_crossing_wall > 0) & active_alpha) if arg9_crossing_wall is not None else prot_use
   if ocr_boxes_in is None:
-    ocr_res = detect_multi_angle_ocr(caches, active_alpha, img_path, text_cfg, arg4_stroke_wall=prot_use)
+    ocr_res = detect_multi_angle_ocr(caches, active_alpha, img_path, text_cfg, arg4_stroke_wall=prot_use, arg5_crossing_wall=cross_use)
   else:
-    res_m = _rasterise_ocr_boxes_masks(caches, active_alpha, ocr_boxes_in, text_cfg, arg4_stroke_wall=prot_use)
+    res_m = _rasterise_ocr_boxes_masks(caches, active_alpha, ocr_boxes_in, text_cfg, arg4_stroke_wall=prot_use, arg5_crossing_wall=cross_use)
     ocr_res = {"boxes": ocr_boxes_in, **res_m}
+  if np.any(ocr_res.get("ocr_crossing_bridges")):
+    br_sh = cv2.dilate(ocr_res["ocr_crossing_bridges"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+  else:
+    br_sh = np.zeros(active_alpha.shape[:2], dtype=bool)
+  #Strip pre-OCR border shield strictly inside OCR boxes (except verified crossing bridges) so erased text never leaks back into Pathway 2
+  prot_use = ((prot_use & (~ocr_res["raw_txt_box"])) | br_sh) & active_alpha
 
-  symbol_mask, symbol_counts = detect_symbols_api(caches, active_alpha, symbol_cfg, arg3_scale=scale)
-  river_mask = detect_rivers_mask(caches, active_alpha, river_cfg, arg3_scale=scale)
+  txt_sym_excl = (cv2.dilate(ocr_res["text_glyph_mask"].astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) if np.any(ocr_res["text_glyph_mask"]) else None
+  symbol_mask, symbol_counts, sym_detached = hsym.detect_symbols_v4(
+    caches, active_alpha, symbol_cfg, arg3_scale=scale, arg4_text_exclude=txt_sym_excl,
+    arg5_legacy_shape_fn=_detect_shape_in_mask, arg6_color_rule_fn=tsc._eval_color_rule_mask, arg7_eval_thresh_fn=hc.eval_colour_threshold_mask,
+  )
+  river_mask = detect_rivers_mask(
+    caches, active_alpha, river_cfg, arg3_scale=scale,
+    arg4_hole_fill_mask=(symbol_mask | ocr_res["text_glyph_mask"]),
+  )
 
-  #Dilate symbol_mask by 2 px for Stage 0 Telea inpainting so 1-2 px black outline frames around capital squares/dots vanish cleanly
-  sym_inpaint = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((5, 5), np.uint8)) > 0) & (~prot_use) if np.any(symbol_mask) else symbol_mask
-  hole_mask = (ocr_res["text_inpaint_mask"] | sym_inpaint | (river_mask & (~prot_use))) & active_alpha
+  #Allow detached on-line symbols (hollow rings & >=5px solid circles/diamonds on borders) to be cleanly erased by Telea while keeping surrounding border intact
+  #CRITICAL Harbinger v5.0 fix: use tight 1-px text halo + 3x3 symbol halo for denoised_base_rgb so parallel borders 2-3 px from text are NEVER erased!
+  prot_for_sym = prot_use & (~sym_detached)
+  sym_inpaint = (cv2.dilate(symbol_mask.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~prot_for_sym) if np.any(symbol_mask) else symbol_mask
+  tight_txt_hole = ocr_res.get("tight_text_inpaint_mask", ocr_res["text_glyph_mask"])
+  hole_mask = (tight_txt_hole | sym_inpaint | (river_mask & (~prot_use))) & active_alpha
   valid_src = active_alpha & (~hole_mask)
   if not np.any(valid_src) or not np.any(hole_mask):
     denoised_base_rgb = work_rgb.copy()
@@ -803,7 +939,12 @@ def run_stage0_denoise(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_cfg, 
     "active_alpha": active_alpha,
     "caches": caches,
     "denoised_base_rgb": denoised_base_rgb,
+    "ocr_border_intersections_detected": int(ocr_res.get("ocr_border_intersections_detected", 0)),
     "ocr_boxes": ocr_res["boxes"],
+    "ocr_crossing_boxes": ocr_res.get("ocr_crossing_boxes"),
+    "ocr_crossing_bridges": ocr_res.get("ocr_crossing_bridges"),
+    "ocr_crossings_bridged": int(ocr_res.get("ocr_crossings_bridged", 0)),
+    "ocr_engine": str(ocr_res.get("ocr_engine") or "provided"),
     "protected_border": prot_use,
     "raw_txt_box": ocr_res["raw_txt_box"],
     "river_mask": river_mask,

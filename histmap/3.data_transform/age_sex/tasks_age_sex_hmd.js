@@ -35,7 +35,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
     for (let c = 0; c < num_cohorts; c++) {
       let p = path.join(clamped_folder, `global_${cohorts[c]}_${year}.png`);
       if (!fs.existsSync(p)) return null;
-      clamped_rasters[cohorts[c]] = await GeoPNG.loadNumberRasterImageAsync(p, { format: "float32" });
+      clamped_rasters[cohorts[c]] = await GeoPNG.loadNumberRasterImageAsync(p, { float32_output: true, format: "float32" });
     }
 
     let width = clamped_rasters[cohorts[0]].width;
@@ -53,7 +53,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
         for (let c = 0; c < num_cohorts; c++) {
           let hmd_path = path.join(hmd_folder, `global_${cohorts[c]}_${year}.png`);
           if (fs.existsSync(hmd_path)) {
-            let r = await GeoPNG.loadNumberRasterImageAsync(hmd_path, { format: "float32" });
+            let r = await GeoPNG.loadNumberRasterImageAsync(hmd_path, { float32_output: true, format: "float32" });
             hmd_rasters[cohorts[c]] = r;
             for (let i = 0; i < total_pixels; i++) {
               let val = r.data[i];
@@ -65,7 +65,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
     }
 
     let popc_raster = (popc_path && fs.existsSync(popc_path)) ?
-      await GeoPNG.loadNumberRasterImageAsync(popc_path, { format: "float32" }) : null;
+      await GeoPNG.loadNumberRasterImageAsync(popc_path, { float32_output: true, format: "float32" }) : null;
 
     let out_buffers = new Array(num_cohorts);
     for (let c = 0; c < num_cohorts; c++)
@@ -85,6 +85,11 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
       }
     }
 
+    clamped_rasters = null;
+    hmd_rasters = null;
+    hmd_total = null;
+    popc_raster = null;
+
     for (let c = 0; c < num_cohorts; c++) {
       let out_path = path.join(output_folder, `${cohorts[c]}_${year}.png`);
       await GeoPNG.saveNumberRasterImageAsync({
@@ -92,8 +97,10 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
         file_path: out_path,
         format: "float32",
         height: height,
+        return_data: false,
         width: width
       });
+      out_buffers[c] = null;
     }
 
     //Return statement
@@ -132,7 +139,7 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
     if (num_cohorts === 0 || !popc_path || !fs.existsSync(popc_path)) return null;
     if (!fs.existsSync(output_folder)) fs.mkdirSync(output_folder, { recursive: true });
 
-    let popc_raster = await GeoPNG.loadNumberRasterImageAsync(popc_path, { format: "float32" });
+    let popc_raster = await GeoPNG.loadNumberRasterImageAsync(popc_path, { float32_output: true, format: "float32" });
     let height = popc_raster.height;
     let width = popc_raster.width;
     let total_pixels = width*height;
@@ -148,9 +155,9 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
       let c_path = clamped_folder ? path.join(clamped_folder, `global_${ck}_${year}.png`) : null;
 
       if (p_path && fs.existsSync(p_path))
-        primary_rasters[ck] = (await GeoPNG.loadNumberRasterImageAsync(p_path, { format: "float32" })).data;
+        primary_rasters[ck] = (await GeoPNG.loadNumberRasterImageAsync(p_path, { float32_output: true, format: "float32" })).data;
       if (c_path && fs.existsSync(c_path))
-        clamped_rasters[ck] = (await GeoPNG.loadNumberRasterImageAsync(c_path, { format: "float32" })).data;
+        clamped_rasters[ck] = (await GeoPNG.loadNumberRasterImageAsync(c_path, { float32_output: true, format: "float32" })).data;
 
       let ref_arr = primary_rasters[ck] || clamped_rasters[ck];
       if (ref_arr) {
@@ -214,6 +221,10 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
         out_buffers[c][i] = anchor_pop*global_shares[c];
     }
 
+    clamped_rasters = null;
+    primary_rasters = null;
+    popc_raster = null;
+
     for (let c = 0; c < num_cohorts; c++) {
       let out_path = path.join(output_folder, `${cohorts[c]}_${year}.png`);
       await GeoPNG.saveNumberRasterImageAsync({
@@ -221,8 +232,10 @@ if (!global.GeoPNG.tasks) global.GeoPNG.tasks = {};
         file_path: out_path,
         format: "float32",
         height: height,
+        return_data: false,
         width: width
       });
+      out_buffers[c] = null;
     }
 
     //Return statement

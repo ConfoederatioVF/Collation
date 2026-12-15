@@ -300,6 +300,36 @@ let uf_time = lib.uf_time;
           t_end: t1_p, t_start: t0_p
         }]);
       }
+
+      let adm3_scripts = Object.keys(adm3_endo_tbl);
+      for (let i = 0; i < q3.length; i++) {
+        let [ctry, dt_nm, sg] = q3[i];
+        let dk_u = iu.normKey(dt_nm);
+        if (!dk_u || seen_dk_in_pr.has(dk_u)) continue;
+        seen_dk_in_pr.add(dk_u);
+
+        let endo_3p = null;
+        if (ctry === "PAK" && adm3_endo_tbl.urdu && adm3_endo_tbl.urdu[dt_nm]) {
+          endo_3p = adm3_endo_tbl.urdu[dt_nm];
+        } else if (ctry === "BGD" && adm3_endo_tbl.bengali && adm3_endo_tbl.bengali[dt_nm]) {
+          endo_3p = adm3_endo_tbl.bengali[dt_nm];
+        } else {
+          for (let si = 0; si < adm3_scripts.length; si++) {
+            let scr_k = adm3_scripts[si];
+            if (adm3_endo_tbl[scr_k] && adm3_endo_tbl[scr_k][dt_nm]) {
+              endo_3p = adm3_endo_tbl[scr_k][dt_nm];
+              break;
+            }
+          }
+        }
+        if (!endo_3p) endo_3p = dt_nm;
+        let src_tail_3 = (ctry === "IND") ? src_tbl.geoboundaries_ind_adm3 : ((ctry === "PAK") ? src_tbl.geoboundaries_pak_adm3 : src_tbl.geoboundaries_bgd);
+        addEntity(`INDUS::adm2::pr_${sid}_t_${dk_u}`, 2, [{
+          adm_level: 2, endonym: endo_3p, geom: sg, name: `${dt_nm} (${st_short})`,
+          source: `${src_tbl.british_india_hgis}; ${src_tail_3}`, state_id_override: sid,
+          t_end: t1_p, t_start: t0_p
+        }]);
+      }
     }
 
     // 10h. Modern South Asia ADM3

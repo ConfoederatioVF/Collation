@@ -299,7 +299,6 @@ let TABLES = sh.TABLES;
 
       let ssr_defs = [
         ["SARAY_ALASH", "Alash Autonomy", "Алаш автономиясы", [54], sh.tsYmd(1917, 12, 13), sh.tsYmd(1920, 8, 26), false, null],
-        ["SARAY_TURK_ASSR", "Turkestan Autonomous Soviet Socialist Republic", "Туркестанская АССР", [53], sh.tsYmd(1918, 4, 30), sh.tsYmd(1924, 10, 27), true, sov_allow],
         ["SARAY_KIRG_ASSR_20", "Kirghiz Autonomous Soviet Socialist Republic (1920-1925)", "Киргизская АССР", [55, 152], sh.tsYmd(1920, 8, 26), sh.tsYmd(1925, 6, 19), true, sov_allow],
         ["SARAY_KAZ_ASSR", "Kazakh Autonomous Soviet Socialist Republic", "Казахская АССР", [56], sh.tsYmd(1925, 6, 19), sh.tsYmd(1936, 12, 5), true, sov_allow],
         ["SARAY_KAZ_SSR", "Kazakh Soviet Socialist Republic", "Казахская ССР", [6], sh.tsYmd(1936, 12, 5), sh.tsYmd(1939, 10, 14), true, sov_allow],
@@ -330,6 +329,94 @@ let TABLES = sh.TABLES;
       }
       for (let [uid, pair] of Object.entries(ssr_grouped)) {
         await sh.emitRecord(arg4_records, arg5_excluded, uid, pair[0], arg3_wrapped_df, { adm_level: 1, allow_state_ids: pair[1] });
+      }
+
+      // 1b. Turkestan ASSR Oblasts & Pamir District (1918-1924) from pure-vector Central Asia 1923 plate
+      // Extended north/east beyond the 1923 plate frame across the full OHM Turkestan ASSR extent via Harvard Imperiia 1897 oblast borders
+      let ca23_path = path.join(sh.SARAY_RAW, "_shared", "subadmin", "parsed", "centralasia_1923", "centralasia_1923_saray.geojson");
+      let ca23_turk_names = {
+        "Turkmen (Transcaspian) Oblast": "TURKMEN_OBL",
+        "Amu Darya Oblast": "AMU_DARYA_OBL",
+        "Syr Darya Oblast": "SYR_DARYA_OBL",
+        "Samarkand Oblast": "SAMARKAND_OBL",
+        "Fergana Oblast": "FERGANA_OBL",
+        "Dzhetysu (Semirechye) Oblast": "DZHETYSU_OBL",
+        "Pamir (Gorno-Badakhshan) District": "PAMIR_DIST"
+      };
+      if (fs.existsSync(ca23_path)) {
+        let ca23_feats = lib.loadJson(ca23_path).features || [];
+        let src_ca23 = sc.cleanSourceString(arg0_meta.sources.turkestan_1923 || src_ohm);
+        let kirg20_u = await unionOhm([55, 152]);
+        let excl_ca23_u = await lib.uGeoms([kirg20_u, arg2_c_geoms.Afghanistan].filter(Boolean));
+        let ts_t0 = sh.tsYmd(1918, 4, 30);
+        let ts_t1 = sh.tsYmd(1924, 10, 27);
+        let turk_map = {};
+        let turk_order = [];
+        for (let i = 0; i < ca23_feats.length; i++) {
+          let ft = ca23_feats[i];
+          let pr = ft.properties || {};
+          let nm_t = String(pr.name || "").trim();
+          let slug_t = ca23_turk_names[nm_t];
+          if (!slug_t) continue;
+          let gt = await sh.clipToDomain(ft.geometry, arg1_saray_union, 0.01);
+          if (gt && excl_ca23_u) gt = await lib.diffGeom(gt, excl_ca23_u);
+          if (gt) gt = await sc.repairAndNormaliseGeom(gt);
+          if (!gt || (await lib.approxKm2(gt)) < 50.0) continue;
+          turk_map[slug_t] = { endonym: String(pr.endonym || nm_t).trim(), geom: gt, name: nm_t };
+          turk_order.push(slug_t);
+        }
+
+        // Fill northern/eastern Lake Balkhash & Syr Darya remainder outside the 1923 PDF neatline using OHM Turkestan ASSR + Imperiia 1897
+        let turk_ohm_u = await unionOhm([53]);
+        let imp_1897_path = path.join(sh.POLARIS_RAW, "_shared", "gis", "historical_layers", "empire_boundaries_1897_census.geojson");
+        if (turk_ohm_u && turk_order.length > 0 && fs.existsSync(imp_1897_path)) {
+          let ca23_u = await lib.uGeoms(turk_order.map(function (k) { return turk_map[k].geom; }));
+          let turk_base = excl_ca23_u ? (await lib.diffGeom(turk_ohm_u, excl_ca23_u)) : turk_ohm_u;
+          let turk_rem = (turk_base && ca23_u) ? (await sc.repairAndNormaliseGeom(await lib.diffGeom(turk_base, ca23_u))) : null;
+          if (turk_rem && (await lib.approxKm2(turk_rem)) >= 50.0) {
+            let imp_gj = lib.loadJson(imp_1897_path);
+            let imp_lookup = {};
+            for (let i = 0; i < (imp_gj.features || []).length; i++) {
+              let eng_i = ((imp_gj.features[i].properties || {}).NAMEENG || "").trim();
+              if (eng_i === "Semirechenskaya oblast" || eng_i === "Syr-Daryinskaya oblast") {
+                let g_i = await sc.repairAndNormaliseGeom(imp_gj.features[i].geometry);
+                if (g_i) imp_lookup[eng_i] = g_i;
+              }
+            }
+            let rem_cur = turk_rem;
+            if (turk_map.DZHETYSU_OBL && imp_lookup["Semirechenskaya oblast"]) {
+              let dz_ext = await lib.clipGeom(rem_cur, imp_lookup["Semirechenskaya oblast"]);
+              if (dz_ext && (await lib.approxKm2(dz_ext)) >= 25.0) {
+                let dz_merged = await sc.repairAndNormaliseGeom(await lib.uGeoms([turk_map.DZHETYSU_OBL.geom, dz_ext]));
+                if (dz_merged) {
+                  turk_map.DZHETYSU_OBL.geom = dz_merged;
+                  rem_cur = await sc.repairAndNormaliseGeom(await lib.diffGeom(rem_cur, dz_ext));
+                }
+              }
+            }
+            if (rem_cur && turk_map.SYR_DARYA_OBL && imp_lookup["Syr-Daryinskaya oblast"]) {
+              let sd_ext = await lib.clipGeom(rem_cur, imp_lookup["Syr-Daryinskaya oblast"]);
+              if (sd_ext && (await lib.approxKm2(sd_ext)) >= 25.0) {
+                let sd_merged = await sc.repairAndNormaliseGeom(await lib.uGeoms([turk_map.SYR_DARYA_OBL.geom, sd_ext]));
+                if (sd_merged) turk_map.SYR_DARYA_OBL.geom = sd_merged;
+              }
+            }
+          }
+        }
+
+        for (let i = 0; i < turk_order.length; i++) {
+          let slug_t = turk_order[i];
+          let item_t = turk_map[slug_t];
+          await sh.emitRecord(arg4_records, arg5_excluded, `SARAY_TURK23_${slug_t}`, [{
+            adm_level: 1,
+            endonym: item_t.endonym,
+            geom: item_t.geom,
+            name: item_t.name,
+            source: src_ca23,
+            t_end: ts_t1,
+            t_start: ts_t0
+          }], arg3_wrapped_df, { adm_level: 1, allow_state_ids: sov_allow });
+        }
       }
 
       let kk_ao = await unionOhm([52]);

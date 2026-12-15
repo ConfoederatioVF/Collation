@@ -886,7 +886,8 @@ let TABLES = qh.TABLES;
           let dp = String(rp.DEPTO || "").padStart(3, "0");
           let fr = String(rp.FRACC || "").padStart(2, "0");
           let k = `${pv}_${dp}_${fr}`;
-          let g_wkb = rp.geometry ? (await GeosFramework.wkbToGeojson(Buffer.from(rp.geometry))) : null;
+          let raw_bytes = (rp.geometry && rp.geometry.bytes) ? rp.geometry.bytes : rp.geometry;
+          let g_wkb = raw_bytes ? (await GeosFramework.wkbToGeojson(Buffer.from(raw_bytes))) : null;
           let g_rep = g_wkb ? (await lib.repairGeom(g_wkb)) : null;
           if (g_rep) {
             if (!groups_p[k]) groups_p[k] = [];
