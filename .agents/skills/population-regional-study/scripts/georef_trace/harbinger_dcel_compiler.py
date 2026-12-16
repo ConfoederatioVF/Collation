@@ -157,6 +157,102 @@ def infer_plate_tiled_gpu(arg0_model, arg1_rgb, arg2_tile_sz=512, arg3_stride=32
   return res_d
 
 
+def _downsample_atomic_zero_shift(arg0_aid_hi, arg1_wall_hi, arg2_out_hw):
+  """Downsamples an upscaled integer atomic label map back to `(H, W)` with exact `0.000 px` phase alignment via 2x2 majority / min-wall-energy vote."""
+  aid_hi = np.asarray(arg0_aid_hi, dtype=np.int32)
+  th, tw = int(arg2_out_hw[0]), int(arg2_out_hw[1])
+  sh, sw = aid_hi.shape[:2]
+  if sh == th and sw == tw:
+    #Return statement
+    return aid_hi
+  if sh == 2 * th and sw == 2 * tw:
+    #Exact 2x2 block `(2y..2y+1, 2x..2x+1)` centred identically on `(y, x)`!
+    b0 = aid_hi[0::2, 0::2]
+    b1 = aid_hi[0::2, 1::2]
+    b2 = aid_hi[1::2, 0::2]
+    b3 = aid_hi[1::2, 1::2]
+    out = b0.copy()
+    #Where 2+ corners agree on b1, b2, or b3, pick the exact majority; break 2-vs-2 ties by lowest wall_energy (deepest interior subpixel!)
+    m_b1 = (b1 == b2) | (b1 == b3)
+    m_b2 = (b2 == b3)
+    out = np.where(m_b2, b2, out)
+    out = np.where(m_b1, b1, out)
+    if arg1_wall_hi is not None and arg1_wall_hi.shape[:2] == (sh, sw):
+      w_st = np.stack([arg1_wall_hi[0::2, 0::2], arg1_wall_hi[0::2, 1::2], arg1_wall_hi[1::2, 0::2], arg1_wall_hi[1::2, 1::2]], axis=0)
+      l_st = np.stack([b0, b1, b2, b3], axis=0)
+      best_i = np.argmin(w_st, axis=0)
+      tie_m = (~((b0 == b1) | (b0 == b2) | (b0 == b3))) & (~m_b1) & (~m_b2)
+      two_vs_two = ((b0 == b1) & (b2 == b3) & (b0 != b2)) | ((b0 == b2) & (b1 == b3) & (b0 != b1)) | ((b0 == b3) & (b1 == b2) & (b0 != b1))
+      pick_min = tie_m | two_vs_two
+      if np.any(pick_min):
+        ys_m, xs_m = np.where(pick_min)
+        out[ys_m, xs_m] = l_st[best_i[ys_m, xs_m], ys_m, xs_m]
+    #Return statement
+    return out
+  #General arbitrary scale fallback: exact area-centred nearest mapping
+  #Return statement
+  return cv2.resize(aid_hi, (tw, th), interpolation=cv2.INTER_NEAREST)
+
+
+@torch.no_grad()
+def infer_plate_multiscale_gpu(arg0_model, arg1_rgb, arg2_scale_hi=1.75, arg3_fields_1x=None, arg4_tta=True, arg5_edge_hi_w=0.58, arg6_keep_hi=False):
+  """Zero-phase-shift Dual-Scale (`1.0x` Global Context + `scale_hi` Microscopic Detail) GPU inference.
+  Combines global 1.0x macro-topology (rivers, graticules, oceans, Grenzkolorit) with high-res detail (1-2 px Habsburg dots, 1 px Westermann red lines, 4 px SVG corridors) via exact `INTER_AREA` downsampling (`0.000 px` shift!)."""
+  rgb = np.asarray(arg1_rgb, dtype=np.uint8)
+  ch, cw = rgb.shape[:2]
+  f1 = arg3_fields_1x if arg3_fields_1x is not None else infer_plate_tiled_gpu(arg0_model, rgb, arg2_tile_sz=512, arg3_stride=320, arg5_tta=bool(arg4_tta))
+  sc = float(arg2_scale_hi)
+  if sc <= 1.05:
+    #Return statement
+    return f1
+
+  nh = max(64, int(round(ch * sc)))
+  nw = max(64, int(round(cw * sc)))
+  rgb_hi = cv2.resize(rgb, (nw, nh), interpolation=cv2.INTER_CUBIC)
+  #Preserve plate-level modality & typology from global 1.0x overview so zoomed tiles NEVER misroute to the wrong expert!
+  f_hi = infer_plate_tiled_gpu(
+    arg0_model, rgb_hi, arg2_tile_sz=512, arg3_stride=352, arg5_tta=bool(arg4_tta), arg6_expert_idx=int(f1["typology_id"]),
+  )
+
+  def _down(arg_a):
+    return cv2.resize(np.asarray(arg_a, dtype=np.float32), (cw, ch), interpolation=cv2.INTER_AREA)
+
+  wh = float(np.clip(arg5_edge_hi_w, 0.0, 1.0))
+  w1 = 1.0 - wh
+  pe_hi_d = _down(f_hi["p_edge"])
+  pi_hi_d = _down(f_hi["p_int_edge"])
+  pl_hi_d = _down(f_hi["p_land"])
+  z3_hi_d = _down(f_hi["p_z3"])
+  pt_hi_d = _down(f_hi["p_pt"])
+
+  #Pure zero-phase-shift dual-scale fusion (NEVER multiply p_edge by 1-p_z3, because true borders cross right underneath Z-3 text!)
+  pe_fused = np.clip(w1 * f1["p_edge"] + wh * pe_hi_d, 0.0, 1.0)
+  pi_fused = np.clip(w1 * f1["p_int_edge"] + wh * pi_hi_d, 0.0, 1.0)
+  #Rescue fine 1-2 px dotted / hairline borders that are crisp at high-res (`pi_hi_d >= 0.48`) while staying clean at 1.0x
+  pi_fused = np.maximum(pi_fused, np.where(pi_hi_d >= 0.48, 0.88 * pi_hi_d, 0.0))
+
+  z1_fused = np.stack([0.55 * f1["z1_oklab"][ci] + 0.45 * _down(f_hi["z1_oklab"][ci]) for ci in range(3)], axis=0)
+  afm_fused = np.stack([0.50 * f1["afm"][ci] + 0.50 * _down(f_hi["afm"][ci]) for ci in range(2)], axis=0)
+
+  fused = dict(f1)
+  fused["p_edge"] = pe_fused
+  fused["p_int_edge"] = pi_fused
+  fused["p_land"] = 0.65 * f1["p_land"] + 0.35 * pl_hi_d
+  fused["p_z3"] = 0.60 * f1["p_z3"] + 0.40 * z3_hi_d
+  fused["p_pt"] = np.maximum(f1["p_pt"], pt_hi_d)
+  fused["z1_oklab"] = z1_fused
+  fused["afm"] = afm_fused
+  if "p_seg_cut" in f1 and "p_seg_cut" in f_hi:
+    sc_hi_d = _down(f_hi["p_seg_cut"])
+    fused["p_seg_cut"] = np.clip(w1 * f1["p_seg_cut"] + wh * sc_hi_d, 0.0, 1.0)
+  if arg6_keep_hi:
+    fused["fields_hi"] = f_hi
+    fused["rgb_hi"] = rgb_hi
+    fused["scale_hi"] = sc
+  #Return statement
+  return fused
+
+
 def _sharpen_wall_via_afm(arg0_prob, arg1_afm, arg2_steps=1, arg3_radius=4.0):
   """Non-destructive HiSup Attraction Field ridge peaking (never punches pinholes into crisp 1-px lines!)."""
   pe = np.asarray(arg0_prob, dtype=np.float32)
@@ -198,7 +294,7 @@ def _close_seed_barrier_directional(arg0_wall, arg1_low_thr=0.26, arg2_k=3):
   return np.maximum(w, closed.astype(np.float32) * 0.60)
 
 
-def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, arg4_p_z3, arg5_ocean_px=None, arg6_merge_thr=0.34, arg7_min_face_px=120, arg8_ok_w=1.6):
+def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, arg4_p_z3, arg5_ocean_px=None, arg6_merge_thr=0.34, arg7_min_face_px=120, arg8_ok_w=1.6, arg9_p_land=None):
   """True Length-Weighted Additive Heap-Driven GAEC (Keuper et al.) over the watertight Planar DCEL half-edge graph (`O(|E| log |E|)`)."""
   faces = np.asarray(arg0_faces, dtype=np.int32)
   pe_coast = np.asarray(arg1_pe_coast, dtype=np.float32)
@@ -214,7 +310,7 @@ def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, ar
     #Return statement
     return faces
 
-  #Vectorised per-superpixel area, Z-3-masked Oklab colour sums, Z-3 fraction, and ocean flag (exact O(1) update on merge!)
+  #Vectorised per-superpixel area, Z-3-masked Oklab colour sums, Z-3 fraction, p_land, and ocean flag (exact O(1) update on merge!)
   flat = faces.ravel()
   areas = np.bincount(flat, minlength=max_id + 1).astype(np.int64)
   w_clean = np.where(z3 < 0.35, 1.0, 0.02).astype(np.float64)
@@ -223,10 +319,12 @@ def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, ar
   for ci in range(3):
     ok_sums[:, ci] = np.bincount(flat, weights=(ok[:, :, ci].astype(np.float64) * w_clean).ravel(), minlength=max_id + 1)
   z3_sums = np.bincount(flat, weights=z3.astype(np.float64).ravel(), minlength=max_id + 1)
+  pl_sums = (np.bincount(flat, weights=np.asarray(arg9_p_land, dtype=np.float64).ravel(), minlength=max_id + 1) if arg9_p_land is not None else None)
   if arg5_ocean_px is not None:
     oc_sums = np.bincount(flat, weights=arg5_ocean_px.astype(np.float64).ravel(), minlength=max_id + 1)
     is_ocean = (oc_sums / np.maximum(1.0, areas.astype(np.float64))) >= 0.55
   else:
+    oc_sums = None
     is_ocean = np.zeros(max_id + 1, dtype=bool)
 
   #Extract ALL exact 4-connected DCEL half-edge pixel pairs WITHOUT 3x3 dilation halo bloat!
@@ -273,19 +371,25 @@ def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, ar
 
   def _edge_repulsion(arg_u, arg_v, arg_st):
     """Returns per-pixel average repulsion `rep` (`< thr` merges; `>= thr` locked enclosing wall!)."""
-    if bool(is_ocean[arg_u]) != bool(is_ocean[arg_v]):
-      #Hard coastline lock: NEVER merge genuine blue ocean into land across a coastline gap!
-      return 10.0
     ln, sp, sh = arg_st
     mp = sp / max(1.0, ln)
+    if bool(is_ocean[arg_u]) != bool(is_ocean[arg_v]):
+      #Hard coastline lock ONLY when one side is genuine ocean AND the other is genuine land or separated by a real coast seam (never inside shaded empty open ocean!)
+      if pl_sums is not None:
+        pl_u = pl_sums[arg_u] / max(1.0, float(areas[arg_u]))
+        pl_v = pl_sums[arg_v] / max(1.0, float(areas[arg_v]))
+        if max(pl_u, pl_v) >= 0.36 or mp >= 0.28:
+          return 10.0
+      else:
+        return 10.0
     fh = sh / max(1.0, ln)
     mu = ok_sums[arg_u] / max(1e-6, ok_w_sums[arg_u])
     mv = ok_sums[arg_v] / max(1e-6, ok_w_sums[arg_v])
     d_ok = math.sqrt((mu[0] - mv[0]) ** 2 + 2.25 * ((mu[1] - mv[1]) ** 2 + (mu[2] - mv[2]) ** 2))
-    #Suppress Z-1 inpainting smudges caused by hollow white/dark text blobs (`mean_z3 >= 0.48` inside face!)
+    #Suppress Z-1 inpainting smudges ONLY on tiny hollow-letter text loops (`min_area < 350 & mean_z3 >= 0.55 & mp < 0.38`) — NEVER blind dot-packed floodplain provinces (`TAVO al-Giziya`)!
     fz3_u = z3_sums[arg_u] / max(1.0, float(areas[arg_u]))
     fz3_v = z3_sums[arg_v] / max(1.0, float(areas[arg_v]))
-    is_text_blob = (max(fz3_u, fz3_v) >= 0.48) and (mp < 0.40)
+    is_text_blob = (min(int(areas[arg_u]), int(areas[arg_v])) < 350) and (max(fz3_u, fz3_v) >= 0.55) and (mp < 0.38)
     ok_term = 0.0 if is_text_blob else (ok_w * max(0.0, d_ok - 0.028))
     #Smooth cliff-free wall score (zero hair-trigger jump at 0.28!)
     #Return statement
@@ -324,6 +428,11 @@ def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, ar
     ok_w_sums[u] += ok_w_sums[v]
     ok_sums[u] += ok_sums[v]
     z3_sums[u] += z3_sums[v]
+    if pl_sums is not None:
+      pl_sums[u] += pl_sums[v]
+    if oc_sums is not None:
+      oc_sums[u] += oc_sums[v]
+      is_ocean[u] = (oc_sums[u] / max(1.0, float(areas[u]))) >= 0.55
     del adj[u][v]
     del adj[v][u]
     #Additive edge-stat fusion for all neighbours `w` of `v` -> mathematically preserves global wall support across gaps!
@@ -343,27 +452,31 @@ def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, ar
         heapq.heappush(heap, (new_sc, min(u, w), max(u, w)))
     adj[v].clear()
 
-  #Pass 2: Clean tiny sub-`min_face_px` specks AND clutter-dominated enclosed letter blobs (`area < 700` & `mean_z3 >= 0.36`) into lowest-repulsion same-domain neighbour!
+  #Pass 2: Clean tiny un-walled specks & genuine hollow-letter blobs (`area < 280 & mean_z3 >= 0.52 & mp < 0.48`) while PROTECTING real small historical enclaves (`area >= 24` with strong border `mp >= 0.56` or strong contrasting colour `d_ok >= 0.065 & mp >= 0.42`)!
   for _ in range(4):
     small_nodes = [
       u for u, is_a in alive.items()
-      if is_a and len(adj[u]) > 0 and ((areas[u] < min_px) or ((not is_ocean[u]) and areas[u] < 700 and (z3_sums[u] / max(1.0, float(areas[u]))) >= 0.36))
+      if is_a and len(adj[u]) > 0 and ((areas[u] < min_px) or ((not is_ocean[u]) and areas[u] < 280 and (z3_sums[u] / max(1.0, float(areas[u]))) >= 0.52))
     ]
     if not small_nodes:
       break
     small_nodes.sort(key=lambda x: areas[x])
     for v in small_nodes:
-      is_clut_blob = (not is_ocean[v]) and areas[v] < 700 and ((z3_sums[v] / max(1.0, float(areas[v]))) >= 0.36)
+      fz3_v = z3_sums[v] / max(1.0, float(areas[v]))
+      is_clut_blob = (not is_ocean[v]) and areas[v] < 280 and (fz3_v >= 0.52)
       if (not alive.get(v, False)) or (areas[v] >= min_px and (not is_clut_blob)) or (not adj[v]):
         continue
-      best_u, best_rep = None, 999.0
+      best_u, best_rep, best_mp = None, 999.0, 999.0
       for u, st in adj[v].items():
         if not alive.get(u, False):
           continue
         r_uv = _edge_repulsion(u, v, st)
         if r_uv < best_rep:
-          best_rep, best_u = r_uv, u
-      if best_u is not None and best_rep < 0.85:
+          best_rep, best_u, best_mp = r_uv, u, (st[1] / max(1.0, st[0]))
+      #Protect genuine small historical enclaves (`area >= 24 px`, e.g., `Mulhausen`, `M.`/`Metz`, `HRE Kleinstaaten`) that are strongly walled or strongly contrasting!
+      is_real_enclave = (areas[v] >= 24) and (not is_clut_blob) and (best_rep >= 0.68) and (best_mp >= 0.42)
+      max_absorb_rep = 0.64 if is_clut_blob else 0.72
+      if best_u is not None and (not is_real_enclave) and best_rep < max_absorb_rep:
         u = best_u
         alive[v] = False
         parent[v] = u
@@ -371,6 +484,11 @@ def _gaec_contract_dcel(arg0_faces, arg1_pe_coast, arg2_pe_land, arg3_ok_hwc, ar
         ok_w_sums[u] += ok_w_sums[v]
         ok_sums[u] += ok_sums[v]
         z3_sums[u] += z3_sums[v]
+        if pl_sums is not None:
+          pl_sums[u] += pl_sums[v]
+        if oc_sums is not None:
+          oc_sums[u] += oc_sums[v]
+          is_ocean[u] = (oc_sums[u] / max(1.0, float(areas[u]))) >= 0.55
         del adj[u][v]
         del adj[v][u]
         for w, st_vw in list(adj[v].items()):
@@ -620,9 +738,11 @@ def compile_planar_dcel(arg0_fields, arg1_active_alpha=None, arg2_theta=None, ar
     owt_faces, pe_max, pe_land, ok_hwc, p_z3,
     arg5_ocean_px=(ocean_px if np.any(ocean_px) else None),
     arg6_merge_thr=merge_thr, arg7_min_face_px=min_face_px, arg8_ok_w=ok_w,
+    arg9_p_land=p_land,
   )
 
   #4. Enforce strict 4-connected atomic faces (`1..K`), apply face-level blue-ocean exclusion, and backfill sub-min_face_px land pinholes!
+  ocean_px_dil = (cv2.dilate(ocean_px.astype(np.uint8), np.ones((7, 7), np.uint8)) > 0) if np.any(ocean_px) else np.zeros((ch, cw), dtype=bool)
   atomic_id = np.zeros((ch, cw), dtype=np.int32)
   ocean_faces_mask = np.zeros((ch, cw), dtype=bool)
   nxt = 1
@@ -647,16 +767,23 @@ def compile_planar_dcel(arg0_fields, arg1_active_alpha=None, arg2_theta=None, ar
           is_blue_water = bool(
             (is_cyan_sea and touches_rim and mean_pl < 0.25)
             or (b_minus_r >= 12.0 and is_pale_sea and touches_rim and mean_z3_c < 0.14)
-            or (b_minus_r >= 38.0 and g_minus_r >= 18.0 and is_pale_sea and med_c[2] >= 205.0 and mean_pl < 0.16 and mean_z3_c < 0.28)
+            or (b_minus_r >= 26.0 and g_minus_r >= 10.0 and is_pale_sea and med_c[2] >= 185.0 and mean_pl < 0.20 and mean_z3_c < 0.30)
           )
         if mean_pl < 0.25 and is_blue_water:
           ocean_faces_mask |= cm
           continue
-        if area_c < 260 and mean_z3_c >= 0.30 and mean_pl < 0.35:
+        if area_c < 260 and mean_z3_c >= 0.30 and mean_pl < 0.35 and (is_blue_water or bool(np.any(ocean_px_dil & cm))):
           ocean_faces_mask |= cm
           continue
-      if area_c < min_face_px:
+      if area_c < 24:
         continue
+      if area_c < min_face_px:
+        #Keep surviving small historical enclaves (`>= 24 px`) ONLY if their perimeter wall is genuinely strong (`>= 0.52`) & non-clutter (`mean_z3 < 0.45`)!
+        cm_rim = (cv2.dilate(cm.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & (~cm)
+        rim_pe = float(np.mean(pe_max[cm_rim])) if np.any(cm_rim) else 0.0
+        mean_z3_sm = float(np.mean(p_z3[cm]))
+        if rim_pe < 0.52 or mean_z3_sm >= 0.45:
+          continue
       atomic_id[cm] = nxt
       nxt += 1
 

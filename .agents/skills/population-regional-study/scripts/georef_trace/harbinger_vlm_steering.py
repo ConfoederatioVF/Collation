@@ -67,9 +67,9 @@ def forward_render_and_score_blind(arg0_rgb, arg1_fields, arg2_dcel):
   z1_ok = np.transpose(arg1_fields["z1_oklab"], (1, 2, 0))
   p_z3 = arg1_fields["p_z3"]
 
-  #1. Boundary Precision & Recall relative to high-confidence predicted intended edges (avoids over-splitting weak river/clutter residuals!)
+  #1. Boundary Precision & Recall relative to intended edges (`p_hi >= 0.42` so faint dotted/red same-colour borders are NEVER dropped to game precision!)
   seam_d3 = cv2.dilate(seam.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-  p_hi = (p_edge >= 0.56) & land
+  p_hi = (p_edge >= 0.42) & land
   b_prec = float(np.mean(p_edge[seam & land])) if np.any(seam & land) else 0.0
   b_rec = float(np.mean(seam_d3[p_hi])) if np.any(p_hi) else 0.5
   b_f1 = (2.0 * b_prec * b_rec / max(1e-6, b_prec + b_rec)) if (b_prec + b_rec) > 0 else 0.0
@@ -103,25 +103,81 @@ def forward_render_and_score_blind(arg0_rgb, arg1_fields, arg2_dcel):
   return float(score), diag
 
 
-def steer_plate_externally(arg0_model, arg1_rgb, arg2_active_alpha=None, arg3_ocr_boxes=None, arg4_trials=12, arg5_tta=True, arg6_theta_override=None):
-  """Runs Stage 1 Grammar AST -> Stage 3 Tiled GPU Inference -> Stage 5 External Optuna TPE Steering with Monotonic Rollback Guard."""
+def steer_plate_externally(arg0_model, arg1_rgb, arg2_active_alpha=None, arg3_ocr_boxes=None, arg4_trials=12, arg5_tta=True, arg6_theta_override=None, arg7_multiscale=False):
+  """Runs Stage 1 Grammar AST -> Stage 3 Tiled GPU Inference (optional Adaptive Dual-Scale) -> Stage 5 External Optuna TPE Steering."""
   t0 = time.perf_counter()
   rgb = np.asarray(arg1_rgb, dtype=np.uint8)
-  active = (np.ones(rgb.shape[:2], dtype=bool) if arg2_active_alpha is None else (np.asarray(arg2_active_alpha) > 0))
+  ch, cw = rgb.shape[:2]
+  active = (np.ones((ch, cw), dtype=bool) if arg2_active_alpha is None else (np.asarray(arg2_active_alpha) > 0))
 
-  #Initial fast forward pass to infer capture modality, typology, and Stage 1 Grammar of Maps AST
+  #Initial fast 1.0x global-context pass to infer capture modality, typology, and Stage 1 Grammar of Maps AST
   fields = hdc.infer_plate_tiled_gpu(arg0_model, rgb, arg2_tile_sz=512, arg3_stride=320, arg4_notch_gain=1.0, arg5_tta=bool(arg5_tta))
+  mod_id = int(fields["modality_id"])
+  typ_id = int(fields["typology_id"])
   mod_names = ("born_digital", "antique_atlas_scan", "physical_photograph")
-  mod_str = mod_names[min(2, int(fields["modality_id"]))]
+  mod_str = mod_names[min(2, mod_id)]
   gom_ast = hmg.parse_plate_grammar_ast(
-    rgb, active, arg2_modality=mod_str, arg3_typology_id=fields["typology_id"], arg4_typology_probs=fields["typology_probs"],
+    rgb, active, arg2_modality=mod_str, arg3_typology_id=typ_id, arg4_typology_probs=fields["typology_probs"],
   )
   init_theta = dict(gom_ast["panels"][0]["initial_theta"])
   if arg6_theta_override:
     init_theta.update(arg6_theta_override)
 
-  #Evaluate baseline ontology-conditioned theta_0 first (monotonic rollback anchor!)
+  #Evaluate baseline ontology-conditioned theta_0 first (monotonic rollback anchor & density detector for adaptive multi-scale!)
   best_dcel = hdc.compile_planar_dcel(fields, arg1_active_alpha=active, arg2_theta=init_theta, arg3_ocr_boxes=arg3_ocr_boxes, arg4_src_rgb=rgb)
+  compile_hi_2x = False
+  if bool(arg7_multiscale):
+    aid_0 = best_dcel["atomic_id"]
+    k_0 = int(best_dcel["k_final"])
+    cnts_0 = np.bincount(aid_0.ravel(), minlength=k_0 + 1)[1:]
+    p25_0 = float(np.percentile(cnts_0[cnts_0 > 0], 25)) if np.any(cnts_0 > 0) else 99999.0
+    if mod_id == 0 and k_0 >= 26 and min(ch, cw) <= 680:
+      #Compact micro-provincial born-digital plate (`<= 680 px` short side, e.g. Siam/Anatolia) -> 2.0x high-res DCEL + exact 0.000-px majority downsampling!
+      fields = hdc.infer_plate_multiscale_gpu(arg0_model, rgb, arg2_scale_hi=2.0, arg3_fields_1x=fields, arg4_tta=bool(arg5_tta), arg5_edge_hi_w=0.60, arg6_keep_hi=True)
+      compile_hi_2x = True
+
+  def _compile_cur(arg_theta):
+    if compile_hi_2x and ("fields_hi" in fields):
+      f_hi = dict(fields["fields_hi"])
+      rgb_hi = fields["rgb_hi"]
+      hh, hw = rgb_hi.shape[:2]
+      act_hi = cv2.resize(active.astype(np.uint8), (hw, hh), interpolation=cv2.INTER_NEAREST) > 0
+      #Blend 1.0x context cleanly into 2.0x fields before high-res DCEL compilation
+      for fk in ("p_edge", "p_int_edge", "p_seg_cut"):
+        if fk in fields and fk in f_hi:
+          up_1x = cv2.resize(fields[fk], (hw, hh), interpolation=cv2.INTER_LINEAR)
+          f_hi[fk] = np.clip(0.35 * up_1x + 0.65 * f_hi[fk], 0.0, 1.0)
+      f_hi["p_land"] = np.clip(0.55 * cv2.resize(fields["p_land"], (hw, hh), interpolation=cv2.INTER_LINEAR) + 0.45 * f_hi["p_land"], 0.0, 1.0)
+      th_hi = dict(arg_theta)
+      th_hi["min_face_area_px"] = int(round(float(arg_theta.get("min_face_area_px", 140)) * 3.6))
+      dc_hi = hdc.compile_planar_dcel(f_hi, arg1_active_alpha=act_hi, arg2_theta=th_hi, arg3_ocr_boxes=None, arg4_src_rgb=rgb_hi)
+      aid_lo = hdc._downsample_atomic_zero_shift(dc_hi["atomic_id"], dc_hi["wall_energy"], (ch, cw))
+      #Re-index compactly `1..K` on `(ch, cw)`
+      uniq_l = [int(v) for v in np.unique(aid_lo) if v > 0]
+      lut_l = np.zeros(int(aid_lo.max()) + 1, dtype=np.int32)
+      for ni, oi in enumerate(uniq_l, start=1):
+        lut_l[oi] = ni
+      aid_lo = lut_l[aid_lo]
+      land_lo = aid_lo > 0
+      hs_l = (aid_lo[:, :-1] != aid_lo[:, 1:]) & (land_lo[:, :-1] | land_lo[:, 1:])
+      vs_l = (aid_lo[:-1, :] != aid_lo[1:, :]) & (land_lo[:-1, :] | land_lo[1:, :])
+      sm_lo = np.zeros((ch, cw), dtype=bool)
+      sm_lo[:, :-1] |= hs_l
+      sm_lo[:, 1:] |= hs_l
+      sm_lo[:-1, :] |= vs_l
+      sm_lo[1:, :] |= vs_l
+      return {
+        **dc_hi,
+        "atomic_id": aid_lo,
+        "dcel_seam": sm_lo,
+        "k_final": len(uniq_l),
+        "land_mask": land_lo,
+        "watertight": bool(len(uniq_l) > 0),
+      }
+    return hdc.compile_planar_dcel(fields, arg1_active_alpha=active, arg2_theta=arg_theta, arg3_ocr_boxes=arg3_ocr_boxes, arg4_src_rgb=rgb)
+
+  if compile_hi_2x:
+    best_dcel = _compile_cur(init_theta)
   best_score, best_diag = forward_render_and_score_blind(rgb, fields, best_dcel)
   best_theta = dict(init_theta)
 
@@ -134,18 +190,21 @@ def steer_plate_externally(arg0_model, arg1_rgb, arg2_active_alpha=None, arg3_oc
 
     def _obj(trial):
       cand = dict(init_theta)
-      mt_b = bnds.get("merge_thr", [0.34, 0.54])
+      mt0 = float(init_theta.get("merge_thr", 0.38))
+      mt_b = bnds.get("merge_thr", [0.26, 0.50])
+      mt_lo = max(float(mt_b[0]), mt0 - 0.06)
+      mt_hi = min(float(mt_b[1]), mt0 + 0.06)
       cs_b = bnds.get("cls_step_weight", [0.25, 0.75])
       ok_b = bnds.get("ok_weight", [1.00, 2.20])
       sc_b = bnds.get("seg_cut_weight", [0.40, 0.80])
       mf_b = bnds.get("min_face_area_px", [80, 260])
-      cand["merge_thr"] = trial.suggest_float("merge_thr", float(mt_b[0]), float(mt_b[1]))
+      cand["merge_thr"] = trial.suggest_float("merge_thr", mt_lo, max(mt_lo + 0.01, mt_hi))
       cand["afm_steps"] = 0
       cand["cls_step_weight"] = trial.suggest_float("cls_step_weight", float(cs_b[0]), float(cs_b[1]))
       cand["ok_weight"] = trial.suggest_float("ok_weight", float(ok_b[0]), float(ok_b[1]))
       cand["seg_cut_weight"] = trial.suggest_float("seg_cut_weight", float(sc_b[0]), float(sc_b[1]))
       cand["min_face_area_px"] = trial.suggest_int("min_face_area_px", int(mf_b[0]), int(mf_b[1]))
-      dc = hdc.compile_planar_dcel(fields, arg1_active_alpha=active, arg2_theta=cand, arg3_ocr_boxes=arg3_ocr_boxes, arg4_src_rgb=rgb)
+      dc = _compile_cur(cand)
       sc, _ = forward_render_and_score_blind(rgb, fields, dc)
       return sc
 
@@ -153,7 +212,7 @@ def steer_plate_externally(arg0_model, arg1_rgb, arg2_active_alpha=None, arg3_oc
     if study.best_trial is not None and float(study.best_value) > best_score:
       win_theta = dict(init_theta)
       win_theta.update(study.best_params)
-      win_dcel = hdc.compile_planar_dcel(fields, arg1_active_alpha=active, arg2_theta=win_theta, arg3_ocr_boxes=arg3_ocr_boxes, arg4_src_rgb=rgb)
+      win_dcel = _compile_cur(win_theta)
       win_sc, win_diag = forward_render_and_score_blind(rgb, fields, win_dcel)
       #Monotonic rollback guard: accept ONLY if strictly better & watertight!
       if win_dcel["watertight"] and win_sc >= best_score:

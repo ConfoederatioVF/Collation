@@ -381,7 +381,7 @@ class HarbingerCartoGPTMoE(nn.Module):
     #Return statement
     return x, bal_acc
 
-  def forward(self, arg0_rgb, arg1_expert_idx=None, arg2_notch_gain=1.0, arg3_return_all_steps=False):
+  def forward(self, arg0_rgb, arg1_expert_idx=None, arg2_notch_gain=1.0, arg3_return_all_steps=False, arg4_init_slots=None):
     """Full `HarbingerCartoGPTMoE` forward pass with `T = 3` looping Visual-CoT refinement & Direct 16-D Segment Embeddings."""
     x_in = arg0_rgb
     spec_fp = hip.extract_spectral_fingerprint_gpu(x_in)
@@ -415,7 +415,7 @@ class HarbingerCartoGPTMoE(nn.Module):
     base_tok = base_2d.flatten(2).transpose(1, 2) + pos_2d
 
     skips = (f_hr, f1, f2, f3)
-    slots = None
+    slots = arg4_init_slots
     cur_tok = base_tok
     step_outs = []
     bal_tot = base_tok.new_zeros(())
@@ -603,17 +603,26 @@ def compute_v8_cartogpt_loss(arg0_pred, arg1_batch, arg2_model=None):
       else:
         ge_s, gi_s, gl_s, gafm_s, gt_ok_s, gz3_s, val_s, gpt_s, afm_ms, v_den_s = ge, gi, gl, gafm, gt_ok, gz3_bin, val_m, gpt, afm_m, val_denom
 
-      #Sharp 1-2 px boundary-adjacent negative halo penalty prevents 4-5 px flat edge plateaus that pinch narrow corridors & jitter micro-province rims!
+      #Sharp 1-2 px boundary-adjacent negative halo penalty + SAME-COLOUR PATTERNED-BORDER RECALL BOOST (`d_ok_gt < 0.045`: Habsburg dotted borders, Westermann red-on-pink, HAA same-olive cream corridors, Khedivate hairlines!) + strong `5.5x` Z-3 clutter repulsion (dark rivers, graticules, Grenzkolorit fades, horizontal stripes, arrows, ocean text!)
+      ok_hi = F.max_pool2d(gt_ok_s, 5, stride=1, padding=2)
+      ok_lo = -F.max_pool2d(-gt_ok_s, 5, stride=1, padding=2)
+      ok_rng = torch.sqrt(
+        (ok_hi[:, 0:1] - ok_lo[:, 0:1]) ** 2
+        + 2.2 * ((ok_hi[:, 1:2] - ok_lo[:, 1:2]) ** 2 + (ok_hi[:, 2:3] - ok_lo[:, 2:3]) ** 2)
+        + 1e-8
+      )
+      same_col_b = (ok_rng < 0.048).float()
+
       halo_e = (F.max_pool2d(ge_s, 5, stride=1, padding=2) - ge_s).clamp(0.0, 1.0)
-      w_pos_e = 6.5 + 4.5 * (ge_s * gz3_s)
-      w_neg_e = 1.0 + 3.5 * (gz3_s * (1.0 - ge_s)) + 2.8 * halo_e
+      w_pos_e = 6.5 + 4.5 * (ge_s * gz3_s) + 5.5 * (ge_s * same_col_b)
+      w_neg_e = 1.0 + 5.5 * (gz3_s * (1.0 - ge_s)) + 2.8 * halo_e
       l_edge_bce = torch.mean(F.binary_cross_entropy_with_logits(pe_l, ge_s, reduction="none") * torch.where(ge_s > 0.5, w_pos_e, w_neg_e) * val_s) / v_den_s
       l_edge_cld = hut.soft_cldice_loss(torch.sigmoid(pe_l) * val_s, ge_s * val_s)
 
       pi_l = sp["int_edge_logits"].float()
       halo_i = (F.max_pool2d(gi_s, 5, stride=1, padding=2) - gi_s).clamp(0.0, 1.0)
-      w_pos_i = 7.5 + 4.5 * (gi_s * gz3_s)
-      w_neg_i = 1.0 + 3.5 * (gz3_s * (1.0 - gi_s)) + 2.8 * halo_i
+      w_pos_i = 7.5 + 4.5 * (gi_s * gz3_s) + 6.5 * (gi_s * same_col_b)
+      w_neg_i = 1.0 + 5.5 * (gz3_s * (1.0 - gi_s)) + 2.8 * halo_i
       l_int_bce = torch.mean(F.binary_cross_entropy_with_logits(pi_l, gi_s, reduction="none") * torch.where(gi_s > 0.5, w_pos_i, w_neg_i) * val_s) / v_den_s
       l_int_cld = hut.soft_cldice_loss(torch.sigmoid(pi_l) * val_s, gi_s * val_s)
 

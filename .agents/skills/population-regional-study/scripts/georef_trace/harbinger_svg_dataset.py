@@ -402,8 +402,12 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     med_b = np.median(rf_orig[mb], axis=0)
     drgb = float(np.linalg.norm(med_a - med_b))
     avg_ab = 0.5 * (med_a + med_b)
-    ink_dev = float(np.median(np.linalg.norm(rf_orig[sm_ab] - avg_ab[None, :], axis=1)))
-    if drgb < 5.0 and float(np.median(grad_max3[sm_ab])) < 14.0 and ink_dev < 16.0:
+    avg_lum = float(0.299 * avg_ab[0] + 0.587 * avg_ab[1] + 0.114 * avg_ab[2])
+    sm_rgb = rf_orig[sm_ab]
+    sm_lum = 0.299 * sm_rgb[:, 0] + 0.587 * sm_rgb[:, 1] + 0.114 * sm_rgb[:, 2]
+    ink_dev = float(np.median(np.linalg.norm(sm_rgb - avg_ab[None, :], axis=1)))
+    is_aa_white_crack = (drgb < 5.0) and (avg_lum >= 205.0) and (float(np.percentile(sm_lum, 20)) >= avg_lum - 10.0) and (float(np.median(sm_rgb[:, 0] - sm_rgb[:, 1])) < 25.0)
+    if (drgb < 5.0 and float(np.median(grad_max3[sm_ab])) < 14.0 and ink_dev < 16.0) or is_aa_white_crack:
       par_m[rb] = ra
       merged_invis = True
   if merged_invis:

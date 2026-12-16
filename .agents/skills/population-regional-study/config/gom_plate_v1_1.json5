@@ -63,12 +63,12 @@
         "bypass_prenet_prior": 0.15,
         "default_theta": {
           "prenet_notch_gain": 0.85,
-          "merge_thr": 0.42,
+          "merge_thr": 0.37,
           "afm_steps": 0,
           "cls_step_weight": 0.45,
           "ok_weight": 1.40,
           "seg_cut_weight": 0.58,
-          "min_face_area_px": 115,
+          "min_face_area_px": 100,
           "basin_k": 9,
           "dcel_simplify_eps": 0.85,
           "ocr_exclusion_dilate": 2
@@ -82,12 +82,12 @@
         "bypass_prenet_prior": 0.10,
         "default_theta": {
           "prenet_notch_gain": 1.00,
-          "merge_thr": 0.42,
+          "merge_thr": 0.39,
           "afm_steps": 0,
-          "cls_step_weight": 0.40,
+          "cls_step_weight": 0.42,
           "ok_weight": 1.45,
           "seg_cut_weight": 0.60,
-          "min_face_area_px": 160,
+          "min_face_area_px": 120,
           "basin_k": 9,
           "dcel_simplify_eps": 0.90,
           "ocr_exclusion_dilate": 2
@@ -156,7 +156,7 @@
   // Bounded search space for external Stage-5 Optuna TPE + Iterative VLM hyperparameter steering (`theta_t`)
   "external_steering_bounds": {
     "prenet_notch_gain": [0.0, 1.5],
-    "merge_thr": [0.34, 0.54],
+    "merge_thr": [0.30, 0.50],
     "afm_steps": [0, 1],
     "cls_step_weight": [0.25, 0.75],
     "ok_weight": [1.00, 2.20],
