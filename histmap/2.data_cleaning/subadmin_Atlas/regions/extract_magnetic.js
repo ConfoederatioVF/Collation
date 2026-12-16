@@ -127,6 +127,10 @@ function computeSectionHash (arg0_sec_id, arg1_mod_name, arg2_fn_name) {
       "mag_adm23_hist.js",
       "mag_adm23_lau.js"
     ];
+    if (sec_id === "08_adm23_hist") {
+      adm_files.push("mag_plc_parishes.js");
+      src_files.push(path.resolve(__dirname, "../config/regions/plc_16c_parish_metadata.json5"));
+    }
     for (let i = 0; i < adm_files.length; i++) src_files.push(path.join(mag_dir, adm_files[i]));
   }
 

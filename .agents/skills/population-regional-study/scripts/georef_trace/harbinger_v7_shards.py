@@ -916,7 +916,8 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
     pix = page.get_pixmap(matrix=pymupdf.Matrix(sc, sc), alpha=False)
     cw, ch = int(pix.width), int(pix.height)
     rgb = np.frombuffer(pix.samples, dtype=np.uint8).reshape(ch, cw, 3).copy()
-    sx, sy = float(cw) / max(1.0, pw), float(ch) / max(1.0, ph)
+    x0_pg, y0_pg = float(page.rect.x0), float(page.rect.y0)
+    sx, sy = sc, sc
     drawings = page.get_drawings()
     doc.close()
   except Exception:
@@ -925,9 +926,17 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
   if len(drawings) < 12 or min(ch, cw) < 384:
     return None
 
+  rim = np.concatenate([rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]], axis=0)
+  bg = tuple(int(v) for v in np.median(rim, axis=0))
+  bg_is_blue = (bg[2] >= bg[0] + 24) and (bg[2] >= bg[1] + 6) and (bg[2] >= 185)
   canvas_a = float(cw * ch)
   polys = []
   clut = np.zeros((ch, cw), dtype=np.uint8)
+  _FP = 16.0
+
+  def _fp(ax, ay):
+    return [int(round(((float(ax) - x0_pg) * sx - 0.5) * _FP)), int(round(((float(ay) - y0_pg) * sy - 0.5) * _FP))]
+
   for d in drawings:
     t = str(d.get("type") or "")
     fc = d.get("fill")
@@ -944,8 +953,8 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
     for it in items:
       op = it[0]
       if op == "l":
-        pa = [int(round(it[1].x * sx)), int(round(it[1].y * sy))]
-        pb = [int(round(it[2].x * sx)), int(round(it[2].y * sy))]
+        pa = _fp(it[1].x, it[1].y)
+        pb = _fp(it[2].x, it[2].y)
         if cur and cur[-1] != pa:
           if len(cur) >= 3:
             rings.append(np.array(cur, dtype=np.int32))
@@ -956,19 +965,20 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
           cur.append(pb)
       elif op == "c":
         p0, p1, p2, p3 = it[1], it[2], it[3], it[4]
-        ps = [int(round(p0.x * sx)), int(round(p0.y * sy))]
+        ps = _fp(p0.x, p0.y)
         if cur and cur[-1] != ps:
           if len(cur) >= 3:
             rings.append(np.array(cur, dtype=np.int32))
           cur = []
-        for tt in (0.0, 0.33, 0.67, 1.0):
+        for kt in range(13):
+          tt = float(kt) / 12.0
           mt = 1.0 - tt
           px = (mt ** 3) * p0.x + 3.0 * (mt ** 2) * tt * p1.x + 3.0 * mt * (tt ** 2) * p2.x + (tt ** 3) * p3.x
           py = (mt ** 3) * p0.y + 3.0 * (mt ** 2) * tt * p1.y + 3.0 * mt * (tt ** 2) * p2.y + (tt ** 3) * p3.y
-          cur.append([int(round(px * sx)), int(round(py * sy))])
+          cur.append(_fp(px, py))
       elif op == "re":
         r = it[1]
-        rings.append(np.array([[int(r.x0 * sx), int(r.y0 * sy)], [int(r.x1 * sx), int(r.y0 * sy)], [int(r.x1 * sx), int(r.y1 * sy)], [int(r.x0 * sx), int(r.y1 * sy)]], dtype=np.int32))
+        rings.append(np.array([_fp(r.x0, r.y0), _fp(r.x1, r.y0), _fp(r.x1, r.y1), _fp(r.x0, r.y1)], dtype=np.int32))
     if len(cur) >= 3:
       rings.append(np.array(cur, dtype=np.int32))
     if not rings:
@@ -978,13 +988,13 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
       f_rgb = tuple(int(np.clip(round(float(c) * 255.0), 0, 255)) for c in fc[:3])
       lum = 0.299 * f_rgb[0] + 0.587 * f_rgb[1] + 0.114 * f_rgb[2]
       sat = max(f_rgb) - min(f_rgb)
-      areas = [abs(float(cv2.contourArea(rg))) for rg in rings if len(rg) >= 3]
+      areas = [abs(float(cv2.contourArea(rg))) / (_FP * _FP) for rg in rings if len(rg) >= 3]
       if not areas:
         continue
       max_a, sum_a = max(areas), sum(areas)
       if max_a < 220.0 or (lum < 110.0 and sat < 24 and max_a < 1800.0):
         for rg in rings:
-          cv2.fillPoly(clut, [rg], 1)
+          cv2.fillPoly(clut, [rg], 1, shift=4)
         continue
       if (lum < 35.0 and sat < 20) or min(f_rgb) >= 246:
         continue
@@ -992,15 +1002,15 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
         continue
       if len(rings) == 1 and sum_a < 0.03 * canvas_a and (sum_a / max(1.0, rw * rh)) > 0.93 and min(rw, rh) <= 80.0:
         continue
-      is_sea = (f_rgb[2] >= f_rgb[0] + 14) and (f_rgb[1] >= 150) and (f_rgb[2] >= 180)
+      matches_sea = bg_is_blue and (max(abs(f_rgb[0] - bg[0]), abs(f_rgb[1] - bg[1]), abs(f_rgb[2] - bg[2])) <= 18)
+      is_canon_sea = (f_rgb[2] >= f_rgb[1] + 10) and (f_rgb[2] >= f_rgb[0] + 34) and (f_rgb[1] >= f_rgb[0] + 16) and (f_rgb[0] <= 214) and (f_rgb[1] >= 190) and (f_rgb[2] >= 220)
+      is_sea = matches_sea or is_canon_sea
       if sum_a >= 300.0:
         polys.append((sum_a, rings, f_rgb, is_sea))
 
   if len(polys) < 5:
     return None
 
-  rim = np.concatenate([rgb[0, :], rgb[-1, :], rgb[:, 0], rgb[:, -1]], axis=0)
-  bg = tuple(int(v) for v in np.median(rim, axis=0))
   seg = np.zeros((ch, cw), dtype=np.int32)
   amo = np.full((ch, cw, 3), bg, dtype=np.uint8)
   cont = [r for r in polys if r[0] > 0.42 * canvas_a]
@@ -1009,12 +1019,12 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
   for _, rings_a, f_rgb, is_sea in sorted(cont, key=lambda r: -r[0]) + prov:
     if is_sea:
       for rg in rings_a:
-        cv2.fillPoly(seg, [rg], 0)
-        cv2.fillPoly(amo, [rg], f_rgb)
+        cv2.fillPoly(seg, [rg], 0, shift=4)
+        cv2.fillPoly(amo, [rg], f_rgb, shift=4)
     else:
       for rg in rings_a:
-        cv2.fillPoly(seg, [rg], cid)
-        cv2.fillPoly(amo, [rg], f_rgb)
+        cv2.fillPoly(seg, [rg], cid, shift=4)
+        cv2.fillPoly(amo, [rg], f_rgb, shift=4)
       cid += 1
 
   #Split into atomic connected components
@@ -1046,12 +1056,15 @@ def _rasterise_hisatlas_pdf(arg0_pdf_path, arg1_max_dim=1024):
   if hit < 0.55:
     return None
 
+  #3-state clutter (`255` = verified explicit glyph/river/grid, `128` = unexplained non-seam interior stroke IGNORE, `0` = clean)!
   amo_lab = cv2.cvtColor(amo, cv2.COLOR_RGB2LAB).astype(np.float32)
-  ink_c = fg & (~sd3) & (np.linalg.norm(lab_r - amo_lab, axis=2) >= 28.0)
-  gt_clut = ((clut > 0) | ink_c) & (~seam)
+  ink_ambig = fg & (~sd3) & (np.linalg.norm(lab_r - amo_lab, axis=2) >= 28.0)
+  gt_clut_tri = np.zeros((ch, cw), dtype=np.uint8)
+  gt_clut_tri[ink_ambig & (~seam)] = 128
+  gt_clut_tri[(clut > 0) & (~seam)] = 255
   #Return statement
   return {
-    "rgb": rgb, "amodal_rgb": amo, "gt_seg_id": clean, "gt_clutter": gt_clut,
+    "rgb": rgb, "amodal_rgb": amo, "gt_seg_id": clean, "gt_clutter": gt_clut_tri,
     "stem": os.path.splitext(os.path.basename(arg0_pdf_path))[0], "k_regions": k_at,
   }
 

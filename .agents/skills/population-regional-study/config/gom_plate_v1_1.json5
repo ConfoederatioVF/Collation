@@ -44,11 +44,13 @@
         "bypass_prenet_prior": 0.75,
         "default_theta": {
           "prenet_notch_gain": 0.20,
-          "wall_thr": 0.44,
-          "afm_steps": 2,
-          "cls_step_weight": 0.55,
-          "dissolve_wall_thr": 0.36,
+          "merge_thr": 0.44,
+          "afm_steps": 0,
+          "cls_step_weight": 0.46,
+          "ok_weight": 1.45,
+          "seg_cut_weight": 0.56,
           "min_face_area_px": 140,
+          "basin_k": 9,
           "dcel_simplify_eps": 0.75,
           "ocr_exclusion_dilate": 1
         }
@@ -61,11 +63,13 @@
         "bypass_prenet_prior": 0.15,
         "default_theta": {
           "prenet_notch_gain": 0.85,
-          "wall_thr": 0.46,
-          "afm_steps": 3,
-          "cls_step_weight": 0.50,
-          "dissolve_wall_thr": 0.42,
-          "min_face_area_px": 120,
+          "merge_thr": 0.42,
+          "afm_steps": 0,
+          "cls_step_weight": 0.45,
+          "ok_weight": 1.40,
+          "seg_cut_weight": 0.58,
+          "min_face_area_px": 115,
+          "basin_k": 9,
           "dcel_simplify_eps": 0.85,
           "ocr_exclusion_dilate": 2
         }
@@ -78,11 +82,13 @@
         "bypass_prenet_prior": 0.10,
         "default_theta": {
           "prenet_notch_gain": 1.00,
-          "wall_thr": 0.42,
-          "afm_steps": 3,
+          "merge_thr": 0.42,
+          "afm_steps": 0,
           "cls_step_weight": 0.40,
-          "dissolve_wall_thr": 0.44,
+          "ok_weight": 1.45,
+          "seg_cut_weight": 0.60,
           "min_face_area_px": 160,
+          "basin_k": 9,
           "dcel_simplify_eps": 0.90,
           "ocr_exclusion_dilate": 2
         }
@@ -95,11 +101,13 @@
         "bypass_prenet_prior": 0.05,
         "default_theta": {
           "prenet_notch_gain": 1.15,
-          "wall_thr": 0.48,
-          "afm_steps": 3,
-          "cls_step_weight": 0.65,
-          "dissolve_wall_thr": 0.48,
+          "merge_thr": 0.45,
+          "afm_steps": 0,
+          "cls_step_weight": 0.52,
+          "ok_weight": 1.50,
+          "seg_cut_weight": 0.58,
           "min_face_area_px": 150,
+          "basin_k": 9,
           "dcel_simplify_eps": 0.85,
           "ocr_exclusion_dilate": 1
         }
@@ -112,11 +120,13 @@
         "bypass_prenet_prior": 0.15,
         "default_theta": {
           "prenet_notch_gain": 0.75,
-          "wall_thr": 0.46,
-          "afm_steps": 3,
-          "cls_step_weight": 0.48,
-          "dissolve_wall_thr": 0.45,
+          "merge_thr": 0.45,
+          "afm_steps": 0,
+          "cls_step_weight": 0.44,
+          "ok_weight": 1.45,
+          "seg_cut_weight": 0.56,
           "min_face_area_px": 120,
+          "basin_k": 9,
           "dcel_simplify_eps": 0.80,
           "ocr_exclusion_dilate": 2
         }
@@ -129,11 +139,13 @@
         "bypass_prenet_prior": 0.25,
         "default_theta": {
           "prenet_notch_gain": 0.65,
-          "wall_thr": 0.42,
-          "afm_steps": 2,
-          "cls_step_weight": 0.78,
-          "dissolve_wall_thr": 0.38,
+          "merge_thr": 0.41,
+          "afm_steps": 0,
+          "cls_step_weight": 0.60,
+          "ok_weight": 1.75,
+          "seg_cut_weight": 0.62,
           "min_face_area_px": 140,
+          "basin_k": 9,
           "dcel_simplify_eps": 0.80,
           "ocr_exclusion_dilate": 1
         }
@@ -144,11 +156,12 @@
   // Bounded search space for external Stage-5 Optuna TPE + Iterative VLM hyperparameter steering (`theta_t`)
   "external_steering_bounds": {
     "prenet_notch_gain": [0.0, 1.5],
-    "wall_thr": [0.28, 0.68],
-    "afm_steps": [0, 4],
-    "cls_step_weight": [0.15, 0.90],
-    "dissolve_wall_thr": [0.20, 0.65],
-    "min_face_area_px": [60, 400],
+    "merge_thr": [0.34, 0.54],
+    "afm_steps": [0, 1],
+    "cls_step_weight": [0.25, 0.75],
+    "ok_weight": [1.00, 2.20],
+    "seg_cut_weight": [0.40, 0.80],
+    "min_face_area_px": [80, 260],
     "dcel_simplify_eps": [0.40, 1.50],
     "ocr_exclusion_dilate": [0, 3]
   },

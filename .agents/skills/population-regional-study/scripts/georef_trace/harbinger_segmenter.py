@@ -91,7 +91,7 @@ def _run_harbinger_pass(arg0_src_rgb, arg1_alpha_mask, arg2_ocr_boxes, arg3_para
     use_tta = bool(params.get("v7_tta", True))
     theta_ov = dict(params.get("v7_theta") or {})
     #On pre-masked warped plates with explicit NE land mask (`alpha_mask` partial), intersect cleanly
-    if float(np.mean(act_v7)) < 0.96 and "use_pred_land" not in theta_ov:
+    if float(np.mean(act_v7)) < 0.85 and "use_pred_land" not in theta_ov:
       theta_ov["use_pred_land"] = False
     v7_out = hv7s.steer_plate_externally(
       v7_mdl, work_v7, arg2_active_alpha=act_v7, arg3_ocr_boxes=ocr_boxes_in,
@@ -547,12 +547,13 @@ def segment_warped_plate(arg0_warped_plate, arg1_warped_meta, arg2_region, arg3_
 
   t_ren = time.perf_counter()
   if base_res.get("se2_fields") is not None:
-    from harbinger_diagnostics import render_raw_vs_pred_vlm_audit
+    from harbinger_diagnostics import render_raw_vs_pred_vlm_audit, render_zoomed_audit_crops
     render_raw_vs_pred_vlm_audit(
       hr_rgb, final_id, base_res["se2_fields"],
       os.path.join(out_dir, "raw_vs_pred_vlm_audit.png"),
       arg4_title=os.path.basename(out_dir),
     )
+    render_zoomed_audit_crops(hr_rgb, final_id, os.path.join(out_dir, "zoom_crops"), arg4_crop_sz=448)
   diag_path = render_diagnostics_4panel(
     hr_rgb, layer_masks, denoised_rgb, final_id, bbox_lonlat,
     os.path.join(out_dir, f"iter_{iter_idx}_diagnostics.png"),

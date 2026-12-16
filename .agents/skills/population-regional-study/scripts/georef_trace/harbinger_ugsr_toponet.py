@@ -328,19 +328,25 @@ def compute_v7_inverse_carto_loss(arg0_pred, arg1_batch, arg2_model=None):
   gcln = arg1_batch["clean"]
 
   with torch.amp.autocast("cuda", enabled=False):
-    #1. Enclosing intended border (`edge_logits`): boost occluded edges & strongly penalise deceptive non-boundary Z-3 ink!
-    pe_l = arg0_pred["edge_logits"].float()
-    w_pos_e = 5.0 + 3.0 * (ge * gz3)
-    w_neg_e = 1.0 + 4.5 * (gz3 * (1.0 - ge))
-    l_edge_bce = torch.mean(F.binary_cross_entropy_with_logits(pe_l, ge, reduction="none") * torch.where(ge > 0.5, w_pos_e, w_neg_e))
-    l_edge_cld = soft_cldice_loss(torch.sigmoid(pe_l), ge)
+    #Decode 3-state `gz3` (`0.0 = clean`, `~0.50 = ambiguous unlabelled stroke IGNORE`, `1.0 = verified Z-3 clutter`) -> ZERO stroke-poison!
+    ign_m = ((gz3 > 0.35) & (gz3 < 0.65)).float()
+    gz3_bin = (gz3 > 0.65).float()
+    val_m = 1.0 - ign_m
+    val_denom = torch.clamp(val_m.mean(), min=0.10)
 
-    #2. Interior subdivision seam (`int_edge_logits`): critical for land-to-land splits without coastline confusion!
+    #1. Enclosing intended border (`edge_logits`): strong recall on thin uniform-fill & text-occluded borders, zero penalty on ambiguous unlabelled strokes!
+    pe_l = arg0_pred["edge_logits"].float()
+    w_pos_e = 6.5 + 4.5 * (ge * gz3_bin)
+    w_neg_e = 1.0 + 3.0 * (gz3_bin * (1.0 - ge))
+    l_edge_bce = torch.mean(F.binary_cross_entropy_with_logits(pe_l, ge, reduction="none") * torch.where(ge > 0.5, w_pos_e, w_neg_e) * val_m) / val_denom
+    l_edge_cld = soft_cldice_loss(torch.sigmoid(pe_l) * val_m, ge * val_m)
+
+    #2. Interior subdivision seam (`int_edge_logits`): high positive weight so thin tone-on-tone borders never collapse into background!
     pi_l = arg0_pred["int_edge_logits"].float()
-    w_pos_i = 6.0 + 3.0 * (gi * gz3)
-    w_neg_i = 1.0 + 4.5 * (gz3 * (1.0 - gi))
-    l_int_bce = torch.mean(F.binary_cross_entropy_with_logits(pi_l, gi, reduction="none") * torch.where(gi > 0.5, w_pos_i, w_neg_i))
-    l_int_cld = soft_cldice_loss(torch.sigmoid(pi_l), gi)
+    w_pos_i = 7.5 + 4.5 * (gi * gz3_bin)
+    w_neg_i = 1.0 + 3.0 * (gz3_bin * (1.0 - gi))
+    l_int_bce = torch.mean(F.binary_cross_entropy_with_logits(pi_l, gi, reduction="none") * torch.where(gi > 0.5, w_pos_i, w_neg_i) * val_m) / val_denom
+    l_int_cld = soft_cldice_loss(torch.sigmoid(pi_l) * val_m, gi * val_m)
 
     #3. Amodal land-vs-ocean foreground mask
     pl_l = arg0_pred["land_logits"].float()
@@ -353,20 +359,21 @@ def compute_v7_inverse_carto_loss(arg0_pred, arg1_batch, arg2_model=None):
     afm_m = (torch.sum(torch.abs(gafm), dim=1, keepdim=True) > 1e-3).float()
     l_afm = torch.sum(F.smooth_l1_loss(arg0_pred["afm_pred"].float(), gafm, reduction="none") * afm_m) / torch.clamp(afm_m.sum() * 2.0, min=1.0)
 
-    #5. Clean Amodal Z-1 Oklab base fill (2.5x weight underneath Z-3 occluders!)
+    #5. Clean Amodal Z-1 Oklab base fill (2.5x weight underneath verified Z-3 occluders!)
     gt_ok = hip.srgb_to_oklab_gpu(gcln)
-    w_ok = 1.0 + 2.5 * gz3
-    l_z1 = torch.mean(torch.abs(arg0_pred["z1_oklab"].float() - gt_ok) * w_ok)
+    w_ok = (1.0 + 2.5 * gz3_bin) * val_m
+    l_z1 = torch.mean(torch.abs(arg0_pred["z1_oklab"].float() - gt_ok) * w_ok) / val_denom
 
-    #6. Z-3 deceptive occluder mask + 0-cell point symbol heatmap
-    l_z3 = F.binary_cross_entropy_with_logits(arg0_pred["z3_logits"].float(), gz3, pos_weight=torch.tensor([4.0], device=ge.device))
+    #6. Verified Z-3 deceptive occluder mask (strictly masked by `val_m`!) + 0-cell point symbol heatmap
+    w_z3 = torch.where(gz3_bin > 0.5, torch.full_like(gz3_bin, 3.0), torch.ones_like(gz3_bin)) * val_m
+    l_z3 = torch.mean(F.binary_cross_entropy_with_logits(arg0_pred["z3_logits"].float(), gz3_bin, reduction="none") * w_z3) / val_denom
     l_pt = F.binary_cross_entropy_with_logits(arg0_pred["pt_logits"].float(), gpt, pos_weight=torch.tensor([18.0], device=ge.device))
 
     #7. Stage 0 Capture Forensics + Albedo stability + Typology routing + MoE orthogonality
     l_mod = F.cross_entropy(arg0_pred["mod_logits"].float(), gmod)
     l_typ = F.cross_entropy(arg0_pred["typ_logits"].float(), gtyp)
-    #Encourage Z-0 albedo to strip glare/lighting toward clean non-occluded regions (`~gz3`)
-    l_z0 = torch.mean(torch.abs(arg0_pred["albedo_z0"].float() - gcln) * (1.0 - 0.85 * gz3))
+    #Encourage Z-0 albedo to strip glare/lighting toward clean non-occluded regions (`~gz3_bin`)
+    l_z0 = torch.mean(torch.abs(arg0_pred["albedo_z0"].float() - gcln) * (1.0 - 0.85 * gz3_bin) * val_m) / val_denom
     l_orth = arg2_model.orthogonal_loss() if (arg2_model is not None) else ge.new_zeros(())
 
     total = (

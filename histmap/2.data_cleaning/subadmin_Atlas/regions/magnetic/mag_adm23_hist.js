@@ -7,6 +7,7 @@ let mc = require("./mag_common.js");
 let core = require("./mag_adm23_core.js");
 let iwb = require("./mag_iw_bridges.js");
 let iwc = require("./mag_iw_common.js");
+let plc_parishes = require("./mag_plc_parishes.js");
 
 let approxKm2 = lib.approxKm2;
 let GeosFramework = lib.GeosFramework;
@@ -640,18 +641,11 @@ async function extractHistoricalGapsAndAdm3 (arg0_out, arg1_excluded, arg2_proxy
     null, null, null, null, null, true
   );
 
-  // 9. Poland 16c Parishes & PRL 1975 Communes
-  let pl_par = mc.loadJsonFeatures("scraped_plc_baltics/ihpan_ahp_16c_parishes.geojson");
-  if (pl_par.length > 0) {
-    let pk = Object.keys(pl_par[0].properties || {}).find((arg0_k) => {
-      let kl = arg0_k.toLowerCase();
-      return kl.indexOf("par") !== -1 || kl.indexOf("naz") !== -1 || kl.indexOf("name") !== -1;
-    });
-    if (pk) {
-      let pl_par_items = await buildDistrictItems("scraped_plc_baltics/ihpan_ahp_16c_parishes.geojson", pk);
-      let plc_sids = await core.resolveSidsAtPoints(proxy, [[19.9, 50.06], [21.0, 52.23]], ts(1500), ts(1795));
-      await core.appendFastSovereignLayer(out, excluded, proxy, meta, pl_par_items, "MAG_PL16_PAR", ts(1500), ts(1795), 3, "ihpan_medieval_plc", plc_sids, 0.006);
-    }
+  // 9. Poland 16c Parishes (archival de-dissolved via IH PAN AHP seats & 16c powiaty) & PRL 1975 Communes
+  let pl_par_items = await plc_parishes.buildPlc16cParishItems(meta);
+  if (pl_par_items.length > 0) {
+    let plc_sids = await core.resolveSidsAtPoints(proxy, [[19.9, 50.06], [21.0, 52.23]], ts(1500), ts(1795));
+    await core.appendFastSovereignLayer(out, excluded, proxy, meta, pl_par_items, "MAG_PL16_PAR", ts(1500), ts(1795), 3, "ihpan_medieval_plc", plc_sids, 0.004);
   }
   let pl75_items = await buildDistrictItems("scraped_plc_baltics/ihpan_prl_1975_communes.geojson", "JPT_NAZWA_");
   await core.appendFastSovereignLayer(out, excluded, proxy, meta, pl75_items, "MAG_PL75_GM", ts(1975), ts(1999), 2, "ihpan_prl", [7332, 7631], 0.005);

@@ -35,10 +35,14 @@ def _quick_val_probe(arg0_model, arg1_dev):
      os.path.join(BENCH_DIR, "synth_stress", "synth_01_partial_closure", "gt_seg_id.npy")),
     ("synth_03", os.path.join(BENCH_DIR, "synth_stress", "synth_03_hatched_autonomous", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "synth_stress", "synth_03_hatched_autonomous", "gt_seg_id.npy")),
+    ("synth_05", os.path.join(BENCH_DIR, "synth_stress", "synth_05_hollow_text_leaders", "poc_input_crop.png"),
+     os.path.join(BENCH_DIR, "synth_stress", "synth_05_hollow_text_leaders", "gt_seg_id.npy")),
     ("svg_01_nz", os.path.join(BENCH_DIR, "svg_eval", "svg_eval_01_nz_provinces_1873", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "svg_eval", "svg_eval_01_nz_provinces_1873", "gt_seg_id.npy")),
     ("svg_03_siam", os.path.join(BENCH_DIR, "svg_eval", "svg_eval_03_siam_monthon_1915", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "svg_eval", "svg_eval_03_siam_monthon_1915", "gt_seg_id.npy")),
+    ("svg_06_ca", os.path.join(BENCH_DIR, "svg_eval", "svg_eval_06_central_asia_1900", "poc_input_crop.png"),
+     os.path.join(BENCH_DIR, "svg_eval", "svg_eval_06_central_asia_1900", "gt_seg_id.npy")),
   ]
   arg0_model.eval()
   out_scores = {}
@@ -48,7 +52,7 @@ def _quick_val_probe(arg0_model, arg1_dev):
     rgb = np.asarray(Image.open(imp).convert("RGB"), dtype=np.uint8)
     gt = np.load(gtp)
     fields = hdc.infer_plate_tiled_gpu(arg0_model, rgb, arg2_tile_sz=512, arg3_stride=352, arg5_tta=False)
-    dcel = hdc.compile_planar_dcel(fields, arg1_active_alpha=None, arg2_theta={"wall_thr": 0.45, "afm_steps": 2, "cls_step_weight": 0.55, "dissolve_wall_thr": 0.38, "min_face_area_px": 140})
+    dcel = hdc.compile_planar_dcel(fields, arg1_active_alpha=None, arg2_theta={"merge_thr": 0.38, "afm_steps": 0, "cls_step_weight": 0.48, "ok_weight": 1.6, "min_face_area_px": 180, "basin_k": 9}, arg4_src_rgb=rgb)
     ev = sss.evaluate_against_exact_gt(dcel["atomic_id"], gt)
     out_scores[tag] = {"mIoU": ev["mean_iou"], "PQ": ev["pq"], "BF1": ev["boundary_f1"], "K": f"{ev['pred_k']}/{ev['gt_k']}"}
   arg0_model.train()

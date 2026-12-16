@@ -6,11 +6,13 @@ import os
 import re
 import sys
 import time
+import xml.etree.ElementTree as ET
 
 import cv2
 import numpy as np
 from PIL import Image
 Image.MAX_IMAGE_PIXELS = None
+from scipy import ndimage
 
 try:
   import pymupdf
@@ -86,6 +88,35 @@ def _extract_gt_seams(arg0_seg_id):
   return seam, fg
 
 
+def _strip_hidden_inkscape_layers(arg0_svg_path):
+  """Strips Inkscape `display:none` layers (`inkscape:groupmode="layer"`) so PyMuPDF never double-prints hidden draft/alternate-language layers."""
+  try:
+    tree = ET.parse(arg0_svg_path)
+    root = tree.getroot()
+    gmode_k = "{http://www.inkscape.org/namespaces/inkscape}groupmode"
+    changed = False
+
+    def _prune(parent):
+      nonlocal changed
+      for ch in list(parent):
+        st = str(ch.attrib.get("style") or "").replace(" ", "").lower()
+        dp = str(ch.attrib.get("display") or "").strip().lower()
+        is_hid_layer = (ch.attrib.get(gmode_k) == "layer") and (("display:none" in st) or (dp == "none"))
+        if is_hid_layer:
+          parent.remove(ch)
+          changed = True
+        else:
+          _prune(ch)
+
+    _prune(root)
+    if changed:
+      return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+  except Exception:
+    pass
+  #Return statement
+  return None
+
+
 def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
   """Converts SVG -> vector PDF via PyMuPDF, extracts exact filled-polygon GT, and validates visual alignment."""
   #Convert from parameters
@@ -114,10 +145,11 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     #Return statement
     return None, "read_err"
 
-  #Function body — Render SVG cleanly via PyMuPDF vector conversion (resolves full CSS, groups, viewBox, transforms!)
+  #Function body — Render SVG cleanly via PyMuPDF vector conversion (resolves full CSS, groups, viewBox, transforms; strips hidden Inkscape layers!)
   try:
     pymupdf.TOOLS.mupdf_display_errors(False)
-    doc_svg = pymupdf.open(svg_path)
+    clean_svg_bytes = _strip_hidden_inkscape_layers(svg_path)
+    doc_svg = pymupdf.open(stream=clean_svg_bytes, filetype="svg") if clean_svg_bytes is not None else pymupdf.open(svg_path)
     pdf_bytes = doc_svg.convert_to_pdf()
     doc_svg.close()
     doc = pymupdf.open("pdf", pdf_bytes)
@@ -136,8 +168,10 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     pix = page.get_pixmap(matrix=mat, alpha=False)
     cw, ch = int(pix.width), int(pix.height)
     rgb_orig = np.frombuffer(pix.samples, dtype=np.uint8).reshape(ch, cw, 3).copy()
-    sx = float(cw) / max(1.0, pw_pt)
-    sy = float(ch) / max(1.0, ph_pt)
+    x0_pg, y0_pg = float(page.rect.x0), float(page.rect.y0)
+    #Exact PyMuPDF pixel-centre mapping (`scale_pt`, NOT `cw/pw` ceil-stretch!) in 1/16-px fixed point (`shift=4`)!
+    sx = scale_pt
+    sy = scale_pt
     drawings = page.get_drawings()
     doc.close()
   except Exception as exc:
@@ -148,9 +182,15 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     #Return statement
     return None, "too_small_or_few_drawings"
 
-  #Parse filled closed vector paths vs hydrography/graticule clutter strokes
+  #Detect image perimeter backdrop colour first so true ocean/sea fills match exact sea hues without ever misclassifying lavender/mint/ice-white/slate-blue land provinces!
+  rim_px = np.concatenate([rgb_orig[0, :], rgb_orig[-1, :], rgb_orig[:, 0], rgb_orig[:, -1]], axis=0)
+  bg_rgb = tuple(int(v) for v in np.median(rim_px, axis=0))
+  bg_is_blue = (bg_rgb[2] >= bg_rgb[0] + 24) and (bg_rgb[2] >= bg_rgb[1] + 6) and (bg_rgb[2] >= 185)
+
+  #Parse filled closed vector paths vs hydrography/graticule clutter strokes vs drawn administrative border strokes
   poly_records = []
   clut_u8 = np.zeros((ch, cw), dtype=np.uint8)
+  border_stroke_u8 = np.zeros((ch, cw), dtype=np.uint8)
   canvas_area = float(cw * ch)
   for d in drawings:
     t = str(d.get("type") or "")
@@ -169,11 +209,16 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
 
     pts_sub = []
     sub_rings = []
+    _FP_SCALE = 16.0  # 1/16-px subpixel precision (`shift=4` in cv2.fillPoly/polylines -> eliminates +1 px rounding bias!)
+
+    def _to_fp(arg_x, arg_y):
+      return [int(round(((float(arg_x) - x0_pg) * sx - 0.5) * _FP_SCALE)), int(round(((float(arg_y) - y0_pg) * sy - 0.5) * _FP_SCALE))]
+
     for it in items:
       op = it[0]
       if op == "l":
-        p_a = [int(round(it[1].x * sx)), int(round(it[1].y * sy))]
-        p_b = [int(round(it[2].x * sx)), int(round(it[2].y * sy))]
+        p_a = _to_fp(it[1].x, it[1].y)
+        p_b = _to_fp(it[2].x, it[2].y)
         if pts_sub and pts_sub[-1] != p_a:
           if len(pts_sub) >= 3:
             sub_rings.append(np.array(pts_sub, dtype=np.int32))
@@ -184,21 +229,22 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
           pts_sub.append(p_b)
       elif op == "c":
         p0, p1, p2, p3 = it[1], it[2], it[3], it[4]
-        p_start = [int(round(p0.x * sx)), int(round(p0.y * sy))]
+        p_start = _to_fp(p0.x, p0.y)
         if pts_sub and pts_sub[-1] != p_start:
           if len(pts_sub) >= 3:
             sub_rings.append(np.array(pts_sub, dtype=np.int32))
           pts_sub = []
-        for tt in (0.0, 0.33, 0.67, 1.0):
+        #12-step cubic Bezier tessellation -> exact curved coastlines & boundaries (zero coarse 3-chord error!)
+        for k_t in range(13):
+          tt = float(k_t) / 12.0
           mt = 1.0 - tt
           px = (mt ** 3) * p0.x + 3.0 * (mt ** 2) * tt * p1.x + 3.0 * mt * (tt ** 2) * p2.x + (tt ** 3) * p3.x
           py = (mt ** 3) * p0.y + 3.0 * (mt ** 2) * tt * p1.y + 3.0 * mt * (tt ** 2) * p2.y + (tt ** 3) * p3.y
-          pts_sub.append([int(round(px * sx)), int(round(py * sy))])
+          pts_sub.append(_to_fp(px, py))
       elif op == "re":
         r_i = it[1]
-        x0r, y0r = int(round(r_i.x0 * sx)), int(round(r_i.y0 * sy))
-        x1r, y1r = int(round(r_i.x1 * sx)), int(round(r_i.y1 * sy))
-        sub_rings.append(np.array([[x0r, y0r], [x1r, y0r], [x1r, y1r], [x0r, y1r]], dtype=np.int32))
+        pa0, pa1, pa2, pa3 = _to_fp(r_i.x0, r_i.y0), _to_fp(r_i.x1, r_i.y0), _to_fp(r_i.x1, r_i.y1), _to_fp(r_i.x0, r_i.y1)
+        sub_rings.append(np.array([pa0, pa1, pa2, pa3], dtype=np.int32))
     if len(pts_sub) >= 3:
       sub_rings.append(np.array(pts_sub, dtype=np.int32))
     if not sub_rings:
@@ -208,7 +254,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
       fc_rgb = tuple(int(np.clip(round(float(c) * 255.0), 0, 255)) for c in fill_col[:3])
       lum_f = 0.299 * fc_rgb[0] + 0.587 * fc_rgb[1] + 0.114 * fc_rgb[2]
       sat_f = max(fc_rgb) - min(fc_rgb)
-      ring_areas = [abs(float(cv2.contourArea(rg))) for rg in sub_rings if len(rg) >= 3]
+      ring_areas = [abs(float(cv2.contourArea(rg))) / (_FP_SCALE * _FP_SCALE) for rg in sub_rings if len(rg) >= 3]
       if not ring_areas:
         continue
       max_ring_a = max(ring_areas)
@@ -218,10 +264,12 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
       is_glyph_path = (max_ring_a < 260.0) or ((lum_f < 135.0) and (sat_f < 26) and (max_ring_a < 1800.0))
       if is_glyph_path:
         for rg in sub_rings:
-          cv2.fillPoly(clut_u8, [rg], 1)
+          cv2.fillPoly(clut_u8, [rg], 1, shift=4)
         continue
-      #Reject broken-CSS solid black land fills (`malaya_1922`) and pure-white legend frames
-      if (lum_f < 38.0 and sat_f < 20) or (min(fc_rgb) >= 246):
+      #Reject broken-CSS solid black land fills (`malaya_1922`) and rectangular white backdrop/legend frames (KEEP white-filled territories like Karasi/Kastamonu/RSFSR!)
+      if lum_f < 38.0 and sat_f < 20:
+        continue
+      if min(fc_rgb) >= 246 and ((poly_a > 0.78 * canvas_area) or (bbox_a > 1.0 and (poly_a / bbox_a) >= 0.88)):
         continue
       #Skip ONLY literal full-canvas backdrop rectangles (e.g. ocean/white paper canvas rectangles), KEEPING large continental land masses!
       if len(sub_rings) == 1 and poly_a > 0.88 * canvas_area and bbox_a > 1.0 and (poly_a / bbox_a) >= 0.94:
@@ -229,7 +277,16 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
       #Reject small axis-aligned rectangular legend swatches/boxes (`fill_ratio >= 0.93` on a single 4-corner rectangle)
       if len(sub_rings) == 1 and poly_a < 0.035 * canvas_area and bbox_a > 1.0 and (poly_a / bbox_a) >= 0.93 and (min(rw, rh) <= 90.0):
         continue
-      is_ocean = (fc_rgb[2] >= fc_rgb[0] + 14) and (fc_rgb[1] >= 145) and (fc_rgb[2] >= 175)
+      matches_sea_bg = bg_is_blue and (max(abs(fc_rgb[0] - bg_rgb[0]), abs(fc_rgb[1] - bg_rgb[1]), abs(fc_rgb[2] - bg_rgb[2])) <= 18)
+      is_canonical_water = (
+        (fc_rgb[2] >= fc_rgb[1] + 10)
+        and (fc_rgb[2] >= fc_rgb[0] + 34)
+        and (fc_rgb[1] >= fc_rgb[0] + 16)
+        and (fc_rgb[0] <= 214)
+        and (fc_rgb[1] >= 190)
+        and (fc_rgb[2] >= 220)
+      )
+      is_ocean = matches_sea_bg or is_canonical_water
       if poly_a < 360.0:
         continue
       poly_records.append((poly_a, sub_rings, fc_rgb, is_ocean))
@@ -238,16 +295,21 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
       is_grid = (len(items) <= 2) and (max(rw, rh) > 0.30 * float(min(cw, ch))) and (min(rw, rh) < 12.0)
       if is_blue or is_grid:
         for rg in sub_rings:
-          cv2.polylines(clut_u8, [rg], False, 1, 2)
+          cv2.polylines(clut_u8, [rg], False, 1, 2, shift=4)
+      elif (stroke_col is not None) and (len(stroke_col) >= 3) and (len(items) >= 2) and (max(rw, rh) >= 8.0):
+        sc_rgb = [int(np.clip(round(float(c) * 255.0), 0, 255)) for c in stroke_col[:3]]
+        lum_s = 0.299 * sc_rgb[0] + 0.587 * sc_rgb[1] + 0.114 * sc_rgb[2]
+        is_red_b = (sc_rgb[0] - sc_rgb[1]) > 75 and sc_rgb[0] > 140
+        is_dark_b = lum_s < 155.0 and (sc_rgb[2] <= sc_rgb[0] + 22)
+        if is_dark_b or is_red_b:
+          for rg in sub_rings:
+            cv2.polylines(border_stroke_u8, [rg], False, 1, 2, shift=4)
 
   if len(poly_records) < 4:
     #Return statement
     return None, f"too_few_polys:{len(poly_records)}"
 
   #Paint polygons strictly in SVG painter's order (largest background land first if overlapping, keeping exact paint stack!)
-  #First detect background ocean colour from image perimeter pixels
-  rim_px = np.concatenate([rgb_orig[0, :], rgb_orig[-1, :], rgb_orig[:, 0], rgb_orig[:, -1]], axis=0)
-  bg_rgb = tuple(int(v) for v in np.median(rim_px, axis=0))
   gt_seg = np.zeros((ch, cw), dtype=np.int32)
   amodal_rgb = np.full((ch, cw, 3), bg_rgb, dtype=np.uint8)
 
@@ -260,28 +322,103 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
   for poly_a, rings_a, fc_rgb, is_sea in ordered_polys:
     if is_sea:
       for rg in rings_a:
-        cv2.fillPoly(gt_seg, [rg], 0)
-        cv2.fillPoly(amodal_rgb, [rg], fc_rgb)
+        cv2.fillPoly(gt_seg, [rg], 0, shift=4)
+        cv2.fillPoly(amodal_rgb, [rg], fc_rgb, shift=4)
     else:
       for rg in rings_a:
-        cv2.fillPoly(gt_seg, [rg], cur_id)
-        cv2.fillPoly(amodal_rgb, [rg], fc_rgb)
+        cv2.fillPoly(gt_seg, [rg], cur_id, shift=4)
+        cv2.fillPoly(amodal_rgb, [rg], fc_rgb, shift=4)
       cur_id += 1
 
-  #Split disconnected MultiPolygon islands (`>= 350 px`) into distinct atomic connected components (`1..K`)
-  #so atomic raster segmentation benchmarks match exact connected polygons (e.g. Aegean islands, Stewart Island, Marajo!)
+  #Split disconnected MultiPolygon islands AND stroke-partitioned base containers (`>= 450 px` per sub-face!) into distinct atomic faces (`1..K`)
+  #so atomic raster segmentation benchmarks match exact visually closed polygons (e.g. Belarus state borders, Central Asia red/grey overlay, Aegean islands!)
   clean_seg = np.zeros((ch, cw), dtype=np.int32)
   new_i = 1
   uniq_ids = [int(v) for v in np.unique(gt_seg) if v > 0]
+  has_b_str = bool(np.any(border_stroke_u8 > 0))
   for old_i in uniq_ids:
     om = (gt_seg == old_i).astype(np.uint8)
     if int(np.count_nonzero(om)) < 350:
       continue
     nc_o, lbl_o, st_o, _ = cv2.connectedComponentsWithStats(om, connectivity=4)
     for ci_o in range(1, nc_o):
-      if int(st_o[ci_o, cv2.CC_STAT_AREA]) >= 350:
-        clean_seg[lbl_o == ci_o] = new_i
-        new_i += 1
+      if int(st_o[ci_o, cv2.CC_STAT_AREA]) < 350:
+        continue
+      sub_m = (lbl_o == ci_o)
+      if has_b_str and np.any(sub_m & (border_stroke_u8 > 0)):
+        cut_m = (sub_m & (border_stroke_u8 == 0)).astype(np.uint8)
+        nc_s, lbl_s, st_s, _ = cv2.connectedComponentsWithStats(cut_m, connectivity=4)
+        big_s = [si for si in range(1, nc_s) if int(st_s[si, cv2.CC_STAT_AREA]) >= 220]
+        if len(big_s) >= 2:
+          loc_lbl = np.zeros((ch, cw), dtype=np.int32)
+          for si in big_s:
+            loc_lbl[lbl_s == si] = new_i
+            new_i += 1
+          #Watertight backfill of the 3-px stroke boundary pixels strictly inside `sub_m`
+          unfill = sub_m & (loc_lbl == 0)
+          if np.any(unfill):
+            _, idx_n = ndimage.distance_transform_edt(loc_lbl == 0, return_indices=True)
+            loc_lbl[unfill] = loc_lbl[idx_n[0], idx_n[1]][unfill]
+          clean_seg[sub_m] = loc_lbl[sub_m]
+          continue
+      clean_seg[sub_m] = new_i
+      new_i += 1
+  #Merge literally INVISIBLE zero-stroke identical-colour SVG seam artefacts (e.g. modern Nong Bua Lamphu inside 1915 Udon Thani: `dRGB < 4.0` & `median_seam_grad < 15.0`)!
+  lab_chk = cv2.cvtColor(rgb_orig, cv2.COLOR_RGB2LAB).astype(np.float32)
+  gx_c = cv2.Sobel(lab_chk, cv2.CV_32F, 1, 0, ksize=3)
+  gy_c = cv2.Sobel(lab_chk, cv2.CV_32F, 0, 1, ksize=3)
+  grad_chk = np.sqrt(np.sum(gx_c * gx_c + gy_c * gy_c, axis=2))
+  hm_i = (clean_seg[:, :-1] != clean_seg[:, 1:]) & (clean_seg[:, :-1] > 0) & (clean_seg[:, 1:] > 0)
+  vm_i = (clean_seg[:-1, :] != clean_seg[1:, :]) & (clean_seg[:-1, :] > 0) & (clean_seg[1:, :] > 0)
+  adj_pairs = set()
+  hy_i, hx_i = np.where(hm_i)
+  for y_p, x_p in zip(hy_i, hx_i):
+    a_p, b_p = int(clean_seg[y_p, x_p]), int(clean_seg[y_p, x_p + 1])
+    adj_pairs.add((min(a_p, b_p), max(a_p, b_p)))
+  vy_i, vx_i = np.where(vm_i)
+  for y_p, x_p in zip(vy_i, vx_i):
+    a_p, b_p = int(clean_seg[y_p, x_p]), int(clean_seg[y_p + 1, x_p])
+    adj_pairs.add((min(a_p, b_p), max(a_p, b_p)))
+  par_m = {i: i for i in range(new_i)}
+
+  def _find_p(x):
+    while par_m[x] != x:
+      par_m[x] = par_m[par_m[x]]
+      x = par_m[x]
+    return x
+
+  merged_invis = False
+  grad_max3 = cv2.dilate(grad_chk, np.ones((3, 3), np.uint8))
+  rf_orig = rgb_orig.astype(np.float32)
+  for a_p, b_p in sorted(adj_pairs):
+    ra, rb = _find_p(a_p), _find_p(b_p)
+    if ra == rb:
+      continue
+    ma, mb = (clean_seg == a_p), (clean_seg == b_p)
+    sm_ab = ((cv2.dilate(ma.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & mb) | ((cv2.dilate(mb.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ma)
+    if int(sm_ab.sum()) < 8:
+      continue
+    med_a = np.median(rf_orig[ma], axis=0)
+    med_b = np.median(rf_orig[mb], axis=0)
+    drgb = float(np.linalg.norm(med_a - med_b))
+    avg_ab = 0.5 * (med_a + med_b)
+    ink_dev = float(np.median(np.linalg.norm(rf_orig[sm_ab] - avg_ab[None, :], axis=1)))
+    if drgb < 5.0 and float(np.median(grad_max3[sm_ab])) < 14.0 and ink_dev < 16.0:
+      par_m[rb] = ra
+      merged_invis = True
+  if merged_invis:
+    remap = {}
+    nxt_r = 1
+    out_c = np.zeros_like(clean_seg)
+    for oi in range(1, new_i):
+      rt = _find_p(oi)
+      if rt not in remap:
+        remap[rt] = nxt_r
+        nxt_r += 1
+      out_c[clean_seg == oi] = remap[rt]
+    clean_seg = out_c
+    new_i = nxt_r
+
   k_atomic = new_i - 1
   if k_atomic < 4 or k_atomic > 160:
     #Return statement
@@ -316,21 +453,24 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     #Return statement
     return None, f"alignment_fail:hit={on_seam_hit:.2f},mae={color_mae:.1f},L={land_l_med:.0f}"
 
-  #Detect clutter pixels STRICTLY inside foreground interiors (dark text/rivers/dots differing sharply from `amodal_rgb`; NEVER pale backdrop!)
+  #Encode 3-state clutter cleanly: `255` = verified explicit vector glyphs/blue-rivers/grids ONLY, `128` = unexplained non-seam interior ink (IGNORE so stroke-only subadmin borders NEVER poison Z-3!), `0` = clean fill!
   diff_int = np.linalg.norm(lab_ren - amo_lab, axis=2)
   lum_drop = amo_lab[:, :, 0] - lab_ren[:, :, 0]
-  ink_clut = fg & (~seam_d3) & ((diff_int >= 32.0) | ((lum_drop >= 22.0) & (diff_int >= 18.0)))
-  gt_clut = ((clut_u8 > 0) | ink_clut) & (~seam)
-  if float(np.mean(gt_clut)) > 0.14:
+  ink_ambig = fg & (~seam_d3) & ((diff_int >= 32.0) | ((lum_drop >= 22.0) & (diff_int >= 18.0)))
+  explicit_clut = (clut_u8 > 0) & (~seam)
+  if float(np.mean(explicit_clut | (ink_ambig & (~seam)))) > 0.16:
     #Return statement
-    return None, f"excessive_clutter_mismatch:{float(np.mean(gt_clut)):.3f}"
+    return None, f"excessive_clutter_mismatch:{float(np.mean(explicit_clut | ink_ambig)):.3f}"
+  gt_clut_tri = np.zeros((ch, cw), dtype=np.uint8)
+  gt_clut_tri[ink_ambig & (~seam)] = 128
+  gt_clut_tri[explicit_clut] = 255
 
   #Return statement
   return {
     "amodal_rgb": amodal_rgb,
     "alignment_hit": round(on_seam_hit, 3),
     "color_mae": round(color_mae, 2),
-    "gt_clutter": gt_clut.astype(np.uint8),
+    "gt_clutter": gt_clut_tri,
     "gt_hatch": np.zeros((ch, cw), dtype=np.uint8),
     "gt_seg_id": clean_seg.astype(np.int16),
     "k_regions": k_atomic,

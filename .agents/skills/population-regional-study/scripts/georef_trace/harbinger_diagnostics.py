@@ -859,9 +859,11 @@ def render_raw_vs_pred_vlm_audit(arg0_hr_rgb, arg1_atomic_id, arg2_se2_fields, a
     if np.any(gt_e):
       p_ov[cv2.dilate(gt_e.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (255, 20, 20)
 
-  #Resize panels uniformly to high-res `960 px` max side per panel -> `~1920 px` full 2x2 sheet
-  sc = min(1.0, 960.0 / float(max(ch, cw))) if max(ch, cw) > 960 else max(1.0, min(1.5, 860.0 / float(max(ch, cw))))
-  pw, ph = max(64, int(round(cw * sc))), max(64, int(round(ch * sc)))
+  #Write EACH of the 4 panes separately at 100% native full resolution (ZERO downsampling!) so VLM optical inspection never misses fine hallucinations!
+  os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
+  base_no_ext, ext_p = os.path.splitext(out_path)
+  if not ext_p:
+    ext_p = ".png"
   hdr_h = 30
   labels = [
     f"1. RAW INPUT | {title}",
@@ -869,6 +871,15 @@ def render_raw_vs_pred_vlm_audit(arg0_hr_rgb, arg1_atomic_id, arg2_se2_fields, a
     "3. Z-2 BORDERS (Red>=0.5 Cyan>=0.22) + Z-3 CLUTTER (Yel) + HATCH (Mag)",
     f"4. ATOMIC PREDICTION (K={k_segs})" + (" | Red=Missed GT Seams" if gt_id is not None else ""),
   ]
+  pane_suffixes = ("pane1_raw", "pane2_z1_amodal", "pane3_z2_z3_probs", "pane4_atomic_pred")
+  for im_src, lbl, suf in zip((p_raw, p_amo, p_prob, p_ov), labels, pane_suffixes):
+    bar_nat = np.full((hdr_h, cw, 3), 24, dtype=np.uint8)
+    cv2.putText(bar_nat, lbl[:112], (8, 21), cv2.FONT_HERSHEY_SIMPLEX, 0.54, (245, 248, 252), 1, cv2.LINE_AA)
+    Image.fromarray(np.vstack([bar_nat, im_src])).save(f"{base_no_ext}_{suf}{ext_p}", compress_level=1)
+
+  #Also write compact 2x2 overview for quick human reference (never used in place of standalone native panes during VLM audit!)
+  sc = min(1.0, 960.0 / float(max(ch, cw))) if max(ch, cw) > 960 else max(1.0, min(1.5, 860.0 / float(max(ch, cw))))
+  pw, ph = max(64, int(round(cw * sc))), max(64, int(round(ch * sc)))
   tiles_out = []
   for im_src, lbl in zip((p_raw, p_amo, p_prob, p_ov), labels):
     rsz = cv2.resize(im_src, (pw, ph), interpolation=cv2.INTER_AREA if sc < 1.0 else cv2.INTER_NEAREST)
@@ -877,8 +888,56 @@ def render_raw_vs_pred_vlm_audit(arg0_hr_rgb, arg1_atomic_id, arg2_se2_fields, a
     tiles_out.append(np.vstack([bar, rsz]))
 
   grid = np.vstack([np.hstack([tiles_out[0], tiles_out[1]]), np.hstack([tiles_out[2], tiles_out[3]])])
-  os.makedirs(os.path.dirname(os.path.abspath(out_path)), exist_ok=True)
   Image.fromarray(grid).save(out_path, compress_level=1)
 
   #Return statement
   return os.path.abspath(out_path)
+
+
+def render_zoomed_audit_crops(arg0_hr_rgb, arg1_atomic_id, arg2_out_dir, arg3_rois=None, arg4_crop_sz=448, arg5_gt_id=None):
+  """Renders 1:1 native-resolution zoomed crops (<=448 px, ZERO downscaling!) of BOTH raw input and atomic prediction for high-magnification VLM screening."""
+  hr_rgb = np.asarray(arg0_hr_rgb, dtype=np.uint8)
+  aid = np.asarray(arg1_atomic_id, dtype=np.int32)
+  gt_id = np.asarray(arg5_gt_id, dtype=np.int32) if arg5_gt_id is not None else None
+  out_dir = str(arg2_out_dir)
+  csz = max(256, min(512, int(arg4_crop_sz)))
+  ch, cw = hr_rgb.shape[:2]
+  os.makedirs(out_dir, exist_ok=True)
+
+  rng = np.random.default_rng(1509)
+  max_id = max(1, int(np.max(aid)))
+  pal = np.zeros((max_id + 1, 3), dtype=np.uint8)
+  pal[1:] = rng.integers(60, 235, size=(max_id, 3), dtype=np.uint8)
+  seg_col = pal[aid]
+  p_ov = np.where((aid > 0)[:, :, None], np.clip(hr_rgb.astype(np.float32) * 0.48 + seg_col.astype(np.float32) * 0.52, 0, 255).astype(np.uint8), hr_rgb)
+  ext_e, int_e = _compute_segment_outline_mask(aid)
+  p_ov[ext_e] = (20, 20, 30)
+  p_ov[int_e] = (15, 15, 25)
+  if gt_id is not None and gt_id.shape == (ch, cw):
+    gt_ext, gt_int = _compute_segment_outline_mask(gt_id)
+    gt_e = (gt_ext | gt_int) & (~(cv2.dilate((ext_e | int_e).astype(np.uint8), np.ones((5, 5), np.uint8)) > 0))
+    if np.any(gt_e):
+      p_ov[cv2.dilate(gt_e.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (255, 20, 20)
+
+  rois = list(arg3_rois or [])
+  if not rois:
+    #Default 4 representative 1:1 quadrant/centre crops covering the dense regions of the plate
+    for tag, fx, fy in (("nw", 0.28, 0.28), ("ne", 0.72, 0.28), ("sw", 0.28, 0.72), ("se", 0.72, 0.72), ("center", 0.50, 0.50)):
+      rois.append((tag, fx, fy))
+
+  written = []
+  for tag, fx, fy in rois:
+    cx = int(round(float(fx) * float(cw)))
+    cy = int(round(float(fy) * float(ch)))
+    x0 = max(0, min(max(0, cw - csz), cx - csz // 2))
+    y0 = max(0, min(max(0, ch - csz), cy - csz // 2))
+    x1 = min(cw, x0 + csz)
+    y1 = min(ch, y0 + csz)
+    p_raw_c = os.path.join(out_dir, f"zoom_{tag}_raw.png")
+    p_pred_c = os.path.join(out_dir, f"zoom_{tag}_pred.png")
+    Image.fromarray(hr_rgb[y0:y1, x0:x1]).save(p_raw_c, compress_level=1)
+    Image.fromarray(p_ov[y0:y1, x0:x1]).save(p_pred_c, compress_level=1)
+    written.append({"tag": tag, "bbox": [x0, y0, x1, y1], "raw": p_raw_c, "pred": p_pred_c})
+
+  #Return statement
+  return written
