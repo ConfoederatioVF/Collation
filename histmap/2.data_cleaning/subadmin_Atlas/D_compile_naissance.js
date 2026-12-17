@@ -15,6 +15,143 @@ let OUTPUT_PREFIX = "atlas_adm";
 {
   let atlas_naissance_compiler = {
     /**
+     * Atomically commits a temporary file onto its destination path with Windows lock retry and copy fallback.
+     * @alias atlas_naissance_compiler.commitAtomicFile
+     *
+     * @param {string} arg0_tmp_path
+     * @param {string} arg1_dst_path
+     *
+     * @returns {void}
+     */
+    commitAtomicFile (arg0_tmp_path, arg1_dst_path) {
+      //Convert from parameters
+      let dst_path = arg1_dst_path;
+      let tmp_path = arg0_tmp_path;
+
+      //Declare local instance variables
+      let delay_sab = new Int32Array(new SharedArrayBuffer(4));
+
+      //Function body
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          fs.renameSync(tmp_path, dst_path);
+          return;
+        } catch (arg0_err) {
+          let code = arg0_err && arg0_err.code;
+          if (code === "EPERM" || code === "EBUSY" || code === "EACCES") {
+            if (attempt < 3) {
+              try { Atomics.wait(delay_sab, 0, 0, 60); } catch (e) {}
+              continue;
+            }
+            fs.copyFileSync(tmp_path, dst_path);
+            try { fs.unlinkSync(tmp_path); } catch (e) {}
+            return;
+          }
+          try { fs.unlinkSync(tmp_path); } catch (e) {}
+          throw arg0_err;
+        }
+      }
+    },
+
+    /**
+     * Emits `<macroregion>_subadmin_sources.json` maps resolved strictly by canonical raw source string
+     * (never by stale sequential numeric index) into both `out_dir` and Dataview's atlas directory.
+     * @alias atlas_naissance_compiler.emitSubadminSourceMaps
+     *
+     * @param {string} [arg0_output_dir]
+     *
+     * @returns {number} Number of macroregion source maps emitted.
+     */
+    emitSubadminSourceMaps (arg0_output_dir) {
+      //Convert from parameters
+      let out_dir = arg0_output_dir || OUTPUT_DIR;
+
+      //Guard clauses
+      if (!fs.existsSync(GLOBAL_SOURCES_JSON)) return 0;
+
+      //Declare local instance variables
+      let cit_by_raw = {};
+      let cit_hash_matches = false;
+      let cit_id_map = {};
+      let dv_exists = fs.existsSync(DATAVIEW_ATLAS_DIR);
+      let gen_ts = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+      let gs_data = JSON.parse(fs.readFileSync(GLOBAL_SOURCES_JSON, "utf8"));
+      let id_to_raw = gs_data.sources || {};
+      let missing_citations = [];
+      let reg_id_map = gs_data.region_source_ids || {};
+      let reg_keys = Object.keys(reg_id_map).sort();
+      let source_map_dirs = dv_exists ? [out_dir, DATAVIEW_ATLAS_DIR] : [out_dir];
+
+      //Function body
+      if (fs.existsSync(CITATIONS_CONFIG_JSON)) {
+        let cfg_data = JSON.parse(fs.readFileSync(CITATIONS_CONFIG_JSON, "utf8"));
+        cit_by_raw = cfg_data.citations_by_raw_source || {};
+        cit_id_map = cfg_data.sources || {};
+        cit_hash_matches = Boolean(
+          cfg_data.global_source_hash &&
+          gs_data.global_source_hash &&
+          cfg_data.global_source_hash === gs_data.global_source_hash
+        );
+      }
+
+      let resolved_global = {};
+      let global_keys = Object.keys(id_to_raw).sort(function (a, b) { return parseInt(a, 10) - parseInt(b, 10); });
+      for (let gi = 0; gi < global_keys.length; gi++) {
+        let k = String(global_keys[gi]);
+        let raw_label = String(id_to_raw[k] || "").trim();
+        let formatted = cit_by_raw[raw_label];
+        if (!formatted && cit_hash_matches && cit_id_map[k]) formatted = cit_id_map[k];
+        if (!formatted) {
+          formatted = raw_label;
+          if (raw_label) missing_citations.push([k, raw_label]);
+        }
+        resolved_global[k] = formatted;
+      }
+
+      if (missing_citations.length > 0) {
+        console.warn(
+          `[D_compile_naissance] WARNING: ${missing_citations.length} subadmin source(s) lack MLA-9 entries in ` +
+          `${path.basename(CITATIONS_CONFIG_JSON)}; falling back to raw labels (first: [${missing_citations[0][0]}] ${missing_citations[0][1]}).`
+        );
+      }
+
+      for (let ri = 0; ri < reg_keys.length; ri++) {
+        let rk = reg_keys[ri];
+        let reg_slug = rk.toLowerCase();
+        let used_ids = reg_id_map[rk] || [];
+        let reg_sources = {};
+        for (let ui = 0; ui < used_ids.length; ui++) {
+          let k = String(used_ids[ui]);
+          let resolved_val = resolved_global[k];
+          if (resolved_val !== undefined) reg_sources[k] = resolved_val;
+        }
+        let payload = {
+          citation_format: "MLA-9-Markdown",
+          delimiter: ";",
+          domain: `atlas_subadmin:${reg_slug}`,
+          generated_at_gmt0: gen_ts,
+          global_source_hash: gs_data.global_source_hash || undefined,
+          schema_version: "2.0",
+          sources: reg_sources,
+          total_sources: Object.keys(reg_sources).length
+        };
+        let payload_str = JSON.stringify(payload, null, 2);
+        for (let di = 0; di < source_map_dirs.length; di++) {
+          let od = source_map_dirs[di];
+          fs.mkdirSync(od, { recursive: true });
+          let sm_path = path.join(od, `${reg_slug}_subadmin_sources.json`);
+          let sm_tmp = `${sm_path}.tmp_${process.pid}`;
+          fs.writeFileSync(sm_tmp, payload_str, "utf8");
+          this.commitAtomicFile(sm_tmp, sm_path);
+        }
+      }
+      console.log(`[D_compile_naissance] Emitted ${reg_keys.length} <macroregion>_subadmin_sources.json maps to ${source_map_dirs.join(", ")}`);
+
+      //Return statement
+      return reg_keys.length;
+    },
+
+    /**
      * Removes stale subadmin saves/caches while preserving `atlas_defacto` and `atlas_dejure`.
      * @alias atlas_naissance_compiler.cleanupStaleArtefacts
      *
@@ -278,6 +415,7 @@ let OUTPUT_PREFIX = "atlas_adm";
 
       let dv_exists = fs.existsSync(DATAVIEW_ATLAS_DIR);
       if (dv_exists) {
+        let self_ref = this;
         let copy_list = written_paths.filter(function (arg0_fp) {
           let fname = path.basename(arg0_fp).toLowerCase();
           return !fname.includes("defacto") && !fname.includes("dejure");
@@ -286,54 +424,12 @@ let OUTPUT_PREFIX = "atlas_adm";
           let dst_fp = path.join(DATAVIEW_ATLAS_DIR, path.basename(arg0_src));
           let tmp_dst = `${dst_fp}.tmp_${process.pid}`;
           await fs.promises.copyFile(arg0_src, tmp_dst);
-          await fs.promises.rename(tmp_dst, dst_fp);
+          self_ref.commitAtomicFile(tmp_dst, dst_fp);
         });
         console.log(`[D_compile_naissance] Mirrored ${copy_list.length} subadmin .naissance files to ${DATAVIEW_ATLAS_DIR}`);
       }
 
-      if (fs.existsSync(GLOBAL_SOURCES_JSON)) {
-        let gs_data = JSON.parse(fs.readFileSync(GLOBAL_SOURCES_JSON, "utf8"));
-        let id_to_cit = gs_data.sources || {};
-        let cit_map = {};
-        if (fs.existsSync(CITATIONS_CONFIG_JSON)) {
-          let cfg_data = JSON.parse(fs.readFileSync(CITATIONS_CONFIG_JSON, "utf8"));
-          cit_map = cfg_data.sources || {};
-        }
-        let reg_id_map = gs_data.region_source_ids || {};
-        let gen_ts = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
-        let source_map_dirs = dv_exists ? [out_dir, DATAVIEW_ATLAS_DIR] : [out_dir];
-        let reg_keys = Object.keys(reg_id_map).sort();
-
-        for (let ri = 0; ri < reg_keys.length; ri++) {
-          let rk = reg_keys[ri];
-          let reg_slug = rk.toLowerCase();
-          let used_ids = reg_id_map[rk] || [];
-          let reg_sources = {};
-          for (let ui = 0; ui < used_ids.length; ui++) {
-            let k = String(used_ids[ui]);
-            let resolved_val = cit_map[k] ?? id_to_cit[k];
-            if (resolved_val !== undefined) reg_sources[k] = resolved_val;
-          }
-          let payload = {
-            citation_format: "MLA-9-Markdown",
-            delimiter: ";",
-            domain: `atlas_subadmin:${reg_slug}`,
-            generated_at_gmt0: gen_ts,
-            schema_version: "2.0",
-            sources: reg_sources,
-            total_sources: Object.keys(reg_sources).length
-          };
-          for (let di = 0; di < source_map_dirs.length; di++) {
-            let od = source_map_dirs[di];
-            fs.mkdirSync(od, { recursive: true });
-            let sm_path = path.join(od, `${reg_slug}_subadmin_sources.json`);
-            let sm_tmp = `${sm_path}.tmp_${process.pid}`;
-            fs.writeFileSync(sm_tmp, JSON.stringify(payload, null, 2), "utf8");
-            fs.renameSync(sm_tmp, sm_path);
-          }
-        }
-        console.log(`[D_compile_naissance] Emitted ${reg_keys.length} <macroregion>_subadmin_sources.json maps`);
-      }
+      this.emitSubadminSourceMaps(out_dir);
 
       console.log(
         `[D_compile_naissance] ALL DONE: ${written_paths.length} files (${Object.keys(chunks).length} chunks) in ` +
@@ -349,9 +445,13 @@ let OUTPUT_PREFIX = "atlas_adm";
   if (typeof global !== "undefined") global.atlas_naissance_compiler = atlas_naissance_compiler;
   if (typeof module !== "undefined" && module.exports) module.exports = atlas_naissance_compiler;
   if (require.main === module) {
-    atlas_naissance_compiler.compileNaissance().catch(function (err) {
-      console.error(err);
-      process.exit(1);
-    });
+    if (process.argv.includes("--sources-only")) {
+      atlas_naissance_compiler.emitSubadminSourceMaps();
+    } else {
+      atlas_naissance_compiler.compileNaissance().catch(function (err) {
+        console.error(err);
+        process.exit(1);
+      });
+    }
   }
 }

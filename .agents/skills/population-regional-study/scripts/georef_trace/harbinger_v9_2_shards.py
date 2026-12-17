@@ -101,9 +101,9 @@ def _render_svg_v92_t0(arg0_fid, arg1_rng):
     #Crisp 1-2 px bright-blue Syr Darya / Amu Darya rivers crossing right through red/grey junctions (`gt_z3=255, gt_edge=0`!)
     for _ in range(int(arg1_rng.integers(1, 3))):
       hv83._draw_border_to_border_river_basin(obs_rgb, z3_mask, gt_edge, arg1_rng, arg4_col=(28, 126, 204), arg5_thk=int(arg1_rng.choice([1, 2])))
-    #3-px dark-grey base borders + 2-px vivid red overlay borders (BOTH strictly `gt_edge = 1`!)
+    #3-px dark-grey base borders + exact 0-shift 2-px vivid red overlay borders (BOTH strictly `gt_edge = 1`!)
     obs_rgb[cv2.dilate((gt_edge & (~(red_m > 0))).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0] = (96, 96, 96)
-    obs_rgb[cv2.dilate((gt_edge & (red_m > 0)).astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (244, 10, 10)
+    obs_rgb[gt_edge & (red_m > 0)] = (244, 10, 10)
     #Stamp giant 22-32 px bold black city labels + white-filled city rings DIRECTLY OVER narrow slivers & borders!
     r_pts = np.argwhere(gt_edge & (red_m > 0))
     for ti in range(int(arg1_rng.integers(8, 14))):
@@ -159,8 +159,11 @@ def _render_svg_v92_t0(arg0_fid, arg1_rng):
       hv83._draw_border_to_border_river_basin(obs_rgb, z3_mask, gt_edge, arg1_rng, arg4_col=r_c, arg5_thk=int(arg1_rng.choice([1, 2])))
       obs_rgb[~gt_land] = obs_pre[~gt_land]
     z3_mask &= gt_land
-    obs_rgb[cv2.dilate(gt_int.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (100, 100, 100)
-    obs_rgb[cv2.dilate(gt_coast.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (42, 108, 172)
+    obs_rgb[gt_int] = (100, 100, 100)
+    rim_in_c = gt_coast & gt_land
+    rim_out_c = gt_coast & (~gt_land)
+    obs_rgb[rim_in_c] = (9, 120, 171)
+    obs_rgb[rim_out_c] = (0.45 * np.array([9, 120, 171], dtype=np.float32) + 0.55 * obs_rgb[rim_out_c].astype(np.float32)).astype(np.uint8)
     for fi in f_ids[:48]:
       ys_f, xs_f = np.where(fid == fi)
       if len(ys_f) < 180:
@@ -266,9 +269,9 @@ def _render_westermann_v92_t1(arg0_fid, arg1_rng):
         obs[em & stripe_on] = h_col_a
         obs[em & (~stripe_on)] = h_col_b
 
-  #Coastline: crisp 1.5-px dark charcoal (`Golf von Biscaya`, `Der Kanal`)
+  #Coastline: exact 0-shift 2-px dark charcoal (`Golf von Biscaya`, `Der Kanal`)
   if np.any(gt_c):
-    obs[cv2.dilate(gt_c.astype(np.uint8), np.ones((2, 2), np.uint8)) > 0] = (46, 38, 44)
+    obs[gt_c] = (46, 38, 44)
 
   #Interior borders: 100% CRIMSON / SUBTLE ROSE-RED (NEVER black on same-colour fill!)
   if np.any(gt_i):

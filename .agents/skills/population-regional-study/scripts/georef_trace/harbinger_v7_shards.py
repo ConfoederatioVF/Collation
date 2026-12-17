@@ -345,9 +345,9 @@ def stylise_vector_tile(arg0_face_id, arg1_typology, arg2_rng, arg3_real_spectra
 
   #3. Draw Z-2 coastlines & interior subdivision borders (multi-colour, dashed, dotted, faint grey, or borderless!)
   coast_col = (int(rng.integers(32, 85)), int(rng.integers(38, 92)), int(rng.integers(46, 106)))
-  coast_k = int(rng.integers(1, 3))
+  coast_k = int(rng.choice([1, 1, 3]))
   if np.any(gt_coast):
-    cd = cv2.dilate(gt_coast.astype(np.uint8), np.ones((coast_k, coast_k), np.uint8)) > 0
+    cd = gt_coast if coast_k == 1 else (cv2.dilate(gt_coast.astype(np.uint8), np.ones((coast_k, coast_k), np.uint8)) > 0)
     obs_rgb[cd] = coast_col
 
   #Interior borders vary drastically by typology
@@ -389,9 +389,9 @@ def stylise_vector_tile(arg0_face_id, arg1_typology, arg2_rng, arg3_real_spectra
     col_field = _fbm_2d(ch, cw, rng, (48.0, 18.0))
     c_a = b_cols[int(rng.integers(0, len(b_cols)))]
     c_b = b_cols[int(rng.integers(0, len(b_cols)))]
-    thk_i = int(rng.choice([1, 2, 2]))
-    m_a = cv2.dilate((vis_int & (col_field >= 0.0)).astype(np.uint8), np.ones((thk_i, thk_i), np.uint8)) > 0
-    m_b = cv2.dilate((vis_int & (col_field < 0.0)).astype(np.uint8), np.ones((thk_i, thk_i), np.uint8)) > 0
+    thk_i = int(rng.choice([1, 1, 3]))
+    m_a = (vis_int & (col_field >= 0.0)) if thk_i == 1 else (cv2.dilate((vis_int & (col_field >= 0.0)).astype(np.uint8), np.ones((thk_i, thk_i), np.uint8)) > 0)
+    m_b = (vis_int & (col_field < 0.0)) if thk_i == 1 else (cv2.dilate((vis_int & (col_field < 0.0)).astype(np.uint8), np.ones((thk_i, thk_i), np.uint8)) > 0)
     obs_rgb[m_a] = c_a
     obs_rgb[m_b] = c_b
 

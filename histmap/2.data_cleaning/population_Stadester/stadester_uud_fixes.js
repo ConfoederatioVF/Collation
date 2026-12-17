@@ -673,8 +673,310 @@
       }
     }
 
+    if (typeof population_Stadester_uud.remediateClonedRegionalPopulations === "function")
+      population_Stadester_uud.remediateClonedRegionalPopulations(stadester_obj);
+
     //Return statement
     return stadester_obj;
+  };
+
+
+  /**
+   * Detects and repairs regional settlement clusters where nearby suburbs (`<= 60 km`, same country)
+   * accidentally inherited a parent city's high-population historical curve (`>= 5` identical `>= 20 000`
+   * year-values) followed by a non-wartime `> 85%` cliff drop into a village/town census anchor (`<= 10 000`).
+   * Rescales each victim's cloned span using median ratios from clean nearby peer settlements.
+   * @alias population_Stadester_uud.remediateClonedRegionalPopulations
+   *
+   * @param {Object} arg0_stadester_obj
+   * @param {Object} [arg1_options]
+   *  @param {number} [arg1_options.cliff_drop_ratio=0.85]
+   *  @param {number} [arg1_options.max_cluster_km=60]
+   *  @param {number} [arg1_options.max_post_cliff_pop=10000]
+   *  @param {number} [arg1_options.min_cloned_pop=20000]
+   *  @param {number} [arg1_options.min_shared_points=5]
+   *
+   * @returns {Object} `{ remediated_count, remediated_keys, stadester_obj }`
+   */
+  population_Stadester_uud.remediateClonedRegionalPopulations = function (arg0_stadester_obj, arg1_options) {
+    //Convert from parameters
+    let stadester_obj = arg0_stadester_obj;
+    let options = (arg1_options) ? arg1_options : {};
+
+    //Declare local instance variables
+    let by_country = new Map();
+    let cliff_drop_ratio = (options.cliff_drop_ratio !== undefined) ? Number(options.cliff_drop_ratio) : 0.85;
+    let max_cluster_km = (options.max_cluster_km !== undefined) ? Number(options.max_cluster_km) : 60.0;
+    let max_post_cliff_pop = (options.max_post_cliff_pop !== undefined) ? Number(options.max_post_cliff_pop) : 10000;
+    let min_cloned_pop = (options.min_cloned_pop !== undefined) ? Number(options.min_cloned_pop) : 20000;
+    let min_shared_points = (options.min_shared_points !== undefined) ? Number(options.min_shared_points) : 5;
+    let remediated_keys = [];
+
+    //Guard clauses
+    if (!stadester_obj || typeof stadester_obj !== "object")
+      return { remediated_count: 0, remediated_keys: [], stadester_obj: stadester_obj };
+
+    //Function body
+    let haversineKm = function (arg0_a, arg1_b) {
+      let dlat = (arg1_b[0] - arg0_a[0])*Math.PI/180.0;
+      let dlon = (arg1_b[1] - arg0_a[1])*Math.PI/180.0;
+      let s1 = Math.sin(dlat/2.0);
+      let s2 = Math.sin(dlon/2.0);
+      let h = s1*s1 + Math.cos(arg0_a[0]*Math.PI/180.0)*Math.cos(arg1_b[0]*Math.PI/180.0)*s2*s2;
+
+      //Return statement
+      return 12742.0*Math.asin(Math.min(1.0, Math.sqrt(h)));
+    };
+
+    let isWartimeWindow = function (arg0_yr) {
+      //Return statement
+      return (arg0_yr >= 1914 && arg0_yr <= 1922) || (arg0_yr >= 1937 && arg0_yr <= 1949);
+    };
+
+    let all_keys = Object.keys(stadester_obj);
+    for (let i = 0; i < all_keys.length; i++) {
+      let ck = all_keys[i];
+      let c = stadester_obj[ck];
+      if (!c || typeof c !== "object" || !c.population || !Array.isArray(c.coords) || c.coords.length < 2) continue;
+      let lat = Number(c.coords[0]);
+      let lon = Number(c.coords[1]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) continue;
+      let ctry = String(c.country || "").trim().toLowerCase();
+      if (!ctry) continue;
+      if (!by_country.has(ctry)) by_country.set(ctry, []);
+      by_country.get(ctry).push({ city: c, coords: [lat, lon], key: ck });
+    }
+
+    by_country.forEach(function (arg0_entries) {
+      if (arg0_entries.length < 2) return;
+
+      let pair_buckets = new Map();
+      for (let i = 0; i < arg0_entries.length; i++) {
+        let pop = arg0_entries[i].city.population;
+        let yks = Object.keys(pop);
+        for (let y = 0; y < yks.length; y++) {
+          let yn = parseInt(yks[y], 10);
+          let pv = Math.round(Number(pop[yks[y]]));
+          if (!Number.isFinite(yn) || !Number.isFinite(pv) || pv < min_cloned_pop) continue;
+          let bk = `${yn}|${pv}`;
+          if (!pair_buckets.has(bk)) pair_buckets.set(bk, []);
+          pair_buckets.get(bk).push(i);
+        }
+      }
+
+      let shared_years_by_idx = new Map();
+      let pair_counts = new Map();
+      pair_buckets.forEach(function (arg0_idxs, arg1_bk) {
+        if (arg0_idxs.length < 2 || arg0_idxs.length > 200) return;
+        let yr_num = parseInt(arg1_bk.split("|")[0], 10);
+        for (let i = 0; i < arg0_idxs.length; i++) {
+          let a_idx = arg0_idxs[i];
+          let a_ent = arg0_entries[a_idx];
+          for (let x = i + 1; x < arg0_idxs.length; x++) {
+            let b_idx = arg0_idxs[x];
+            let b_ent = arg0_entries[b_idx];
+            if (Math.abs(a_ent.coords[0] - b_ent.coords[0]) > 0.75) continue;
+            if (haversineKm(a_ent.coords, b_ent.coords) > max_cluster_km) continue;
+            let pk = `${a_idx}|${b_idx}`;
+            let arr = pair_counts.get(pk);
+            if (!arr) {
+              arr = [];
+              pair_counts.set(pk, arr);
+            }
+            arr.push(yr_num);
+          }
+        }
+      });
+
+      pair_counts.forEach(function (arg0_yrs, arg1_pk) {
+        if (arg0_yrs.length < min_shared_points) return;
+        let parts = arg1_pk.split("|");
+        let a_idx = parseInt(parts[0], 10);
+        let b_idx = parseInt(parts[1], 10);
+        if (!shared_years_by_idx.has(a_idx)) shared_years_by_idx.set(a_idx, new Set());
+        if (!shared_years_by_idx.has(b_idx)) shared_years_by_idx.set(b_idx, new Set());
+        let set_a = shared_years_by_idx.get(a_idx);
+        let set_b = shared_years_by_idx.get(b_idx);
+        for (let i = 0; i < arg0_yrs.length; i++) {
+          set_a.add(arg0_yrs[i]);
+          set_b.add(arg0_yrs[i]);
+        }
+      });
+
+      if (shared_years_by_idx.size === 0) return;
+
+      let victim_specs = [];
+      let victim_idx_set = new Set();
+
+      shared_years_by_idx.forEach(function (arg0_yr_set, arg1_idx) {
+        let ent = arg0_entries[arg1_idx];
+        let pop = ent.city.population;
+        let shared_yrs = Array.from(arg0_yr_set).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+        if (shared_yrs.length < min_shared_points) return;
+
+        let last_shared_yr = shared_yrs[shared_yrs.length - 1];
+        let last_shared_val = Number(pop[String(last_shared_yr)] || 0);
+        if (!(last_shared_val >= min_cloned_pop)) return;
+
+        let pos_yrs = Object.keys(pop)
+          .map(function (arg0_k) { return parseInt(arg0_k, 10); })
+          .filter(function (arg0_y) { return Number.isFinite(arg0_y) && Number(pop[String(arg0_y)]) > 0; })
+          .sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
+        let anchor_yr = null;
+        let anchor_val = 0;
+        for (let i = 0; i < pos_yrs.length; i++) {
+          let y = pos_yrs[i];
+          if (y <= last_shared_yr) continue;
+          if ((y - last_shared_yr) > 25) break;
+          if (isWartimeWindow(y)) continue;
+          let v = Number(pop[String(y)] || 0);
+          if (v > 0 && v <= max_post_cliff_pop && (1.0 - v/last_shared_val) >= cliff_drop_ratio) {
+            anchor_yr = y;
+            anchor_val = v;
+            break;
+          }
+        }
+        if (anchor_yr === null) return;
+
+        victim_idx_set.add(arg1_idx);
+        victim_specs.push({
+          anchor_val: anchor_val,
+          anchor_yr: anchor_yr,
+          ent: ent,
+          idx: arg1_idx,
+          shared_yrs: shared_yrs
+        });
+      });
+
+      for (let i = 0; i < victim_specs.length; i++) {
+        let v_spec = victim_specs[i];
+        let v_ent = v_spec.ent;
+        let v_pop = v_ent.city.population;
+        let anchor_yr = v_spec.anchor_yr;
+        let anchor_val = v_spec.anchor_val;
+        let shared_yrs = v_spec.shared_yrs;
+        let first_shared_yr = shared_yrs[0];
+        let last_shared_yr = shared_yrs[shared_yrs.length - 1];
+
+        //Gather clean nearby peer ratios against anchor_yr
+        let ratio_samples = new Map();
+        for (let x = 0; x < arg0_entries.length; x++) {
+          if (victim_idx_set.has(x) || shared_years_by_idx.has(x)) continue;
+          let peer = arg0_entries[x];
+          if (Math.abs(peer.coords[0] - v_ent.coords[0]) > 0.75) continue;
+          if (haversineKm(peer.coords, v_ent.coords) > max_cluster_km) continue;
+          let p_anchor = Number(peer.city.population[String(anchor_yr)] || 0);
+          if (!(p_anchor >= 50 && p_anchor <= max_post_cliff_pop*3)) continue;
+
+          for (let y = 0; y < shared_yrs.length; y++) {
+            let sy = shared_yrs[y];
+            let pv = Number(peer.city.population[String(sy)] || 0);
+            if (!(pv > 0 && pv <= max_post_cliff_pop*3)) continue;
+            let r = pv/p_anchor;
+            if (r > 0.01 && r <= 2.5) {
+              if (!ratio_samples.has(sy)) ratio_samples.set(sy, []);
+              ratio_samples.get(sy).push(r);
+            }
+          }
+        }
+
+        let year_ratios = new Map();
+        for (let y = 0; y < shared_yrs.length; y++) {
+          let sy = shared_yrs[y];
+          let samples = ratio_samples.get(sy);
+          if (samples && samples.length >= 2) {
+            samples.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+            year_ratios.set(sy, samples[Math.floor(samples.length/2)]);
+          }
+        }
+        year_ratios.set(anchor_yr, 1.0);
+
+        let known_ratio_yrs = Array.from(year_ratios.keys()).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+        let fallback_scale = Math.min(0.8, Math.max(0.05, anchor_val/Number(v_pop[String(last_shared_yr)])));
+
+        for (let y = 0; y < shared_yrs.length; y++) {
+          let sy = shared_yrs[y];
+          let ratio = year_ratios.get(sy);
+          if (ratio === undefined) {
+            if (known_ratio_yrs.length >= 2) {
+              let lo_y = known_ratio_yrs[0];
+              let hi_y = known_ratio_yrs[known_ratio_yrs.length - 1];
+              for (let z = 0; z < known_ratio_yrs.length; z++) {
+                if (known_ratio_yrs[z] <= sy) lo_y = known_ratio_yrs[z];
+                if (known_ratio_yrs[z] >= sy) {
+                  hi_y = known_ratio_yrs[z];
+                  break;
+                }
+              }
+              if (lo_y === hi_y) {
+                ratio = year_ratios.get(lo_y);
+              } else {
+                let t = (sy - lo_y)/(hi_y - lo_y);
+                ratio = year_ratios.get(lo_y) + t*(year_ratios.get(hi_y) - year_ratios.get(lo_y));
+              }
+            } else {
+              ratio = fallback_scale*(Number(v_pop[String(sy)])/Number(v_pop[String(last_shared_yr)]));
+            }
+          }
+          v_pop[String(sy)] = Math.max(10, Math.round(anchor_val*ratio));
+        }
+
+        //Repair interpolated bridge years between cloned anchors and pre/post-clone anchors
+        let shared_set = new Set(shared_yrs);
+        let repaired_first_val = Number(v_pop[String(first_shared_yr)] || anchor_val);
+        let bridge_thresh = Math.max(anchor_val*5, repaired_first_val*5, 5000);
+        let cur_yrs = Object.keys(v_pop)
+          .map(function (arg0_k) { return parseInt(arg0_k, 10); })
+          .filter(function (arg0_y) { return Number.isFinite(arg0_y) && Number(v_pop[String(arg0_y)]) > 0; })
+          .sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+
+        let bad_bridges = [];
+        for (let y = 0; y < cur_yrs.length; y++) {
+          let cy = cur_yrs[y];
+          if (shared_set.has(cy) || cy >= anchor_yr) continue;
+          let cv = Number(v_pop[String(cy)] || 0);
+          if (cv > bridge_thresh) bad_bridges.push(cy);
+        }
+
+        if (bad_bridges.length > 0) {
+          let bad_set = new Set(bad_bridges);
+          let good_yrs = cur_yrs.filter(function (arg0_y) { return !bad_set.has(arg0_y); });
+          for (let y = 0; y < bad_bridges.length; y++) {
+            let by = bad_bridges[y];
+            let prev_y = null;
+            let next_y = null;
+            for (let z = 0; z < good_yrs.length; z++) {
+              if (good_yrs[z] < by) prev_y = good_yrs[z];
+              if (good_yrs[z] > by) {
+                next_y = good_yrs[z];
+                break;
+              }
+            }
+            if (prev_y !== null && next_y !== null) {
+              let pv_lo = Number(v_pop[String(prev_y)]);
+              let pv_hi = Number(v_pop[String(next_y)]);
+              let frac = (by - prev_y)/(next_y - prev_y);
+              v_pop[String(by)] = Math.max(10, Math.round(pv_lo + frac*(pv_hi - pv_lo)));
+            } else {
+              delete v_pop[String(by)];
+            }
+          }
+        }
+
+        remediated_keys.push(v_ent.key);
+      }
+    });
+
+    if (remediated_keys.length > 0)
+      console.log(`- [ClonedPopulationGuard] Remediated ${remediated_keys.length} cloned high-population suburb series: ${remediated_keys.slice(0, 10).join(", ")}`);
+
+    //Return statement
+    return {
+      remediated_count: remediated_keys.length,
+      remediated_keys: remediated_keys,
+      stadester_obj: stadester_obj
+    };
   };
 
 
@@ -1952,13 +2254,40 @@
       if (!p_city.population) p_city.population = {};
       let p_floor = (normaliser && typeof normaliser.resolveAmalgamationParentFloor === "function") ?
         normaliser.resolveAmalgamationParentFloor(p_city.name, p_city.country) : null;
+      let p_pos_yrs = Object.keys(p_city.population)
+        .map(function (arg0_k) { return parseInt(arg0_k, 10); })
+        .filter(function (arg0_y) { return Number.isFinite(arg0_y) && Number(p_city.population[String(arg0_y)]) > 0; })
+        .sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
       let c_yrs = Object.keys(c_city.population || {});
       for (let y = 0; y < c_yrs.length; y++) {
         let yk = c_yrs[y];
         let yn = parseInt(yk, 10);
         if (Number.isFinite(p_floor) && Number.isFinite(yn) && yn < p_floor) continue;
         let cv = Number(c_city.population[yk] || 0);
+        if (!(cv > 0)) continue;
         let pv = Number(p_city.population[yk] || 0);
+        if (pv === 0 && Number.isFinite(yn) && p_pos_yrs.length > 0) {
+          let prev_yr = null;
+          let next_yr = null;
+          for (let z = 0; z < p_pos_yrs.length; z++) {
+            if (p_pos_yrs[z] < yn) prev_yr = p_pos_yrs[z];
+            if (p_pos_yrs[z] > yn) {
+              next_yr = p_pos_yrs[z];
+              break;
+            }
+          }
+          if (prev_yr !== null && next_yr !== null) {
+            let prev_v = Number(p_city.population[String(prev_yr)] || 0);
+            let next_v = Number(p_city.population[String(next_yr)] || 0);
+            let frac = (yn - prev_yr)/(next_yr - prev_yr);
+            let expected_p = (prev_v > 0 && next_v > 0) ?
+              Math.exp(Math.log(prev_v) + frac*(Math.log(next_v) - Math.log(prev_v))) : 0;
+            if (expected_p > 2.0*cv) continue;
+          } else if (prev_yr !== null && (yn - prev_yr) <= 25) {
+            let prev_v = Number(p_city.population[String(prev_yr)] || 0);
+            if (prev_v > 4.0*cv) continue;
+          }
+        }
         if (cv > pv) p_city.population[yk] = cv;
       }
 

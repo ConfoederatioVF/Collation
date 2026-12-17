@@ -153,6 +153,48 @@ let Tier2ChapterSettlementSync = {
       }
     }
 
+    //Guard: Flag and quarantine cloned nearby high-population series before syncing into Stadestér 2.0
+    let gaz_engine_path = path.join(POP_REG_DIR, "_shared/lib/viscount_gazetteer_census_engine.js");
+    if (fs.existsSync(gaz_engine_path)) {
+      let gaz_engine = require(gaz_engine_path);
+      if (gaz_engine && typeof gaz_engine.detectClonedPopulationSeries === "function") {
+        reg_index.forEach(function (arg0_bucket, arg1_region) {
+          let merged_recs = [];
+          arg0_bucket.by_key.forEach(function (arg0_arr, arg1_key) {
+            let pop_merged = {};
+            let coords = null;
+            for (let i = 0; i < arg0_arr.length; i++) {
+              if (!coords && arg0_arr[i].coords) coords = arg0_arr[i].coords;
+              Object.assign(pop_merged, arg0_arr[i].population);
+            }
+            merged_recs.push({ coords: coords, key: arg1_key, name: arg1_key, population: pop_merged });
+          });
+          let clone_rep = gaz_engine.detectClonedPopulationSeries(merged_recs);
+          if (clone_rep.count > 0) {
+            let blocked_years_by_key = new Map();
+            for (let i = 0; i < clone_rep.clusters.length; i++) {
+              let cl = clone_rep.clusters[i];
+              let pair_keys = [cl.a, cl.b];
+              for (let p = 0; p < pair_keys.length; p++) {
+                if (!blocked_years_by_key.has(pair_keys[p])) blocked_years_by_key.set(pair_keys[p], new Set());
+                let yset = blocked_years_by_key.get(pair_keys[p]);
+                for (let y = 0; y < cl.years.length; y++) yset.add(String(cl.years[y]));
+              }
+            }
+            blocked_years_by_key.forEach(function (arg0_yset, arg1_key) {
+              let arr = arg0_bucket.by_key.get(arg1_key) || [];
+              for (let i = 0; i < arr.length; i++) {
+                arg0_yset.forEach(function (arg0_yk) {
+                  delete arr[i].population[arg0_yk];
+                });
+              }
+            });
+            console.error(`[Tier2ChapterSettlementSync] Quarantined ${blocked_years_by_key.size} settlement(s) with cloned high-population series in ${arg1_region} (${clone_rep.count} pair(s)).`);
+          }
+        });
+      }
+    }
+
     //Return statement
     return reg_index;
   },

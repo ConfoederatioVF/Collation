@@ -4,11 +4,26 @@ let fs = require("fs");
 let JSON5 = require("json5");
 let path = require("path");
 
-require("../../../tests/velkscala_flickering_audit/bootstrap_svea");
+global.fs = global.fs || fs;
+global.JSON5 = global.JSON5 || JSON5;
+global.path = global.path || path;
+if (!global.main_dir)
+  global.main_dir = path.resolve(__dirname, "../../..");
+
+let bootstrap_path = path.resolve(__dirname, "../../../tests/velkscala_flickering_audit/bootstrap_svea.js");
+if (fs.existsSync(bootstrap_path))
+  require(bootstrap_path);
+
+if (!global.population_Stadester_config)
+  require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/config/stadester_config.js"));
 if (!global.StadesterSourceMap)
   require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/StadesterSourceMap.js"));
+if (!global.population_Stadester_uud || !global.population_Stadester_uud.cubicSplineInterpolationObject)
+  require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/stadester_uud.js"));
 if (!global.population_Stadester_density)
   require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/stadester_density.js"));
+if (!global.population_Stadester_rasters)
+  require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/stadester_rasters.js"));
 
 let DV_DIR = "F:/Active Projects/Project 1436 - Dataview/data/stadester/stadester_2.0";
 let REGISTRY_PATH = path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/config/stadester_source_registry.json5");

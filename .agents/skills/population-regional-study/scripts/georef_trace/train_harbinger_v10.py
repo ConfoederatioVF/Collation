@@ -3,6 +3,7 @@ Trains Qwen3-VL-4B-Instruct + Self-Expanding Sparse MoE-LoRA + Full-Res Pixel/Af
 with live zero-magic Exact Log-Odds Multicut validation (`0.0` threshold!) and autonomous function-preserving capacity growth."""
 
 import argparse
+import gc
 import os
 import sys
 import time
@@ -29,10 +30,12 @@ WEIGHTS_V10_PATH = os.path.join(SKILL_DIR, "weights", "harbinger_v10_cartovlm_4b
 
 
 def _zero_magic_val_probe(arg0_model):
-  """Zero-leakage, ZERO-magic-number live validation probe using pure `0.0` log-odds Multicut across 5 synthetics + ALL 6 withheld SVGs!"""
+  """Zero-leakage, ZERO-magic-number live validation probe using pure `0.0` log-odds Multicut across ALL 7 synthetics + ALL 6 withheld SVGs!"""
   probes = [
     ("synth_01", os.path.join(BENCH_DIR, "synth_stress", "synth_01_partial_closure", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "synth_stress", "synth_01_partial_closure", "gt_seg_id.npy")),
+    ("synth_02", os.path.join(BENCH_DIR, "synth_stress", "synth_02_text_graticule_crossings", "poc_input_crop.png"),
+     os.path.join(BENCH_DIR, "synth_stress", "synth_02_text_graticule_crossings", "gt_seg_id.npy")),
     ("synth_03", os.path.join(BENCH_DIR, "synth_stress", "synth_03_hatched_autonomous", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "synth_stress", "synth_03_hatched_autonomous", "gt_seg_id.npy")),
     ("synth_04", os.path.join(BENCH_DIR, "synth_stress", "synth_04_dense_symbology_rivers", "poc_input_crop.png"),
@@ -41,6 +44,8 @@ def _zero_magic_val_probe(arg0_model):
      os.path.join(BENCH_DIR, "synth_stress", "synth_05_hollow_text_leaders", "gt_seg_id.npy")),
     ("synth_06", os.path.join(BENCH_DIR, "synth_stress", "synth_06_real_plate_relief_patch", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "synth_stress", "synth_06_real_plate_relief_patch", "gt_seg_id.npy")),
+    ("synth_07", os.path.join(BENCH_DIR, "synth_stress", "synth_07_multi_cause_triple_junction", "poc_input_crop.png"),
+     os.path.join(BENCH_DIR, "synth_stress", "synth_07_multi_cause_triple_junction", "gt_seg_id.npy")),
     ("svg_01_nz", os.path.join(BENCH_DIR, "svg_eval", "svg_eval_01_nz_provinces_1873", "poc_input_crop.png"),
      os.path.join(BENCH_DIR, "svg_eval", "svg_eval_01_nz_provinces_1873", "gt_seg_id.npy")),
     ("svg_02_ana", os.path.join(BENCH_DIR, "svg_eval", "svg_eval_02_anatolian_beyliks_1300", "poc_input_crop.png"),
@@ -94,8 +99,8 @@ def train_v10(arg0_epochs=8, arg1_batch_size=2, arg2_grad_accum=6, arg3_lr=3.0e-
   torch.set_float32_matmul_precision("high")
   dev = torch.device("cuda" if torch.cuda.is_available() else "cpu")
   if dev.type == "cuda":
-    #Cap PyTorch allocator strictly below Windows WDDM shared-RAM paging wall (`~10.2 GB` of `16.4 GiB`, leaving >6 GB for desktop apps) -> ZERO paging!
-    torch.cuda.set_per_process_memory_fraction(0.62, device=0)
+    #Cap PyTorch allocator strictly below Windows WDDM shared-RAM paging wall (`~10.8 GB` of `16.4 GiB`, leaving >5.5 GB for desktop apps) -> ZERO paging!
+    torch.cuda.set_per_process_memory_fraction(0.66, device=0)
 
   out_path = str(arg5_out_path or WEIGHTS_V10_PATH)
   last_path = out_path[:-3] + "_last.pt" if out_path.endswith(".pt") else (out_path + "_last.pt")
@@ -122,7 +127,14 @@ def train_v10(arg0_epochs=8, arg1_batch_size=2, arg2_grad_accum=6, arg3_lr=3.0e-
 
   best_val = -1.0
   prev_val = -1.0
-  growth_plan = [("expert", False, 0), ("rank", False, 8), ("refiner", False, 0)]
+  pc0 = model.param_counts()
+  growth_plan = []
+  if int(pc0.get("n_experts", 4)) < 6:
+    growth_plan.append(("expert", False, 0))
+  if int(pc0.get("lora_rank", 16)) < 32:
+    growth_plan.append(("rank", False, 8))
+  if int(pc0.get("n_refiners", 1)) < 3:
+    growth_plan.append(("refiner", False, 0))
   growth_idx = 0
   t0_all = time.perf_counter()
 
@@ -177,9 +189,12 @@ def train_v10(arg0_epochs=8, arg1_batch_size=2, arg2_grad_accum=6, arg3_lr=3.0e-
     svg_vals = [v["mIoU"] for k, v in val_sc.items() if k.startswith("svg_")]
     val_m = 0.45 * (float(np.mean(syn_vals)) if syn_vals else 0.0) + 0.55 * (float(np.mean(svg_vals)) if svg_vals else 0.0)
     v_str = " ".join(f"{k}:{v['mIoU']:.3f}({v['K']})" for k, v in val_sc.items())
+    syn_pass = sum(x >= 0.95 for x in syn_vals)
+    svg_pass = sum(x >= 0.95 for x in svg_vals)
     print(
       f"[train-v10] Ep {ep:02d}/{arg0_epochs} ({el:.0f}s) | tot={acc_tot / max(1, n_st):.3f} cal={acc_cal / max(1, n_st):.3f} "
-      f"| ZERO-MAGIC VAL={val_m:.4f} (syn={np.mean(syn_vals):.4f} svg={np.mean(svg_vals):.4f}) | {model.param_counts()}\n  {v_str}",
+      f"| ZERO-MAGIC VAL={val_m:.4f} (syn={np.mean(syn_vals):.4f} [{syn_pass}/{len(syn_vals)}>=.95] "
+      f"svg={np.mean(svg_vals):.4f} [{svg_pass}/{len(svg_vals)}>=.95]) | {model.param_counts()}\n  {v_str}",
       flush=True,
     )
 
@@ -195,8 +210,12 @@ def train_v10(arg0_epochs=8, arg1_batch_size=2, arg2_grad_accum=6, arg3_lr=3.0e-
     if should_grow:
       g_mode, g_freeze, g_dr = growth_plan[growth_idx]
       growth_idx += 1
+      #Free old AdamW momentum/variance states BEFORE expanding parameters to keep peak VRAM strictly flat!
+      del opt
+      gc.collect()
+      if dev.type == "cuda":
+        torch.cuda.empty_cache()
       _, g_rec = model.auto_expand(arg0_mode=g_mode, arg1_freeze_legacy=g_freeze, arg2_delta_r=g_dr)
-      #Rebuild AdamW seamlessly including newly expanded parameters!
       opt = _make_optimizer(model, arg3_lr * _lr_scale(global_step), dev)
       if dev.type == "cuda":
         torch.cuda.empty_cache()

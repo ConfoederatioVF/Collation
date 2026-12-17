@@ -725,7 +725,15 @@ let path = require("path");
           }
           if (yrs.length > 0) {
             yrs.sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
-            cities.push({ end_yr: yrs[yrs.length - 1], pmap: pmap, start_yr: yrs[0], yrs: yrs });
+            cities.push({
+              coords: Array.isArray(sobj[ck].coords) ? sobj[ck].coords : null,
+              country: String(sobj[ck].country || "").trim().toLowerCase(),
+              end_yr: yrs[yrs.length - 1],
+              key: ck,
+              pmap: pmap,
+              start_yr: yrs[0],
+              yrs: yrs
+            });
           }
         }
       }
@@ -807,9 +815,121 @@ let path = require("path");
       if (meta_orphans.length > 0)
         errors.push(`Dataview city_metadata.json contains ${meta_orphans.length} explicitly orphaned ${proj.key} record(s): ${meta_orphans.slice(0, 5).join(", ")}`);
 
+      // Gate: Detect nearby cloned high-population suburb clusters (`>= 5` identical `>= 20 000` points + `> 85%` cliff drop)
+      let clone_hits = [];
+      let major_v_crashes = [];
+      let isWarYear = function (arg0_yr) {
+        return (arg0_yr >= 1914 && arg0_yr <= 1922) || (arg0_yr >= 1937 && arg0_yr <= 1949);
+      };
+      let haversineKmLocal = function (arg0_a, arg1_b) {
+        let dlat = (arg1_b[0] - arg0_a[0])*Math.PI/180.0;
+        let dlon = (arg1_b[1] - arg0_a[1])*Math.PI/180.0;
+        let s1 = Math.sin(dlat/2.0);
+        let s2 = Math.sin(dlon/2.0);
+        let h = s1*s1 + Math.cos(arg0_a[0]*Math.PI/180.0)*Math.cos(arg1_b[0]*Math.PI/180.0)*s2*s2;
+        return 12742.0*Math.asin(Math.min(1.0, Math.sqrt(h)));
+      };
+
+      let high_pair_buckets = new Map();
+      for (let i = 0; i < cities.length; i++) {
+        let c = cities[i];
+        let peak_p = 0;
+        for (let y = 0; y < c.yrs.length; y++) {
+          let yr = c.yrs[y];
+          let pv = Math.round(Number(c.pmap[yr] || 0));
+          if (pv > peak_p) peak_p = pv;
+          if (pv >= 20000 && c.coords && c.coords.length >= 2 && c.country) {
+            let bk = `${c.country}|${yr}|${pv}`;
+            if (!high_pair_buckets.has(bk)) high_pair_buckets.set(bk, []);
+            high_pair_buckets.get(bk).push(i);
+          }
+        }
+
+        // Gate: Major-city (`>= 500 000`) single-period non-wartime V-shaped crash (e.g. annexed suburb overwriting parent gap year)
+        if (peak_p >= 500000) {
+          let mod_yrs = c.yrs.filter(function (arg0_y) { return arg0_y >= 1800; });
+          for (let y = 1; y < mod_yrs.length - 1; y++) {
+            let yr_mid = mod_yrs[y];
+            if (isWarYear(yr_mid)) continue;
+            let pv_mid = Number(c.pmap[yr_mid] || 0);
+            let prev_max = 0;
+            for (let a = y - 1; a >= 0 && (yr_mid - mod_yrs[a]) <= 20; a--) {
+              let va = Number(c.pmap[mod_yrs[a]] || 0);
+              if (va > prev_max) prev_max = va;
+            }
+            let next_max = 0;
+            for (let b = y + 1; b < mod_yrs.length && (mod_yrs[b] - yr_mid) <= 20; b++) {
+              let vb = Number(c.pmap[mod_yrs[b]] || 0);
+              if (vb > next_max) next_max = vb;
+            }
+            if (prev_max >= 500000 && pv_mid > 0 && pv_mid <= prev_max*0.25 && next_max >= pv_mid*3.0 && next_max >= prev_max*0.5) {
+              major_v_crashes.push(`${c.key}@${yr_mid}(${Math.round(prev_max)}->${Math.round(pv_mid)}->${Math.round(next_max)})`);
+              break;
+            }
+          }
+        }
+      }
+
+      let shared_yrs_map = new Map();
+      let pair_shared = new Map();
+      high_pair_buckets.forEach(function (arg0_idxs, arg1_bk) {
+        if (arg0_idxs.length < 2 || arg0_idxs.length > 200) return;
+        let yr_num = parseInt(arg1_bk.split("|")[1], 10);
+        for (let i = 0; i < arg0_idxs.length; i++) {
+          let ca = cities[arg0_idxs[i]];
+          for (let x = i + 1; x < arg0_idxs.length; x++) {
+            let cb = cities[arg0_idxs[x]];
+            if (Math.abs(ca.coords[0] - cb.coords[0]) > 0.75) continue;
+            if (haversineKmLocal(ca.coords, cb.coords) > 60.0) continue;
+            let pk = `${arg0_idxs[i]}|${arg0_idxs[x]}`;
+            if (!pair_shared.has(pk)) pair_shared.set(pk, []);
+            pair_shared.get(pk).push(yr_num);
+          }
+        }
+      });
+
+      pair_shared.forEach(function (arg0_yrs, arg1_pk) {
+        if (arg0_yrs.length < 5) return;
+        let parts = arg1_pk.split("|");
+        let ia = parseInt(parts[0], 10);
+        let ib = parseInt(parts[1], 10);
+        if (!shared_yrs_map.has(ia)) shared_yrs_map.set(ia, new Set());
+        if (!shared_yrs_map.has(ib)) shared_yrs_map.set(ib, new Set());
+        for (let i = 0; i < arg0_yrs.length; i++) {
+          shared_yrs_map.get(ia).add(arg0_yrs[i]);
+          shared_yrs_map.get(ib).add(arg0_yrs[i]);
+        }
+      });
+
+      shared_yrs_map.forEach(function (arg0_yr_set, arg1_idx) {
+        let c = cities[arg1_idx];
+        let syrs = Array.from(arg0_yr_set).sort(function (arg0_a, arg1_b) { return arg0_a - arg1_b; });
+        let last_sy = syrs[syrs.length - 1];
+        let last_sv = Number(c.pmap[last_sy] || 0);
+        if (!(last_sv >= 20000)) return;
+        for (let i = 0; i < c.yrs.length; i++) {
+          let y = c.yrs[i];
+          if (y <= last_sy) continue;
+          if ((y - last_sy) > 25) break;
+          if (isWarYear(y)) continue;
+          let v = Number(c.pmap[y] || 0);
+          if (v > 0 && v <= 10000 && (1.0 - v/last_sv) >= 0.85) {
+            clone_hits.push(`${c.key}(${last_sy}:${Math.round(last_sv)}->${y}:${Math.round(v)})`);
+            break;
+          }
+        }
+      });
+
+      if (clone_hits.length > 0)
+        errors.push(`Cloned high-population suburb cluster with >85% cliff collapse (${clone_hits.length}): ${clone_hits.slice(0, 8).join(", ")}`);
+      if (major_v_crashes.length > 0)
+        errors.push(`Major-city (>=500k) non-wartime V-shaped population crash (${major_v_crashes.length}): ${major_v_crashes.slice(0, 5).join(", ")}`);
+
       //Return statement
       return {
         bad_meta: bad_meta,
+        cloned_suburb_hits: clone_hits.length,
+        major_v_crashes: major_v_crashes.length,
         max_yoy_pct: Number(max_yoy_pct.toFixed(2)),
         max_yoy_year: max_yoy_year,
         meta_orphans: meta_orphans.length,

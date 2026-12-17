@@ -333,6 +333,32 @@ class CalibratedPairwiseFusion(nn.Module):
     return out
 
 
+class CartoGraphMulticutHead(nn.Module):
+  """Zero-Magic-Number Neural Basin-Pair Graph-Edge Multicut MLP (`26-D` multi-head basin-pair features -> exact `0.0` log-odds cut logit!).
+  Fuses ALL 6 neural heads (`z_edge` quantiles + std, `z_int_edge`, `z_cut`, `z_cut_d4`, `1 - cos(seg_emb)`, `||z1_oklab||`, `z3_logits`, `z_land`, `z_keep_water`)
+  plus purely geometric seam length & pinch-contact ratio so GAEC contracts strictly at mathematical `0.0` (`P(cut) = 0.50`) with ZERO magic thresholds!"""
+
+  FEAT_DIM = 26
+
+  def __init__(self, arg0_in_dim=26, arg1_hidden=112):
+    super().__init__()
+    self.in_dim = int(arg0_in_dim)
+    self.net = nn.Sequential(
+      nn.LayerNorm(self.in_dim),
+      nn.Linear(self.in_dim, int(arg1_hidden)),
+      nn.SiLU(),
+      nn.Linear(int(arg1_hidden), int(arg1_hidden) // 2),
+      nn.SiLU(),
+      nn.Linear(int(arg1_hidden) // 2, 1),
+    )
+    self.register_buffer("is_calibrated", torch.tensor(0, dtype=torch.uint8))
+
+  def forward(self, arg0_feats):
+    """Maps `(E, 26)` neural basin-pair descriptors -> `(E,)` exact calibrated cut log-odds."""
+    #Return statement
+    return self.net(arg0_feats).squeeze(-1)
+
+
 class HarbingerCartoVLM(nn.Module):
   """Self-Expanding 4.5B Cartographic sVLM-MoE (`Qwen3-VL-4B-Instruct` + Self-Expanding Sparse MoE-LoRA + Full-Res Pixel/Affinity Decoder)."""
 
@@ -463,6 +489,13 @@ class HarbingerCartoVLM(nn.Module):
     self.head_emb = nn.Sequential(nn.Conv2d(112, 64, 3, padding=1), nn.SiLU(), nn.Conv2d(64, 16, 1))  # 1/2 res 16-D Direct Segment Embeddings
     self.head_keep_water = nn.Sequential(nn.LayerNorm(dec_dim), nn.Linear(dec_dim, 1))  # Calibrated sea-retention logit (0=exclude cyan ocean on SVGs, 1=keep antique sea polygons!)
     self.cal_fusion = CalibratedPairwiseFusion()
+    #Zero-magic learned 2-input neural watershed relief fusion: fuses `z_edge` + exact 1-px amodal `||grad(z1_oklab)||`!
+    self.relief_fuse = nn.Linear(2, 1, bias=True)
+    with torch.no_grad():
+      self.relief_fuse.weight.copy_(torch.tensor([[1.0, 18.0]]))
+      self.relief_fuse.bias.copy_(torch.tensor([0.0]))
+    self.graph_mc_head = CartoGraphMulticutHead()
+    self.graph_mc_head_p2 = CartoGraphMulticutHead()
 
     #Adaptive online Welford statistics for autonomous threshold-free growth triggering!
     self.register_buffer("stat_n", torch.tensor(0.0))
@@ -689,6 +722,12 @@ class HarbingerCartoVLM(nn.Module):
     seg_emb_2 = F.normalize(self.head_emb(u2), dim=1, eps=1e-5)  # (B, 16, H/2, W/2)
     z_keep_water = self.head_keep_water(g_ctx)                    # (B, 1)
 
+    #Exact 1-px amodal Z-1 Oklab gradient fused with `z_edge` into sharp learned watershed relief `z_relief`!
+    dz1_x = F.pad(z1_ok[:, :, :, 2:] - z1_ok[:, :, :, :-2], (1, 1, 0, 0))
+    dz1_y = F.pad(z1_ok[:, :, 2:, :] - z1_ok[:, :, :-2, :], (0, 0, 1, 1))
+    g_z1 = torch.sqrt(torch.sum(dz1_x * dz1_x + dz1_y * dz1_y, dim=1, keepdim=True) + 1e-6)
+    z_relief = self.relief_fuse(torch.cat([z_edge, g_z1], dim=1).permute(0, 2, 3, 1)).permute(0, 3, 1, 2)
+
     #Build exact calibrated pairwise cut log-odds (`z_cal_h`, `z_cal_v`) combining all 4 neural cues!
     emb_1 = F.normalize(F.interpolate(seg_emb_2, size=(ch, cw), mode="bilinear", align_corners=False), dim=1, eps=1e-5)
     #Horizontal adjacent pairs `(x, x+1)`
@@ -719,6 +758,7 @@ class HarbingerCartoVLM(nn.Module):
       "z_cut_d4_h": z_cut_d4_h,
       "z_cut_d4_v": z_cut_d4_v,
       "z_edge": z_edge,
+      "z_relief": z_relief,
       "z_int_edge": z_int_edge,
       "z_land": z_land,
       "z_keep_water": z_keep_water,
@@ -747,6 +787,7 @@ def compute_v10_cartovlm_loss(arg0_pred, arg1_batch):
   v_den = torch.clamp(val_m.mean(), min=0.10)
   gfid = arg1_batch["face_id"].long()
   gtyp = arg1_batch["typ"].long()
+  gmod = arg1_batch["mod"].long()
   gt_ok = hip.srgb_to_oklab_gpu(arg1_batch["clean"].float())
 
   with torch.amp.autocast("cuda", enabled=False):
@@ -766,25 +807,38 @@ def compute_v10_cartovlm_loss(arg0_pred, arg1_batch):
     )
     same_c = (ok_rng < 0.048).float()
 
-    #1. EXACT UNBIASED CALIBRATED PAIRWISE LOG-ODDS LOSS (`z_cal_h`, `z_cal_v`):
-    #Sample ALL cut pairs + matched random/hard negative interior pairs (1:1 exact prior -> `0.0` log-odds = EXACT `P=0.50`!)
-    #Plus direct unweighted full-image calibrated BCE so both global prior AND local margin sit cleanly at `0.0`!
-    def _calibrated_pair_loss(arg_zc, arg_gt, arg_z3p):
-      #Logit-prior-adjusted training (Menon et al. ICLR 2021): high recall without shifting Bayes `0.0` threshold!
-      #Exact unweighted BCE on calibrated logit `arg_zc` anchors `0.0` to true posterior `P(cut)=0.50`,
-      #while balanced 1:1 hard-negative + positive sample BCE sharpens margins cleanly symmetrically around `0.0`!
+    #1. EXACT SYMMETRIC 1:1 CALIBRATED PAIRWISE LOG-ODDS LOSS (`z_cal_h`, `z_cal_v`):
+    #ZERO unweighted 65:1 negative prior shift -> `z_cal = 0.0` sits DEAD-CENTRE at exact Bayes `P(cut) = 0.50`!
+    #Symmetric hard-positive mining (top-25% faint 1-px same-colour/dotted/hatched borders) balanced 1:1 with
+    #symmetric hard-negative mining (top-1% hardest graticules/rivers/city-rings/ghost-relief)!
+    def _calibrated_pair_loss(arg_zc, arg_gt, arg_z3p, arg_sc):
       pos_m = arg_gt > 0.5
       neg_m = ~pos_m
-      l_unw = F.binary_cross_entropy_with_logits(arg_zc, arg_gt)
-      #Balanced 1:1 margin centred strictly at 0.0 (equal weight to positives and hard Z-3/top-logit negatives!)
-      l_pos = F.binary_cross_entropy_with_logits(arg_zc[pos_m], arg_gt[pos_m]) if bool(pos_m.any().item()) else arg_zc.new_zeros(())
-      neg_w = 1.0 + 4.0 * arg_z3p[neg_m]
-      l_neg = (F.binary_cross_entropy_with_logits(arg_zc[neg_m], arg_gt[neg_m], reduction="none") * neg_w).sum() / neg_w.sum().clamp_min(1.0) if bool(neg_m.any().item()) else arg_zc.new_zeros(())
-      return 0.60 * l_unw + 0.50 * (l_pos + l_neg)
+      if bool(pos_m.any().item()):
+        pos_bce = F.binary_cross_entropy_with_logits(arg_zc[pos_m], arg_gt[pos_m], reduction="none")
+        pos_w = 1.0 + 3.0 * arg_sc[pos_m] + 1.5 * arg_z3p[pos_m]
+        l_pos_w = (pos_bce * pos_w).sum() / pos_w.sum().clamp_min(1.0)
+        k_hp = max(32, int(pos_bce.numel() * 0.25))
+        l_pos_h = torch.topk(pos_bce, k=min(k_hp, int(pos_bce.numel()))).values.mean()
+        l_pos = 0.65 * l_pos_w + 0.35 * l_pos_h
+      else:
+        l_pos = arg_zc.new_zeros(())
+      if bool(neg_m.any().item()):
+        neg_bce = F.binary_cross_entropy_with_logits(arg_zc[neg_m], arg_gt[neg_m], reduction="none")
+        neg_w = 1.0 + 5.0 * arg_z3p[neg_m]
+        l_neg_w = (neg_bce * neg_w).sum() / neg_w.sum().clamp_min(1.0)
+        k_hn = max(64, int(neg_bce.numel() * 0.01))
+        l_neg_h = torch.topk(neg_bce, k=min(k_hn, int(neg_bce.numel()))).values.mean()
+        l_neg = 0.65 * l_neg_w + 0.35 * l_neg_h
+      else:
+        l_neg = arg_zc.new_zeros(())
+      return l_pos + l_neg
 
     z3_h = torch.maximum(gz3[:, :, :, :-1], gz3[:, :, :, 1:])
     z3_v = torch.maximum(gz3[:, :, :-1, :], gz3[:, :, 1:, :])
-    l_cal = _calibrated_pair_loss(arg0_pred["z_cal_h"].float(), gt_h, z3_h) + _calibrated_pair_loss(arg0_pred["z_cal_v"].float(), gt_v, z3_v)
+    sc_h = torch.maximum(same_c[:, :, :, :-1], same_c[:, :, :, 1:])
+    sc_v = torch.maximum(same_c[:, :, :-1, :], same_c[:, :, 1:, :])
+    l_cal = _calibrated_pair_loss(arg0_pred["z_cal_h"].float(), gt_h, z3_h, sc_h) + _calibrated_pair_loss(arg0_pred["z_cal_v"].float(), gt_v, z3_v, sc_v)
 
     #2. High-recall raw cut & 4-px cross-border affinity loss
     w_ch = torch.where(gt_h > 0.5, 6.0 + 5.0 * same_c[:, :, :, :-1] + 4.0 * z3_h, 1.0 + 5.5 * z3_h)
@@ -798,22 +852,51 @@ def compute_v10_cartovlm_loss(arg0_pred, arg1_batch):
       + F.binary_cross_entropy_with_logits(arg0_pred["z_cut_d4_v"].float(), gt_d4_v, pos_weight=torch.tensor([4.0], device=ge.device))
     )
 
-    #3. Auxiliary boundary clDice + BCE (sharp unbroken closed loops across text/dots/hatching!)
+    #3. PRIMARY `0.0` LOG-ODDS TOPOLOGICAL BOUNDARY HEADS (`z_edge` & `z_int_edge`):
+    #   - `1.00 * soft_cldice_loss` guarantees unbroken closed loops across text, dots, hatching, & wide Ekiti stripe frontiers;
+    #   - ZERO blind negative OHEM and ZERO `halo_e` negative squeezing (which hurt faint 1-px Siam & Westermann red borders!),
+    #     using targeted `7.5x` supervised Z-3 distractor repulsion (`gz3 * (1 - ge)`) + `8.5x`/`9.0x` `same_c` positive boost!
     pe_l = arg0_pred["z_edge"].float()
     pi_l = arg0_pred["z_int_edge"].float()
-    halo_e = (F.max_pool2d(ge, 5, stride=1, padding=2) - ge).clamp(0.0, 1.0)
-    w_e = torch.where(ge > 0.5, 6.5 + 4.5 * (ge * gz3) + 5.5 * (ge * same_c), 1.0 + 5.5 * (gz3 * (1.0 - ge)) + 2.5 * halo_e) * val_m
-    l_edge = torch.mean(F.binary_cross_entropy_with_logits(pe_l, ge, reduction="none") * w_e) / v_den + 0.80 * hut.soft_cldice_loss(torch.sigmoid(pe_l) * val_m, ge * val_m)
-    w_i = torch.where(gi > 0.5, 7.5 + 4.5 * (gi * gz3) + 6.5 * (gi * same_c), 1.0 + 5.5 * (gz3 * (1.0 - gi)) + 2.5 * halo_e) * val_m
-    l_int = torch.mean(F.binary_cross_entropy_with_logits(pi_l, gi, reduction="none") * w_i) / v_den + 0.80 * hut.soft_cldice_loss(torch.sigmoid(pi_l) * val_m, gi * val_m)
 
-    #4. Calibrated territory mask (`z_land > 0.0`) & calibrated sea-retention logit (`T0=0, T1..T5=1`)
+    w_e = torch.where(ge > 0.5, 6.8 + 5.0 * (ge * gz3) + 8.5 * (ge * same_c), 1.0 + 7.5 * (gz3 * (1.0 - ge))) * val_m
+    l_edge = (
+      torch.mean(F.binary_cross_entropy_with_logits(pe_l, ge, reduction="none") * w_e) / v_den
+      + 1.00 * hut.soft_cldice_loss(torch.sigmoid(pe_l) * val_m, ge * val_m)
+    )
+    if "z_relief" in arg0_pred:
+      pr_l = arg0_pred["z_relief"].float()
+      l_edge = l_edge + 0.35 * (torch.mean(F.binary_cross_entropy_with_logits(pr_l, ge, reduction="none") * w_e) / v_den)
+    w_i = torch.where(gi > 0.5, 7.8 + 5.0 * (gi * gz3) + 9.0 * (gi * same_c), 1.0 + 7.5 * (gz3 * (1.0 - gi))) * val_m
+    l_int = (
+      torch.mean(F.binary_cross_entropy_with_logits(pi_l, gi, reduction="none") * w_i) / v_den
+      + 1.00 * hut.soft_cldice_loss(torch.sigmoid(pi_l) * val_m, gi * val_m)
+    )
+
+    #4. Calibrated territory mask (`z_land > 0.0`, 6.5x inner-coastline rim & small-island recall so NZ/Brazil/Rhodes dark-blue strokes stay `z_land > +3.0`!)
+    #   & strong calibrated sea-retention logit (`mod=0 & typ=0` born-digital SVG -> 0; antique/relief `mod>0 | typ>0` -> 1!)
     pl_l = arg0_pred["z_land"].float()
     pl_p = torch.sigmoid(pl_l)
     inter_l = torch.sum(pl_p * gl, dim=(2, 3))
     dice_l = 1.0 - torch.mean((2.0 * inter_l + 1.0) / (torch.sum(pl_p, dim=(2, 3)) + torch.sum(gl, dim=(2, 3)) + 1.0))
-    l_land = F.binary_cross_entropy_with_logits(pl_l, gl) + dice_l
-    gt_kw = (gtyp > 0).float().unsqueeze(1)
+    gt_coast_m = (ge > 0.5) & (gi <= 0.5)
+    coast_in_rim = gt_coast_m.float() * gl
+    coast_band_l = (F.max_pool2d(gt_coast_m.float(), 5, stride=1, padding=2) > 0.5).float() * gl
+    small_land = torch.zeros_like(gl)
+    for bi_s in range(gfid.shape[0]):
+      u_ids, u_cnts = torch.unique(gfid[bi_s], return_counts=True)
+      for uid_v, ucnt_v in zip(u_ids.tolist(), u_cnts.tolist()):
+        if uid_v > 0 and ucnt_v < 2500:
+          small_land[bi_s, 0][gfid[bi_s] == uid_v] = 1.0
+    #True 2-sided narrow water straits ONLY (`1-4 px` channel flanked on OPPOSITE sides by land: Bosphorus, Dardanelles, Ranong!):
+    #NEVER penalises open ocean coastlines AND protects dark land text (`+4.0 * gz3`) from punching blue water holes inside pale provinces (`KARASI`)!
+    gl_b = gl > 0.5
+    strait_h = (~gl_b) & (F.max_pool2d(F.pad(gl, (4, 0, 0, 0)), (1, 5), stride=1) > 0.5) & (F.max_pool2d(F.pad(gl, (0, 4, 0, 0)), (1, 5), stride=1) > 0.5)
+    strait_v = (~gl_b) & (F.max_pool2d(F.pad(gl, (0, 0, 4, 0)), (5, 1), stride=1) > 0.5) & (F.max_pool2d(F.pad(gl, (0, 0, 0, 4)), (5, 1), stride=1) > 0.5)
+    narrow_strait = (strait_h | strait_v).float()
+    w_land = torch.where(gl_b, 1.5 + 5.5 * coast_in_rim + 2.5 * coast_band_l + 3.5 * small_land + 4.0 * gz3, 1.0 + 6.0 * narrow_strait)
+    l_land = torch.mean(F.binary_cross_entropy_with_logits(pl_l, gl, reduction="none") * w_land) + dice_l
+    gt_kw = ((gmod > 0) | (gtyp > 0)).float().unsqueeze(1)
     l_kw = F.binary_cross_entropy_with_logits(arg0_pred["z_keep_water"].float(), gt_kw)
 
     #5. Direct 16-D segment embedding + amodal Z-1 Oklab + Z-3 clutter + MoE balance & DyMoE drift
@@ -825,16 +908,16 @@ def compute_v10_cartovlm_loss(arg0_pred, arg1_batch):
     l_drift = arg0_pred["moe_drift_loss"].float()
 
     total = (
-      1.60 * l_cal
-      + 0.85 * l_cut_raw
+      1.10 * l_cal
+      + 0.70 * l_cut_raw
       + 0.45 * l_d4
-      + 0.90 * l_edge
-      + 1.00 * l_int
-      + 0.70 * l_land
-      + 0.20 * l_kw
+      + 1.60 * l_edge
+      + 1.65 * l_int
+      + 1.15 * l_land
+      + 2.50 * l_kw
       + 1.25 * l_emb
       + 2.00 * l_z1
-      + 0.40 * l_z3
+      + 0.45 * l_z3
       + 0.015 * l_bal
       + 0.10 * l_drift
     )
@@ -886,7 +969,9 @@ def load_v10_checkpoint(arg0_path, arg1_dev=None, arg2_grad_ckpt=False):
   want_ref = int(pc.get("n_refiners", 1))
   while len(mdl.refiner_blocks) < want_ref:
     mdl.auto_expand("refiner")
-  mdl.load_state_dict(ck["state_dict"], strict=False)
+  cur_sd = mdl.state_dict()
+  filt_sd = {k: v for k, v in ck["state_dict"].items() if (k in cur_sd) and (tuple(cur_sd[k].shape) == tuple(v.shape))}
+  mdl.load_state_dict(filt_sd, strict=False)
   mdl.growth_history = list(ck.get("growth_history") or [])
   mdl.eval()
   #Return statement

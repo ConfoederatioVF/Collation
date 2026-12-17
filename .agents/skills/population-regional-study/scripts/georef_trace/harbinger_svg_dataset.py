@@ -192,6 +192,8 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
   clut_u8 = np.zeros((ch, cw), dtype=np.uint8)
   border_stroke_u8 = np.zeros((ch, cw), dtype=np.uint8)
   canvas_area = float(cw * ch)
+  min_poly_a = max(200.0, 0.00024 * canvas_area)
+  skipped_neutral_backdrops = []
   for d in drawings:
     t = str(d.get("type") or "")
     fill_col = d.get("fill")
@@ -209,6 +211,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
 
     pts_sub = []
     sub_rings = []
+    min_pts = 3 if is_fill_poly else 2
     _FP_SCALE = 16.0  # 1/16-px subpixel precision (`shift=4` in cv2.fillPoly/polylines -> eliminates +1 px rounding bias!)
 
     def _to_fp(arg_x, arg_y):
@@ -220,7 +223,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
         p_a = _to_fp(it[1].x, it[1].y)
         p_b = _to_fp(it[2].x, it[2].y)
         if pts_sub and pts_sub[-1] != p_a:
-          if len(pts_sub) >= 3:
+          if len(pts_sub) >= min_pts:
             sub_rings.append(np.array(pts_sub, dtype=np.int32))
           pts_sub = [p_a, p_b]
         else:
@@ -231,7 +234,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
         p0, p1, p2, p3 = it[1], it[2], it[3], it[4]
         p_start = _to_fp(p0.x, p0.y)
         if pts_sub and pts_sub[-1] != p_start:
-          if len(pts_sub) >= 3:
+          if len(pts_sub) >= min_pts:
             sub_rings.append(np.array(pts_sub, dtype=np.int32))
           pts_sub = []
         #12-step cubic Bezier tessellation -> exact curved coastlines & boundaries (zero coarse 3-chord error!)
@@ -245,7 +248,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
         r_i = it[1]
         pa0, pa1, pa2, pa3 = _to_fp(r_i.x0, r_i.y0), _to_fp(r_i.x1, r_i.y0), _to_fp(r_i.x1, r_i.y1), _to_fp(r_i.x0, r_i.y1)
         sub_rings.append(np.array([pa0, pa1, pa2, pa3], dtype=np.int32))
-    if len(pts_sub) >= 3:
+    if len(pts_sub) >= min_pts:
       sub_rings.append(np.array(pts_sub, dtype=np.int32))
     if not sub_rings:
       continue
@@ -260,20 +263,32 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
       max_ring_a = max(ring_areas)
       poly_a = sum(ring_areas)
 
-      #Reject compound text-glyph `<path>` outlines (many small letter loops whose summed area >= 350 px!) & dark text fills
-      is_glyph_path = (max_ring_a < 260.0) or ((lum_f < 135.0) and (sat_f < 26) and (max_ring_a < 1800.0))
+      #Reject compound text-glyph `<path>` outlines (many small letter loops) & dark text fills,
+      #while capturing elongated Inkscape stroke-to-path border ribbons (`type='fs'`, `len >= 26 px`, aspect `>= 2.2`) into `border_stroke_u8`!
+      is_glyph_path = (max_ring_a < min_poly_a * 0.72) or ((lum_f < 135.0) and (sat_f < 26) and (max_ring_a < 1800.0))
       if is_glyph_path:
-        for rg in sub_rings:
-          cv2.fillPoly(clut_u8, [rg], 1, shift=4)
+        is_border_ribbon = ("s" in t) and (lum_f < 140.0) and (sat_f < 22) and (max(rw, rh) >= 26.0) and ((max(rw, rh) / max(1.0, min(rw, rh))) >= 2.2) and (max_ring_a < 320.0)
+        if is_border_ribbon:
+          for rg in sub_rings:
+            cv2.fillPoly(border_stroke_u8, [rg], 1, shift=4)
+            cv2.polylines(border_stroke_u8, [rg], False, 1, 1, shift=4)
+        else:
+          for rg in sub_rings:
+            cv2.fillPoly(clut_u8, [rg], 1, shift=4)
         continue
       #Reject broken-CSS solid black land fills (`malaya_1922`) and rectangular white backdrop/legend frames (KEEP white-filled territories like Karasi/Kastamonu/RSFSR!)
       if lum_f < 38.0 and sat_f < 20:
         continue
       if min(fc_rgb) >= 246 and ((poly_a > 0.78 * canvas_area) or (bbox_a > 1.0 and (poly_a / bbox_a) >= 0.88)):
         continue
-      #Skip ONLY literal full-canvas backdrop rectangles (e.g. ocean/white paper canvas rectangles), KEEPING large continental land masses!
+      #Skip ONLY literal full-canvas backdrop rectangles (e.g. ocean/white/grey paper canvas rectangles), recording neutral backdrop RGB so matching stray islands are excluded consistently!
       if len(sub_rings) == 1 and poly_a > 0.88 * canvas_area and bbox_a > 1.0 and (poly_a / bbox_a) >= 0.94:
+        if sat_f <= 8 and lum_f < 245.0:
+          skipped_neutral_backdrops.append(fc_rgb)
         continue
+      if skipped_neutral_backdrops and sat_f <= 8 and poly_a < 0.015 * canvas_area:
+        if any(max(abs(fc_rgb[0] - sb[0]), abs(fc_rgb[1] - sb[1]), abs(fc_rgb[2] - sb[2])) <= 3 for sb in skipped_neutral_backdrops):
+          continue
       #Reject small axis-aligned rectangular legend swatches/boxes (`fill_ratio >= 0.93` on a single 4-corner rectangle)
       if len(sub_rings) == 1 and poly_a < 0.035 * canvas_area and bbox_a > 1.0 and (poly_a / bbox_a) >= 0.93 and (min(rw, rh) <= 90.0):
         continue
@@ -287,7 +302,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
         and (fc_rgb[2] >= 220)
       )
       is_ocean = matches_sea_bg or is_canonical_water
-      if poly_a < 360.0:
+      if poly_a < min_poly_a:
         continue
       poly_records.append((poly_a, sub_rings, fc_rgb, is_ocean))
     else:
@@ -303,7 +318,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
         is_dark_b = lum_s < 155.0 and (sc_rgb[2] <= sc_rgb[0] + 22)
         if is_dark_b or is_red_b:
           for rg in sub_rings:
-            cv2.polylines(border_stroke_u8, [rg], False, 1, 2, shift=4)
+            cv2.polylines(border_stroke_u8, [rg], False, 1, 1, shift=4)
 
   if len(poly_records) < 4:
     #Return statement
@@ -336,31 +351,39 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
   new_i = 1
   uniq_ids = [int(v) for v in np.unique(gt_seg) if v > 0]
   has_b_str = bool(np.any(border_stroke_u8 > 0))
+  min_area_i = int(min_poly_a)
   for old_i in uniq_ids:
     om = (gt_seg == old_i).astype(np.uint8)
-    if int(np.count_nonzero(om)) < 350:
+    if int(np.count_nonzero(om)) < min_area_i:
       continue
     nc_o, lbl_o, st_o, _ = cv2.connectedComponentsWithStats(om, connectivity=4)
     for ci_o in range(1, nc_o):
-      if int(st_o[ci_o, cv2.CC_STAT_AREA]) < 350:
+      comp_a = int(st_o[ci_o, cv2.CC_STAT_AREA])
+      if comp_a < min_area_i:
         continue
       sub_m = (lbl_o == ci_o)
       if has_b_str and np.any(sub_m & (border_stroke_u8 > 0)):
-        cut_m = (sub_m & (border_stroke_u8 == 0)).astype(np.uint8)
-        nc_s, lbl_s, st_s, _ = cv2.connectedComponentsWithStats(cut_m, connectivity=4)
-        big_s = [si for si in range(1, nc_s) if int(st_s[si, cv2.CC_STAT_AREA]) >= 220]
-        if len(big_s) >= 2:
-          loc_lbl = np.zeros((ch, cw), dtype=np.int32)
-          for si in big_s:
-            loc_lbl[lbl_s == si] = new_i
-            new_i += 1
-          #Watertight backfill of the 3-px stroke boundary pixels strictly inside `sub_m`
-          unfill = sub_m & (loc_lbl == 0)
-          if np.any(unfill):
-            _, idx_n = ndimage.distance_transform_edt(loc_lbl == 0, return_indices=True)
-            loc_lbl[unfill] = loc_lbl[idx_n[0], idx_n[1]][unfill]
-          clean_seg[sub_m] = loc_lbl[sub_m]
-          continue
+        sub_int = cv2.erode(sub_m.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        int_str = sub_int & (border_stroke_u8 > 0)
+        if int(np.count_nonzero(int_str)) >= 10:
+          #Dilate `sub_m & border_stroke` (including endpoints touching boundary of `sub_m`!) ONLY when stroke truly crosses interior (`int_str >= 10`)!
+          k_cr = np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], dtype=np.uint8)
+          cut_wall = cv2.dilate((sub_m & (border_stroke_u8 > 0)).astype(np.uint8), k_cr) > 0
+          cut_m = (sub_m & (~cut_wall)).astype(np.uint8)
+          nc_s, lbl_s, st_s, _ = cv2.connectedComponentsWithStats(cut_m, connectivity=4)
+          big_s = [si for si in range(1, nc_s) if int(st_s[si, cv2.CC_STAT_AREA]) >= min_area_i]
+          if len(big_s) >= 2:
+            loc_lbl = np.zeros((ch, cw), dtype=np.int32)
+            for si in big_s:
+              loc_lbl[lbl_s == si] = new_i
+              new_i += 1
+            #Watertight backfill of the 1-px stroke boundary pixels strictly inside `sub_m`
+            unfill = sub_m & (loc_lbl == 0)
+            if np.any(unfill):
+              _, idx_n = ndimage.distance_transform_edt(loc_lbl == 0, return_indices=True)
+              loc_lbl[unfill] = loc_lbl[idx_n[0], idx_n[1]][unfill]
+            clean_seg[sub_m] = loc_lbl[sub_m]
+            continue
       clean_seg[sub_m] = new_i
       new_i += 1
   #Merge literally INVISIBLE zero-stroke identical-colour SVG seam artefacts (e.g. modern Nong Bua Lamphu inside 1915 Udon Thani: `dRGB < 4.0` & `median_seam_grad < 15.0`)!
@@ -396,7 +419,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
       continue
     ma, mb = (clean_seg == a_p), (clean_seg == b_p)
     sm_ab = ((cv2.dilate(ma.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & mb) | ((cv2.dilate(mb.astype(np.uint8), np.ones((3, 3), np.uint8)) > 0) & ma)
-    if int(sm_ab.sum()) < 8:
+    if int(sm_ab.sum()) < 2:
       continue
     med_a = np.median(rf_orig[ma], axis=0)
     med_b = np.median(rf_orig[mb], axis=0)
@@ -405,9 +428,8 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     avg_lum = float(0.299 * avg_ab[0] + 0.587 * avg_ab[1] + 0.114 * avg_ab[2])
     sm_rgb = rf_orig[sm_ab]
     sm_lum = 0.299 * sm_rgb[:, 0] + 0.587 * sm_rgb[:, 1] + 0.114 * sm_rgb[:, 2]
-    ink_dev = float(np.median(np.linalg.norm(sm_rgb - avg_ab[None, :], axis=1)))
-    is_aa_white_crack = (drgb < 5.0) and (avg_lum >= 205.0) and (float(np.percentile(sm_lum, 20)) >= avg_lum - 10.0) and (float(np.median(sm_rgb[:, 0] - sm_rgb[:, 1])) < 25.0)
-    if (drgb < 5.0 and float(np.median(grad_max3[sm_ab])) < 14.0 and ink_dev < 16.0) or is_aa_white_crack:
+    drop_p25 = avg_lum - float(np.percentile(sm_lum, 25))
+    if drgb < 5.0 and float(np.median(grad_max3[sm_ab])) < 20.0 and drop_p25 < 16.0:
       par_m[rb] = ra
       merged_invis = True
   if merged_invis:
