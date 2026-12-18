@@ -446,7 +446,7 @@ def rasterise_and_validate_svg(arg0_svg_path, arg1_max_dim=1100):
     new_i = nxt_r
 
   k_atomic = new_i - 1
-  if k_atomic < 4 or k_atomic > 160:
+  if k_atomic < 4 or k_atomic > 260:
     #Return statement
     return None, f"region_count_invalid:{k_atomic}"
 
