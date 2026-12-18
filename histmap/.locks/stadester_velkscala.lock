@@ -1,0 +1,7 @@
+{
+  "command": "node --expose-gc --max-old-space-size=24576 tests/nwm_reprocess/run_nwm_full.js --stages C,D,E,F,G,H,I,J --concurrency 6",
+  "lock_name": "stadester_velkscala",
+  "pid": 50788,
+  "project": "UNSPECIFIED",
+  "started_utc": "2026-12-18T06:59:58.893Z"
+}

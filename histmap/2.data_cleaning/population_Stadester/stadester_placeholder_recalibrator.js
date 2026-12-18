@@ -248,7 +248,8 @@ let path = require("node:path");
 
       //Function body: 1. Detect strictly synthetic 100%-capped ladders (e.g. Amsterdam Nieuw-West / Glyfada carrying
       //chapter-level Bairoch tags alongside 1000..1300=3500, 1500=4200/4800, 1800=12000 and zero genuine urban figures)
-      let castle_194k_set = new Set([48888, 57653, 172180, 176770, 179807, 192048, 194668]);
+      let castle_194k_set = new Set([44288, 48888, 57653, 65397, 102210, 112200, 114657, 172180, 176770, 179807, 192048, 194668]);
+      let is_castle_48k_clone = (reg === "CASTLE" && Math.round(Number(pop["1500"] || 0)) === 48888 && Math.round(Number(pop["1600"] || 0)) === 57653);
       let cap_hits_pre1801 = 0;
       let max_noncap_pre1801 = 0;
       let yrs = Object.keys(pop);
@@ -262,7 +263,7 @@ let path = require("node:path");
           max_noncap_pre1801 = v;
         }
       }
-      let is_pure_cap_ladder = (cap_hits_pre1801 >= 4 && Math.round(Number(pop["1800"] || 0)) === 12000 && max_noncap_pre1801 < 5000);
+      let is_pure_cap_ladder = (cap_hits_pre1801 >= 4 && Math.round(Number(pop["1800"] || 0)) === 12000 && max_noncap_pre1801 < 12000);
 
       //2. Primary urban gazetteer attestation (Chandler, Bairoch, Modelski, Reba)
       if (src_str && !is_pure_cap_ladder) {
@@ -277,7 +278,7 @@ let path = require("node:path");
       let p1868 = Number(pop["1868"] || 0);
       let p1850 = Number(pop["1850"] || 0);
       let is_castle_suburb_blowup = (reg === "CASTLE" && p1850 > 0 && p1868 > 0 && (p1850/p1868) > 2.0);
-      if (!is_castle_suburb_blowup && max_noncap_pre1801 >= 20000) return true;
+      if (!is_castle_suburb_blowup && !is_castle_48k_clone && max_noncap_pre1801 >= 20000) return true;
 
       //Return statement
       return false;
@@ -634,6 +635,9 @@ let path = require("node:path");
       //Initialise options
       let backup_dir = (options.backup_dir) ? String(options.backup_dir) : "";
       let dry_run = Boolean(options.dry_run);
+      let region_filter = (Array.isArray(options.regions) && options.regions.length > 0)
+        ? new Set(options.regions.map(function (arg0_r) { return String(arg0_r).trim().toUpperCase(); }).filter(Boolean))
+        : null;
 
       //Declare local instance variables
       let cfg_dir = path.join(__dirname, "config");
@@ -758,6 +762,7 @@ let path = require("node:path");
       try {
         for (let s = 0; s < shard_entries.length; s++) {
           let sh = shard_entries[s];
+          if (region_filter && !region_filter.has(sh.reg)) continue;
           let src_p = path.join(vis_dir, sh.file);
           let obj = JSON.parse(fs.readFileSync(src_p, "utf8"));
           let city_keys = Object.keys(obj);
@@ -1011,20 +1016,21 @@ let path = require("node:path");
               let p19 = Math.round(Number(pop["1900"] || 0));
               let meiji_ref = (p1868 > 0) ? p1868 : p19;
               let is_meiji_cliff = (p185 > 0 && meiji_ref > 0 && p185 > 2.0*meiji_ref);
-              let is_castle_194k_tpl = (p175 === 194668 && p18 === 179807);
+              let is_castle_194k_tpl = (p175 === 194668 && p18 === 179807) || (p15 === 48888 && p16 === 57653);
               let is_castle_flat1800 = (p18 === 1800 && (p17 === 1800 || p185 === 1800 || p1868 === 1800));
               let is_castle_tpl = is_castle_flat1800 ||
                 (p15 === 1200 && p16 === 1200) ||
                 (p175 === 1305 && p18 === 1348) ||
                 (p17 === 512 && p175 === 729 && p18 === 739);
               if (is_castle_194k_tpl) {
-                let anc = this.findEmpiricalAnchor(pop, 1900, new Set([25000, 48888, 57653, 172180, 176770, 179807, 192048, 194668, 196603]));
+                let anc = this.findEmpiricalAnchor(pop, 1900, new Set([25000, 44288, 48888, 57653, 172180, 176770, 179807, 192048, 194668, 196603]));
                 if (anc && anc.pop > 0) {
+                  let keep_pre1650 = (is_primary && p15 !== 48888 && p16 !== 57653);
                   this.recalibrateHistoricalSpan(pop, p_yrs, anc.pop, anc.year, curve, cap_set, {
-                    alpha_min: is_primary ? 0.65 : 0.56,
+                    alpha_min: keep_pre1650 ? 0.65 : 0.56,
                     city_key: ck,
                     end_year: anc.year,
-                    min_year: is_primary ? 1650 : 1,
+                    min_year: keep_pre1650 ? 1650 : 1,
                     p_ref: 1200
                   });
                   city_changed = true;
@@ -1218,7 +1224,7 @@ let path = require("node:path");
 
             //HARD INVARIANT #4 CHECK: verify no protected primary city had its pre-1850 population crushed!
             if (is_primary && city_changed && !found_lookup.has(ck)) {
-              let synth_exempt = new Set([2293, 48888, 57653, 172180, 176770, 179807, 192048, 194668]);
+              let synth_exempt = new Set([2293, 44288, 48888, 57653, 65397, 102210, 112200, 114657, 172180, 176770, 179807, 192048, 194668]);
               let check_yrs = ["1500", "1600", "1700", "1750", "1800"];
               for (let ci = 0; ci < check_yrs.length; ci++) {
                 let cy = check_yrs[ci];
@@ -1343,9 +1349,12 @@ let path = require("node:path");
     let backup_arg = "";
     let b_idx = process.argv.indexOf("--backup-dir");
     if (b_idx !== -1 && process.argv[b_idx + 1]) backup_arg = process.argv[b_idx + 1];
+    let regions_arg = [];
+    let r_idx = process.argv.indexOf("--regions");
+    if (r_idx !== -1 && process.argv[r_idx + 1]) regions_arg = process.argv[r_idx + 1].split(",");
     let is_dry = process.argv.includes("--dry-run");
     let t0 = Date.now();
-    let res = stadester_placeholder_recalibrator.run({ backup_dir: backup_arg, dry_run: is_dry });
+    let res = stadester_placeholder_recalibrator.run({ backup_dir: backup_arg, dry_run: is_dry, regions: regions_arg });
     res.duration_s = Number(((Date.now() - t0)/1000).toFixed(1));
     console.log(JSON.stringify(res, null, 2));
   } else {

@@ -221,6 +221,9 @@ def infer_plate_v11_gpu(arg0_model, arg1_rgb, arg2_tile_sz=512, arg3_stride=256,
     gm_head_p2 = getattr(arg0_model, "graph_mc_head_p2", None)
     if gm_head_p2 is not None and int(getattr(gm_head_p2, "is_calibrated", torch.tensor(0)).item()) != 1:
       gm_head_p2 = None
+    mono_head = getattr(arg0_model, "mono_mc_head", None)
+    if mono_head is not None and int(getattr(mono_head, "is_calibrated", torch.tensor(0)).item()) != 1:
+      mono_head = None
 
     return {
       "z_wall": z_wall_f, "z_edge": z_wall_f, "z_int_edge": z_int_f, "z_land": z_land_f,
@@ -236,7 +239,7 @@ def infer_plate_v11_gpu(arg0_model, arg1_rgb, arg2_tile_sz=512, arg3_stride=256,
       "routing_entropy": float(np.mean(ents)) if ents else 0.0,
       "proto_novelty": float(np.mean(novs)) if novs else 0.0,
       "mean_e_fwd": float(np.mean(acc_efwd / wp)),
-      "_graph_mc_head": gm_head, "_graph_mc_head_p2": gm_head_p2,
+      "_graph_mc_head": gm_head, "_graph_mc_head_p2": gm_head_p2, "_mono_mc_head": mono_head,
     }
 
   res1 = _run_at_scale(rgb)
@@ -540,8 +543,8 @@ def continual_self_learn_unlabeled_v11(arg0_model, arg1_rgb, arg2_steps=6, arg3_
   dev = next(arg0_model.parameters()).device
   ts = 512
 
-  #Stage 0 global pass
-  rgb_g = cv2.resize(rgb, (512, 512), interpolation=cv2.INTER_AREA)
+  #Stage 0 global pass (exact 256x256 parity with training & inference!)
+  rgb_g = cv2.resize(rgb, (256, 256), interpolation=cv2.INTER_AREA)
   tg = torch.from_numpy(rgb_g.copy()).permute(2, 0, 1).unsqueeze(0).float().to(dev) / 255.0
   arg0_model.eval()
   with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(dev.type == "cuda")):
