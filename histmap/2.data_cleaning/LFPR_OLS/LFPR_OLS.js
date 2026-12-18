@@ -554,7 +554,7 @@ global.LFPR_OLS = class {
 
 				// 2. Gravity Interpolation (Pre-1850) -> Prevent anachronistic sharp borders
 				if (year < 1850 && popc_raster) {
-					let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+					let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 					if (geocode_raster) {
 						try {
 							processed_data = GeoPNG.dasymetricBlur({

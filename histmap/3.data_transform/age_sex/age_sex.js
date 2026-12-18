@@ -607,8 +607,8 @@ global.age_sex = class {
 					enforce_biological_sex_ratios: enforce_bounds,
 					enforce_fixed_sex_ratios: enforce_fixed,
 					geocodes_csv_path: (typeof admin_modern !== "undefined") ? admin_modern.input_geocodes_csv : (global.h1 ? path.join(global.h1, "admin_modern/geocodes.csv") : null),
-					geocodes_raster_path: (typeof admin_modern !== "undefined" && typeof admin_modern.getPalaeoBinRasterPath === "function") ?
-						admin_modern.getPalaeoBinRasterPath(year, "iso3") :
+					geocodes_raster_path: (typeof admin_modern !== "undefined" && typeof admin_modern.getBinnedRasterPath === "function") ?
+						admin_modern.getBinnedRasterPath(year, "iso3") :
 						((typeof admin_modern !== "undefined") ? admin_modern.input_geocodes_raster : (global.h1 ? path.join(global.h1, "admin_modern/geocodes.png") : null)),
 					graduate_sex_ratios: (options.graduate_sex_ratios !== undefined) ? options.graduate_sex_ratios : true,
 					lift_isotonic: do_not_smooth,

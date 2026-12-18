@@ -146,7 +146,7 @@ global.professions_Olivetti = class {
 		
 		for (let y = 0; y < hyde_years.length; y++) {
 			let year = hyde_years[y];
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+			let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 			
 			// --- STEP 1: Process Male and Female distinct distributions ---
 			for (let s = 0; s < primary_sexes.length; s++) {

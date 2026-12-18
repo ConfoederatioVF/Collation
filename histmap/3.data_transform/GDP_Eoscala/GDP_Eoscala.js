@@ -67,7 +67,9 @@
         items: target_years,
         name: `${this.pc_prefix} A_generateGDP_pcRasters (Uniform Historical Target)`,
         handler: async (year) => {
-          let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+          let geocode_raster = (typeof admin_modern.loadBinnedRaster === "function") ?
+            admin_modern.loadBinnedRaster(year, "iso3") :
+            GeoPNG.loadImage(admin_modern.input_geocodes_raster);
           let local_output_path = `${this.input_gdp_pc_folder}${this.pc_prefix}_${year}.png`;
           let local_popc_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
           let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_path, { format: "float32" });
@@ -761,7 +763,9 @@
         let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
         let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_file_path, { format: "float32" });
         if (!local_input_raster || !local_popc_raster) continue;
-        let geocode_raster = admin_modern.loadPalaeoBinRaster(current_year, "iso3");
+        let geocode_raster = (typeof admin_modern.loadBinnedRaster === "function") ?
+          admin_modern.loadBinnedRaster(current_year, "iso3") :
+          GeoPNG.loadImage(admin_modern.input_geocodes_raster);
         
         let country_stats = {};
         let current_max_pc = 0;
@@ -910,7 +914,9 @@
           let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
           let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_file_path, { format: "float32" });
           if (!local_input_raster || !local_popc_raster) return null;
-          let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+          let geocode_raster = (typeof admin_modern.loadBinnedRaster === "function") ?
+            admin_modern.loadBinnedRaster(year, "iso3") :
+            GeoPNG.loadImage(admin_modern.input_geocodes_raster);
           let local_output_pc = `${this.output_gdp_pc_folder}${this.pc_prefix}_${year}.png`;
           let local_output_total = `${this.intermediate_gdp_scaled_to_national}${this.prefix}_${year}.png`;
           let is_total_raster = local_input_file_path.includes(this.prefix + "_") && !local_input_file_path.includes(this.pc_prefix + "_") && !local_input_file_path.includes("interpolated") && !local_input_file_path.includes("sedac_blended");

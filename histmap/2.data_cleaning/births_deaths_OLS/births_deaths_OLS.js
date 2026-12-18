@@ -910,7 +910,7 @@ global.births_deaths_OLS = class {
 					let total_len = popc_raster.data.length;
 					
 					let geocode_obj = admin_modern.getISO3ColourcodesObject();
-					let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+					let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 					
 					let hmd_m_diff_sum = 0;
 					let non_hmd_pop_sum = 0;

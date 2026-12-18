@@ -247,7 +247,7 @@ global.births_deaths_HMD = class {
 				base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${anchor_year}.png`;
 			let base_popc_raster = (fs.existsSync(base_popc_path)) ? GeoPNG.loadNumberRasterImage(base_popc_path, { format: "float32" }) : null;
 			
-			let base_geocode_raster = admin_modern.loadPalaeoBinRaster(anchor_year, "hmd");
+			let base_geocode_raster = admin_modern.loadBinnedRaster(anchor_year, "hmd");
 			
 			//1. Calculate the 1950 starting event and population mass for each HMD region
 			for (let i = 0; i < base_raster.data.length; i++) {
@@ -319,7 +319,7 @@ global.births_deaths_HMD = class {
 				if (!fs.existsSync(target_popc_path) && typeof population_Stadester !== "undefined")
 					target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 				if (!fs.existsSync(target_popc_path)) continue;
-				let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "hmd");
+				let geocode_raster = admin_modern.loadBinnedRaster(year, "hmd");
 				let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 				
 				let expected_weights = new Float32Array(target_popc_raster.data.length);
@@ -482,7 +482,7 @@ global.births_deaths_HMD = class {
 			});
 			
 			//1. Load Stadester popc anchor raster and compute national population sums over HMD regions
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "hmd");
+			let geocode_raster = admin_modern.loadBinnedRaster(year, "hmd");
 			let stadester_raster = GeoPNG.loadNumberRasterImage(pop_path, {
 				format: "float32"
 			});

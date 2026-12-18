@@ -386,7 +386,7 @@ global.gini_Eoscala = class {
 				let pop = Math.max(0, popc_raster.data[j]);
 				weights[j] = (gdp > 0) ? gdp : (pop > 0 ? pop * 0.001 : 0);
 			}
-			let active_mask = admin_modern.loadPalaeoBinRaster(year, is_gapminder ? "iso3" : "subngini");
+			let active_mask = admin_modern.loadBinnedRaster(year, is_gapminder ? "iso3" : "subngini");
 			let year_mask_pixel_indices = {};
 			if (active_mask && active_mask.data) {
 				for (let j = 0; j < total_pixels; j++) {
@@ -451,7 +451,7 @@ global.gini_Eoscala = class {
 			if (options.overwrite || !fs.existsSync(smoothed_path)) {
 				console.log(`- Synthesizing Population-Masked Brush for Gapminder Target (${year}) ...`);
 				try {
-					let gapminder_mask = admin_modern.loadPalaeoBinRaster(year, "iso3");
+					let gapminder_mask = admin_modern.loadBinnedRaster(year, "iso3");
 					let raw_target = GeoPNG.loadNumberRasterImage(clamped_path, { format: "float32" });
 					let popc_info = this.input_covariates_obj()["popc_"](year);
 					let pop_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });

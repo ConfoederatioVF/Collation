@@ -264,8 +264,8 @@ global.gini_OLS = class {
 			return subngini_obj;
 		}
 		
-		let areal_raster = admin_modern.loadPalaeoBinRaster(base_year, "subngini");
-		let geocode_raster = admin_modern.loadPalaeoBinRaster(base_year, "iso3");
+		let areal_raster = admin_modern.loadBinnedRaster(base_year, "subngini");
+		let geocode_raster = admin_modern.loadBinnedRaster(base_year, "iso3");
 		let landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
 			landuse_Hollinger.loadLandAreaGrid(base_year) : null;
 		let pop_raster = (fs.existsSync(pop_path)) ?
@@ -544,7 +544,7 @@ global.gini_OLS = class {
 			let model_output_path = `${base_dir}OLS_Gapminder_${year}.json`;
 			if (!overwrite && fs.existsSync(model_output_path)) continue;
 			
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+			let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 			let landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
 				landuse_Hollinger.loadLandAreaGrid(year) : null;
 			
@@ -672,7 +672,7 @@ global.gini_OLS = class {
 				console.warn(`- No non-zero SubNGini targets found for year ${year}. Skipping training.`);
 				continue;
 			}
-			let local_areal_raster = admin_modern.loadPalaeoBinRaster(year, "subngini");
+			let local_areal_raster = admin_modern.loadBinnedRaster(year, "subngini");
 			let local_landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
 				landuse_Hollinger.loadLandAreaGrid(year) : null;
 			

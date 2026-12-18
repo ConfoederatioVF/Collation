@@ -174,7 +174,7 @@ global.professions_ILO = class {
 		
 		for (let y = 0; y < hyde_years.length; y++) {
 			let year = hyde_years[y];
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+			let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 			let rurc_path = (typeof population_Velkscala !== "undefined") ? `${population_Velkscala.input_rurc_folder}population_rural_${year}.png` : `${population_Stadester.input_rurc_folder}stadester_rural_${year}.png`;
 			if (!fs.existsSync(rurc_path))
 				rurc_path = `${population_Stadester.input_rurc_folder}stadester_rural_${year}.png`;

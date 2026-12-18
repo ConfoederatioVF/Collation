@@ -218,10 +218,16 @@ global.admin_modern = class {
 	}
 };
 
-if (typeof require !== "undefined") {
+if (typeof require === "function" && typeof global.admin_modern.loadBinnedRaster !== "function") {
 	try {
-		require(require("path").join(__dirname, "admin_modern_palaeobins.js"));
+		let local_path = (global.path && typeof global.path.join === "function") ? global.path : require("path");
+		if (local_path && typeof local_path.resolve === "function" && typeof local_path.join === "function") {
+			let local_dir = (typeof __dirname !== "undefined") ?
+				__dirname :
+				local_path.resolve(global.h2 || local_path.join(global.main_dir || process.cwd(), "histmap/2.data_cleaning"), "admin_modern");
+			require(local_path.join(local_dir, "admin_modern_binned.js"));
+		}
 	} catch (e) {
-		console.error("[admin_modern] Failed to load admin_modern_palaeobins:", e);
+		console.error("[admin_modern] Failed to load admin_modern_binned:", e);
 	}
 }

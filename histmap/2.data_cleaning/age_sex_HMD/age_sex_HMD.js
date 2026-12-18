@@ -86,7 +86,7 @@ global.age_sex_HMD = class {
 		//Declare local instance variables
 		let raw_hmd_data = this.A_getHMDObject();
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
-		let base_geocode_raster = admin_modern.loadPalaeoBinRaster(1950, "hmd");
+		let base_geocode_raster = admin_modern.loadBinnedRaster(1950, "hmd");
 		
 		//Map colours to geocodes for fast pixel lookup
 		let colour_to_geocode = {};
@@ -214,7 +214,7 @@ global.age_sex_HMD = class {
 				
 				let output_path = `${this.intermediate_unwpp_backcalculated}global_${cohort}_${year}.png`;
 				if (!overwrite && fs.existsSync(output_path)) continue;
-				let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "hmd");
+				let geocode_raster = admin_modern.loadBinnedRaster(year, "hmd");
 				
 				//3. Dasymetrically save the historical raster
 				GeoPNG.saveNumberRasterImage({
@@ -356,7 +356,7 @@ global.age_sex_HMD = class {
 				}
 			});
 			
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "hmd");
+			let geocode_raster = admin_modern.loadBinnedRaster(year, "hmd");
 			let stadester_raster = GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" });
 			let total_backcalculated = new Float32Array(stadester_raster.width * stadester_raster.height);
 			

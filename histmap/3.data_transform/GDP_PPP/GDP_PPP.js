@@ -435,7 +435,7 @@ global.GDP_PPP = class {
 				return {
 					format: "float32",
 					geocode_map: geocode_obj,
-					geocodes_raster_path: admin_modern.getPalaeoBinRasterPath(year, "iso3"),
+					geocodes_raster_path: admin_modern.getBinnedRasterPath(year, "iso3"),
 					input_path: `${this.intermediate_normalised_to_global}GDP_PPP_${year}.png`,
 					output_path: `${this.intermediate_scaled_to_national}GDP_PPP_${year}.png`,
 					target_gdp_map: target_gdp_map,
@@ -443,7 +443,7 @@ global.GDP_PPP = class {
 				};
 			},
 			handler: async (year) => {
-				let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+				let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 				let local_ols_file_path = `${this.intermediate_normalised_to_global}GDP_PPP_${year}.png`;
 				let local_output_file = `${this.intermediate_scaled_to_national}GDP_PPP_${year}.png`;
 				let local_gdp_ppp_scalars = {};

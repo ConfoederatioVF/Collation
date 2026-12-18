@@ -64,7 +64,7 @@ global.GDP_nominal_SEDAC = class {
 		
 		//Iterate over target_years
 		for (let i = 0; i < target_years.length; i++) {
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(target_years[i], "iso3");
+			let geocode_raster = admin_modern.loadBinnedRaster(target_years[i], "iso3");
 			let local_gdp_scalars = {};
 			let local_gdp_sums = {};
 			let local_file_path = `${this.bf}GDP_${target_years[i]}.png`;

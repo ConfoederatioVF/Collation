@@ -142,7 +142,7 @@ global.LFPR_Olivetti = class {
 		
 		for (let y = 0; y < hyde_years.length; y++) {
 			let year = hyde_years[y];
-			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+			let geocode_raster = admin_modern.loadBinnedRaster(year, "iso3");
 			
 			for (let s = 0; s < sexes.length; s++) {
 				let sex = sexes[s];
