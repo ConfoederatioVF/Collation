@@ -43,7 +43,6 @@
         ((options.years) ? options.years : landuse_HYDE.sorted_hyde_years);
       if (hyde_years.length === 0) return [];
       let geocode_obj = admin_modern.getISO3ColourcodesObject();
-      let geocodes_raster_path = admin_modern.input_geocodes_raster;
       let gdp_obj = this.getGDPObject({ ...options, years: hyde_years });
       let out_dir = (typeof path !== "undefined") ? path.resolve(this.input_gdp_pc_folder) : this.input_gdp_pc_folder;
       let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
@@ -68,7 +67,7 @@
         items: target_years,
         name: `${this.pc_prefix} A_generateGDP_pcRasters (Uniform Historical Target)`,
         handler: async (year) => {
-          let geocode_raster = GeoPNG.loadImage(geocodes_raster_path);
+          let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
           let local_output_path = `${this.input_gdp_pc_folder}${this.pc_prefix}_${year}.png`;
           let local_popc_path = `${population_Velkscala.input_popc_folder}population_${year}.png`;
           let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_path, { format: "float32" });
@@ -736,7 +735,6 @@
       let first_target_idx = hyde_years.findIndex((y) => target_set.has(y));
       let anchor_prev_year = (first_target_idx > 0) ? hyde_years[first_target_idx - 1] : null;
       let geocode_obj = admin_modern.getISO3ColourcodesObject();
-      let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
       let gdp_national_obj = this.getGDPObject({ ...options, years: hyde_years });
       let out_dir_national = (typeof path !== "undefined") ? path.resolve(this.intermediate_gdp_scaled_to_national) : this.intermediate_gdp_scaled_to_national;
       let out_dir_pc = (typeof path !== "undefined") ? path.resolve(this.output_gdp_pc_folder) : this.output_gdp_pc_folder;
@@ -763,6 +761,7 @@
         let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
         let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_file_path, { format: "float32" });
         if (!local_input_raster || !local_popc_raster) continue;
+        let geocode_raster = admin_modern.loadPalaeoBinRaster(current_year, "iso3");
         
         let country_stats = {};
         let current_max_pc = 0;
@@ -911,6 +910,7 @@
           let local_input_raster = GeoPNG.loadNumberRasterImage(local_input_file_path, { format: "float32" });
           let local_popc_raster = GeoPNG.loadNumberRasterImage(local_popc_file_path, { format: "float32" });
           if (!local_input_raster || !local_popc_raster) return null;
+          let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
           let local_output_pc = `${this.output_gdp_pc_folder}${this.pc_prefix}_${year}.png`;
           let local_output_total = `${this.intermediate_gdp_scaled_to_national}${this.prefix}_${year}.png`;
           let is_total_raster = local_input_file_path.includes(this.prefix + "_") && !local_input_file_path.includes(this.pc_prefix + "_") && !local_input_file_path.includes("interpolated") && !local_input_file_path.includes("sedac_blended");

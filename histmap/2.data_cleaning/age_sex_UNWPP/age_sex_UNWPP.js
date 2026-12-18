@@ -216,7 +216,7 @@ global.age_sex_UNWPP = class {
 		let unwpp_data = this.unwpp_data || await this.A_getUNWPPGroups();
 		let all_worldpop_files = await File.getAllFiles(`${h1}/age_sex_WorldPop/rasters/`);
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
+		let geocode_raster = admin_modern.loadPalaeoBinRaster(2015, "iso3");
 		
 		//UNWPP historical boundary 1950-max_unwpp_year (+ 1950 anchor when HMD [1751, 1949] overlaps)
 		let max_unwpp_year = this._getMaxUNWPPYear(unwpp_data);
@@ -373,7 +373,6 @@ global.age_sex_UNWPP = class {
 			return;
 		}
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
 		//Generate standard WorldPop 1/5-year cohort keys programmatically
 		let age_groups = ["00", "01"];
@@ -446,6 +445,7 @@ global.age_sex_UNWPP = class {
 			});
 			
 			//1. Load Stadester popc anchor raster
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(local_year, "iso3");
 			let stadester_raster = GeoPNG.loadNumberRasterImage(pop_path, {
 				format: "float32"
 			});

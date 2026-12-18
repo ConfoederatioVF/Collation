@@ -214,7 +214,6 @@ global.births_deaths_UNWPP = class {
 		}
 		
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
 		let available_kummu_years = [];
 		if (fs.existsSync(births_deaths_Kummu.output_births_folder)) {
@@ -280,9 +279,10 @@ global.births_deaths_UNWPP = class {
 				base_deaths_raster = GeoPNG.loadNumberRasterImage(base_deaths_path, { format: "float32" });
 				base_popc_raster = GeoPNG.loadNumberRasterImage(base_popc_path, { format: "float32" });
 				
-				base_births_sums = this._getNationalSums(base_births_raster, geocode_obj, geocode_raster);
-				base_deaths_sums = this._getNationalSums(base_deaths_raster, geocode_obj, geocode_raster);
-				base_popc_sums = this._getNationalSums(base_popc_raster, geocode_obj, geocode_raster);
+				let base_geocode_raster = admin_modern.loadPalaeoBinRaster(base_year, "iso3");
+				base_births_sums = this._getNationalSums(base_births_raster, geocode_obj, base_geocode_raster);
+				base_deaths_sums = this._getNationalSums(base_deaths_raster, geocode_obj, base_geocode_raster);
+				base_popc_sums = this._getNationalSums(base_popc_raster, geocode_obj, base_geocode_raster);
 				
 				//Derive national macro crude rates for spatial gap fallback
 				base_births_macro_rates = {};
@@ -305,6 +305,7 @@ global.births_deaths_UNWPP = class {
 			if (!fs.existsSync(target_popc_path) && typeof population_Stadester !== "undefined")
 				target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${local_year}.png`;
 			if (!fs.existsSync(target_popc_path)) continue;
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(local_year, "iso3");
 			let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 			
 			//Compute local demographic propensities weighted by target population
@@ -456,7 +457,6 @@ global.births_deaths_UNWPP = class {
 		let deaths_data = groups.deaths;
 		
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		
 		let max_unwpp_year = this._getMaxUNWPPYear(births_data);
 		let needs_hmd_base = (typeof landuse_HYDE !== "undefined" && typeof landuse_HYDE.getOverlappingYears === "function") ?
@@ -494,6 +494,7 @@ global.births_deaths_UNWPP = class {
 			console.log(`Processing Stadester clamping of births/deaths for year: ${local_year}`);
 			
 			//1. Load Stadester popc anchor raster and compute national population sums
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(local_year, "iso3");
 			let stadester_raster = GeoPNG.loadNumberRasterImage(pop_path, {
 				format: "float32"
 			});

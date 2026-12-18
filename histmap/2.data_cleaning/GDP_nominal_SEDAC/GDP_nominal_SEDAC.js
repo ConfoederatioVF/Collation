@@ -20,7 +20,6 @@ global.GDP_nominal_SEDAC = class {
 		let allowed_years_set = new Set(target_years);
 		let gdp_obj = GDP_nominal.getGDPObject({ years: target_years });
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		let world_gdp_obj = GDP_nominal.getWorldGDPObject({ years: target_years });
 		
 		//Copy matching SEDAC PPP files into this.bf
@@ -65,6 +64,7 @@ global.GDP_nominal_SEDAC = class {
 		
 		//Iterate over target_years
 		for (let i = 0; i < target_years.length; i++) {
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(target_years[i], "iso3");
 			let local_gdp_scalars = {};
 			let local_gdp_sums = {};
 			let local_file_path = `${this.bf}GDP_${target_years[i]}.png`;

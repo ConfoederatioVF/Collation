@@ -264,14 +264,17 @@ global.gini_OLS = class {
 			return subngini_obj;
 		}
 		
-		let areal_raster = GeoPNG.loadImage(areal_raster_path);
-		let geocode_raster = GeoPNG.loadImage(geocode_raster_path);
+		let areal_raster = admin_modern.loadPalaeoBinRaster(base_year, "subngini");
+		let geocode_raster = admin_modern.loadPalaeoBinRaster(base_year, "iso3");
+		let landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
+			landuse_Hollinger.loadLandAreaGrid(base_year) : null;
 		let pop_raster = (fs.existsSync(pop_path)) ?
 			GeoPNG.loadNumberRasterImage(pop_path, { format: "float32" }) : null;
 		
 		//1. Map each subnational region to its dominant ISO3 country code
 		let region_counts = {};
 		for (let i = 0; i < areal_raster.data.length / 4; i++) {
+			if (landarea_raster && !(landarea_raster.data[i] > 0)) continue;
 			let bi = i * 4;
 			let a = areal_raster.data[bi + 3];
 			if (a > 0) {
@@ -528,7 +531,6 @@ global.gini_OLS = class {
 		
 		let gapminder_obj = this.getGapminderGiniObject();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let trained_count = 0;
 		
@@ -542,6 +544,10 @@ global.gini_OLS = class {
 			let model_output_path = `${base_dir}OLS_Gapminder_${year}.json`;
 			if (!overwrite && fs.existsSync(model_output_path)) continue;
 			
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+			let landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
+				landuse_Hollinger.loadLandAreaGrid(year) : null;
+			
 			//1. Generate Gini target raster for this year
 			GeoPNG.saveNumberRasterImage({
 				file_path: target_raster_path,
@@ -549,6 +555,7 @@ global.gini_OLS = class {
 				width: 4320,
 				height: 2160,
 				function: (local_index) => {
+					if (landarea_raster && !(landarea_raster.data[local_index] > 0)) return 0;
 					let byte_index = local_index*4;
 					let r = geocode_raster.data[byte_index];
 					let g = geocode_raster.data[byte_index + 1];
@@ -622,8 +629,6 @@ global.gini_OLS = class {
 		}
 		
 		let subngini_obj = this.getEmpiricalSubNGiniObject();
-		let areal_raster_path = gini_SubNGini.output_areal_raster;
-		let areal_raster = GeoPNG.loadImage(areal_raster_path);
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let trained_count = 0;
 		
@@ -667,6 +672,9 @@ global.gini_OLS = class {
 				console.warn(`- No non-zero SubNGini targets found for year ${year}. Skipping training.`);
 				continue;
 			}
+			let local_areal_raster = admin_modern.loadPalaeoBinRaster(year, "subngini");
+			let local_landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
+				landuse_Hollinger.loadLandAreaGrid(year) : null;
 			
 			GeoPNG.saveNumberRasterImage({
 				file_path: target_raster_path,
@@ -674,6 +682,8 @@ global.gini_OLS = class {
 				width: 4320,
 				height: 2160,
 				function: (local_index) => {
+					let areal_raster = local_areal_raster;
+					if (local_landarea_raster && !(local_landarea_raster.data[local_index] > 0)) return 0;
 					let byte_index = local_index * 4;
 					let r = areal_raster.data[byte_index];
 					let g = areal_raster.data[byte_index + 1];

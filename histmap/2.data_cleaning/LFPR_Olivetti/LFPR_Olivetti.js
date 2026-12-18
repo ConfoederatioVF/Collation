@@ -104,9 +104,6 @@ global.LFPR_Olivetti = class {
 			? admin_modern.getISO3ColourcodesObject()
 			: admin_modern.getILOColourcodesObject();
 		
-		// Pre-load geocodes raster since we'll need it for Olivetti fallbacks across all years
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
-		
 		// Safe, STRICT In-Domain Interpolation
 		let lfpr_data = {};
 		Object.iterate(raw_olivetti_data, (iso3, sexes) => {
@@ -145,6 +142,7 @@ global.LFPR_Olivetti = class {
 		
 		for (let y = 0; y < hyde_years.length; y++) {
 			let year = hyde_years[y];
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
 			
 			for (let s = 0; s < sexes.length; s++) {
 				let sex = sexes[s];

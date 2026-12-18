@@ -191,7 +191,6 @@ global.births_deaths_HMD = class {
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y < 1950);
 		if (hyde_years.length === 0) return;
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
 		let hmd_series = this._getInterpolatedSeries(options);
 		
 		//Map colours to geocodes for fast pixel lookup
@@ -248,14 +247,16 @@ global.births_deaths_HMD = class {
 				base_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${anchor_year}.png`;
 			let base_popc_raster = (fs.existsSync(base_popc_path)) ? GeoPNG.loadNumberRasterImage(base_popc_path, { format: "float32" }) : null;
 			
+			let base_geocode_raster = admin_modern.loadPalaeoBinRaster(anchor_year, "hmd");
+			
 			//1. Calculate the 1950 starting event and population mass for each HMD region
 			for (let i = 0; i < base_raster.data.length; i++) {
 				let local_value = base_raster.data[i];
 				let local_index = i * 4;
 				let colour_key = [
-					geocode_raster.data[local_index],
-					geocode_raster.data[local_index + 1],
-					geocode_raster.data[local_index + 2]
+					base_geocode_raster.data[local_index],
+					base_geocode_raster.data[local_index + 1],
+					base_geocode_raster.data[local_index + 2]
 				].join(",");
 				
 				let geocodes = colour_to_geocode[colour_key];
@@ -318,6 +319,7 @@ global.births_deaths_HMD = class {
 				if (!fs.existsSync(target_popc_path) && typeof population_Stadester !== "undefined")
 					target_popc_path = `${population_Stadester.input_popc_folder}stadester_population_${year}.png`;
 				if (!fs.existsSync(target_popc_path)) continue;
+				let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "hmd");
 				let target_popc_raster = GeoPNG.loadNumberRasterImage(target_popc_path, { format: "float32" });
 				
 				let expected_weights = new Float32Array(target_popc_raster.data.length);
@@ -423,7 +425,6 @@ global.births_deaths_HMD = class {
 			((options.years) ? options.years : landuse_HYDE.sorted_hyde_years).filter((y) => y >= 1749 && y < 1950);
 		if (hyde_years.length === 0) return;
 		let geocode_obj = admin_modern.getHMDColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_hmd_raster);
 		let hmd_series = this._getInterpolatedSeries(options);
 		let raster_series = [
 			[this.intermediate_backcalculated_births_folder, this.output_crude_births_folder, "births", "births"],
@@ -481,6 +482,7 @@ global.births_deaths_HMD = class {
 			});
 			
 			//1. Load Stadester popc anchor raster and compute national population sums over HMD regions
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "hmd");
 			let stadester_raster = GeoPNG.loadNumberRasterImage(pop_path, {
 				format: "float32"
 			});

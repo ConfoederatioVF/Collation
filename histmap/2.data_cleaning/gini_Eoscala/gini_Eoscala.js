@@ -313,41 +313,7 @@ global.gini_Eoscala = class {
 		let needs_subngini = years.some((y) => y >= this.options.subngini_domain[0]);
 		let gapminder_obj = gini_OLS.getGapminderGiniObject();
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
-		
 		let subngini_obj = needs_subngini ? gini_OLS.getSubNGiniObject() : {};
-		let areal_raster_path = gini_SubNGini.output_areal_raster;
-		let areal_raster = (needs_subngini && fs.existsSync(areal_raster_path)) ? GeoPNG.loadImage(areal_raster_path) : null;
-		if (needs_subngini && !areal_raster) {
-			console.error(`[gini_Eoscala] Missing SubNGini areal raster at ${areal_raster_path}`);
-			return;
-		}
-		
-		//Pre-index pixel indices for each mask colour key once
-		let geocode_pixel_indices = {};
-		for (let index = 0; index < geocode_raster.data.length / 4; index++) {
-			let byte_index = index * 4;
-			let r = geocode_raster.data[byte_index];
-			let g = geocode_raster.data[byte_index + 1];
-			let b = geocode_raster.data[byte_index + 2];
-			let k = `${r},${g},${b}`;
-			if (!geocode_pixel_indices[k]) geocode_pixel_indices[k] = [];
-			geocode_pixel_indices[k].push(index);
-		}
-		
-		let areal_pixel_indices = {};
-		if (areal_raster) {
-			for (let index = 0; index < areal_raster.data.length / 4; index++) {
-				let byte_index = index * 4;
-				let r = areal_raster.data[byte_index];
-				let g = areal_raster.data[byte_index + 1];
-				let b = areal_raster.data[byte_index + 2];
-				let a = areal_raster.data[byte_index + 3];
-				let k = `${r},${g},${b},${a}`;
-				if (!areal_pixel_indices[k]) areal_pixel_indices[k] = [];
-				areal_pixel_indices[k].push(index);
-			}
-		}
 		
 		for (let i = 0; i < years.length; i++) {
 			let year = years[i];
@@ -420,11 +386,24 @@ global.gini_Eoscala = class {
 				let pop = Math.max(0, popc_raster.data[j]);
 				weights[j] = (gdp > 0) ? gdp : (pop > 0 ? pop * 0.001 : 0);
 			}
+			let active_mask = admin_modern.loadPalaeoBinRaster(year, is_gapminder ? "iso3" : "subngini");
+			let year_mask_pixel_indices = {};
+			if (active_mask && active_mask.data) {
+				for (let j = 0; j < total_pixels; j++) {
+					if (weights[j] <= 0 || normalised_raster.data[j] === 0) continue;
+					let bi = j * 4;
+					let mk = is_gapminder ?
+						`${active_mask.data[bi]},${active_mask.data[bi + 1]},${active_mask.data[bi + 2]}` :
+						`${active_mask.data[bi]},${active_mask.data[bi + 1]},${active_mask.data[bi + 2]},${active_mask.data[bi + 3]}`;
+					if (!year_mask_pixel_indices[mk]) year_mask_pixel_indices[mk] = [];
+					year_mask_pixel_indices[mk].push(j);
+				}
+			}
 			
 			console.log(`Clamping year ${year} using Strict Variance-Preserving Logit adjustment.`);
 			let clamped_map = GeoPNG.applyArealClamping({
 				data: normalised_raster.data,
-				mask_pixel_indices: is_gapminder ? geocode_pixel_indices : areal_pixel_indices,
+				mask_pixel_indices: year_mask_pixel_indices,
 				mode: "variance_preserving_logit",
 				targets: target_gini_map,
 				weights: weights
@@ -472,7 +451,7 @@ global.gini_Eoscala = class {
 			if (options.overwrite || !fs.existsSync(smoothed_path)) {
 				console.log(`- Synthesizing Population-Masked Brush for Gapminder Target (${year}) ...`);
 				try {
-					let gapminder_mask = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
+					let gapminder_mask = admin_modern.loadPalaeoBinRaster(year, "iso3");
 					let raw_target = GeoPNG.loadNumberRasterImage(clamped_path, { format: "float32" });
 					let popc_info = this.input_covariates_obj()["popc_"](year);
 					let pop_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });

@@ -457,7 +457,6 @@ global.LFPR_OLS = class {
 		let options = (arg0_options) ? arg0_options : {};
 
 		//Declare local instance variables
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster);
 		let items = [];
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
 		let sf = age_sex.sf();
@@ -554,18 +553,21 @@ global.LFPR_OLS = class {
 				}
 
 				// 2. Gravity Interpolation (Pre-1850) -> Prevent anachronistic sharp borders
-				if (year < 1850 && popc_raster && geocode_raster) {
-					try {
-						processed_data = GeoPNG.dasymetricBlur({
-							mask_data: geocode_raster.data,
-							pop_data: popc_raster.data,
-							target_data: processed_data,
-							height: normalised_raster.height,
-							width: normalised_raster.width,
-							radius: 64
-						});
-					} catch (e) {
-						console.error(`[ERROR] Gravity Blur failed for LFPR ${sex} year ${year}:`, e);
+				if (year < 1850 && popc_raster) {
+					let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
+					if (geocode_raster) {
+						try {
+							processed_data = GeoPNG.dasymetricBlur({
+								mask_data: geocode_raster.data,
+								pop_data: popc_raster.data,
+								target_data: processed_data,
+								height: normalised_raster.height,
+								width: normalised_raster.width,
+								radius: 64
+							});
+						} catch (e) {
+							console.error(`[ERROR] Gravity Blur failed for LFPR ${sex} year ${year}:`, e);
+						}
 					}
 				}
 

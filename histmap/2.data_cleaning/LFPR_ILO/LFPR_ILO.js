@@ -86,7 +86,6 @@ global.LFPR_ILO = class {
 		if (hyde_years.length === 0) return;
 		
 		let ilo_geocode_obj = admin_modern.getILOColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_geocodes_raster); // 4-channel image
 		
 		// 2. Interpolate temporal ILO data to exactly map to HYDE years
 		let lfpr_data = {};
@@ -122,6 +121,7 @@ global.LFPR_ILO = class {
 		
 		for (let y = 0; y < hyde_years.length; y++) {
 			let year = hyde_years[y];
+			let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
 			
 			for (let s = 0; s < sexes.length; s++) {
 				let sex = sexes[s];

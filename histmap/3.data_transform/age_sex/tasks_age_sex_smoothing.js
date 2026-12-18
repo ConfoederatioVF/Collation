@@ -150,7 +150,7 @@ if (typeof require !== "undefined" && (!global.Statistics || !Statistics.coupleA
       let geocodes_csv_path = task.geocodes_csv_path || path.join(global.h1 || "./histmap/1.data_raw/", "admin_modern/geocodes.csv");
       let geocodes_raster_path = task.geocodes_raster_path || path.join(global.h1 || "./histmap/1.data_raw/", "admin_modern/geocodes.png");
 
-      if (!GeoPNG._cached_geocodes_index && fs.existsSync(geocodes_raster_path) && fs.existsSync(geocodes_csv_path)) {
+      if (!GeoPNG._cached_geocodes_csv_lookup && fs.existsSync(geocodes_csv_path)) {
         let all_iso = [];
         let color_to_iso_id = new Map();
         let csv_content = fs.readFileSync(geocodes_csv_path, "utf8");
@@ -173,7 +173,11 @@ if (typeof require !== "undefined" && (!global.Statistics || !Statistics.coupleA
             color_to_iso_id.set(key, id);
           }
         }
+        GeoPNG._cached_geocodes_csv_lookup = { all_iso: all_iso, color_to_iso_id: color_to_iso_id };
+      }
 
+      if (GeoPNG._cached_geocodes_csv_lookup && (!GeoPNG._cached_geocodes_index || GeoPNG._cached_geocodes_path !== geocodes_raster_path) && fs.existsSync(geocodes_raster_path)) {
+        let { all_iso, color_to_iso_id } = GeoPNG._cached_geocodes_csv_lookup;
         let geocodes_raster = GeoPNG.loadImage(geocodes_raster_path);
         let pixel_iso_ids = new Int16Array(total_pixels);
         pixel_iso_ids.fill(-1);
@@ -189,6 +193,7 @@ if (typeof require !== "undefined" && (!global.Statistics || !Statistics.coupleA
           all_iso: all_iso,
           pixel_iso_ids: pixel_iso_ids
         };
+        GeoPNG._cached_geocodes_path = geocodes_raster_path;
       }
 
       let all_iso = (GeoPNG._cached_geocodes_index) ? GeoPNG._cached_geocodes_index.all_iso : [];

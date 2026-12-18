@@ -401,7 +401,6 @@ global.GDP_PPP = class {
 			landuse_HYDE.getOverlappingYears(null, options) : landuse_HYDE.sorted_hyde_years;
 		if (hyde_years.length === 0) return [];
 		let geocode_obj = admin_modern.getISO3ColourcodesObject();
-		let geocodes_raster_path = admin_modern.input_geocodes_raster;
 		let gdp_ppp_obj = this.getGDP_PPPObject({ ...options, years: hyde_years });
 		let out_dir = (typeof path !== "undefined") ? path.resolve(this.intermediate_scaled_to_national) : this.intermediate_scaled_to_national;
 		let overwrite = (options.overwrite !== undefined) ? options.overwrite : true;
@@ -436,7 +435,7 @@ global.GDP_PPP = class {
 				return {
 					format: "float32",
 					geocode_map: geocode_obj,
-					geocodes_raster_path: geocodes_raster_path,
+					geocodes_raster_path: admin_modern.getPalaeoBinRasterPath(year, "iso3"),
 					input_path: `${this.intermediate_normalised_to_global}GDP_PPP_${year}.png`,
 					output_path: `${this.intermediate_scaled_to_national}GDP_PPP_${year}.png`,
 					target_gdp_map: target_gdp_map,
@@ -444,7 +443,7 @@ global.GDP_PPP = class {
 				};
 			},
 			handler: async (year) => {
-				let geocode_raster = GeoPNG.loadImage(geocodes_raster_path);
+				let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso3");
 				let local_ols_file_path = `${this.intermediate_normalised_to_global}GDP_PPP_${year}.png`;
 				let local_output_file = `${this.intermediate_scaled_to_national}GDP_PPP_${year}.png`;
 				let local_gdp_ppp_scalars = {};

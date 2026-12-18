@@ -697,8 +697,8 @@ global.professions = class {
 				age_sex_folder: global.age_sex.output_rasters,
 				categories: categories,
 				gdp_pc_path: (typeof GDP_pc !== "undefined" && GDP_pc.output_gdp_pc_folder) ? path.join(GDP_pc.output_gdp_pc_folder, `GDP_pc_${year}.png`) : `${global.h3 || "./histmap/3.data_transform/"}GDP_pc/6.GDP_nominal_pc_rasters/GDP_pc_${year}.png`,
-				geocode_path: (typeof admin_modern !== "undefined") ? admin_modern.input_geocodes_raster : `${global.h1 || "./histmap/1.data_raw/"}admin_modern/geocodes.png`,
-				geocode_1913_path: (typeof professions_Bairoch !== "undefined") ? professions_Bairoch.output_geocodes_1913_raster : `${global.h2 || "./histmap/2.data_cleaning/"}professions_Bairoch/geocodes_1913.png`,
+				geocode_path: (typeof admin_modern !== "undefined" && typeof admin_modern.getPalaeoBinRasterPath === "function") ? admin_modern.getPalaeoBinRasterPath(year, "iso3") : ((typeof admin_modern !== "undefined") ? admin_modern.input_geocodes_raster : `${global.h1 || "./histmap/1.data_raw/"}admin_modern/geocodes.png`),
+				geocode_1913_path: (year <= 1913 && typeof admin_modern !== "undefined" && typeof admin_modern.getPalaeoBinRasterPath === "function") ? admin_modern.getPalaeoBinRasterPath(year, "bairoch_1913") : ((typeof professions_Bairoch !== "undefined") ? professions_Bairoch.output_geocodes_1913_raster : `${global.h2 || "./histmap/2.data_cleaning/"}professions_Bairoch/geocodes_1913.png`),
 				geocode_1913_json_path: (typeof professions_Bairoch !== "undefined") ? professions_Bairoch.output_geocodes_1913_json : `${global.h2 || "./histmap/2.data_cleaning/"}professions_Bairoch/geocodes_1913.json`,
 				input_folder: this.intermediate_logit_rasters,
 				lfpr_folder: LFPR_OLS.output_lfpr_rates,
@@ -771,7 +771,7 @@ global.professions = class {
 
 					if (missing_probs) continue;
 
-					let geocode_data = null, geocode_path = (typeof admin_modern !== "undefined") ? admin_modern.input_geocodes_raster : `${global.h1 || "./histmap/1.data_raw/"}admin_modern/geocodes.png`;
+					let geocode_data = null, geocode_path = (typeof admin_modern !== "undefined" && typeof admin_modern.getPalaeoBinRasterPath === "function") ? admin_modern.getPalaeoBinRasterPath(year, "iso3") : ((typeof admin_modern !== "undefined") ? admin_modern.input_geocodes_raster : `${global.h1 || "./histmap/1.data_raw/"}admin_modern/geocodes.png`);
 					if (geocode_path && fs.existsSync(geocode_path)) {
 						if (!global._cached_geocodes_raster || global._cached_geocodes_path !== geocode_path) {
 							global._cached_geocodes_raster = GeoPNG.loadImage(geocode_path);
@@ -781,7 +781,7 @@ global.professions = class {
 					}
 
 					let geocode_1913_data = null;
-					let geocode_1913_path = (typeof professions_Bairoch !== "undefined") ? professions_Bairoch.output_geocodes_1913_raster : `${global.h2 || "./histmap/2.data_cleaning/"}professions_Bairoch/geocodes_1913.png`;
+					let geocode_1913_path = (year <= 1913 && typeof admin_modern !== "undefined" && typeof admin_modern.getPalaeoBinRasterPath === "function") ? admin_modern.getPalaeoBinRasterPath(year, "bairoch_1913") : ((typeof professions_Bairoch !== "undefined") ? professions_Bairoch.output_geocodes_1913_raster : `${global.h2 || "./histmap/2.data_cleaning/"}professions_Bairoch/geocodes_1913.png`);
 					let geocode_1913_json_path = (typeof professions_Bairoch !== "undefined") ? professions_Bairoch.output_geocodes_1913_json : `${global.h2 || "./histmap/2.data_cleaning/"}professions_Bairoch/geocodes_1913.json`;
 					let geocodes_1913_map = null;
 

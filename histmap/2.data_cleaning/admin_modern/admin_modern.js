@@ -217,3 +217,11 @@ global.admin_modern = class {
 		return colourcodes_obj;
 	}
 };
+
+if (typeof require !== "undefined") {
+	try {
+		require(require("path").join(__dirname, "admin_modern_palaeobins.js"));
+	} catch (e) {
+		console.error("[admin_modern] Failed to load admin_modern_palaeobins:", e);
+	}
+}

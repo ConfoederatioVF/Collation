@@ -424,7 +424,6 @@ global.wealth_income_WID = class {
 		
 		//Declare local instance variables
 		let iso2_obj = admin_modern.getWIDColourcodesObject();
-		let iso2_raster = GeoPNG.loadImage(admin_modern.input_iso2_geocodes_raster);
 		let target_variables = options.variables;
 		let emp_domains = this.options.empirical_domains || {};
 		
@@ -475,6 +474,9 @@ global.wealth_income_WID = class {
 				concurrency: options.concurrency,
 				name: `wealth_income_WID C_generateWIDRasters (${current_variable})`,
 				handler: async (year) => {
+					let iso2_raster = admin_modern.loadPalaeoBinRaster(year, "iso2");
+					let landarea_raster = (typeof landuse_Hollinger !== "undefined" && typeof landuse_Hollinger.loadLandAreaGrid === "function") ?
+						landuse_Hollinger.loadLandAreaGrid(year) : null;
 					let local_output_file_path = `${local_folder_path}${current_variable}_${year}.png`;
 					GeoPNG.saveNumberRasterImage({
 						file_path: local_output_file_path,
@@ -482,6 +484,7 @@ global.wealth_income_WID = class {
 						height: 2160,
 						width: 4320,
 						function: (local_index) => {
+							if (landarea_raster && !(landarea_raster.data[local_index] > 0)) return undefined;
 							let byte_index = local_index * 4;
 							let local_colour_key = [
 								iso2_raster.data[byte_index],

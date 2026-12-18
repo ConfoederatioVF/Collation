@@ -170,7 +170,6 @@ global.wealth_income = class {
 		if (!fs.existsSync(dest_dir)) fs.mkdirSync(dest_dir, { recursive: true });
 		
 		let geocode_obj = admin_modern.getWIDColourcodesObject();
-		let geocode_raster = GeoPNG.loadImage(admin_modern.input_iso2_geocodes_raster);
 		
 		for (let i = 0; i < variables.length; i++) {
 			let current_variable = variables[i];
@@ -214,6 +213,7 @@ global.wealth_income = class {
 				}
 				let popc_raster = (fs.existsSync(popc_path)) ? GeoPNG.loadNumberRasterImage(popc_path, { format: popc_info[1] }) : null;
 				if (!normalised_raster || !popc_raster) continue;
+				let geocode_raster = admin_modern.loadPalaeoBinRaster(year, "iso2");
 				
 				let target_map = {};
 				Object.iterate(geocode_obj, (colour_key, local_geocodes) => {
@@ -348,7 +348,7 @@ global.wealth_income = class {
 					let popc_info = wealth_income_OLS.covariates_obj["popc_"](interp_domain[1]);
 					let pop_raster = GeoPNG.loadNumberRasterImage(popc_info[0], { format: popc_info[1] });
 					let raw_target = GeoPNG.loadNumberRasterImage(clamped_target_path, { format: "float32" });
-					let wid_mask = GeoPNG.loadImage(admin_modern.input_iso2_geocodes_raster);
+					let wid_mask = admin_modern.loadPalaeoBinRaster(interp_domain[1], "iso2");
 
 					let brushed_data = GeoPNG.dasymetricBlur({
 						height: raw_target.height,
