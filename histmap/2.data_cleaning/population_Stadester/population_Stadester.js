@@ -27,6 +27,8 @@
         require(path.join(cur_dir, "stadester_ghs_pop.js"));
       if ((!global.population_Stadester_ghsl || !global.population_Stadester_ghsl.integrateGHSLIntoStadester) && fs.existsSync(path.join(cur_dir, "stadester_ghsl.js")))
         require(path.join(cur_dir, "stadester_ghsl.js"));
+      if ((!global.population_Stadester_regions || !global.population_Stadester_regions.classifyCoords) && fs.existsSync(path.join(cur_dir, "stadester_regions.js")))
+        require(path.join(cur_dir, "stadester_regions.js"));
       if ((!global.population_Stadester_density || !global.population_Stadester_density.processCitiesAreas) && fs.existsSync(path.join(cur_dir, "stadester_density.js")))
         require(path.join(cur_dir, "stadester_density.js"));
       if ((!global.population_Stadester_rasters || !global.population_Stadester_rasters.getCoordsPixel) && fs.existsSync(path.join(cur_dir, "stadester_rasters.js")))
@@ -537,9 +539,16 @@
           item_changed = true;
         }
 
-        let norm_c = String(item.country || match.country || "").toLowerCase().trim();
-        let expected_reg = country_regions[norm_c];
-        if (!expected_reg && coords_changed && voronoi_png) {
+        let expected_reg = (match.region && cfg && cfg.regions && cfg.regions[match.region]) ? match.region : null;
+        if (!expected_reg && global.population_Stadester_regions && typeof population_Stadester_regions.classifyCoords === "function") {
+          let cls = population_Stadester_regions.classifyCoords([lat, lng]);
+          if (cls && cls.region) expected_reg = cls.region;
+        }
+        if (!expected_reg) {
+          let norm_c = String(item.country || match.country || "").toLowerCase().trim();
+          expected_reg = country_regions[norm_c];
+        }
+        if (!expected_reg && voronoi_png) {
           let vx = Math.min(voronoi_png.width - 1, Math.max(0, Math.floor(((lng + 180)/360)*voronoi_png.width)));
           let vy = Math.min(voronoi_png.height - 1, Math.max(0, Math.floor(((90 - lat)/180)*voronoi_png.height)));
           let v_idx = (vy*voronoi_png.width + vx)*4;

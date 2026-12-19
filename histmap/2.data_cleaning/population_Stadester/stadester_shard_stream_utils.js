@@ -20,6 +20,8 @@ if (!global.StadesterSourceMap)
   require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/StadesterSourceMap.js"));
 if (!global.population_Stadester_uud || !global.population_Stadester_uud.cubicSplineInterpolationObject)
   require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/stadester_uud.js"));
+if (!global.population_Stadester_regions)
+  require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/stadester_regions.js"));
 if (!global.population_Stadester_density)
   require(path.join(global.main_dir, "histmap/2.data_cleaning/population_Stadester/stadester_density.js"));
 if (!global.population_Stadester_rasters)
@@ -282,26 +284,35 @@ let StadesterShardStreamUtils = {
       if (!isNaN(a) && a > 0 && !isNaN(p) && p > 0) city.density[yr] = p / a;
     }
 
-    if (!city.angel_region && angel_png && global.population_Stadester_rasters) {
-      let px = population_Stadester_rasters.getCoordsPixel(city.coords, { height: angel_png.height, width: angel_png.width });
-      let idx = (px[1] * angel_png.width + px[0]) * 4;
-      let b = angel_png.data[idx + 2], g = angel_png.data[idx + 1], r = angel_png.data[idx];
-      for (let rk of Object.keys(cfg.angel_regions || {})) {
-        let c = cfg.angel_regions[rk].colour;
-        if (c && c[0] === r && c[1] === g && c[2] === b) { city.angel_region = rk; break; }
+    if (global.population_Stadester_regions && typeof population_Stadester_regions.classifyCoords === "function") {
+      let cls = population_Stadester_regions.classifyCoords(city.coords);
+      if (cls) {
+        city.region = cls.region;
+        city.angel_region = cls.angel_region;
+        city.clark_region = cls.clark_region;
       }
-    }
-    if (!city.clark_region && clark_png && global.population_Stadester_rasters) {
-      let px = population_Stadester_rasters.getCoordsPixel(city.coords, { height: clark_png.height, width: clark_png.width });
-      let idx = (px[1] * clark_png.width + px[0]) * 4;
-      let b = clark_png.data[idx + 2], g = clark_png.data[idx + 1], r = clark_png.data[idx];
-      for (let rk of Object.keys((cfg.clark_equations && cfg.clark_equations[1970]) || {})) {
-        let rc = cfg.regions && cfg.regions[rk];
-        if (rc && rc.colour && rc.colour[0] === r && rc.colour[1] === g && rc.colour[2] === b) { city.clark_region = rk; break; }
+    } else {
+      if (!city.angel_region && angel_png && global.population_Stadester_rasters) {
+        let px = population_Stadester_rasters.getCoordsPixel(city.coords, { height: angel_png.height, width: angel_png.width });
+        let idx = (px[1]*angel_png.width + px[0])*4;
+        let b = angel_png.data[idx + 2], g = angel_png.data[idx + 1], r = angel_png.data[idx];
+        for (let rk of Object.keys(cfg.angel_regions || {})) {
+          let c = cfg.angel_regions[rk].colour;
+          if (c && c[0] === r && c[1] === g && c[2] === b) { city.angel_region = rk; break; }
+        }
       }
+      if (!city.clark_region && clark_png && global.population_Stadester_rasters) {
+        let px = population_Stadester_rasters.getCoordsPixel(city.coords, { height: clark_png.height, width: clark_png.width });
+        let idx = (px[1]*clark_png.width + px[0])*4;
+        let b = clark_png.data[idx + 2], g = clark_png.data[idx + 1], r = clark_png.data[idx];
+        for (let rk of Object.keys(cfg.clark_regions || {})) {
+          let rc = cfg.clark_regions[rk];
+          if (rc && rc.colour && rc.colour[0] === r && rc.colour[1] === g && rc.colour[2] === b) { city.clark_region = rk; break; }
+        }
+      }
+      if (!city.angel_region || !cfg.angel_regions || !cfg.angel_regions[city.angel_region]) city.angel_region = "eu_and_japan";
+      if (!city.clark_region || !cfg.clark_regions || !cfg.clark_regions[city.clark_region]) city.clark_region = "eu_and_east_asia";
     }
-    if (!city.angel_region) city.angel_region = "europe";
-    if (!city.clark_region) city.clark_region = "europe";
 
     let d_keys = Object.keys(city.density).map(Number).filter(Number.isFinite).sort(function (a, b) { return a - b; });
     let px_area = population_Stadester_density.getPixelAreaAtLatitude(city.coords[0]);

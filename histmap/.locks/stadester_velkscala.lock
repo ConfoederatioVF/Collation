@@ -1,7 +1,7 @@
 {
-  "command": "node --expose-gc --max-old-space-size=24576 tests/nwm_palaeo_cj_runner.js",
+  "command": "node --expose-gc --max-old-space-size=24576 tests/nwm_palaeo_cj_runner.js --resume-h-models",
   "lock_name": "stadester_velkscala",
-  "pid": 52780,
+  "pid": 12852,
   "project": "UNSPECIFIED",
-  "started_utc": "2026-12-18T18:25:11.362Z"
+  "started_utc": "2026-12-18T23:25:13.922Z"
 }

@@ -141,6 +141,13 @@
         }
       }
     },
+
+    clark_regions: {
+      anglo_settler: { colour: [175, 63, 76], name: "Anglo-Settler" },
+      eu_and_east_asia: { colour: [47, 97, 170], name: "Europe and East Asia" },
+      global_south: { colour: [214, 144, 83], name: "Global South" },
+      socialist_world: { colour: [20, 114, 30], name: "Socialist World" }
+    },
     
     clark_equations: {
       "1800": {
@@ -295,7 +302,8 @@
     let config_files = [
       { assign_top_level: true, file: "ghs_pop_partition.json5", key: "ghs_pop_partition" },
       { assign_top_level: false, file: "populstat_countries.json5", key: "populstat_countries" },
-      { assign_top_level: false, file: "coord_overrides.json5", key: "coord_overrides" }
+      { assign_top_level: false, file: "coord_overrides.json5", key: "coord_overrides" },
+      { assign_top_level: false, file: "region_masks_config.json5", key: "region_masks_config" }
     ];
     let json5_lib = (typeof JSON5 !== "undefined") ? JSON5 : null;
     if (!json5_lib && typeof require !== "undefined")

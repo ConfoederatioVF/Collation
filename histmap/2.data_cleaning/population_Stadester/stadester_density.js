@@ -407,7 +407,7 @@
   };
   
   /**
-   * Assigns regional typology classifications (.angel_region, .clark_region) by sampling raster masks.
+   * Assigns canonical regional classifications (.region, .angel_region, .clark_region) via Natural Earth 10m Admin-0 GeoJSON polygons and spherical kNN-binning.
    * @alias population_Stadester_density.assignRegionsToCities
    * 
    * @param {Object} arg0_stadester_obj
@@ -426,18 +426,37 @@
     let cfg = global.population_Stadester_config;
     let clark_png;
     let raw_folder = options.raw_folder ? options.raw_folder : `${h1}/population_Stadester/`;
+    let use_geojson = false;
     
-    let angel_file = path.join(raw_folder, "angel", "angel_subdivisions.png");
-    let clark_file = path.join(raw_folder, "clark", "clark_subdivisions.png");
-    
-    if (fs.existsSync(angel_file))
-      angel_png = pngjs.PNG.sync.read(fs.readFileSync(angel_file));
-    if (fs.existsSync(clark_file))
-      clark_png = pngjs.PNG.sync.read(fs.readFileSync(clark_file));
+    if (typeof population_Stadester_regions === "undefined" && typeof require !== "undefined" && typeof __dirname !== "undefined") {
+      let reg_mod_path = path.join(__dirname, "stadester_regions.js");
+      if (fs.existsSync(reg_mod_path)) require(reg_mod_path);
+    }
+    if (typeof population_Stadester_regions !== "undefined" && typeof population_Stadester_regions.classifyCoords === "function") {
+      population_Stadester_regions.getIndex(options);
+      use_geojson = true;
+    } else {
+      let angel_file = path.join(raw_folder, "angel", "angel_subdivisions.png");
+      let clark_file = path.join(raw_folder, "clark", "clark_subdivisions.png");
+      if (fs.existsSync(angel_file))
+        angel_png = pngjs.PNG.sync.read(fs.readFileSync(angel_file));
+      if (fs.existsSync(clark_file))
+        clark_png = pngjs.PNG.sync.read(fs.readFileSync(clark_file));
+    }
     
     for (let i = 0; i < all_cities.length; i++) {
       let city = stadester_obj[all_cities[i]];
       if (!city || !city.coords) continue;
+      
+      if (use_geojson) {
+        let cls = population_Stadester_regions.classifyCoords(city.coords, options);
+        if (cls) {
+          city.region = cls.region;
+          city.angel_region = cls.angel_region;
+          city.clark_region = cls.clark_region;
+        }
+        continue;
+      }
       
       let lat = city.coords[0];
       let lng = city.coords[1];
@@ -476,10 +495,10 @@
         let idx = (py*clark_png.width + px)*4;
         let r = clark_png.data[idx], g = clark_png.data[idx + 1], b = clark_png.data[idx + 2];
         
-        let all_regions = Object.keys(cfg.clark_equations[1970] || {});
+        let all_regions = Object.keys(cfg.clark_regions || {});
         for (let x = 0; x < all_regions.length; x++) {
           let reg_key = all_regions[x];
-          let reg_cfg = cfg.regions[reg_key];
+          let reg_cfg = cfg.clark_regions[reg_key];
           if (reg_cfg && reg_cfg.colour && reg_cfg.colour[0] === r && reg_cfg.colour[1] === g && reg_cfg.colour[2] === b) {
             city.clark_region = reg_key;
             break;
@@ -487,8 +506,8 @@
         }
       }
       
-      if (!city.angel_region) city.angel_region = "europe";
-      if (!city.clark_region) city.clark_region = "europe";
+      if (!city.angel_region) city.angel_region = "eu_and_japan";
+      if (!city.clark_region) city.clark_region = "eu_and_east_asia";
     }
     
     //Return statement
@@ -793,8 +812,8 @@
       let pixel_area = population_Stadester_density.getPixelAreaAtLatitude(local_pixel[0]);
       let pixel_density;
       
-      if (year >= 1970 && clark_equations[1970] && clark_equations[1970][city_obj.clark_region]) {
-        pixel_density = clark_equations[1970][city_obj.clark_region]({ A: A/100, b: b, x: dist });
+      if (year >= 1945 && clark_equations[1945] && clark_equations[1945][city_obj.clark_region]) {
+        pixel_density = clark_equations[1945][city_obj.clark_region]({ A: A/100, b: b, x: dist });
       } else {
         pixel_density = clark_equations[1800].default({ A: A/100, b: b, x: dist });
       }
@@ -803,7 +822,22 @@
     }
     
     let raw_sum = results.reduce((acc, v) => acc + v, 0);
-    let scalar = (raw_sum > 0) ? (population/raw_sum) : 1;
+    if (raw_sum <= 0) {
+      results = new Array(max_ring).fill(0);
+      for (let i = 0; i < raster_pixels.length; i++) {
+        let local_pixel = raster_pixels[i];
+        let dist = population_Stadester_density.equirectangularDistance(city_obj.coords, local_pixel);
+        let ring_idx = Math.floor(dist/pixel_width_km);
+        if (ring_idx < 0 || ring_idx >= max_ring) continue;
+        let fraction = population_Stadester_density.getPixelFractionInRing(city_obj.coords, local_pixel, ring_idx*pixel_width_km, (ring_idx + 1)*pixel_width_km);
+        if (fraction <= 0) continue;
+        let pixel_area = population_Stadester_density.getPixelAreaAtLatitude(local_pixel[0]);
+        results[ring_idx] += fraction*pixel_area*clark_equations[1800].default({ A: A/100, b: b, x: dist });
+      }
+      raw_sum = results.reduce((acc, v) => acc + v, 0);
+    }
+    if (raw_sum <= 0) return [Math.round(population)];
+    let scalar = population/raw_sum;
     
     //Return statement
     return results.map(v => Math.round(v*scalar));

@@ -411,7 +411,7 @@ let path = require("node:path");
 
       //Function body: Taiping-affected central/lower Yangtze provinces in China use Cao Shuji's Taiping curve
       if (c_low === "china" && c_map.china_taiping) {
-        let reg_txt = String(city.region || "").toLowerCase();
+        let reg_txt = String(city.gazetteer_region || city.polaris_source || city.region || "").toLowerCase();
         if (/jiangxi|jiangsu|zhejiang|anhui|hubei|hunan|nanjing|suzhou|hangzhou/.test(reg_txt)) {
           return c_map.china_taiping;
         }
