@@ -428,6 +428,292 @@
 
 
     /**
+     * Builds targeted Jev System One batches to flag ANY AND ALL anachronistic indigenous,
+     * pre-contact, colonial, or revival toponyms across all 14 macro-regions (`10000 BC - 2026 AD`).
+     * Strictly read-only metadata/temporal/lexical discovery (zero geometric shapes; SC-31 compliant).
+     * @alias JevBatchBuilder.buildIndigenousToponymyAuditBatches
+     *
+     * @param {Array<Object>} arg0_records
+     * @param {Map<string, Object>} arg1_meta_map
+     * @param {Array<number>} arg2_benchmark_years
+     * @param {Object} [arg3_options]
+     *  @param {number} [arg3_options.items_per_batch=20]
+     *  @param {Set<string>} [arg3_options.only_keys]
+     *
+     * @returns {{ batches: Array<Object>, stats: Object }}
+     */
+    static buildIndigenousToponymyAuditBatches (arg0_records, arg1_meta_map, arg2_benchmark_years, arg3_options) {
+      //Convert from parameters
+      let benchmark_years = Array.isArray(arg2_benchmark_years) ? arg2_benchmark_years : this.loadBenchmarkYears();
+      let meta_map = arg1_meta_map instanceof Map ? arg1_meta_map : new Map();
+      let options = (arg3_options) ? arg3_options : {};
+      let items_per_batch = Math.max(1, Number(options.items_per_batch || 20));
+      let only_keys = options.only_keys instanceof Set ? options.only_keys : null;
+      let records = Array.isArray(arg0_records) ? arg0_records : [];
+
+      //Declare local instance variables
+      let candidates = [];
+      let colonial_pre_re = /^(?:Saint |San |Santa |Santo |S[aã]o |Fort |Port |New |Mount |Lake |Point |Cape |Camp |Villa |Ciudad |Puerto |Pueblo |Rancho |Hacienda |Estancia |Fazenda |Finca |Colonia |Mission |West |East |North |South |Upper |Lower |Old |Big |Little |Great |White |Red |Black |Blue |Green |Dogtown|Burney|Calistoga|American |Alfred |Warren |Overton |Blythe |Adobe |Canyon$|Buttonwillow|Bodega |Carpinteria)/i;
+      let frontier_countries = new Set([
+        "botswana", "brunei", "cabo verde", "canary islands", "cape verde", "east timor",
+        "faroe islands", "finland", "greenland", "iceland", "madagascar", "mauritius",
+        "namibia", "norway", "papua new guinea", "reunion", "réunion", "south africa",
+        "sweden", "taiwan", "timor-leste", "zambia", "zimbabwe"
+      ]);
+      let indig_marker_re = /(?:[ʻʼʔŋ]|x\u0302|\b(?:Paiute|Chashi|Rancheria|Ranchería|Kizh|Tongva|Ohlone|Chumash|Miwok|Pomo|Yokuts|Wintu|Maidu|Karuk|Yurok|Hoopa|Shoshone|Navajo|Apache|Cherokee|Choctaw|Chickasaw|Muscogee|Seminole|Iroquois|Seneca|Mohawk|Oneida|Onondaga|Cayuga|Huron|Wendat|Odawa|Ojibwe|Chippewa|Inuit|Yupik|Alutiiq|Tlingit|Haida|Tsimshian|Salish|Yakama|Nez Perce|Sioux|Lakota|Cheyenne|Blackfoot|Comanche|Caddo|Pawnee|Osage|Oneota|Mississippian|Tupi|Tupiniquim|Guaran[ií]|Kaingang|Carij[oó]|Mapuche|Quechua|Aymara|Aztec|Zapotec|Mixtec|Olmec|Taino|Taíno|Carib|Arawak|M[aā]ori|Pā|Aboriginal|Koori|Noongar|Gadigal|Wurundjeri|Kaurna|Ngunnawal|Ainu|Formosan|S[aá]mi|Guanche|Khoi|Khoisan|Zulu|Xhosa|Payahuunadu|Tovowohomatu|Tkaronto|Mannahatta|Lenapehoking|Warrane|Naarm|Meanjin|Tarndanya|Boorloo|Nipaluna|Kamberra|T[aā]maki|Utqia[gġ]vik|Iqaluit|Gqeberha|Inal[aå]han|K'gari|Godth[aå]b|Frobisher Bay|Port Elizabeth|Nuuk|Te Whanganui|Te Rangatapu|Pindi|Chawše|Puymok|Taa-'at-dvn|Siutcanga|Siakumne|Mogahuilpina|Kalawashaq|Athithuf|Yo'doi|Kachwena|Wínaš|Kajeboogwek|Kikiallus|Asáaqa|Qusqu|Limaq|Karióka|Ogha Po'oge)\b)/i;
+      let settler_projs = new Set(["AUSTRAL", "CENTAUR", "JAGUAR", "NICETHI", "PRETA", "QUIPU"]);
+      let stats = {
+        by_proj: {},
+        by_signal: {
+          global_last_hn_mismatch_modern: 0,
+          modern_indigenous_revival_or_ortho: 0,
+          oldworld_indigenous_frontier: 0,
+          settler_long_span: 0,
+          settler_pre1800_suspect: 0
+        },
+        candidates_selected: 0,
+        records_scanned: records.length
+      };
+
+      let parseYr = function (arg0_date) {
+        let m = String(arg0_date || "").match(/^(-?\d+)/);
+        return m ? parseInt(m[1], 10) : NaN;
+      };
+
+      let normLoose = function (arg0_str) {
+        return String(arg0_str || "")
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "")
+          .replace(/[łŁ]/g, "l")
+          .replace(/[øØ]/g, "o")
+          .replace(/[đĐ]/g, "d")
+          .replace(/ß/g, "ss")
+          .replace(/[ʻʼ'’`´\-_.,/()]/g, "")
+          .toLowerCase()
+          .replace(/\s+/g, "");
+      };
+
+      //Function body
+      for (let i = 0; i < records.length; i++) {
+        let rec = records[i];
+        let c = rec && rec.city;
+        if (!c) continue;
+        if (only_keys && !only_keys.has(rec.key)) continue;
+
+        let pop_yrs = Array.isArray(c.active_years) ? c.active_years : [];
+        if (pop_yrs.length === 0 && Array.isArray(c.pop_span) && c.pop_span.length >= 2) {
+          pop_yrs = [Number(c.pop_span[0]), Number(c.pop_span[1])];
+        }
+        if (pop_yrs.length === 0) continue;
+
+        let min_yr = pop_yrs[0];
+        let max_yr = pop_yrs[pop_yrs.length - 1];
+        let meta = meta_map.get(rec.key) || null;
+        let raw_hns = (meta && Array.isArray(meta.historical_names)) ? meta.historical_names : [];
+        let sorted_hns = raw_hns
+          .filter(function (h) { return h && h.name && h.date; })
+          .map(function (h) { return { date: String(h.date).trim(), name: String(h.name).trim(), yr: parseYr(h.date) }; })
+          .filter(function (h) { return Number.isFinite(h.yr); })
+          .sort(function (a, b) { return a.yr - b.yr; });
+
+        let first_hn = sorted_hns.length > 0 ? sorted_hns[0] : null;
+        let last_hn = sorted_hns.length > 0 ? sorted_hns[sorted_hns.length - 1] : null;
+        let first_yr = first_hn ? first_hn.yr : NaN;
+        let last_yr = last_hn ? last_hn.yr : NaN;
+        let c_name = String(c.name || "").trim();
+        let m_name = meta ? String(meta.name || "").trim() : "";
+        let disp_early = this.resolveToponymAtYear(c, meta, min_yr);
+        let disp_late = this.resolveToponymAtYear(c, meta, max_yr);
+        let disp_1850 = (min_yr <= 1850 && max_yr >= 1850) ? this.resolveToponymAtYear(c, meta, 1850) : null;
+        let disp_1950 = (min_yr <= 1950 && max_yr >= 1950) ? this.resolveToponymAtYear(c, meta, 1950) : null;
+
+        let merged_other = [];
+        let seen_other = new Set();
+        let pushOther = function (arg0_arr) {
+          if (!Array.isArray(arg0_arr)) return;
+          for (let x = 0; x < arg0_arr.length; x++) {
+            let s = String(arg0_arr[x] || "").trim();
+            let low = s.toLowerCase();
+            if (!s || seen_other.has(low)) continue;
+            seen_other.add(low);
+            merged_other.push(s);
+          }
+        };
+        pushOther(c.other_names);
+        if (meta) pushOther(meta.other_names);
+
+        let proj = String(rec.proj_code || "").toUpperCase();
+        if (!proj) {
+          let mreg = String(rec.shard || "").replace(/_\d+\.json$|\.json$/, "").replace(/^\d+_/, "");
+          proj = mreg.toUpperCase();
+        }
+        let ctry = String(c.country || "").trim();
+        let ctry_low = ctry.toLowerCase();
+        let is_settler = settler_projs.has(proj);
+        let diff_c = Boolean(disp_late && c_name && normLoose(disp_late) !== normLoose(c_name));
+        let diff_m = Boolean(disp_late && m_name && normLoose(disp_late) !== normLoose(m_name));
+
+        let text_blob = [rec.key, c_name, m_name, disp_early, disp_late]
+          .concat(sorted_hns.map(function (h) { return h.name; }), merged_other.slice(0, 10))
+          .join(" | ");
+
+        let signals = [];
+        if (only_keys) {
+          signals.push("explicit_key");
+        } else {
+          if (
+            is_settler &&
+            max_yr >= 1800 &&
+            (min_yr < 1850 || (Number.isFinite(first_yr) && first_yr < 1850) || diff_c || diff_m || (proj !== "JAGUAR" && sorted_hns.length >= 2))
+          ) {
+            signals.push("settler_long_span");
+            stats.by_signal.settler_long_span++;
+          }
+          if (
+            is_settler &&
+            max_yr < 1800 &&
+            (colonial_pre_re.test(disp_late) || colonial_pre_re.test(disp_early) || diff_c || diff_m || sorted_hns.length >= 2)
+          ) {
+            signals.push("settler_pre1800_suspect");
+            stats.by_signal.settler_pre1800_suspect++;
+          }
+          if (
+            !is_settler &&
+            max_yr >= 1800 &&
+            (diff_c || diff_m) &&
+            (!Number.isFinite(last_yr) || last_yr < 1920)
+          ) {
+            let trim_disp = normLoose(disp_late).replace(/(?:zhen|xiang|cun|pu|shi|xian|qu)$/, "");
+            let trim_c = normLoose(c_name).replace(/(?:zhen|xiang|cun|pu|shi|xian|qu)$/, "");
+            let trim_m = m_name ? normLoose(m_name).replace(/(?:zhen|xiang|cun|pu|shi|xian|qu)$/, "") : trim_c;
+            if (trim_disp !== trim_c || trim_disp !== trim_m) {
+              signals.push("global_last_hn_mismatch_modern");
+              stats.by_signal.global_last_hn_mismatch_modern++;
+            }
+          }
+          if (
+            !is_settler &&
+            max_yr >= 1800 &&
+            (
+              (frontier_countries.has(ctry_low) && (min_yr < 1850 || diff_c || diff_m || sorted_hns.length >= 2)) ||
+              (proj === "CASTLE" && /chashi|ainu|okhotsk|hokkaido/i.test(text_blob)) ||
+              (proj === "POLARIS" && (min_yr < 1750 && /ostrog|yakut|chukchi|evenk|nenets|khanty|mansi|buryat|tuvan|koryak|kamchad|samoyed|chashi|ainu/i.test(text_blob)))
+            )
+          ) {
+            signals.push("oldworld_indigenous_frontier");
+            stats.by_signal.oldworld_indigenous_frontier++;
+          }
+          if (max_yr >= 1800 && indig_marker_re.test(text_blob)) {
+            signals.push("modern_indigenous_revival_or_ortho");
+            stats.by_signal.modern_indigenous_revival_or_ortho++;
+          }
+        }
+
+        if (signals.length === 0) continue;
+
+        let sample_pops = c.sample_pops || {};
+        let pop_modern = 0;
+        for (let [yk, pv] of Object.entries(sample_pops)) {
+          if (Number(yk) >= 1950 && Number(pv) > pop_modern) pop_modern = Math.round(Number(pv));
+        }
+
+        candidates.push({
+          city_name: c_name,
+          coords: c.coords,
+          country: ctry,
+          displayed_1850: disp_1850,
+          displayed_1950: disp_1950,
+          displayed_early: disp_early,
+          displayed_late: disp_late,
+          historical_names: sorted_hns.map(function (h) { return { date: h.date, name: h.name }; }),
+          is_capital: Boolean(meta && meta.capital && Object.keys(meta.capital).length > 0),
+          key: rec.key,
+          meta_name: m_name,
+          other_names: merged_other.slice(0, 12),
+          pop_modern: pop_modern,
+          pop_span: [min_yr, max_yr],
+          proj_code: proj,
+          shard: rec.shard,
+          signals: signals
+        });
+        stats.candidates_selected++;
+        stats.by_proj[proj] = (stats.by_proj[proj] || 0) + 1;
+      }
+
+      //Sort deterministically by region, country, key so regional clusters stay coherent
+      candidates.sort(function (a, b) {
+        if (a.proj_code !== b.proj_code) return a.proj_code.localeCompare(b.proj_code);
+        if (a.country !== b.country) return a.country.localeCompare(b.country);
+        return a.key.localeCompare(b.key);
+      });
+
+      let batches = [];
+      for (let i = 0; i < candidates.length; i += items_per_batch) {
+        let slice = candidates.slice(i, i + items_per_batch);
+        let items_state = [];
+        let questions = {};
+
+        for (let x = 0; x < slice.length; x++) {
+          let it = slice[x];
+          let iid = `i${x}`;
+          items_state.push({
+            city_name: it.city_name,
+            coords: it.coords,
+            country: it.country,
+            displayed_1850: it.displayed_1850,
+            displayed_1950: it.displayed_1950,
+            displayed_early: it.displayed_early,
+            displayed_late: it.displayed_late,
+            historical_names: it.historical_names.slice(0, 10),
+            id: iid,
+            is_capital: it.is_capital,
+            key: it.key,
+            meta_name: it.meta_name,
+            other_names: it.other_names.slice(0, 8),
+            pop_modern: it.pop_modern,
+            pop_span: it.pop_span,
+            region: it.proj_code,
+            signals: it.signals
+          });
+
+          questions[`anach_${iid}`] = {
+            type: "noul",
+            instructions: `Does ${iid} ("${it.key}", ${it.country}, span ${it.pop_span[0]}..${it.pop_span[1]}, disp_early="${it.displayed_early}", disp_late="${it.displayed_late}", city_name="${it.city_name}") have an anachronistic indigenous or pre-contact/colonial toponym defect under state.rules? (1=defect, 0=contemporaneous)`
+          };
+
+          questions[`cat_${iid}`] = {
+            type: "choice",
+            instructions: `Classify ${iid} under state.rules.`,
+            criteria: {
+              ok_valid: "Contemporaneous across all active years",
+              indigenous_persists_modern: "Indigenous/archaeological/archaic name persists into colonial/modern era, or wrong modern name",
+              colonial_anachronistic_precontact: "Colonial/modern name displayed during pre-contact indigenous phase",
+              wrong_era_indigenous_or_revival: "Modern indigenous revival name applied too early, or wrong-era ethnonym",
+              needs_both_transitions: "Both pre-contact indigenous phase and colonial/modern transition missing/misaligned"
+            }
+          };
+        }
+
+        batches.push({
+          batch_id: `indig_batch_${String(batches.length + 1).padStart(6, "0")}`,
+          items: slice,
+          payload: {
+            state: {
+              benchmark_range: [benchmark_years[0], benchmark_years[benchmark_years.length - 1]],
+              items: items_state,
+              rules: "Evaluate each settlement in items against historical toponymy across its active pop_span [min_yr, max_yr]. Whilst indigenous names MUST be kept during their phase of settlement, contemporaneous names MUST ALWAYS be used. Flag anach=1 ONLY for genuine defects: (A) indigenous_persists_modern: pre-contact indigenous/archaeological/archaic name persists anachronistically into colonial/modern era (max_yr>=1800) instead of transitioning to its contemporaneous colonial/modern town name (e.g. Payahuunadu in 2026 instead of Bishop, Taa-'at-dvn instead of Crescent City, Puymok instead of Corning, Pindi instead of Agua Fria, Wínaš instead of Selah, Kajeboogwek instead of River John, Tupiniquim/Kaingang in 1950/2026), OR canonical modern name itself is wrong/nickname (e.g. Dogtown instead of Bishop); (B) colonial_anachronistic_precontact: colonial/settler/modern name displayed during pre-contact indigenous phase (e.g. Burney, Bodega Bay, Calistoga, Buttonwillow, Carpinteria, Alamo, Alturas, American Falls, Woodside/Filoli before European contact/founding); (C) wrong_era_indigenous_or_revival: modern indigenous revival/reclamation name stamped during colonial era before official renaming (Utqiaġvik before 2016, Iqaluit before 1987, Gqeberha before 2021, Nuuk 1728-1978), or wrong-era ethnonym; (D) needs_both_transitions. Answer anach=0 (ok_valid) when EVERY active era is contemporaneous: pure pre-contact sites ending before colonial arrival (Aulintac 500..1600, Big Pine Paiute Village 1200..1550, Taupatatea Pa 1450..1850), properly transitioning sites (Kou 1150->Honolulu 1809; Warrane 1780->Sydney 1788; Hipuk 1200->Agoura 1928->Agoura Hills 1982), ordinary Old-World local endonyms, and modern towns genuinely retaining an official indigenous name (Anahola, Zuni, Taos, Rotorua, Oaxaca, Wagga Wagga)."
+            },
+            questions: questions
+          }
+        });
+      }
+
+      //Return statement
+      return { batches: batches, stats: stats };
+    }
+
+
+    /**
      * Builds chunked benchmark-year toponymy evaluation batches across all 219 benchmark years
      * (`common/defines/nwm_defines.json5`), covering every active (settlement, era_span) window
      * with `items_per_batch=25` for fast, low-cost System-1 routing.
@@ -495,11 +781,14 @@
           let seg = segments[s_i];
           candidates.push({
             benchmark_years: seg.benchmark_years,
+            city_name: String(c.name || ""),
             coords: c.coords,
             country: c.country,
             displayed_name: seg.displayed_name,
             era_span: [seg.first_year, seg.last_year],
+            historical_names: (meta && Array.isArray(meta.historical_names)) ? meta.historical_names.slice(0, 6) : [],
             key: rec.key,
+            meta_name: meta ? String(meta.name || "") : "",
             other_names: Array.isArray(c.other_names) ? c.other_names.slice(0, 6) : [],
             shard: rec.shard
           });
@@ -558,24 +847,27 @@
           let tid = `t${x}`;
           items_state.push({
             benchmark_count: item.benchmark_years.length,
+            city_name: item.city_name || "",
             coords: item.coords,
             country: item.country,
             displayed_name: item.displayed_name,
             era_span: item.era_span,
+            historical_names: Array.isArray(item.historical_names) ? item.historical_names.slice(0, 6) : [],
             id: tid,
             key: item.key,
+            meta_name: item.meta_name || "",
             other_names: item.other_names
           });
           questions[`defect_${tid}`] = {
             type: "noul",
-            instructions: `Does "${item.displayed_name}" (${item.country}, ${item.era_span[0]}..${item.era_span[1]}) have a concrete historical toponym defect: anachronistic colonial/Soviet/modern name for that era (e.g. modern European name like Soissons/Marseille/Trier in <1 AD antiquity, colonial name pre-1500 in Americas/Oceania, Soviet name pre-1917), English exonym instead of local endonym (Munich/Warsaw/Vienna), non-Latin/mojibake script, administrative wrapper ('City of ...', 'Rural Municipality of ...'), survey code (A061, Site 2), or non-settlement POI (university/street/hospital/farm)? Answer false (0) for valid contemporaneous local/Latin names and valid indigenous or canonical archaeological type-site names.`
+            instructions: `Does "${item.displayed_name}" (${item.country}, ${item.era_span[0]}..${item.era_span[1]}, modern_name="${item.city_name || item.meta_name || ""}") have a concrete historical toponym defect: (1) indigenous/pre-contact/archaeological name persisting anachronistically into colonial/modern eras after founding/renaming (e.g. Payahuunadu in 1861..2026 instead of Bishop, Taa-'at-dvn in 1853..2026 instead of Crescent City, Pindi in 1750..2026 instead of Agua Fria), (2) anachronistic colonial/Soviet/modern name used before founding/contact (e.g. modern European name in <1 AD antiquity, colonial/settler name pre-1500 in Americas/Oceania, Soviet name pre-1917, modern indigenous revival name before official renaming), (3) English exonym instead of local endonym (Munich/Warsaw/Vienna), (4) non-Latin/mojibake script, administrative wrapper ('City of ...', 'Rural Municipality of ...'), survey code (A061, Site 2), or non-settlement POI? Answer false (0) ONLY when "${item.displayed_name}" is historically contemporaneous across the entire span ${item.era_span[0]}..${item.era_span[1]} (indigenous names ARE valid during their indigenous phase of settlement, and modern towns genuinely retaining an indigenous name are valid).`
           };
           questions[`cat_${tid}`] = {
             type: "choice",
             instructions: `Classify toponym status of ${tid}.`,
             criteria: {
-              ok_valid: "Historically contemporaneous local endonym (Latin script) or valid indigenous/type-site name for this era",
-              anachronistic_or_wrong_era: "Name is anachronistic for this era (e.g. modern European name in antiquity, colonial name pre-1500, Soviet name pre-1917, post-conquest name pre-conquest)",
+              ok_valid: "Historically contemporaneous local endonym (Latin script) or valid indigenous/type-site name specifically during its attested phase of settlement",
+              anachronistic_or_wrong_era: "Name is anachronistic for part or all of this era_span (indigenous/pre-contact name persisting past colonial/modern renaming, colonial/modern name pre-contact/pre-founding, modern indigenous revival name before official renaming, modern European name in antiquity, or Soviet name pre-1917)",
               exonym_wrapper_or_script: "English exonym instead of local endonym, non-Latin script, mojibake, or administrative wrapper ('City of', 'Rural Municipality')",
               poi_or_survey_code: "Non-settlement POI (university, street, farm, hospital) or opaque survey code (A061, Site 2)"
             }
@@ -588,7 +880,7 @@
           payload: {
             state: {
               items: items_state,
-              rules: "Follow /stadester-fix-toponyms strictly for each item's era_span. Ordinary modern towns in 1800..2026 and accurate historical endonyms or indigenous/canonical type-sites are ok_valid. Flag ONLY genuine anachronisms (including modern European names in <1 AD antiquity, colonial names pre-1500 in Americas/Oceania, Soviet names pre-1917), English exonyms, non-Latin/mojibake, admin wrappers, survey codes, or non-settlement POIs."
+              rules: "Follow /stadester-fix-toponyms strictly for each item's era_span. Whilst indigenous names must be kept during their phase of settlement, contemporaneous names must always be used. Flag BOTH backward anachronisms (colonial/modern names pre-contact, modern European names in <1 AD antiquity, Soviet names pre-1917) AND forward anachronisms (pre-contact indigenous/archaeological names persisting into colonial/modern eras after founding or renaming, or modern revival names stamped too early), as well as English exonyms, non-Latin/mojibake, admin wrappers, survey codes, or non-settlement POIs."
             },
             questions: questions
           }

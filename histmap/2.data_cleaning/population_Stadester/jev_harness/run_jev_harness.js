@@ -43,9 +43,13 @@ function parseArgs (arg0_argv) {
     audit_tranche: 0,
     budget_usd: 200.0,
     concurrency: 16,
+    fresh_checkpoint: false,
     max_batches: Infinity,
     mock: false,
     mode: "all",
+    only_keys_file: "",
+    out_subdir: "",
+    skip_report: false,
     smoke_test: false,
     tranche_usd: null
   };
@@ -55,9 +59,13 @@ function parseArgs (arg0_argv) {
     else if (tok === "--mock") opts.mock = true;
     else if (tok === "--smoke-test") opts.smoke_test = true;
     else if (tok === "--advance-tranche") opts.advance_tranche = true;
+    else if (tok === "--fresh-checkpoint") opts.fresh_checkpoint = true;
+    else if (tok === "--skip-report") opts.skip_report = true;
     else if (tok.startsWith("--audit-tranche=")) opts.audit_tranche = Math.max(1, Number(tok.slice(16)) || 1);
     else if (tok.startsWith("--tranche-usd=")) opts.tranche_usd = Math.max(0.000001, Number(tok.slice(14)) || 10.0);
     else if (tok.startsWith("--mode=")) opts.mode = tok.slice(7).trim().toLowerCase();
+    else if (tok.startsWith("--only-keys-file=")) opts.only_keys_file = tok.slice(17).trim();
+    else if (tok.startsWith("--out-subdir=")) opts.out_subdir = tok.slice(13).trim();
     else if (tok.startsWith("--concurrency=")) opts.concurrency = Math.min(16, Math.max(1, Number(tok.slice(14)) || 16));
     else if (tok.startsWith("--budget-usd=")) opts.budget_usd = Math.min(200.0, Math.max(0.01, Number(tok.slice(13)) || 200.0));
     else if (tok.startsWith("--max-batches=")) opts.max_batches = Math.max(1, Number(tok.slice(14)) || Infinity);
@@ -100,7 +108,7 @@ function loadLightweightStadesterIndex (arg0_visu_dir) {
           coords: Array.isArray(c.coords) ? c.coords : [],
           country: c.country || "",
           name: c.name || "",
-          other_names: Array.isArray(c.other_names) ? c.other_names.slice(0, 8) : [],
+          other_names: Array.isArray(c.other_names) ? c.other_names.slice(0, 16) : [],
           pop_span: pop_yrs.length > 0 ? [pop_yrs[0], pop_yrs[pop_yrs.length - 1]] : [],
           sample_pops: sample_pops
         },
@@ -140,7 +148,10 @@ function loadCityMetadataAndCapitals (arg0_meta_dir, arg1_state_capitals_path) {
       for (let x = 0; x < arr.length; x++) {
         let m = arr[x];
         if (!m || !m.key) continue;
-        if (!meta_map.has(m.key) || files[i] === "00_capitals.json") meta_map.set(m.key, m);
+        if (!meta_map.has(m.key) || files[i] === "00_capitals.json") {
+          m._meta_file = files[i];
+          meta_map.set(m.key, m);
+        }
         if (m.capital && Object.keys(m.capital).length > 0)
           cap_by_key.set(m.key, Object.assign({ state_timeline_refs: [] }, m));
       }
@@ -1067,6 +1078,128 @@ async function main () {
     if (exec_b.tranche_interrupted) tranche_err = exec_b.checkpoint_err;
   }
 
+  //Pass B-Indigenous: Anachronistic Indigenous & Pre-Contact/Colonial Toponymy Audit across all 14 macro-regions
+  if (!tranche_err && (opts.mode === "indigenous" || opts.mode === "all")) {
+    let out_dir = opts.out_subdir ? path.resolve(ledger_dir, opts.out_subdir) : path.resolve(ledger_dir, "indigenous_toponymy");
+    fs.mkdirSync(out_dir, { recursive: true });
+
+    let only_keys = null;
+    if (opts.only_keys_file && fs.existsSync(path.resolve(opts.only_keys_file))) {
+      let parsed_keys = JSON.parse(fs.readFileSync(path.resolve(opts.only_keys_file), "utf8"));
+      if (Array.isArray(parsed_keys)) only_keys = new Set(parsed_keys);
+    }
+
+    let indig_built = global.JevBatchBuilder.buildIndigenousToponymyAuditBatches(records, meta_map, benchmark_years, {
+      items_per_batch: 25,
+      only_keys: only_keys
+    });
+    let indig_batches = indig_built.batches;
+    if (indig_batches.length > opts.max_batches) indig_batches = indig_batches.slice(0, opts.max_batches);
+    console.log(`[JevHarness] Pass B-Indigenous: ${indig_built.stats.candidates_selected} candidates -> ${indig_batches.length} batches (by_signal=${JSON.stringify(indig_built.stats.by_signal)}).`);
+
+    let ckpt_p = path.join(out_dir, "pass_b_indigenous_checkpoint.jsonl");
+    if (opts.fresh_checkpoint && fs.existsSync(ckpt_p)) fs.unlinkSync(ckpt_p);
+
+    let exec_ind = await executeBatchesParallel(client, indig_batches, opts.concurrency, ckpt_p);
+    let ind_res = exec_ind.results;
+
+    let flagged_queue = [];
+    let all_evaluated = [];
+    let cat_counts = {};
+    let cl_rows = [];
+
+    for (let i = 0; i < indig_batches.length; i++) {
+      if (!ind_res[i] || !ind_res[i].resp) continue;
+      let b = indig_batches[i];
+      let is_new = !ind_res[i].from_checkpoint;
+      let ans = (ind_res[i].resp && (ind_res[i].resp.answers || ind_res[i].resp.results || ind_res[i].resp.outputs)) || {};
+
+      for (let x = 0; x < b.items.length; x++) {
+        let iid = `i${x}`;
+        let anach_p = Number(ans[`anach_${iid}`]?.noul ?? ans[`anach_${iid}`]?.probability ?? 0);
+        let cat_obj = ans[`cat_${iid}`] || {};
+        let cat = String(cat_obj.choice || "ok_valid");
+        let cat_probs = cat_obj.probabilities || {};
+        let ok_p = Number(cat_probs.ok_valid !== undefined ? cat_probs.ok_valid : (cat === "ok_valid" ? 1 : 0));
+        let it = b.items[x];
+        let meta_rec = meta_map.get(it.key) || null;
+        let meta_file = (meta_rec && meta_rec._meta_file) ? meta_rec._meta_file : "";
+
+        //Flag conservatively on high recall so the specialist agent swarm verifies & fixes all true defects
+        let is_flagged = (anach_p >= 0.55) || (cat !== "ok_valid" && anach_p >= 0.40 && ok_p <= 0.50);
+        let row = {
+          anach_prob: Number(anach_p.toFixed(4)),
+          category: cat,
+          city_name: it.city_name,
+          coords: it.coords,
+          country: it.country,
+          displayed_1850: it.displayed_1850,
+          displayed_1950: it.displayed_1950,
+          displayed_early: it.displayed_early,
+          displayed_late: it.displayed_late,
+          historical_names: it.historical_names,
+          is_capital: it.is_capital,
+          key: it.key,
+          meta_file: meta_file,
+          meta_name: it.meta_name,
+          ok_prob: Number(ok_p.toFixed(4)),
+          other_names: it.other_names,
+          pop_modern: it.pop_modern,
+          pop_span: it.pop_span,
+          proj_code: it.proj_code,
+          shard: it.shard,
+          signals: it.signals
+        };
+        if (only_keys) all_evaluated.push(row);
+
+        if (is_flagged) {
+          let eff_cat = (cat === "ok_valid") ? "indigenous_persists_modern" : cat;
+          row.category = eff_cat;
+          cat_counts[eff_cat] = (cat_counts[eff_cat] || 0) + 1;
+          flagged_queue.push(row);
+          if (is_new) {
+            cl_rows.push({
+              action: eff_cat,
+              after_name: it.displayed_late,
+              batch_id: b.batch_id,
+              before_name: it.displayed_early,
+              benchmark_year: it.pop_span ? Number(it.pop_span[1]) : 1950,
+              coords: it.coords,
+              country: it.country,
+              key: it.key,
+              pass: "pass_b_indigenous",
+              prob: anach_p,
+              shard: it.shard
+            });
+          }
+        }
+      }
+    }
+
+    global.JevTrancheAuditor.appendChangelogBatch(changelogs_dir, active_tranche, cl_rows);
+    fs.writeFileSync(path.join(out_dir, "indigenous_candidate_stats.json"), JSON.stringify(indig_built.stats, null, 2), "utf8");
+    fs.writeFileSync(path.join(out_dir, "pass_b_indigenous_research_queue.json"), JSON.stringify({
+      batches_evaluated: indig_batches.length,
+      candidates_selected: indig_built.stats.candidates_selected,
+      category_counts: cat_counts,
+      flagged_count: flagged_queue.length,
+      generated_at_gmt0: new Date().toISOString(),
+      items: flagged_queue,
+      spent_usd: Number(client.ledger.total_spent_usd.toFixed(6))
+    }, null, 2), "utf8");
+    if (only_keys) {
+      fs.writeFileSync(path.join(out_dir, "pass_b_indigenous_calibration_all.json"), JSON.stringify(all_evaluated, null, 2), "utf8");
+    }
+
+    summary.indigenous = {
+      batches: indig_batches.length,
+      candidates_selected: indig_built.stats.candidates_selected,
+      category_counts: cat_counts,
+      flagged_for_remediation: flagged_queue.length
+    };
+    if (exec_ind.tranche_interrupted) tranche_err = exec_ind.checkpoint_err;
+  }
+
   //Pass C: Capitals across all 219 benchmark years
   if (!tranche_err && (opts.mode === "all" || opts.mode === "capitals")) {
     let cap_batches = global.JevBatchBuilder.buildCapitalAuditBatches(capitals, benchmark_years, {
@@ -1137,7 +1270,9 @@ async function main () {
   console.log("[JevHarness] Completed summary:", JSON.stringify(summary));
 
   //Always produce visual & changelog Orchestrator report at tranche boundary OR pass end
-  generateTrancheOrchestratorReport(cfg, active_tranche, del_state.n_start);
+  if (!opts.skip_report) {
+    generateTrancheOrchestratorReport(cfg, active_tranche, del_state.n_start);
+  }
 
   if (tranche_err) {
     throw tranche_err;

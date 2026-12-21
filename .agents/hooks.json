@@ -113,5 +113,20 @@
         ]
       }
     ]
+  },
+  "stadester-source-repair-perm-guard": {
+    "enabled": true,
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./skills/auditor-worker/scripts/generic_perm_guard.js --state-dir=\"F:/Active Projects/Project 1509 - SVEA/tests/stadester_source_repair/state\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
   }
 }
