@@ -475,12 +475,14 @@ let Tier2WwArealShocks = {
                 if (!(reg_pre > 0) || !(reg_post > 0)) continue;
                 let reg_end_ratio = reg_post / reg_pre;
 
-                //Require city to already exist at or before pre_anchor (avoid back-projecting post-war foundations!)
+                //Require city to already exist at or before pre_anchor AND still be inhabited near pre_anchor (avoid resurrecting extinct prehistoric/ancient/medieval sites!)
                 let city_yrs = Object.keys(c.population).map(Number).filter(function (y) {
                   return Number.isFinite(y) && Number(c.population[String(y)]) > 0;
                 });
+                let city_max_yr = city_yrs.length > 0 ? Math.max.apply(null, city_yrs) : -9999;
                 let city_min_yr = city_yrs.length > 0 ? Math.min.apply(null, city_yrs) : 9999;
                 if (city_min_yr > win.pre_anchor + 2) continue;
+                if (city_max_yr < win.pre_anchor - 50) continue;
 
                 let city_pre = this.interpolatePopSeries(c.population, win.pre_anchor);
                 if (!(city_pre > 0)) continue;

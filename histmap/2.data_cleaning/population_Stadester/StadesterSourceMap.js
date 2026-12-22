@@ -35,11 +35,11 @@
       clean = clean.replace(/^'\s+/, "'").replace(/\. \. \*/g, ". *").replace(/\.\s+\./g, ".");
 
       if (/^and\s+George\s+Modelski\b/i.test(clean))
-        return "Modelski, George. *World Cities: –3000 to 2000*. FAROS 2000, 2003, [openlibrary.org/works/OL3152198W](https://openlibrary.org/works/OL3152198W).";
+        return "Modelski, George. *World Cities: –3000 to 2000*. FAROS 2000, 2003, [lccn.loc.gov/2003094994](https://lccn.loc.gov/2003094994).";
       if (/buringh,\s*eltjo/i.test(clean) && /population of european cities from 700 to 2000/i.test(clean))
-        return "Buringh, Eltjo. \"The Population of European Cities from 700 to 2000: Social and Economic History.\" *Research Data Journal for the Humanities and Social Sciences*, vol. 6, no. 1, 2021, pp. 1–18, [doi:10.1163/24523666-06010003](https://doi.org/10.1163/24523666-06010003).";
+        return "Buringh, Eltjo. \"The Population of European Cities from 700 to 2000.\" *Research Data Journal for the Humanities and Social Sciences*, vol. 6, no. 1, 2021, pp. 1–18, [doi:10.1163/24523666-06010003](https://doi.org/10.1163/24523666-06010003).";
       if (/de\s+vries,\s*jan/i.test(clean) && /european urbanization,\s*1500/i.test(clean))
-        return "de Vries, Jan. *European Urbanization, 1500–1800*. Methuen / Harvard University Press, 1984, [doi:10.4324/9780203716526](https://doi.org/10.4324/9780203716526).";
+        return "de Vries, Jan. *European Urbanization, 1500–1800*. Methuen, 1984, [archive.org/details/europeanurbaniza0000devr](https://archive.org/details/europeanurbaniza0000devr).";
       if (/ros[ée]s,\s*joan\s+r\.,\s*and.*wolf,\s*nikolaus/i.test(clean) && /economic development of europe's regions/i.test(clean))
         return "Rosés, Joan R., and Nikolaus Wolf, editors. *The Economic Development of Europe's Regions: A Quantitative History Since 1900*. Routledge, 2019, [doi:10.4324/9780429449789](https://doi.org/10.4324/9780429449789).";
       if (/chandler,\s*tertius/i.test(clean) && /four thousand years of urban growth/i.test(clean))
@@ -182,6 +182,7 @@
 
       //Declare local instance variables
       let bib_map = registry.bib_key_citations || {};
+      let bib_map_lower = null;
       let canonical_map = registry.canonical_db_sources || {};
       let chap_map = registry.chapter_fallback_citations || {};
       let chap_primary_map = registry.chapter_primary_citations || {};
@@ -205,6 +206,7 @@
         let s = this.canonicaliseCitation(arg0_s);
         if (!s || this.isMalformedOrProseCitation(s)) return;
         if (!this.isCitationAllowedForCountry(s, city_country)) return;
+        if (!this.isCitationAllowedForEra(s, city, city.key || city.name)) return;
         if (!seen.has(s)) {
           seen.add(s);
           concrete.push(s);
@@ -222,6 +224,12 @@
         if (gran_map[t]) return gran_map[t];
         if (gran_map[t_no_dot]) return gran_map[t_no_dot];
         if (bib_map[t]) return bib_map[t];
+        if (!bib_map_lower) {
+          bib_map_lower = {};
+          let b_keys = Object.keys(bib_map);
+          for (let b_i = 0; b_i < b_keys.length; b_i++) bib_map_lower[b_keys[b_i].toLowerCase()] = bib_map[b_keys[b_i]];
+        }
+        if (bib_map_lower[t.toLowerCase()]) return bib_map_lower[t.toLowerCase()];
         return null;
       };
 
@@ -266,7 +274,7 @@
         //Expand legacy compound Chandler + Modelski string cleanly into two citations
         if (/chandler,\s*tertius/i.test(raw_item) && /george\s+modelski/i.test(raw_item)) {
           addUnique(canonical_map.chandler || "Chandler, Tertius. *Four Thousand Years of Urban Growth: An Historical Census*. St. David's University Press, 1987, [archive.org/details/fourthousandyear0000chan](https://archive.org/details/fourthousandyear0000chan).");
-          addUnique(canonical_map.modelski || "Modelski, George. *World Cities: –3000 to 2000*. FAROS 2000, 2003, [openlibrary.org/works/OL3152198W](https://openlibrary.org/works/OL3152198W).");
+          addUnique(canonical_map.modelski || "Modelski, George. *World Cities: –3000 to 2000*. FAROS 2000, 2003, [lccn.loc.gov/2003094994](https://lccn.loc.gov/2003094994).");
           continue;
         }
 
@@ -388,34 +396,57 @@
       let low_ctry = country.toLowerCase();
       let country_rules = [
         { pat: /\b(Statistics Iceland|Hagstofa [ÍI]slands|Population Series of Iceland)\b/i, allowed: ["iceland"] },
-        { pat: /\b(Wrigley, E\. A\., and Schofield|Population History of England|Office for National Statistics \(ONS\))\b/i, allowed: ["united kingdom", "england", "great britain", "scotland", "wales", "northern ireland", "isle of man", "jersey", "guernsey"] },
+        { pat: /\b(Wrigley, E\. A\., and Schofield|Population History of England|Office for National Statistics \(ONS\))(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["united kingdom", "uk", "england", "england and wales", "great britain", "scotland", "wales", "northern ireland", "isle of man", "jersey", "guernsey"] },
         { pat: /\b(Institut national de la statistique et des [ée]tudes [ée]conomiques|INSEE|Statistique g[ée]n[ée]rale de la France)\b/i, allowed: ["france", "french guiana", "guadeloupe", "martinique", "réunion", "reunion", "mayotte", "new caledonia", "french polynesia", "saint pierre and miquelon", "wallis and futuna", "monaco", "algeria"] },
         { pat: /\bHGIS Germany\b/i, allowed: ["germany", "poland", "czechia", "czech republic", "austria", "russia", "denmark", "lithuania", "france", "belgium", "luxembourg"] },
-        { pat: /\b(Statistisches Bundesamt \(Destatis\)|Statistisches Reichsamt|L[äa]nderrat des Amerikanischen Besatzungsgebiets)\b/i, allowed: ["germany", "poland", "russia", "lithuania", "czechia", "czech republic", "austria", "france"] },
+        { pat: /\b(Statistisches Bundesamt \(Destatis\)|Statistisches Reichsamt|L[äa]nderrat des Amerikanischen Besatzungsgebiets)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["germany", "poland", "russia", "lithuania", "czechia", "czech republic", "austria", "france"] },
+        { pat: /\b(Bev[öo]lkerungsgeschichte Deutschlands|Population History of Germany|Pfister.*Germany)\b/i, allowed: ["germany", "austria", "switzerland", "poland", "czechia", "czech republic"] },
         { pat: /\b(Statistics Poland|G[łl][óo]wny Urz[ąa]d Statystyczny)\b/i, allowed: ["poland", "ukraine", "belarus", "lithuania"] },
         { pat: /\b(Statbel|LOKSTAT|Quetelet Center, Ghent University)\b/i, allowed: ["belgium"] },
-        { pat: /\b(Centraal Bureau voor de Statistiek|Statistics Netherlands)\b/i, allowed: ["netherlands"] },
-        { pat: /\bIstituto Nazionale di Statistica \(ISTAT\)|Istituto Centrale di Statistica.*\bISTAT\b|\bISTAT\b/i, allowed: ["italy", "san marino", "vatican city", "croatia", "slovenia", "libya"] },
+        { pat: /\b(Centraal Bureau voor de Statistiek|Statistics Netherlands)\b/i, allowed: ["netherlands", "the netherlands"] },
+        { pat: /\bIstituto Nazionale di Statistica \(ISTAT\)|Istituto Centrale di Statistica.*\bISTAT\b|\bISTAT\b/i, allowed: ["italy", "northern italy", "southern italy", "san marino", "vatican city", "croatia", "slovenia", "libya"] },
         { pat: /\b(Statistics Sweden|Statistiska centralbyr[åa]n)\b/i, allowed: ["sweden"] },
-        { pat: /\b(Statistics Norway|Statistisk sentralbyr[åa])\b/i, allowed: ["norway"] },
+        { pat: /\b(Statistics Norway|Statistisk sentralbyr[åa])(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["norway"] },
         { pat: /\b(Statistics Denmark|Danmarks Statistik)\b/i, allowed: ["denmark", "greenland", "faroe islands"] },
         { pat: /\b(Statistics Finland|Tilastokeskus)\b/i, allowed: ["finland"] },
         { pat: /\bStatistik Austria\b/i, allowed: ["austria", "hungary", "czechia", "czech republic", "slovakia", "slovenia", "croatia"] },
         { pat: /\b(Belstat|Minstat Respubliki Belarus|Respubliki Belarus)\b/i, allowed: ["belarus"] },
         { pat: /\b(Derzhkomstat Ukrainy|Derzhstat Ukrainy|State Statistics Service of Ukraine)\b/i, allowed: ["ukraine"] },
         { pat: /\b(Rosstat|Federalnaya sluzhba gosudarstvennoy statistiki)\b/i, allowed: ["russia"] },
+        { pat: /\b(Paros|Cyclades|Post-Medieval Greece)\b/i, allowed: ["greece"] },
+        { pat: /\b(Byzantine.*Anatolia|Pompeiopolis)\b/i, allowed: ["turkey", "turkey-in-europe", "greece", "cyprus", "northern cyprus"] },
+        { pat: /\bSouthern Levant\b/i, allowed: ["israel", "palestine", "holy land", "jordan", "lebanon", "syria"] },
+        { pat: /\b(Iraqi [Cc]ities|Urban Planning.*Iraq)\b/i, allowed: ["iraq"] },
+        { pat: /\b(Ancient Near East|Near East Radiocarbon|archaeo-demographic proxies.*Near East|Holocene [Rr]egional [Pp]opulation [Dd]ynamics.*Near East|Mesopotamia)\b/i, allowed: ["iraq", "syria", "turkey", "turkey-in-europe", "iran", "israel", "palestine", "holy land", "jordan", "lebanon", "cyprus", "northern cyprus", "egypt", "kuwait", "saudi arabia", "bahrain", "qatar", "united arab emirates", "oman", "yemen", "armenia", "azerbaijan", "georgia"] },
+        { pat: /\b(Statistics Bureau of Japan|SSDSE-A|National Census of Japan|e-Stat|Population Census of Japan|S[ōo]rifu T[ōo]keikyoku)\b/i, allowed: ["japan"] },
+        { pat: /\b(Democratic People's Republic of Korea|DPRK|DPR Korea 2008 Population Census|Central Bureau of Statistics.*Pyongyang|The Population of North Korea)\b/i, allowed: ["north korea", "democratic people's republic of korea"] },
+        { pat: /\b(KOSIS|KOSTAT|Statistics Korea|Population and Housing Census of the Republic of Korea|(?<!People's\s)Republic of Korea.*Bureau of Statistics)\b/i, allowed: ["south korea", "republic of korea"] },
+        { pat: /\b(National Institute of Statistics.*Cambodia|General Population Census of Cambodia|1998 population census in Cambodia)\b/i, allowed: ["cambodia"] },
+        { pat: /\b(General Statistics Office of Vietnam|Population and Housing Census(?:es)?.*Viet|Vietnam Population and Housing Censuses|Democratic Republic of Vietnam|Republic of Vietnam.*Statistical Yearbook|Vietnam: Schooling, literacy and fertility census)\b/i, allowed: ["vietnam", "viet nam"] },
+        { pat: /\b(History of Bhutan|National Statistics Bureau.*Bhutan)\b/i, allowed: ["bhutan"] },
+        { pat: /\b(Department of Census and Statistics.*Sri Lanka|History of Sri Lanka|Dry Zone of Sri Lanka)\b/i, allowed: ["sri lanka"] },
+        { pat: /\b(Mughal India|Mughal Empire|Cambridge Economic History of India|Imperial Gazetteer of India|Agrarian System of Mughal India)\b/i, allowed: ["india", "pakistan", "bangladesh", "afghanistan", "nepal"] },
         { pat: /\b(Statistics New Zealand|Stats NZ|Tatauranga Aotearoa|New Zealand Colonial Censuses)\b/i, allowed: ["new zealand"] },
         { pat: /\bAustralian Bureau of Statistics\b/i, allowed: ["australia"] },
         { pat: /\b(Statistics South Africa|Stats SA|Government of South Africa)\b/i, allowed: ["south africa"] },
-        { pat: /\bAuthority for Research, and Conservation of Cultural Heritage \(ARCCH\)\b/i, allowed: ["ethiopia", "eritrea"] },
-        { pat: /\bKo'olauloa\b|Schmitt \(1968, 1977\)/i, allowed: ["united states", "hawaii"] },
-        { pat: /\b(Royal Museum for Central Africa|RMCA Tervuren|ADRAC \/ BantuFirst)\b/i, allowed: ["democratic republic of the congo", "republic of the congo", "congo", "rwanda", "burundi", "gabon", "cameroon", "central african republic", "angola", "equatorial guinea", "uganda", "tanzania", "zambia", "malawi"] },
+        { pat: /\b(National Population Commission.*Nigeria|Sokoto Caliphate|Murray Last)\b/i, allowed: ["nigeria", "niger", "cameroon", "benin"] },
+        { pat: /\b(Dar Fur|Darfur|O'Fahey)\b/i, allowed: ["sudan", "south sudan", "chad"] },
+        { pat: /\b(ANSD|RGPH-5|Agence Nationale de la Statistique et de la D[ée]mographie)\b/i, allowed: ["senegal"] },
+        { pat: /\b(?:Authority for Research,?\s+and Conservation of Cultural Heritage \(ARCCH\)|ARCCH)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["ethiopia", "eritrea"] },
+        { pat: /\b(?:Schmitt,\s*Robert\s*C\.|Robert\s*C\.\s*Schmitt).*\bHawai['ʻ]?i\b|\bKo'olauloa\b/i, allowed: ["united states", "hawaii"] },
+        { pat: /\b(Royal Museum for Central Africa|RMCA Tervuren|ADRAC \/ BantuFirst)\b/i, allowed: ["democratic republic of the congo", "republic of the congo", "congo", "rwanda", "burundi", "gabon", "cameroon", "central african republic", "angola", "equatorial guinea", "uganda", "tanzania", "united republic of tanzania", "zambia", "malawi"] },
         { pat: /\b(Office of the Registrar General & Census Commissioner, India|Registrar General and Census Commissioner of India|Census of India Historical Series)\b/i, allowed: ["india", "pakistan", "bangladesh", "myanmar", "burma"] },
         { pat: /\bStatistical Centre of Iran\b/i, allowed: ["iran"] },
         { pat: /\bTurkish Statistical Institute\b/i, allowed: ["turkey", "turkey-in-europe"] },
         { pat: /\b(Instituto Nacional de Estad[íi]stica y Geograf[íi]a|INEGI)\b/i, allowed: ["mexico"] },
-        { pat: /\b(Departamento Administrativo Nacional de Estad[íi]stica|DANE)\b/i, allowed: ["colombia"] },
-        { pat: /\b(Instituto Nacional de Estad[íi]stica y Censos|INEC)\b/i, allowed: ["ecuador"] },
+        { pat: /\b(Santiago de Chile|INE Chile|Archivo Nacional de Chile|Instituto Nacional de Estad[íi]sticas \(INE Chile\)|Censo.*Chile)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["chile"] },
+        { pat: /\b(Departamento Administrativo Nacional de Estad[íi]stica|DANE|Independence of Colombia)\b/i, allowed: ["colombia"] },
+        { pat: /\b(Instituto Nacional de Estad[íi]stica e Inform[áa]tica|INEI|Censo.*Per[úu])(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["peru"] },
+        { pat: /\b(Colonial Elite of Early Caracas|INE Venezuela|Instituto Nacional de Estad[íi]stica \(INE Venezuela\))(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["venezuela"] },
+        { pat: /\b(Instituto Nacional de Estad[íi]stica y Censos\s*\(INDEC\)|INDEC\b|Instituto Nacional de Estad[íi]stica y Censos.*Argentina)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["argentina"] },
+        { pat: /\b(INEC.*Costa Rica|Instituto Nacional de Estad[íi]stica y Censos.*Costa Rica)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["costa rica"] },
+        { pat: /\b(INEC.*Panam[áa]|Instituto Nacional de Estad[íi]stica y Censo.*Panam[áa])(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["panama"] },
+        { pat: /\b(Audiencia de Quito|Tyrer|INEC\s+Ecuador|Instituto Nacional de Estad[íi]stica y Censos.*Ecuador|Ecuador.*INEC)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["ecuador"] },
         { pat: /\bMalacca Creole Portuguese\b/i, allowed: ["malaysia"] },
         { pat: /\bCitizen-Enhanced Open Science in the Balkans\b/i, allowed: ["serbia"] },
         { pat: /\bKarol Baca-L[óo]pez\b/i, allowed: ["__BLOCK_ALL__"] }
@@ -429,6 +460,56 @@
           return r.allowed.includes(low_ctry);
         }
       }
+
+      //Return statement
+      return true;
+    }
+
+
+    /**
+     * Checks whether a modern statistical agency or satellite-grid citation is era-appropriate for `arg1_city`.
+     * @alias StadesterSourceMap.isCitationAllowedForEra
+     *
+     * @param {string} arg0_citation
+     * @param {Object} arg1_city
+     * @param {string} [arg2_city_key]
+     *
+     * @returns {boolean}
+     */
+    static isCitationAllowedForEra (arg0_citation, arg1_city, arg2_city_key) {
+      //Convert from parameters
+      let cit = String(arg0_citation || "");
+      let city = arg1_city || {};
+      let city_key = String(arg2_city_key || city.key || city.name || "");
+
+      //Declare local instance variables
+      let max_year = -999999;
+      let us_states_re = /\-(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|United States|Canada|Ontario|Quebec|British Columbia|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland|Prince Edward Island)$/i;
+
+      //Guard clauses
+      if (!cit || !city || typeof city !== "object") return true;
+
+      //Function body
+      if (city.population && typeof city.population === "object") {
+        let yrs = Object.keys(city.population);
+        for (let i = 0; i < yrs.length; i++) {
+          let local_yn = Number(yrs[i]);
+          if (!Number.isNaN(local_yn) && local_yn > max_year) max_year = local_yn;
+        }
+      }
+      if (max_year <= -999999) return true;
+
+      if (max_year < 1975 && /\b(?:GHS-POP|GHS-UCDB)\b/i.test(cit)) return false;
+      if (max_year < 1804 && /\b(?:Sokoto Caliphate|Murray Last)\b/i.test(cit)) return false;
+      if (max_year < 1850 && (/\b(?:Krivosheev|Tro[iy]nitsk(?:ii|iy|y)|NKVD)\b/i.test(cit) || /НКВД/.test(cit))) return false;
+      if (max_year <= 500 && /Suzdal Opolye.*900[–-]1150|\b(?:Zolotoy Ordy|Golden Horde)\b/i.test(cit)) return false;
+      if (max_year < 1945 && /\b(?:SSDSE-A|RGPH-5|1998 [Pp]opulation [Cc]ensus|2006 Population and Housing Census|2020 Population Census|2021.*Census|2023.*Recensement|5e Recensement General)\b/i.test(cit)) return false;
+
+      let geo_ctx = `${city.country || ""} ${city_key}`;
+      if (max_year <= 1750 && (/\b(?:United States|Canada)\b/i.test(geo_ctx) || us_states_re.test(city_key)) && /United States Census Bureau|U\.S\. Census|Statistics Canada/i.test(cit)) return false;
+      if (max_year <= 1850 && /\b(?:Japan|Korea)\b/i.test(geo_ctx) && /Statistics Bureau of Japan|\bKOSTAT\b|Statistics Korea/i.test(cit)) return false;
+      if (max_year <= 1900 && /\bChina\b/i.test(geo_ctx) && /National Bureau of Statistics of China/i.test(cit)) return false;
+      if (max_year <= 1850 && /\bMexico\b/i.test(geo_ctx) && /\bINEGI\b/i.test(cit)) return false;
 
       //Return statement
       return true;
@@ -453,9 +534,16 @@
       if (/Existing\s+Verified\s+Monument\s+Inventory/i.test(s)) return true;
       if (/^(&|and\s+|Note:|References?:|Sources?:|chapter\s+gazetteer\s+source:)/i.test(s)) return true;
       if (/modelled\s+strictly|anchor\s+fortress|South_Asia_Imperial_Anchor|Kokand-era|\bhorizon\.?$/i.test(s)) return true;
+      if (/\b(?:Zenodo\s+)?Scholarly\s+(?:Repository|Monograph)\b|\b(?:Scholarly|Academic|Peer-Reviewed)\s+Journal(?!\s+of\b)|\beBooks\b|Internet Archive Research Archive|Internet Archive Historical Studies|\bcitypopulation\.de\b|DOI:%20|doi\.org\/doi:|10\.\d{4,9}\/10\.\d{4,9}\/|doi\.org\/https?:\/\/|10\.5860\/choice\.|\[from old catalog\]|worldcat\.org\/search|scholar\.google\.|researchgate\.net|\bRETRACTED:|\['[^']+'(?:,\s*'[^']+')*\]|\{'[a-z]{2}(?:_[A-Z]{2})?':|(?:^|[^A-Za-z])(?:(?:en|es|fr|de|pt|it|ru|uk|zh|ja|ko|ar|nl|pl|sv|no|da|fi|tr|ca|gl|eu|ro|cs|hu|el|he|id|vi|th)(?:\\?_[A-Z]{2})?|[a-z]{2}\\?_[A-Z]{2})['"]\s*:\s*['"]|', '|https?:\/\/[^/\s]+:\d{2,5}\/|\bproxy\.[a-z0-9.-]+|::|\bvol\.\s*Vol\.|\bno\.\s*ahead\b|\bpp\.\s*0[–-]0\b|<\/?(?:i|b|em|strong|sup|sub)>/i.test(s)) return true;
+      if (/\b10\.(?:22271|33545|4236|19044\/esj|15406|11648|5901|26855|46609|36948|47772|46827|36344|5539|17265|25236|24294|5897|47611\/jsrhs|17762\/jaz|53555|47191|21474|9734|18488|55041|35940|70251|9790|48175|56975|52783|55248|55544|31142|15373|29121|70558|62754|23880|37547|59573|70798|30845|29032|34218|20319|69758|63544|70670|62030|51219\/urforum|24297\/jssr|58806\/ijsshmr|69726\/ijlssm|64753|55908|70102|54097|62225|20896|29070|57067|56334|51891|56238|5206\/(?:mirror|tsc)|71281|70267|69760|68050|66871|66558|64823|63468|62604|62131|61838|61796|61707|59075|58970|57033|56578|56442|56397|55737|54660|54254|52941|52096|51473|47264|46799|46787|46291|34257|33422|32996|31901|31893|31703|31435|22533|20534|20431|18483|18063|15640|15273|15173|36719|3968)\b/i.test(s)) return true;
+      if (/Central Asian Journal of Social Sciences and History|Annual Methodological Archive Research Review|\bIJRESM\b|International Journal of Research in Engineering,?\s+Science and Management|International Journal of Trend in Scientific Research and Development|Shanlax International Journal|Journal of Cultural Analysis and Social Change|Space and Culture,?\s+India|Journal of Law and Sustainable Development|Knowledgeable Research\b|Journal of Political Stability Archive|Journal of Interdisciplinary Human Studies/i.test(s)) return true;
+      let s_no_urls = s.replace(/\[[^\]]+\]\([^()\s]*(?:\([^()\s]*\)[^()\s]*)*\)/g, "").replace(/https?:\/\/\S+/g, "");
+      if (/openresearch-repository\.anu\.edu\.au/i.test(s_no_urls)) return true;
+      if (((s_no_urls.match(/\*/g) || []).length % 2) === 1) return true;
 
       let has_url_or_ital = /(\[[^\]]+\]\(https?:\/\/|https?:\/\/|\*[^*]{3,}\*)/.test(s);
-      let is_clean_archive = /\b(?:Archivo\s+General|Archivo\s+Hist[óo]rico|Archivo\s+Nacional|National\s+Archives|RGADA|TsGIA)\b/i.test(s) && s.length < 220;
+      let is_clean_archive = /\b(?:Archivo\s+General|Archivo\s+Hist[óo]rico|Archivo\s+Nacional|National\s+Archives|The\s+National\s+Archives|Municipal\s+Archives|Archival|administrative\s+records|Personal\s+communication|NLVNPF|Judicial\s+Dept|CO\s+726|RGADA|TsGIA)\b/i.test(s) && s.length < 240;
+      let is_clean_working_paper = /^[^"]+"\S[^"]{10,}\."\s+[^*]*\b(?:Working\s+Paper|Discussion\s+Paper|Preprint)\b.*?\b(?:19|20)\d{2}\.?$/i.test(s) && s.length < 320;
 
       //Reject archaeological site-size/density notes and descriptive gazetteer paragraphs without URL/italics
       if (!has_url_or_ital && (/^\d+(?:[.\-–+]\d+)?\+?\s*(?:ha|km|m)\b/i.test(s) || /\binh\/ha\b|\bstone-founded\b|\(~[\d,]|\bbaseline\s*\(~|founded\s+c\.|nome\s+capital|walled\s+citadel|fortress-town|cult\s+town|suppl(?:y|ying)\s+[A-Z]|open-air\s+pastoral/i.test(s)))
@@ -469,7 +557,7 @@
 
       if (s.length < 22 && !has_url_or_ital)
         return true;
-      if (!has_url_or_ital && !is_clean_archive)
+      if (!has_url_or_ital && !is_clean_archive && !is_clean_working_paper)
         return true;
 
       //Return statement
