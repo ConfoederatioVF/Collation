@@ -35,7 +35,7 @@
       clean = clean.replace(/^'\s+/, "'").replace(/\. \. \*/g, ". *").replace(/\.\s+\./g, ".");
 
       if (/^and\s+George\s+Modelski\b/i.test(clean))
-        return "Modelski, George. *World Cities: –3000 to 2000*. FAROS 2000, 2003, [lccn.loc.gov/2003094994](https://lccn.loc.gov/2003094994).";
+        return "Modelski, George. *World Cities: –3000 to 2000*. Faros 2000, 2003, [lccn.loc.gov/2003094994](https://lccn.loc.gov/2003094994).";
       if (/buringh,\s*eltjo/i.test(clean) && /population of european cities from 700 to 2000/i.test(clean))
         return "Buringh, Eltjo. \"The Population of European Cities from 700 to 2000.\" *Research Data Journal for the Humanities and Social Sciences*, vol. 6, no. 1, 2021, pp. 1–18, [doi:10.1163/24523666-06010003](https://doi.org/10.1163/24523666-06010003).";
       if (/de\s+vries,\s*jan/i.test(clean) && /european urbanization,\s*1500/i.test(clean))
@@ -274,7 +274,7 @@
         //Expand legacy compound Chandler + Modelski string cleanly into two citations
         if (/chandler,\s*tertius/i.test(raw_item) && /george\s+modelski/i.test(raw_item)) {
           addUnique(canonical_map.chandler || "Chandler, Tertius. *Four Thousand Years of Urban Growth: An Historical Census*. St. David's University Press, 1987, [archive.org/details/fourthousandyear0000chan](https://archive.org/details/fourthousandyear0000chan).");
-          addUnique(canonical_map.modelski || "Modelski, George. *World Cities: –3000 to 2000*. FAROS 2000, 2003, [lccn.loc.gov/2003094994](https://lccn.loc.gov/2003094994).");
+          addUnique(canonical_map.modelski || "Modelski, George. *World Cities: –3000 to 2000*. Faros 2000, 2003, [lccn.loc.gov/2003094994](https://lccn.loc.gov/2003094994).");
           continue;
         }
 
@@ -398,7 +398,7 @@
         { pat: /\b(Statistics Iceland|Hagstofa [ÍI]slands|Population Series of Iceland)\b/i, allowed: ["iceland"] },
         { pat: /\b(Wrigley, E\. A\., and Schofield|Population History of England|Office for National Statistics \(ONS\))(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["united kingdom", "uk", "england", "england and wales", "great britain", "scotland", "wales", "northern ireland", "isle of man", "jersey", "guernsey"] },
         { pat: /\b(Institut national de la statistique et des [ée]tudes [ée]conomiques|INSEE|Statistique g[ée]n[ée]rale de la France)\b/i, allowed: ["france", "french guiana", "guadeloupe", "martinique", "réunion", "reunion", "mayotte", "new caledonia", "french polynesia", "saint pierre and miquelon", "wallis and futuna", "monaco", "algeria"] },
-        { pat: /\bHGIS Germany\b/i, allowed: ["germany", "poland", "czechia", "czech republic", "austria", "russia", "denmark", "lithuania", "france", "belgium", "luxembourg"] },
+        { pat: /\bHGIS Germany\b/i, allowed: ["germany", "poland", "czechia", "czech republic", "austria", "russia", "denmark", "lithuania", "france", "luxembourg"] },
         { pat: /\b(Statistisches Bundesamt \(Destatis\)|Statistisches Reichsamt|L[äa]nderrat des Amerikanischen Besatzungsgebiets)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["germany", "poland", "russia", "lithuania", "czechia", "czech republic", "austria", "france"] },
         { pat: /\b(Bev[öo]lkerungsgeschichte Deutschlands|Population History of Germany|Pfister.*Germany)\b/i, allowed: ["germany", "austria", "switzerland", "poland", "czechia", "czech republic"] },
         { pat: /\b(Statistics Poland|G[łl][óo]wny Urz[ąa]d Statystyczny)\b/i, allowed: ["poland", "ukraine", "belarus", "lithuania"] },
@@ -412,13 +412,25 @@
         { pat: /\bStatistik Austria\b/i, allowed: ["austria", "hungary", "czechia", "czech republic", "slovakia", "slovenia", "croatia"] },
         { pat: /\b(Belstat|Minstat Respubliki Belarus|Respubliki Belarus)\b/i, allowed: ["belarus"] },
         { pat: /\b(Derzhkomstat Ukrainy|Derzhstat Ukrainy|State Statistics Service of Ukraine)\b/i, allowed: ["ukraine"] },
-        { pat: /\b(Rosstat|Federalnaya sluzhba gosudarstvennoy statistiki)\b/i, allowed: ["russia"] },
+        { pat: /\b(Rosstat|Federalnaya sluzhba gosudarstvennoy statistiki|Suzdal Opolye|Russia's Secret Cities)\b|Росстат|Федеральная служба государственной статистики|Часть I:\s*РСФСР/i, allowed: ["russia"] },
+        { pat: /\bParming,\s*T[oõ]nu\b.*Estonia|\bPopulation Changes in Estonia\b/i, allowed: ["estonia"] },
+        { pat: /\b(?:Yi Dynasty,\s*1392|Demography of Korea:\s*Population Change)\b/i, allowed: ["south korea", "north korea", "korea", "republic of korea", "democratic people's republic of korea"] },
+        { pat: /\bAddis Ababa,\s*Ethiopia\b|\bDemisse,\s*Mulugeta\b.*Addis Ababa/i, allowed: ["ethiopia"] },
+        { pat: /\bin Tunisia:\s*A decomposition analysis\b|\b(?:Mohamed Amara|Amara,\s*Mohamed)\b.*\bTunisia\b/i, allowed: ["tunisia"] },
+        { pat: /\bAccounting for colonial domination in Liberal and Fascist Italy,\s*1912/i, allowed: ["italy", "libya", "eritrea", "somalia", "ethiopia"] },
+        { pat: /\bDemographic Features of Kazakhstan\b/i, allowed: ["kazakhstan"] },
+        { pat: /\bSabana de Bogot[áa](?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["colombia"] },
         { pat: /\b(Paros|Cyclades|Post-Medieval Greece)\b/i, allowed: ["greece"] },
         { pat: /\b(Byzantine.*Anatolia|Pompeiopolis)\b/i, allowed: ["turkey", "turkey-in-europe", "greece", "cyprus", "northern cyprus"] },
         { pat: /\bSouthern Levant\b/i, allowed: ["israel", "palestine", "holy land", "jordan", "lebanon", "syria"] },
-        { pat: /\b(Iraqi [Cc]ities|Urban Planning.*Iraq)\b/i, allowed: ["iraq"] },
+        { pat: /\b(Iraqi [Cc]ities|Urban Planning.*Iraq|Southern Babylonian Landscape|Iraqi archaeological dataset)\b/i, allowed: ["iraq"] },
+        { pat: /Lydda's Rural Hinterland|early Tel Aviv|Gaza City|West Bank of Palestine|Ramallah Area|Palestine before the Nakba|Case Study from Israel\/Palestine/i, allowed: ["israel", "palestine", "holy land"] },
+        { pat: /\b(?:Central Bureau of Statistics \((?:CBS\),?\s*)?Syria|Statistical Abstract of Syria|Syrian Republic.*Department of Statistics)\b/i, allowed: ["syria", "syrian arab republic"] },
+        { pat: /\bDemography of Roman Egypt\b/i, allowed: ["egypt"] },
+        { pat: /\b(?:Urban Transformation in Tehran|Necessity Determination of Relocating the Capital City)\b/i, allowed: ["iran"] },
+        { pat: /rural in Turkey \(1980/i, allowed: ["turkey", "turkey-in-europe"] },
         { pat: /\b(Ancient Near East|Near East Radiocarbon|archaeo-demographic proxies.*Near East|Holocene [Rr]egional [Pp]opulation [Dd]ynamics.*Near East|Mesopotamia)\b/i, allowed: ["iraq", "syria", "turkey", "turkey-in-europe", "iran", "israel", "palestine", "holy land", "jordan", "lebanon", "cyprus", "northern cyprus", "egypt", "kuwait", "saudi arabia", "bahrain", "qatar", "united arab emirates", "oman", "yemen", "armenia", "azerbaijan", "georgia"] },
-        { pat: /\b(Statistics Bureau of Japan|SSDSE-A|National Census of Japan|e-Stat|Population Census of Japan|S[ōo]rifu T[ōo]keikyoku)\b/i, allowed: ["japan"] },
+        { pat: /\b(Statistics Bureau of Japan|SSDSE-A|National Census of Japan|e-Stat|Population Census of Japan|S[ōo]rifu T[ōo]keikyoku|J[ōo]mon|Archaeological Radiocarbon Database of Japan|Ancient Jomon of Japan)\b/i, allowed: ["japan"] },
         { pat: /\b(Democratic People's Republic of Korea|DPRK|DPR Korea 2008 Population Census|Central Bureau of Statistics.*Pyongyang|The Population of North Korea)\b/i, allowed: ["north korea", "democratic people's republic of korea"] },
         { pat: /\b(KOSIS|KOSTAT|Statistics Korea|Population and Housing Census of the Republic of Korea|(?<!People's\s)Republic of Korea.*Bureau of Statistics)\b/i, allowed: ["south korea", "republic of korea"] },
         { pat: /\b(National Institute of Statistics.*Cambodia|General Population Census of Cambodia|1998 population census in Cambodia)\b/i, allowed: ["cambodia"] },
@@ -446,6 +458,35 @@
         { pat: /\b(Instituto Nacional de Estad[íi]stica y Censos\s*\(INDEC\)|INDEC\b|Instituto Nacional de Estad[íi]stica y Censos.*Argentina)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["argentina"] },
         { pat: /\b(INEC.*Costa Rica|Instituto Nacional de Estad[íi]stica y Censos.*Costa Rica)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["costa rica"] },
         { pat: /\b(INEC.*Panam[áa]|Instituto Nacional de Estad[íi]stica y Censo.*Panam[áa])(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["panama"] },
+        { pat: /\b(?:Panama Canal Zone|Isthmian Canal Commission)\b/i, allowed: ["panama"] },
+        { pat: /\b(?:Statistical Institute of Belize|British Honduras)\b/i, allowed: ["belize"] },
+        { pat: /\b(?:INE Guatemala|Instituto Nacional de Estad[íi]stica \(INE Guatemala\))(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["guatemala"] },
+        { pat: /\bRussian Colonization of the Kazakh Steppe\b/i, allowed: ["kazakhstan"] },
+        { pat: /\bBotai and the role of specialized Eneolithic horse pastoralism\b/i, allowed: ["kazakhstan"] },
+        { pat: /\bBantu-Speaking Regions of Africa\b/i, allowed: ["democratic republic of the congo", "republic of the congo", "congo", "cameroon", "gabon", "equatorial guinea", "central african republic", "angola", "uganda", "rwanda", "burundi", "kenya", "tanzania", "united republic of tanzania", "zambia", "malawi", "mozambique", "zimbabwe", "botswana", "namibia", "south africa", "lesotho", "eswatini", "swaziland", "comoros"] },
+        { pat: /\bchronology of Myanmar\b/i, allowed: ["myanmar", "burma"] },
+        { pat: /Population Growth of Indonesia|Java,\s*1795[–-]1880|Biro Pusat Statistik|BPS Indonesia|Urbanization.*Indonesia/i, allowed: ["indonesia"] },
+        { pat: /Bolivian Radiocarbon Database|Bolivian Census Microdata|ciudad andina:\s*el caso de la/i, allowed: ["bolivia"] },
+        { pat: /Population of the California Indians/i, allowed: ["california"] },
+        { pat: /Cities in Revolt:\s*Urban Life in America|Cities in the Wilderness:\s*The First Century of Urban Life in America/i, allowed: ["maine", "new hampshire", "vermont", "massachusetts", "rhode island", "connecticut", "new york", "new jersey", "pennsylvania", "delaware", "maryland", "virginia", "north carolina", "south carolina", "georgia", "district of columbia", "united states"] },
+        { pat: /Italian Cities 1300[–-]1800|modern infrastructure in Italy/i, allowed: ["italy", "northern italy", "southern italy", "san marino", "vatican city"] },
+        { pat: /The Imperiia Project:\s*A Spatial History of the Russian Empire/i, allowed: ["russia", "ukraine", "belarus", "poland", "finland", "estonia", "latvia", "lithuania", "georgia", "armenia", "azerbaijan", "kazakhstan", "uzbekistan", "turkmenistan", "kyrgyzstan", "tajikistan", "moldova"] },
+        { pat: /Historical Knowledge in Uzbekistan|Uzbek National Identity/i, allowed: ["uzbekistan"] },
+        { pat: /Maraj[óo] Island|Amazonian Floodplain|Economic Development in Brazil|Colonial Brazil/i, allowed: ["brazil"] },
+        { pat: /Āʾīn-i Akbarī|Ain-i-Akbari/i, allowed: ["india", "pakistan", "bangladesh", "afghanistan"] },
+        { pat: /R[āa]jagriha:\s*An Early Historic Site in East India/i, allowed: ["india"] },
+        { pat: /Otsinka chyselnosti.*Ukrainy|Ukraine Returns and Hromada/i, allowed: ["ukraine"] },
+        { pat: /Settler Life Span.*South Africa|Evolution of the South African Population/i, allowed: ["south africa"] },
+        { pat: /econom[íi]a peruana en la era moderna/i, allowed: ["peru"] },
+        { pat: /pueblos de indios:\s*Nueva Espa[ñn]a/i, allowed: ["mexico"] },
+        { pat: /Turco-Mongol Imperial Identity on the Subcontinent/i, allowed: ["india", "pakistan", "afghanistan", "bangladesh"] },
+        { pat: /Mongol Withdrawal from Europe in 1242/i, allowed: ["hungary", "poland", "slovakia", "czechia", "czech republic", "austria", "croatia", "romania", "ukraine", "russia"] },
+        { pat: /Hierarchical Urban Systems in Soviet Russia/i, allowed: ["russia"] },
+        { pat: /Demographic Collapse:\s*Indian Peru/i, allowed: ["peru", "bolivia", "ecuador"] },
+        { pat: /Northwest Coast.*1774[–-]1874|Boyd,\s*Robert T\..*Spirit of Pestilence/i, allowed: ["united states", "canada", "washington", "oregon", "british columbia", "alaska", "california"] },
+        { pat: /\bA History of British Columbia\b/i, allowed: ["canada", "british columbia"] },
+        { pat: /\bColonial Secretary's Office,\s*Newfoundland\b/i, allowed: ["canada", "newfoundland", "newfoundland and labrador"] },
+        { pat: /\bThe Dominican Republic:\s*A National History\b/i, allowed: ["dominican republic"] },
         { pat: /\b(Audiencia de Quito|Tyrer|INEC\s+Ecuador|Instituto Nacional de Estad[íi]stica y Censos.*Ecuador|Ecuador.*INEC)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["ecuador"] },
         { pat: /\bMalacca Creole Portuguese\b/i, allowed: ["malaysia"] },
         { pat: /\bCitizen-Enhanced Open Science in the Balkans\b/i, allowed: ["serbia"] },
@@ -484,6 +525,7 @@
 
       //Declare local instance variables
       let max_year = -999999;
+      let min_year = 999999;
       let us_states_re = /\-(?:Alabama|Alaska|Arizona|Arkansas|California|Colorado|Connecticut|Delaware|Florida|Georgia|Hawaii|Idaho|Illinois|Indiana|Iowa|Kansas|Kentucky|Louisiana|Maine|Maryland|Massachusetts|Michigan|Minnesota|Mississippi|Missouri|Montana|Nebraska|Nevada|New Hampshire|New Jersey|New Mexico|New York|North Carolina|North Dakota|Ohio|Oklahoma|Oregon|Pennsylvania|Rhode Island|South Carolina|South Dakota|Tennessee|Texas|Utah|Vermont|Virginia|Washington|West Virginia|Wisconsin|Wyoming|District of Columbia|United States|Canada|Ontario|Quebec|British Columbia|Alberta|Manitoba|Saskatchewan|Nova Scotia|New Brunswick|Newfoundland|Prince Edward Island)$/i;
 
       //Guard clauses
@@ -494,16 +536,95 @@
         let yrs = Object.keys(city.population);
         for (let i = 0; i < yrs.length; i++) {
           let local_yn = Number(yrs[i]);
-          if (!Number.isNaN(local_yn) && local_yn > max_year) max_year = local_yn;
+          if (!Number.isNaN(local_yn)) {
+            if (local_yn > max_year) max_year = local_yn;
+            if (local_yn < min_year) min_year = local_yn;
+          }
         }
       }
-      if (max_year <= -999999) return true;
+      if (max_year <= -999999) {
+        let era_ctx = `${city.gazetteer_region || ""} ${city_key}`;
+        let infer_rules = [
+          { pat: /palaeolithic|mesolithic|pleistocene/i, range: [-30000, -8000] },
+          { pat: /(?:^|_)neo(?:$|_)|neolithic|eneolithic|trypillia|chalcolithic/i, range: [-6500, -2200] },
+          { pat: /bronze_age|harappan|indus/i, range: [-3000, -1200] },
+          { pat: /iron_age|scythian|saka|classical|limes|germania_magna|alpine|roman|hellenistic/i, range: [-1000, 500] },
+          { pat: /turkic_migrations_and_islamisation|mediaeval|medieval|mongol_conquest|timurid/i, range: [600, 1500] },
+          { pat: /uzbek_khanates|durrani_barakzai|em_england/i, range: [1500, 1850] }
+        ];
+        for (let i = 0; i < infer_rules.length; i++) {
+          if (infer_rules[i].pat.test(era_ctx)) {
+            min_year = infer_rules[i].range[0];
+            max_year = infer_rules[i].range[1];
+            break;
+          }
+        }
+        if (max_year <= -999999) return true;
+      }
 
-      if (max_year < 1975 && /\b(?:GHS-POP|GHS-UCDB)\b/i.test(cit)) return false;
-      if (max_year < 1804 && /\b(?:Sokoto Caliphate|Murray Last)\b/i.test(cit)) return false;
-      if (max_year < 1850 && (/\b(?:Krivosheev|Tro[iy]nitsk(?:ii|iy|y)|NKVD)\b/i.test(cit) || /НКВД/.test(cit))) return false;
-      if (max_year <= 500 && /Suzdal Opolye.*900[–-]1150|\b(?:Zolotoy Ordy|Golden Horde)\b/i.test(cit)) return false;
-      if (max_year < 1945 && /\b(?:SSDSE-A|RGPH-5|1998 [Pp]opulation [Cc]ensus|2006 Population and Housing Census|2020 Population Census|2021.*Census|2023.*Recensement|5e Recensement General)\b/i.test(cit)) return false;
+      let era_rules = [
+        { min_max: 1975, pat: /\b(?:GHS-POP|GHS-UCDB)\b/i },
+        { min_max: 1804, pat: /\b(?:Sokoto Caliphate|Murray Last)\b/i },
+        { min_max: 1850, pat: /\b(?:Krivosheev|Tro[iy]nitsk(?:ii|iy|y)|NKVD)\b|НКВД/i },
+        { min_max: 1850, pat: /Frankema,\s*Ewout.*1850[–-]2010/i },
+        { max_min: 1200, min_max: 501, pat: /Suzdal Opolye.*900[–-]1150/i },
+        { min_max: 501, pat: /\b(?:Zolotoy Ordy|Golden Horde)\b/i },
+        { max_min: 1650, min_max: 500, pat: /\b(?:Dynasty of Chernigov,\s*1146|Goroda Polotskoy zemli|Drevnerusskiy|Halytsko-Volynske|Kievan Rus|Karger.*Izyaslavl|Krypiakevych|Tolochko.*feodalnyy)\b/i },
+        { max_min: 1815, min_max: 1700, pat: /\bHGIS de las Indias\b/i },
+        { max_min: 1825, min_max: 1700, pat: /Bueno,\s*Cosme.*1764[–-]1776/i },
+        { max_min: 1534, min_max: 1200, pat: /Hyslop,\s*John\.\s*\*Inka Settlement Planning\*/i },
+        { max_min: 1500, pat: /Two thousand years of garden urbanism in the Upper Amazon/i },
+        { min_max: 1721, pat: /The Imperiia Project:\s*A Spatial History of the Russian Empire/i },
+        { min_max: 1850, pat: /Visions of Justice.*Russian Central Asia/i },
+        { min_max: 1730, pat: /Russian Colonization of the Kazakh Steppe/i },
+        { min_max: 1979, pat: /Necessity Determination of Relocating the Capital City/i },
+        { max_min: -2000, min_max: -4500, pat: /Botai and the role of specialized Eneolithic horse pastoralism/i },
+        { max_min: 1750, min_max: 1400, pat: /Southeast Asia in the Age of Commerce,\s*1450[–-]1680/i },
+        { min_max: 0, pat: /The Indianized States of Southeast Asia/i },
+        { max_min: 1822, min_max: 1500, pat: /The Population of Colonial Brazil/i },
+        { max_min: 700, min_max: -100, pat: /Demography of Roman Egypt/i },
+        { min_max: 1900, pat: /\b(?:Panama Canal Zone|Isthmian Canal Commission)\b/i },
+        { min_max: -500, pat: /Fortifikatsionnye sooruzheniya Tuvy|Xiongnu-Style Urbanisation/i },
+        { min_max: 500, pat: /Sidorovskiy arkheologicheskiy kompleks/i },
+        { max_min: -1200, pat: /epokhu ranney i sredney bronzy/i },
+        { max_min: 1860, min_max: 1500, pat: /Shahjahanabad.*1639|An Atlas of the Mughal Empire|Towns and Cities:\s*Mughal India|Economy of the Mughal Empire|Āʾīn-i Akbarī/i },
+        { max_min: 1950, min_max: 1750, pat: /Imperial Gazetteer of India|Census Operations.*Colonial India|Census of India,\s*1872|Census of India,\s*1881/i },
+        { max_min: -1000, min_max: -4000, pat: /Ancient Cities of the Indus Valley Civilization|Indus Age:\s*The Beginnings|Mature Harappan/i },
+        { max_min: 800, min_max: -300, pat: /Ancient Teotihuacan|Classic Period Teotihuacan/i },
+        { max_min: 300, pat: /Ancient Jomon of Japan|J[ōo]mon Population Dynamics|Jomon Subsistence/i },
+        { max_min: -4000, pat: /Paleolit Ukrainy|pozdnepaleolitichesk|Upper Palaeolithic|Mapping the Indian Palaeolithic|Since the Pleistocene/i },
+        { max_min: 1500, pat: /Late Pleistocene[–-]Holocene Human Population from P/i },
+        { max_min: 600, pat: /Holocene Regional Population Dynamics.*Near East|Near East Radiocarbon Dates.*15,000/i },
+        { max_min: 1350, min_max: 600, pat: /Turkestan Down to the Mongol Invasion/i },
+        { max_min: 1745, min_max: 1600, pat: /Cities in the Wilderness.*1625/i },
+        { max_min: 1785, min_max: 1740, pat: /Cities in Revolt.*1743/i },
+        { max_min: 1750, min_max: 1500, pat: /Turco-Mongol Imperial Identity on the Subcontinent/i },
+        { max_min: 1280, min_max: 1200, pat: /Mongol Withdrawal from Europe in 1242/i },
+        { max_min: 1995, min_max: 1890, pat: /Hierarchical Urban Systems in Soviet Russia/i },
+        { max_min: 1200, min_max: 1000, pat: /\bDomesday Book \(1086\)/i },
+        { min_max: 1945, pat: /\b(?:SSDSE-A|RGPH-5|Africapolis.*(?:1950|2024)|1971 Population Census|1991 Census|1998 [Pp]opulation [Cc]ensus|2001 Census|2006 Population and Housing Census|2010 Census|2011 Census of Population and Housing|Census of India 2011|2014.*Census|2017.*Census|2020 Population Census|2021.*Census|Census 2022|2022.*(?:Population|Housing).*Census|2023.*Recensement|5e Recensement General|Self-Employment Productivity Gap Between Quito and Guayaquil)\b/i }
+      ];
+      for (let i = 0; i < era_rules.length; i++) {
+        let er = era_rules[i];
+        if (!er.pat.test(cit)) continue;
+        if (er.min_max !== undefined && max_year < er.min_max) return false;
+        if (er.max_min !== undefined && min_year > er.max_min) return false;
+      }
+      if (/(?:Ōshū|Oshu)\s+Fujiwara/i.test(cit) && (!/hiraizumi|iwate|michinoku|tohoku/i.test(city_key) || min_year > 1250 || max_year < 1000)) return false;
+
+      //Universal explicit title date-range era-overlap guard (YYYY–YYYY <= 1945, span <= 450 yrs, +/-80 yr tolerance)
+      let title_m = cit.match(/"([^"]{6,})"|\*([^*]{6,})\*/);
+      if (title_m) {
+        let primary_title = title_m[1] || title_m[2];
+        let range_m = primary_title.match(/\b(1[0-9]{3})\s*[–-]\s*(1[0-9]{3})\b/);
+        if (range_m) {
+          let y1 = Number(range_m[1]);
+          let y2 = Number(range_m[2]);
+          if (y2 > y1 && y2 <= 1945 && (y2 - y1) <= 450) {
+            if (max_year < y1 - 80 || min_year > y2 + 80) return false;
+          }
+        }
+      }
 
       let geo_ctx = `${city.country || ""} ${city_key}`;
       if (max_year <= 1750 && (/\b(?:United States|Canada)\b/i.test(geo_ctx) || us_states_re.test(city_key)) && /United States Census Bureau|U\.S\. Census|Statistics Canada/i.test(cit)) return false;
