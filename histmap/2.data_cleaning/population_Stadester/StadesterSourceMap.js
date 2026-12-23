@@ -449,7 +449,7 @@
         { pat: /\b(?:Authority for Research,?\s+and Conservation of Cultural Heritage \(ARCCH\)|ARCCH)(?=$|[^A-Za-z0-9_\u00C0-\u024F])/i, allowed: ["ethiopia", "eritrea"] },
         { pat: /\b(?:Schmitt,\s*Robert\s*C\.|Robert\s*C\.\s*Schmitt).*\bHawai['ʻ]?i\b|\bKo'olauloa\b/i, allowed: ["united states", "hawaii"] },
         { pat: /\b(Royal Museum for Central Africa|RMCA Tervuren|ADRAC \/ BantuFirst)\b/i, allowed: ["democratic republic of the congo", "republic of the congo", "congo", "rwanda", "burundi", "gabon", "cameroon", "central african republic", "angola", "equatorial guinea", "uganda", "tanzania", "united republic of tanzania", "zambia", "malawi"] },
-        { pat: /\b(Office of the Registrar General & Census Commissioner, India|Registrar General and Census Commissioner of India|Census of India Historical Series)\b/i, allowed: ["india", "pakistan", "bangladesh", "myanmar", "burma"] },
+        { pat: /\b(Office of the Registrar General & Census Commissioner, India|Registrar General and Census Commissioner of India|Office of the Census Commissioner, India|Census of India Historical Series|Census of India,\s*1872[–-]1941)\b/i, allowed: ["india", "pakistan", "bangladesh", "myanmar", "burma"] },
         { pat: /\bStatistical Centre of Iran\b/i, allowed: ["iran"] },
         { pat: /\bTurkish Statistical Institute\b/i, allowed: ["turkey", "turkey-in-europe"] },
         { pat: /\b(Instituto Nacional de Estad[íi]stica y Geograf[íi]a|INEGI)\b/i, allowed: ["mexico"] },
