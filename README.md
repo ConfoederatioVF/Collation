@@ -26,7 +26,7 @@ Prototype features are also added to Collation, and due to the rapid pace of dev
 <details open>
   <summary><h3>Naissance World Model.</h3></summary>
 
-For ready-made data analysis over desktop/mobile clients, you may find it useful to view the NWM over [Confoederatio Dataview](https://dataview.confoederatio.org/), since its raw download size can be very large (440GB+ at time of writing).
+For ready-made data analysis over desktop/mobile clients, you may find it useful to view the NWM over [Confoederatio Dataview](https://dataview.confoederatio.org/), since its raw download size can be very large (~360GB recommended at time of writing).
 
 <div align = "center">
   <img src = "https://i.postimg.cc/wjLr09mJ/stadester-eoscala.png" width = "100%"><br><br>
