@@ -26,7 +26,7 @@ Prototype features are also added to Collation, and due to the rapid pace of dev
 <details open>
   <summary><h3>Naissance World Model.</h3></summary>
 
-For ready-made data analysis over desktop/mobile clients, you may find it useful to view the NWM over [Confoederatio Dataview](https://dataview.confoederatio.org/), since its raw download size can be very large (80GB+).
+For ready-made data analysis over desktop/mobile clients, you may find it useful to view the NWM over [Confoederatio Dataview](https://dataview.confoederatio.org/), since its raw download size can be very large (440GB+ at time of writing).
 
 <div align = "center">
   <img src = "https://i.postimg.cc/wjLr09mJ/stadester-eoscala.png" width = "100%"><br><br>
@@ -40,14 +40,14 @@ For ready-made data analysis over desktop/mobile clients, you may find it useful
 
 Methods reports currently lag several versions behind where they should be. For internal methods notes and reports, please contact a CRD member. We also try to keep summary methodologies up-to-date on [Confoederatio Dataview](https://dataview.confoederatio.org/) per indicator.
 
-- Atlas: (Vector) - De facto and de jure polity borders from 3500BC-2026AD.
+- Atlas: (Vector) - De facto, de jure, and sub-administrative borders from 3500BC-2026AD.
   - [[Atlas 1.0] (Datavault)](https://datavault.confoederatio.org/s/rPntqXwCxzXg4Bk) | [Atlas 0.5-0.6 Legacy](https://confoederatio.org/pages/atlas) | [Atlas 0.5 (Sources)](https://confoederatiodocs.info/CRD+(Confoederatio%2C+Research+Division)/Documentation/Notes+%26+Scripts/Atlas+0.5+Sources)
   - **Note.** De facto frontiers are modelled at daily resolution, whilst de jure frontiers are sub-yearly at most, since they conjoin Seshat, Correlates of War, and C-Shapes 2.0.
-- Eoscala: (Raster) - Economic estimates from 10000BC-2026AD at 5-arcmin resolution. Tabular national accounts data since 1800AD at yearly resolution.
+- Eoscala: (Raster) - Economic estimates from 10000BC-2026AD at 5-arcmin resolution. National accounts since 1500AD.
   - [[Eoscala 1.5] (Datavault)](https://datavault.confoederatio.org/s/2Kytdej7ABpw4rr) | [Eoscala 1.0 (Methodology)](https://confoederatio.org/papers/Eoscala%201.0_Velkscala%200.5%20-%20A%20Gridded%20Reconstruction%20of%20Global%20GDP%20and%20Population%20from%2010000BC%20to%20the%20Present.pdf)
 - Stadestér: (Vector) - Discrete settlement data between 10000BC-2026AD at annual resolution. Yearly urban extents are made available from 1800AD onwards. Historical names and capital city histories included.
   - [[Stadestér] (Datavault)](https://datavault.confoederatio.org/s/QcXSrmcA7qYSmR6) | [Stadestér 1.0/Velkscala 0.7 (Methodology)](https://doi.org/10.5281/zenodo.17180328)
-- Velkscala: (Raster/Vector) - Aggregate population estimates, land use, and ALCC from 10000BC-2026AD. Urban data can be found under <ins>Stadestér</ins>.
+- Velkscala: (Raster/Vector) - Demographics, land use, and ecology from 10000BC-2026AD. Urban data can be found under <ins>Stadestér</ins>.
   - [[Velkscala 1.0] (Datavault)](https://datavault.confoederatio.org/s/44Pfgt7ya8wE77b) | [Velkscala 1.0 Modelling Report](https://confoederatio.org/papers/Velkscala%20Modelling%20Report%20-%208%20October%202026.pdf) | [Stadestér 1.0/Velkscala 0.7 (Methodology)](https://doi.org/10.5281/zenodo.17180328)
   - [[Hollinger] (Github)](https://github.com/ConfoederatioVF/Hollinger) - Natural land-cover, palaeoclimate, and anthrome change from 10000BC-2026AD.
  
